@@ -48,7 +48,7 @@ try {
         rows.push({ fractalType, maxIter, samples, meanRadiusSquared: radiusMass / mass })
       } finally { runner.dispose() }
     }
-    // User-reported zoom boundary: both sides must retain the left-hand orbits.
+    // 報告されたズーム境界の両側で、左側の軌道が保持されること。
     for (const [zoom, x, y] of [
       [0.9566303671497955, -0.9479452767151968, 0.10852589244875467],
       [1.0231724767554273, -0.8962778127181061, 0.10223741821226666],

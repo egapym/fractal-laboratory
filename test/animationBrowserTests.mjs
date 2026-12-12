@@ -182,8 +182,7 @@ async function adjustmentChecks(device) {
       assert(await imageHash(await session.render(targetFrame, controller.signal)) === baseline, `${name}: OFF image changed`)
       assert(test.targetComponent.density === '20' && test.targetComponent !== view.paletteComponent,
         `${name}: target component changed`)
-      // Measure actual intermediate truncation against the same-depth target
-      // budget, without supersampling averaging in-set and escaped markers.
+      // 同じ深度の目標反復数に対する途中フレームの打ち切りを測る。集合内と脱出の印がサンプル平均で混ざらないようにする。
       view.smooth = false
       view.supersampling = 0
       const reference = await session.compute({ center: middle.center, zoom: middle.zoom }, controller.signal)

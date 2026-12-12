@@ -408,9 +408,9 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
         if (avgBitmapCount > 0) {
           return encodeUV(avgBitmapUSum / avgBitmapCount, avgBitmapVSum / avgBitmapCount)
         }
-        // fall through to numeric case so that 0 is returned when no samples
+        // サンプルがない場合にゼロを返すよう、数値の場合の処理へ進む。
       }
-      // for non-bitmap shapes we care about dCount, not avgBitmapCount
+      // ビットマップ以外の図形では dCount を参照する。
       return dCount > 0 ? dSum / dCount : 0.0
     case TRAP_MODE.CAPTURE_FIRST:
       if (shape === TRAP_SHAPE.BITMAP && firstBitmapU !== null) {

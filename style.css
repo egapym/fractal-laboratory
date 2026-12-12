@@ -316,7 +316,7 @@ html.embedded-mode #mandelbrot-canvas {
   width: calc(4ch + 1.75rem);
 }
 
-/* iOS Safari avoids focus zoom when form controls are at least 16px. */
+/* iOS Safari でフォーカス時の拡大を避けるには、フォームの文字を16px以上にする。 */
 @media (hover: none) and (pointer: coarse) {
 
   #settings input,
@@ -643,7 +643,7 @@ footer {
 .btn.btn-success {
   background-color: transparent !important;
   color: #198754 !important;
-  /* Bootstrap success */
+  /* Bootstrap の成功色 */
   border: 1px solid #198754 !important;
 }
 
@@ -655,7 +655,7 @@ footer {
 .btn.btn-primary {
   background-color: transparent !important;
   color: #0d6efd !important;
-  /* Bootstrap primary */
+  /* Bootstrap の主色 */
   border: 1px solid #0d6efd !important;
 }
 
@@ -667,7 +667,7 @@ footer {
 /* 危険系のアウトラインボタンはホバー時も文字色を維持する */
 .btn.btn-outline-danger {
   color: #dc3545 !important;
-  /* Bootstrap danger */
+  /* Bootstrap の警告色（danger） */
   border-color: #dc3545 !important;
   background-color: transparent !important;
 }
@@ -721,8 +721,7 @@ footer {
   min-width: 0;
 }
 
-/* Settings panels use a transparent surface so the shared settings background
-   remains visible; the accent is carried by the outline instead. */
+/* 共通の設定背景が見えるようにパネルを透明にし、枠線にアクセント色を使う。 */
 .settings-outline-panel {
   background: transparent !important;
   border-width: 1px !important;
@@ -1069,7 +1068,7 @@ footer {
     font-size: 0.68rem;
   }
 
-  /* Keep slider value rows stable when labels wrap. */
+  /* ラベルが折り返されてもスライダーの値の行がずれないようにする。 */
   #buddhabrot-controls .buddha-value {
     display: block;
   }
@@ -1160,7 +1159,7 @@ footer {
 }
 
 /* ============================================================
-   Julia Set Mode
+   Julia 集合モード
    ============================================================ */
 
 /* Julia モード時だけ JS で表示するセクション */
@@ -1277,7 +1276,7 @@ footer {
 }
 
 /* ============================================================
-   Julia Mode: Fullscreen layout
+   Julia モードの全画面レイアウト
    ============================================================ */
 
 /*
@@ -1332,7 +1331,7 @@ footer {
   image-rendering: pixelated;
 }
 
-/* Keep the drag cursor visible while hover handlers update their inline cursor. */
+/* ホバー処理がインラインのカーソルを更新しても、ドラッグ中のカーソルを表示する。 */
 #mandelbrot-canvas.canvas-dragging,
 #julia-canvas.canvas-dragging {
   cursor: grabbing !important;

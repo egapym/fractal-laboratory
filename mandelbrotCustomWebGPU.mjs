@@ -4,6 +4,7 @@
  * Licensed under GPL-3.0.
  */
 
+
 import { getIterationHistoryRequirements, isConvergenceIteration } from './customFunctionParser.mjs'
 import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
 import { CONVERGED_FLAG } from './sharedCalculations.mjs'
@@ -445,7 +446,7 @@ class CustomFractalPipeline {
         },
       ]
 
-      // Add smooth buffer binding only if smooth is enabled
+      // 平滑化が有効なときだけバッファのバインディングを追加する。
       if (doSmooth) {
         bindGroupLayoutEntries.push({
           binding: 2,
@@ -454,19 +455,19 @@ class CustomFractalPipeline {
         })
       }
 
-      // Signs buffer (always present for grid palette support)
+      // グリッドパレット用に符号バッファを常に用意する。
       bindGroupLayoutEntries.push({
         binding: 3,
         visibility: GPUShaderStage.COMPUTE,
         buffer: { type: 'storage' },
       })
-      // zreal buffer
+      // z の実部バッファ
       bindGroupLayoutEntries.push({
         binding: 4,
         visibility: GPUShaderStage.COMPUTE,
         buffer: { type: 'storage' },
       })
-      // zimag buffer
+      // z の虚部バッファ
       bindGroupLayoutEntries.push({
         binding: 5,
         visibility: GPUShaderStage.COMPUTE,
@@ -501,21 +502,21 @@ class CustomFractalPipeline {
       console.error('Full shader code:')
       console.error(shaderCode)
 
-      // Reset pipeline key to allow retry with different function
+      // 異なる式で再試行できるよう、パイプラインのキーをリセットする。
       this.pipelineKey = null
       this.pipeline = null
 
-      // Store error message for user feedback
+      // 利用者への通知用にエラーメッセージを保存する。
       this.lastError = ErrorHelpers.format(e)
 
-      // Notify parent about this error
+      // 親にエラーを通知する。
       try {
         const parent = this.ctx?.p ? this.ctx.p : null
         ErrorHelpers.notifyParent(parent, this.lastError)
       } catch (notifyErr) {
         ErrorHelpers.logWarn('Error Notification Failed', notifyErr)
       }
-      // Return error to caller instead of throwing
+      // 例外を投げず呼び出し元にエラーを返す。
       return null
     }
   }
@@ -589,10 +590,10 @@ struct IterResult {
   escZi: f32,
 }
 
-// Returns IterResult(iterValue, smoothValue, signValue, escapeZr, escapeZi)
-// signValue: 0=in-set, 1=same sign at escape, 2=different sign at escape
+// IterResult(iterValue, smoothValue, signValue, escapeZr, escapeZi) を返す。
+// signValue は集合内なら0、脱出時の両成分が同符号なら1、異符号なら2。
 fn iterate(z_init: vec2<f32>, c: vec2<f32>) -> IterResult {
-  // Uniform-only conversion: evaluate once, rather than on every iteration.
+  // ユニフォームだけで決まる変換は反復の外で一度だけ評価する。
   let iterationLimit = i32(spec.max_iter);
   var z = z_init;
   var iter: i32 = -1;
@@ -606,7 +607,7 @@ ${historyInitialize}
       return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
     }
 
-    // Custom iteration expression
+    // カスタム反復式
     let n = f32(iter);
 ${historyBefore}
     ${wgslIterationStep(iteration, 'z_next')}
@@ -616,12 +617,12 @@ ${historyBefore}
     }` : ''}
 ${historyAfter}
 
-    // Robust NaN/Inf validation (WGSL doesn't have isFinite, use self-equality for NaN check)
+    // WGSL には isFinite がないため、自身との比較で NaN を検出し、無限大も確認する。
     let is_valid = (z_next.x == z_next.x) && (z_next.y == z_next.y) &&
                    abs(z_next.x) < ${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL} && abs(z_next.y) < ${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL};
 
     if (!is_valid) {
-      // Preserve an escaped result instead of retaining the previous orbit point.
+      // 直前の軌道点に戻さず脱出結果を保持する。
       z = vec2<f32>(${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL}, 0.0);
       zq = 1e30;
       break;
@@ -631,7 +632,7 @@ ${historyAfter}
     zq = z.x * z.x + z.y * z.y;
   }
 
-  // Compute sign of z at escape point
+  // 脱出点の z の符号を求める。
   let screenY = 0.0 - z.y;
   let sameSign = (z.x >= 0.0) == (screenY >= 0.0);
   let signVal = select(2u, 1u, sameSign);
@@ -639,7 +640,7 @@ ${historyAfter}
   ${
     doSmooth
       ? `
-  // Smooth coloring - use normalized iteration count
+  // 滑らかな配色では正規化した反復回数を使う。
   var smoothVal: u32 = 0u;
   if (iter >= 0 && zq > 1.0) {
     let nu = log2(log2(zq)) - 1.0;
@@ -651,7 +652,7 @@ ${historyAfter}
   return IterResult(u32(max(0, iter) + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), smoothVal, signVal, z.x, screenY);
   `
       : `
-  // No smooth coloring - return iteration count directly
+  // 平滑化が無効なら反復回数をそのまま返す。
   return IterResult(u32(max(0, iter) + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, signVal, z.x, screenY);
   `
   }
@@ -686,7 +687,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   ${
     supersampling > 0
       ? `
-  // Supersampling (matching Mandelbrot WebGPU float averaging)
+  // Mandelbrot の WebGPU 描画と同じ浮動小数点の平均を使うスーパーサンプリング
   ${colorSamples ? 'var total_rgb = vec3<f32>(0.0);' : `
   var total_iter: f32 = 0.0;
   var total_smooth: f32 = 0.0;
@@ -712,7 +713,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       ${colorSamples ? 'total_rgb += convergenceSampleColor(result);' : `
       total_iter = total_iter + f32(result.iterVal);
       ${doSmooth ? 'total_smooth = total_smooth + f32(result.smoothVal);' : ''}
-      // Capture sign and escape z from first sample (sy=0, sx=0)
+      // 最初のサンプル（sy=0、sx=0）から符号と脱出時の z を取得する。
       if (sy == 0u && sx == 0u) {
         capturedSign = result.signVal;
         capturedZr = result.escZr;
@@ -735,7 +736,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   `}
   `
       : `
-  // No supersampling
+  // スーパーサンプリングなし
   let cr = ${iteration.seed ? 'spec.refr + (f32(gid.x) - spec.ddr0) * spec.ddr' : 'spec.refr + spec.ddr0 + f32(gid.x) * spec.ddr'};
   let ci = ${iteration.seed ? 'spec.refi + (f32(gid.y) - spec.ddi0) * spec.ddi' : 'spec.refi + spec.ddi0 + f32(gid.y) * spec.ddi'};
 	  let pixel = vec2<f32>(cr, ci);
@@ -755,8 +756,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   /**
-   * Execute the compute shader and retrieve results
-   * @param {Object} params - Rendering parameters
+   * コンピュートシェーダーを実行して結果を取得する。
+   * @param {Object} params - 描画パラメーター
    * @returns {Promise<{values: Int32Array, smooth: Uint8ClampedArray|null}>}
    */
   async run(params) {
@@ -808,7 +809,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     device.queue.writeBuffer(specBuffer, 0, specData)
 
-    // Create bind group
+    // バインドグループを作成する。
     const bindGroupEntries = [
       { binding: 0, resource: { buffer: specBuffer } },
       { binding: 1, resource: { buffer: valuesBuffer } },
@@ -836,7 +837,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       passEncoder.dispatchWorkgroups(Math.ceil(w / this.workgroupSizeX), Math.ceil(h / this.workgroupSizeY), 1)
       passEncoder.end()
 
-      // One mapping for all channels. Pad each segment to the 8-byte typed-view alignment.
+      // 全チャンネルを一度にマッピングする。型付きビューのために各区間を8バイト境界にそろえる。
       const { stride, byteSize } = resources
       const outputs = [valuesBuffer]
       if (!colorSamples) {
@@ -861,7 +862,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       const count = w * h
       const channel = (Type, index) =>
         new Type(mapped.length === 1 ? mapped[0] : mapped[index], mapped.length === 1 ? index * stride : 0, count)
-      // Own the returned arrays: the staging buffer will be unmapped and reused.
+      // ステージングバッファはマッピング解除後に再利用するため、返す配列は独立させる。
       if (colorSamples) return { rgba: new Uint8ClampedArray(channel(Uint32Array, 0).slice().buffer) }
       const values = new Int32Array(channel(Int32Array, 0))
       const signsData = channel(Uint32Array, 1)
@@ -877,7 +878,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
       return { values, smooth, signs, zreal, zimag }
     } catch (error) {
-      // A failed mapping/device must not leave a poisoned resource set in the cache.
+      // マッピングやデバイスの失敗後に無効なリソースをキャッシュに残さない。
       this.disposeResources()
       throw error
     } finally {
@@ -908,7 +909,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (doSmooth) resources.smoothBuffer = BufferHelpers.createStorageBuffer(device, byteSize)
       const channels = colorSamples ? 1 : 2 + (readEscapeZ ? 2 : 0) + (doSmooth ? 1 : 0)
       const combinedSize = stride * channels
-      // Preserve large-image support on devices whose per-buffer limit is smaller than all channels together.
+      // 全チャンネルの合計がデバイスのバッファ上限を超える場合も大画像を描画できるようにする。
       resources.readBuffers = []
       const combined = combinedSize <= device.limits.maxBufferSize
       for (let i = 0; i < (combined ? 1 : channels); i++) {
@@ -938,6 +939,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   async finish() {
-    // No-op for direct rendering
+    // 直接描画では処理不要。
   }
 }

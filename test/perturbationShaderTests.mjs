@@ -16,8 +16,8 @@ export async function checkPerturbationShaderParity(device) {
       const failure = renderer.failNextReference
       renderer.failNextReference = null
       if (failure === 'length') {
-        // Force reference exhaustion in the first pass, then allow normal retry.
-        // The backing data stays intact; only the shader-visible length changes.
+        // 最初のパスで参照列を強制的に使い切り、その後は通常どおり再試行する。
+        // 元のデータを保ち、シェーダーから見える長さだけを変える。
         return { ...ref, size: 1 }
       }
       if (failure === 'tie') return { ...ref, size: renderer.max_iter }
@@ -34,8 +34,7 @@ export async function checkPerturbationShaderParity(device) {
   const cases = []
   device.pushErrorScope('validation')
   try {
-    // Odd sizes exercise the final partial workgroup. Cover every UI sample count,
-    // smooth on/off, interior/escaping pixels, and multiple reference passes.
+    // 端数のある寸法で最後の不完全なワークグループを検証する。UI の全サンプル数、平滑化の有無、集合内と脱出する画素、複数の参照パスを含める。
     for (const supersampling of [0, 2, 4, 8, 16, 32]) {
       for (const smooth of [false, true]) {
         for (const [zoom, failure] of [[1, null], [1e4, null], [1e10, null], [1, 'length'], [1, 'error-bound'], [1e10, 'tie']]) {

@@ -1,4 +1,4 @@
-// Integration regression: run against the real controls, resize observers and renderers.
+// 実際の操作部品、サイズ変更の監視、描画処理を通す統合回帰テスト。
 const result = document.getElementById('result')
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function waitFor(check, message) {
@@ -47,8 +47,7 @@ try {
         await waitFor(() => hasRenderedPixels(doc, 'mandelbrot-canvas') && hasRenderedPixels(doc, 'julia-canvas'), 'Initial Julia render missing')
         await delay(750)
         if (params.has('fullscreenOnly')) {
-          // Exercise the shared fullscreen layout handler without requiring a
-          // browser user gesture inside this automated iframe.
+          // 自動テスト用 iframe 内でユーザー操作を必要とせず、共通の全画面レイアウト処理を検証する。
           const main = doc.getElementById('main')
           main.requestFullscreen = undefined
           for (const buddhabrot of [false, true]) {
@@ -94,8 +93,7 @@ try {
             }
             postedTasks.length = 0
             setToggle(doc, 'julia-toggle', false)
-            // Require an explicit quality refresh, including unchanged canvas sizes
-            // and the path that previously restored an unsampled source image.
+            // キャンバスの寸法が同じ場合や、以前は元の未サンプリング画像を復元していた経路でも、品質を明示的に再設定することを確認する。
             await waitFor(
               () => postedTasks.some(task => !task.fractalType.startsWith('julia') && task.resetCaches) &&
                 postedTasks.some(task => !task.fractalType.startsWith('julia') && task.supersampling === 2),
@@ -112,8 +110,7 @@ try {
           }
         }
         if (params.has('qualityOnly')) continue
-        // Separate frames exercise the original 500ms suppression bug; same-frame
-        // changes exercise queued toggle callbacks acting on the latest layout.
+        // 別々のフレームで以前の500msの抑止不具合を検証し、同じフレームでの変更では最新レイアウトに作用する切り替えコールバックを検証する。
         for (const interval of [75, 0]) {
           doc.getElementById('buddha-render').click()
           await waitFor(() => doc.getElementById('julia-progress-canvas').style.display === 'block', 'Buddhabrot did not start')
@@ -125,7 +122,7 @@ try {
           const viewToggle = doc.getElementById('buddha-toggle')
           if (viewToggle.checked || !viewToggle.disabled) throw new Error('Buddhabrot view was not cleared')
         }
-        // Source navigation updates Julia c while keeping Buddhabrot visible.
+        // メイン表示を移動すると Buddhabrot を表示したまま Julia の c が更新される。
         doc.getElementById('buddha-iterations').value = '512'
         const canvas = doc.getElementById('mandelbrot-canvas')
         const win = doc.defaultView
@@ -170,10 +167,9 @@ try {
           await waitFor(() => hasRenderedPixels(doc, 'mandelbrot-canvas'), `${gesture}: source fractal render missing`)
           if (!viewToggle.checked) throw new Error(`${gesture}: Buddhabrot View was not preserved`)
         }
-        // Keep moving more frequently than the old 150ms debounce. Julia must
-        // update repeatedly before mouseup, even while source renders restart.
+        // 従来の150msのデバウンスより短い間隔で移動を続ける。メイン描画を再開し続けても、マウスを離す前に Julia が繰り返し更新されること。
         {
-          // A full sample budget must also present partial density during drag.
+          // 全サンプル数を指定しても、ドラッグ中は途中の密度が表示されること。
           doc.getElementById('buddha-iterations').value = '3000000'
           const rect = canvas.getBoundingClientRect()
           const x = rect.x + rect.width / 2

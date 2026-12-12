@@ -271,7 +271,7 @@ export class MandelbrotPerturbation {
         this.paramHash = task.paramHash
         this.referencePoints = []
       } else {
-        // Keep reference points that are within the total frame when job parameters did not change
+        // ジョブのパラメーターが同じ場合は、フレーム全体に含まれる参照点を保持する。
         const oldReferencePoints = this.referencePoints
         this.referencePoints = []
         const oldPrecision = this.precision
@@ -354,7 +354,7 @@ export class MandelbrotPerturbation {
    * @param {BigInt} bigScale
    * @param {number} scaleFactor
    * @param {BigInt} bailout
-   * @returns {[[number, number], number, BigInt, [number, number, number, number, number][]]} [rr, ri], iter, zq, sequence where sequence is a list of [zr, zi, errorbound, zr_sign, zi_sign] tuples
+   * @returns {[[number, number], number, BigInt, [number, number, number, number, number][]]} [rr, ri], iter, zq, sequence。sequence の要素は [zr, zi, errorbound, zr_sign, zi_sign]。
    */
   calculate_reference(refr, refi, dr, di, bigScale, scaleFactor, bailout) {
     const rr = refr + BigInt(Math.round(dr * scaleFactor))
@@ -380,7 +380,7 @@ export class MandelbrotPerturbation {
    * @param {number} max_iter
    * @param {BigInt} bailout
    * @param {BigInt} scale
-   * @returns {[number, BigInt, [BigInt, BigInt][]]} [iterations, zq, sequence] where sequence is a list of [zr, zi] points
+   * @returns {[number, BigInt, [BigInt, BigInt][]]} [iterations, zq, sequence]。sequence の要素は座標 [zr, zi]。
    */
   mandelbrot_high_precision(re, im, max_iter, bailout, scale) {
     const scale_1 = scale - 1n

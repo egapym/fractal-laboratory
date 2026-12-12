@@ -36,8 +36,7 @@ async function run() {
   const buddha = new TestBuddhabrot({ width: 32, height: 32 })
   class FixedSampleBuddhabrot extends TestBuddhabrot {
     async _startGpu(params, originalDevice) {
-      // Force the same known c on the real shader, isolating projection from
-      // random sampling. Formula evaluation and density readback are unchanged.
+      // 実際のシェーダーで既知の c を固定し、乱数サンプリングと独立に投影を検証する。式の評価と密度の読み戻しには通常の処理を使う。
       const fixedDevice = new Proxy(originalDevice, {
         get(target, key) {
           if (key === 'createShaderModule')
@@ -58,8 +57,7 @@ async function run() {
   }
   const fixedBuddha = new FixedSampleBuddhabrot({ width: 32, height: 32 })
   const trap = new OrbitTrapWebGPU(null, { devicePromise: Promise.resolve(device) })
-  // Read the real shader's iteration marker before palette coloring can hide
-  // a classification error. Coordinate mapping and uniforms remain unchanged.
+  // 配色で分類の誤りが隠れる前に、実際のシェーダーから反復の印を読む。座標変換やユニフォームは通常どおり使う。
   const trapShader = trap._shaderCode.bind(trap)
   trap._shaderCode = (...args) =>
     trapShader(...args).replace(
@@ -111,20 +109,20 @@ async function run() {
       }
     }
 
-    // 極の近く、新しいプリセットの根、保存済みの更新式を同じ描画経路で確認する。
+    // 極の近くと保存済みの更新式を、現在のプリセット一覧に依存せず検証する。
     const copy = functionPresets.find(({ label }) => label === 'Newton · Mandelbrot Copy')
-    const fifthRoots = functionPresets.find(({ label }) => label === 'Newton · Fifth Roots of Unity')
-    const sineBasins = functionPresets.find(({ label }) => label === 'Newton · Sine Basins')
+    const fifthRoots = 'converge(z+c, (4/5)*z + 1/(5*z^4), z^5-1, 1e-5)'
+    const sineBasins = 'converge(z+c, z - tan(z-i), sin(z-i), 1e-5)'
     const fifthRoot = [Math.cos(2 * Math.PI / 5), Math.sin(2 * Math.PI / 5)]
     const newtonCases = [
       [newton, 0.2, 0, null, roots[0]],
       [newton, 1e-7, 0, null, roots[0]],
       ['converge(z+c, (2*z^3+1)/(3*z^2), z^3-1, 1e-5)', 0.00001, 0, null, roots[0]],
       [newton, 0, 0, null, null],
-      [fifthRoots.expr, 0.3, 0.8, null, fifthRoot],
-      [fifthRoots.expr, 0.3, 0.8, 0, fifthRoot],
-      [sineBasins.expr, -3, 1.2, null, [-Math.PI, 1]],
-      [sineBasins.expr, 3, 0.8, 0, [Math.PI, 1]],
+      [fifthRoots, 0.3, 0.8, null, fifthRoot],
+      [fifthRoots, 0.3, 0.8, 0, fifthRoot],
+      [sineBasins, -3, 1.2, null, [-Math.PI, 1]],
+      [sineBasins, 3, 0.8, 0, [Math.PI, 1]],
       [copy.expr, 1.01, 0, null, roots[0]],
       [copy.expr, 1, 0, null, null],
       [copy.expr, 1e-7, 0, 1, roots[0]],
@@ -349,8 +347,8 @@ async function run() {
       }
     }
 
-    // Test exact orbit locations, rather than comparing random density images.
-    // All sampled c values share the same z+i trajectory.
+    // ランダムな密度画像の比較に頼らず、軌道が通る位置を直接検証する。
+    // サンプルしたすべての c は同じ z+i の軌道をたどる。
     const base = {
       width: 32,
       height: 32,
@@ -398,8 +396,7 @@ async function run() {
     }
     await density({ iterationFunction: '0', z0Imag: 5, mode: 'buddha' }, [])
     await density({ iterationFunction: '0', z0Imag: 5, mode: 'antibuddha' }, [])
-    // Large radii overflow their f32 square, so the rare component-limit path
-    // must still reject the sentinel while retaining finite diagonal points.
+    // 大きな半径の二乗は f32 であふれる。成分ごとの上限判定で番兵値を除き、対角方向の有限な点を保持することを確認する。
     for (const mode of ['buddha', 'antibuddha']) {
       await density(
         { iterationFunction: '1e20+i', escapeRadius: 2e20, center: { x: 1e20, y: 0 }, zoom: 1e-20, mode },
@@ -487,8 +484,7 @@ async function run() {
       [16, 18, 20].map((x) => 16 * 32 + x),
       fixedBuddha,
     )
-    // An actual, equally framed CPU/GPU render makes orientation and clipping
-    // reviewable in the browser, alongside the numerical projection checks.
+    // 同じ画角で CPU/GPU の実画像を描き、投影の数値検証に加えてブラウザー上で向きとクリッピングを確認できるようにする。
     const width = 400
     const height = 300
     const preview = {

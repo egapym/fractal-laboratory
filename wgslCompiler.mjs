@@ -1,7 +1,7 @@
 /**
- * Based on bertbaron/mandelbrot by Bert Baron
- * This file is part of the Mandelbrot Formula Explorer project.
- * Licensed under GPL-3.0.
+ * Bert Baron による bertbaron/mandelbrot を基に作成。
+ * Mandelbrot Formula Explorer プロジェクトの一部。
+ * GPL-3.0 に基づき提供。
  */
 
 import { COMPLEX_FACTORIAL_WGSL } from './complexFactorial.mjs'
@@ -1393,7 +1393,7 @@ export function jsExprToWGSL_ast(expr) {
       }
       const inner = input.slice(start, j)
       if (name === 'sinh') {
-        // WGSL \u306b\u306f\u7d44\u307f\u8fbc\u307f sinh/cosh \u304c\u3042\u308b\u306e\u3067\u305d\u306e\u307e\u307e\u4f7f\u7528\uff08exp 2\u56de\u8a08\u7b97\u306e\u5c55\u958b\u306f\u4e0d\u8981\uff09
+        // WGSL の組み込み sinh/cosh を使い、exp を2回評価する展開を避ける。
         out += `sinh(${inner})`
       } else if (name === 'cosh') {
         out += `cosh(${inner})`

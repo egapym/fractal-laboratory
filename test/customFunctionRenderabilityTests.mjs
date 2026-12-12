@@ -1,9 +1,9 @@
 /*
- * Custom function renderability tests
+ * カスタム式の描画テスト
  *
- * Based on bertbaron/mandelbrot by Bert Baron
- * This file is part of the Mandelbrot Formula Explorer project.
- * Licensed under GPL-3.0. See LICENSE file for details.
+ * Bert Baron による bertbaron/mandelbrot を基に作成。
+ * Mandelbrot Formula Explorer プロジェクトの一部。
+ * GPL-3.0 に基づき提供。詳細は LICENSE を参照。
  *
  */
 
@@ -45,7 +45,7 @@ function hasVec2ResultShape(expr) {
 
 function testRenderability(expr, opts = {}) {
   const { grid = 21, maxIter = 100, bailout = 4, xmin = -2, xmax = 2, z0Real = 0, z0Imag = 0 } = opts
-  // Normalize expression and attempt to compile
+  // 式を正規化してコンパイルを試す。
   const normalizedExpr = expr.normalize ? expr.normalize('NFKC') : expr
   let compiled
   try {
@@ -63,7 +63,7 @@ function testRenderability(expr, opts = {}) {
   let runtimeErrors = 0
   outer: for (const cr of xs) {
     for (const ci of ys) {
-      // start iteration from preset z0 if provided
+      // プリセットに z0 があればその値から反復する。
       let zR = z0Real,
         zI = z0Imag
       for (let it = 0; it < maxIter; it++) {
@@ -71,7 +71,7 @@ function testRenderability(expr, opts = {}) {
         try {
           res = compiled(zR, zI, cr, ci, it)
         } catch (e) {
-          // runtime error for this probe
+          // この試行での実行時エラー
           runtimeErrors++
           break
         }
@@ -84,7 +84,7 @@ function testRenderability(expr, opts = {}) {
         zI = res[1]
         if (!Number.isFinite(zR) || !Number.isFinite(zI)) {
           foundNonFinite = true
-          // treat non-finite as a special case but do not mark as rendering-failure here
+          // 非有限値は例外的な結果として扱い、ここでは描画失敗としない。
           break
         }
         const zq = zR * zR + zI * zI
@@ -100,10 +100,10 @@ function testRenderability(expr, opts = {}) {
   // const rendersEmoji = foundEscape ? "🟢" : "🔴";
   // const label = expr.length > 40 ? expr : expr.padEnd(40);
   // console.log(`${label} compiled=${compiledEmoji}   renders=${rendersEmoji}   (escape=${foundEscape})`);
-  // Per new spec: non-finite occurrences should NOT mark renders as failed.
+  // 非有限値が出現しただけでは描画失敗にしない。
   const renders = foundEscape || foundNonFinite || foundConvergence
 
-  // quick GPU-side WGSL validation for expressions that compiled successfully
+  // コンパイルできた式の WGSL を簡易検証する。
   let wgslValid = true
   let wgslError = null
   try {
@@ -321,7 +321,7 @@ async function main() {
   testNestedComplexAdditionAndSubtractionGrouping()
   testImplicitComplexMultiplication()
   const results = []
-  // include a couple of expressions that previously triggered GPU bugs
+  // 以前 GPU の不具合を引き起こした式も含める。
   results.push(testRenderability('sin(Re(z)) + i*cos(Im(z)) + c'))
   results.push(testRenderability('Re(sin(z)) + i*Im(cos(z)) + c'))
   results.push(testRenderability('Re(z+1) + c'))

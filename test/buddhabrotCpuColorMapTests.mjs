@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { CpuDensityColorMap, mapBuddhabrotFrame } from '../buddhabrotCpuColorMap.mjs'
 import { getDensityExposure, mapDensityChannel } from '../buddhabrotExposure.mjs'
 
-// Full-image reference checks incremental exposure statistics and recoloring.
+// 全画像の参照値で差分更新の露出統計と再配色を検証する。
 function reference(r, g, b, brightness, gamma) {
   const pixels = new Uint8ClampedArray(r.length * 4)
   let max = 0
@@ -55,14 +55,14 @@ for (let step = 0; step < 200; step++) {
   r[i] += 0.125
   g[j] += 0.75
   b[i] += 0.5
-  // Coalesced workers must both contribute their dirty indices.
+  // 統合した両方の Worker の更新画素番号が反映されること。
   check(step < 100 ? 1.2 : 2.1, step < 150 ? 4.8 : 0.1, [
     { x: 0, y: 0, indices: [i] }, { x: 0, y: 0, indices: [j, i] },
   ])
 }
 r[0] = 100
 assert.equal(check(2.1, 0.1, [{ x: 0, y: 0, indices: [0] }]).full, true, 'New maximum did not recolor existing pixels')
-// Dense chunks, silent buffer resets, display changes, and resumed rendering.
+// 密なチャンク、通知のないバッファリセット、表示変更、描画再開を検証する。
 r[5] += 1
 check(0.8, 20, [{ x: 0, y: 0, w: width, h: height }])
 r.fill(0); g.fill(0); b.fill(0)
@@ -71,8 +71,7 @@ b[4] = 0.5
 check(1.2, 4.8, [{ x: 0, y: 0, indices: [4] }])
 console.log(`PASS: ${checks} exact RGBA comparisons, sparse bounds, normalization, settings, multi-worker chunks and reset`)
 
-// Compare the expensive full-image formula with the incremental implementation
-// under identical sparse updates. Timings are diagnostic, never pass criteria.
+// 同一の部分更新で全画像の式と差分実装を比較する。時間は診断用で、合否には使わない。
 const benchSize = 640 * 360
 const br = new Float32Array(benchSize), bg = new Float32Array(benchSize), bb = new Float32Array(benchSize)
 br[0] = 100

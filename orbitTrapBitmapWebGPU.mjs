@@ -1,9 +1,7 @@
 /**
- * WebGPU renderer for Orbit Trap Custom.
+ * Orbit Trap Custom の WebGPU 描画
  *
- * This path computes the fractal iteration, orbit-trap sampling, and final RGBA
- * color on the GPU. The existing CPU orbit-trap renderer remains the fallback
- * and source of truth.
+ * 反復、Orbit Trap のサンプリング、最終 RGBA の配色を GPU で行う。既存の CPU 描画を基準実装とフォールバックに使う。
  */
 
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
@@ -319,7 +317,7 @@ export class OrbitTrapWebGPU {
     offset += 16
 
     const colors = task.patternColors ?? DEFAULT_ORBIT_TRAP_PATTERN_COLORS[colorPattern]
-    // The first three slots hold color data. Cosine RGB uses its spare slot to select endpoint interpolation.
+    // 先頭3枠に色データを格納する。Cosine RGB は空き枠で端点間の補間方式を選ぶ。
     if (colorPattern === COLOR_PATTERN.HSL_CAPTURE) {
       rgbToHsl(colors[0]).forEach((channel, i) => view.setFloat32(offset + i * 4, channel, true))
     } else {

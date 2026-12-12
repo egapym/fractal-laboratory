@@ -90,8 +90,7 @@ function sendResult(result, answers = [result]) {
   try {
     const transfers = []
     for (const answer of answers) {
-      // Large trap/bitmap configuration stays in this Worker, rather than
-      // being cloned back to the main thread with every tile.
+      // 大きなトラップやビットマップの設定は Worker に保持し、タイルごとにメインスレッドに複製して返すのを避ける。
       delete answer.task.trapSpec
       for (const name of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba', 'orbitPeriods']) {
         if (answer[name]?.buffer) transfers.push(answer[name].buffer)

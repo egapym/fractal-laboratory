@@ -1,5 +1,5 @@
-// Frozen shader generator before SS OFF iteration-limit optimization.
-// Based on Bert Baron's renderer; keep independent of production changes.
+// スーパーサンプリング無効時の反復上限を最適化する前の固定版シェーダー生成処理。
+// Bert Baron の描画実装を基にした比較用の固定版。本体とは独立して保持する。
 import { CUSTOM_FUNCTION_WGSL_HELPERS } from '../../wgslCompiler.mjs'
 import { BAILOUT_MIN, BAILOUT_SMOOTH } from '../../sharedCalculations.mjs'
 
@@ -81,8 +81,8 @@ struct IterResult {
   escZi: f32,
 }
 
-// Returns IterResult(iterValue, smoothValue, signValue, escapeZr, escapeZi)
-// signValue: 0=in-set, 1=same sign at escape, 2=different sign at escape
+// IterResult(iterValue, smoothValue, signValue, escapeZr, escapeZi) を返す。
+// signValue は集合内なら0、脱出時の両成分が同符号なら1、異符号なら2。
 fn iterate(z_init: vec2<f32>, c: vec2<f32>) -> IterResult {
   var z = z_init;
   var iter: i32 = -1;
@@ -96,18 +96,18 @@ ${historyInitialize}
       return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
     }
 
-    // Custom iteration expression
+    // カスタム反復式
     let n = f32(iter);
 ${historyBefore}
     let z_next = ${iterationExpr};
 ${historyAfter}
 
-    // Robust NaN/Inf validation (WGSL doesn't have isFinite, use self-equality for NaN check)
+    // WGSL には isFinite がないため、自身との比較で NaN を検出し、無限大も確認する。
     let is_valid = (z_next.x == z_next.x) && (z_next.y == z_next.y) &&
                    abs(z_next.x) < ${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL} && abs(z_next.y) < ${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL};
 
     if (!is_valid) {
-      // Treat as diverged
+      // 発散として扱う。
       break;
     }
 
@@ -115,14 +115,14 @@ ${historyAfter}
     zq = z.x * z.x + z.y * z.y;
   }
 
-  // Compute sign of z at escape point
+  // 脱出点の z の符号を求める。
   let sameSign = (z.x >= 0.0) == (z.y >= 0.0);
   let signVal = select(2u, 1u, sameSign);
 
   ${
     doSmooth
       ? `
-  // Smooth coloring - use normalized iteration count
+  // 滑らかな配色では正規化した反復回数を使う。
   var smoothVal: u32 = 0u;
   if (iter >= 0 && zq > 4.0) {
     let nu = log2(log2(zq)) - 1.0;
@@ -134,7 +134,7 @@ ${historyAfter}
   return IterResult(u32(iter + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), smoothVal, signVal, z.x, z.y);
   `
       : `
-  // No smooth coloring - return iteration count directly
+  // 平滑化が無効なら反復回数をそのまま返す。
   return IterResult(u32(iter + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, signVal, z.x, z.y);
   `
   }
@@ -150,7 +150,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   ${
     supersampling > 0
       ? `
-  // Supersampling (matching Mandelbrot WebGPU float averaging)
+  // Mandelbrot の WebGPU 描画と同じ浮動小数点の平均を使うスーパーサンプリング
   var total_iter: f32 = 0.0;
   var total_smooth: f32 = 0.0;
   var capturedSign: u32 = 0u;
@@ -173,7 +173,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let result = iterate(z0, c);
       total_iter = total_iter + f32(result.iterVal);
       ${doSmooth ? 'total_smooth = total_smooth + f32(result.smoothVal);' : ''}
-      // Capture sign and escape z from first sample (sy=0, sx=0)
+      // 最初のサンプル（sy=0、sx=0）から符号と脱出時の z を取得する。
       if (sy == 0u && sx == 0u) {
         capturedSign = result.signVal;
         capturedZr = result.escZr;
@@ -190,7 +190,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   zimagBuffer[idx] = capturedZi;
   `
       : `
-  // No supersampling
+  // スーパーサンプリングなし
   let cr = spec.refr + spec.ddr0 + f32(gid.x) * spec.ddr;
   let ci = spec.refi + spec.ddi0 + f32(gid.y) * spec.ddi;
 	  let pixel = vec2<f32>(cr, ci);

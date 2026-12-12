@@ -2,13 +2,12 @@ export const BUDDHA_DEFAULT_BRIGHTNESS = 1.0
 export const BUDDHA_DEFAULT_GAMMA = 1.5
 export const BUDDHA_TARGET_BRIGHTNESS = 0.1
 
-// Keep metering fixed so changing the display Gamma is not canceled by exposure.
+// 表示用ガンマの変更を露出補正で相殺しないよう、測光条件を固定する。
 const METERING_GAMMA = 4.8
 export const BUDDHA_REFERENCE_BRIGHTNESS = 1.2
 
-// Meter occupied pixels only: empty background must stay black and must not
-// increase exposure when an orbit covers only a small part of the canvas.
-// Log-density bins make metering robust across the full Float32 density range.
+// 空の背景を黒に保ち、軌道がまばらでも過度に露出を上げないよう、密度のある画素だけで測光する。
+// 対数密度の階級を使い、Float32 の広い密度範囲で安定して測光する。
 export class DensityExposure {
   constructor() {
     this.histogram = new Map()
@@ -30,9 +29,8 @@ export class DensityExposure {
     if (!this.count) return 0
     const center = this.logSum / this.count / 128
     const bins = Array.from(this.histogram, ([bin, count]) => [2 ** (bin / 128 - center), count])
-    // Meter using a fixed reference curve. User Gamma must never feed back
-    // into exposure, otherwise automatic metering cancels manual adjustments.
-    // A low midpoint keeps background noise dark while retaining bright orbits.
+    // 固定の基準曲線で測光し、手動のガンマ調整を自動露出で相殺しないようにする。
+    // 中間調の基準を低くして、明るい軌道を保ちながら背景ノイズを暗くする。
     let low = -80,
       high = 80
     for (let step = 0; step < 32; step++) {
@@ -56,7 +54,7 @@ export function getDensityExposure(r, g, b) {
   return meter.scale()
 }
 
-// A smooth highlight shoulder avoids abrupt white clipping as exposure rises.
+// 高輝度側を滑らかに圧縮し、露出を上げた際の急な白飛びを防ぐ。
 export function mapDensityChannel(value, scale, brightness, gamma) {
   const x = Math.max(0, value) * scale * (brightness / BUDDHA_REFERENCE_BRIGHTNESS)
   return (-Math.expm1(-x)) ** gamma

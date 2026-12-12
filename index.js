@@ -304,8 +304,8 @@ const MAX_PIXEL_SIZE = 16
 const MIN_ZOOM = fxp.fromNumber(0.1) // スクロールで 0.1（1/10）まで縮小できる
 const NON_MANDELBROT_CPU_MAX_ZOOM = fxp.fromNumber(1.0e14)
 const NON_MANDELBROT_GPU_MAX_ZOOM = fxp.fromNumber(1.0e5)
-// The direct float32 GPU renderer is substantially faster at ordinary zooms.
-// Beyond this point Mandelbrot needs the perturbation renderer to retain detail.
+// 通常の倍率では float32 の GPU 直接描画の方が高速。
+// この倍率を超えると細部を保つために Mandelbrot の摂動描画が必要になる。
 const MANDELBROT_DIRECT_GPU_MAX_ZOOM = NON_MANDELBROT_GPU_MAX_ZOOM
 const ORBIT_TRAP_CPU_MAX_ZOOM = fxp.fromNumber(2.2e13)
 const ORBIT_MAX_RELIABLE_ZOOM = fxp.fromNumber(1.0e14)
@@ -341,9 +341,7 @@ const UI_DEFAULTS = {
   buddhaPointBatchSize: DEFAULT_RENDER_POINT_BATCH_SIZE,
 }
 
-// The delayed CPU path presents one orbit step at a time. The unitless
-// slowdown control uses a quadratic wait so its upper range remains visible
-// even when recoloring the canvas takes longer than a few milliseconds.
+// 遅延付き CPU 描画は軌道を1ステップずつ表示する。配色に数ミリ秒以上かかっても遅い側の設定で動きを追えるよう、単位のない速度調整値の二乗に比例して待つ。
 function getCpuBuddhabrotRenderDelay(value) {
   const delay = Number(value)
   return Number.isFinite(delay) && delay > 0 ? (delay * delay) / 10 : 0
@@ -405,9 +403,7 @@ function shouldUseDirectMandelbrotGpu(renderer) {
   const height = renderer.height || renderer.canvas?.height || 0
   if (!Number.isFinite(zoom) || zoom <= 0 || width <= 0 || height <= 0) return false
 
-  // The direct shader receives coordinates as float32. Use it only while one-pixel
-  // steps remain distinguishable across the whole viewport; otherwise retain the
-  // perturbation renderer so a faster frame never costs Mandelbrot detail.
+  // 直接描画のシェーダーは座標を float32 で受け取る。表示域全体で隣接画素を区別できる間だけ使い、それ以上の倍率では摂動描画で細部を保つ。
   const pixelStep = 4 / (zoom * width)
   const halfWidth = 2 / zoom
   const halfHeight = (2 * height) / (zoom * width)
@@ -461,6 +457,11 @@ function applyEmbeddedInitialZoomCorrection(zoom) {
 
 function getInitialFractalZoom(scale = 60, zoom = 1) {
   return applyEmbeddedInitialZoomCorrection(fxp.fromNumber(zoom, scale))
+}
+
+function getPresetCenter(preset) {
+  // プリセットの虚部は上が正なので、内部座標に変換するときに符号を反転する。
+  return [fxp.fromNumber(preset?.coordX ?? 0), fxp.fromNumber(-(preset?.coordY ?? 0))]
 }
 
 // ============================================================================
@@ -686,8 +687,8 @@ class MyWorker {
       const first = this.taskqueue.pop()
       this._activeTrapSpec = first.trapSpec
       const tasks = [first]
-      // Preserve each tile's coordinate arithmetic; batch messages, not pixels.
-      // Keep expensive tiles separate so results and cancellation stay responsive.
+      // タイルごとの座標計算を保ち、メッセージをまとめて送る。
+      // 重いタイルは個別に処理し、描画結果の反映や中断を遅らせない。
       const batchSize =
         (first.fractalType === 'mandelbrot' && first.requiredPrecision > 58) ||
         first.maxIter > 4000 ||
@@ -942,7 +943,7 @@ class Mandelbrot {
   }
 
   get renderSupersampling() {
-    // Keep the selected quality for Julia and restore it on the main view after Julia OFF.
+    // Julia 用の品質設定を保持し、Julia を閉じた後はメイン表示にも戻す。
     return juliaState.active ? 0 : this.supersampling
   }
 
@@ -993,8 +994,7 @@ class Mandelbrot {
         this.render(true)
         return
       }
-      // Full GPU coloring does not keep CPU otData in sync, so avoid repainting
-      // the current RGBA frame through the CPU palette path.
+      // GPU で配色すると CPU の otData は同期されないため、表示中の RGBA 画像を CPU のパレットで再描画しない。
       if (useOrbitTrapGpu || convergence || periodRotation != null) return
       const lastScreenNr = this.jobLevel < 1 ? this.offscreens.length : this.jobLevel - 1
       for (let screenNr = 0; screenNr <= lastScreenNr; screenNr++) {
@@ -1026,8 +1026,7 @@ class Mandelbrot {
     const isSupportedOrbitTrapPalette = trapSpec && colorPatternId != null
     const hasSupportedTrap = trapSpec?.shape
     const supportedFractal = this.fractalType === 'mandelbrot' || this.fractalType === 'custom'
-    // The dedicated Orbit Trap path uses direct float32 iteration. Keep very deep zooms
-    // on the existing CPU fallback where precision handling is more conservative.
+    // Orbit Trap 専用経路は float32 で直接反復する。深いズームでは精度を保つため既存の CPU 経路を使う。
     const precisionOk = !this.requiredPrecision || this.requiredPrecision <= PRECISION_CONSTANTS.MIN_CPU_PRECISION
     return (
       this.useGpu &&
@@ -1165,7 +1164,7 @@ class Mandelbrot {
               !(screen.scale === 1 && this.renderSupersampling > 0) &&
               this.paletteComponent.palette.supportsSmooth !== false,
             smooth: this.smooth,
-            supersampling: screen.scale === 1 ? this.renderSupersampling : 0, // Only on final pass
+            supersampling: screen.scale === 1 ? this.renderSupersampling : 0, // 最終パスのみ
             convergenceSupersampling: screen.scale === 1 ? this._convergenceSupersampling : null,
             periodRotation: this._periodRotation,
             showPeriodLabels: screen.last && this._showPeriodLabels,
@@ -1427,8 +1426,7 @@ class Mandelbrot {
     this._revokeJobToken()
     this._createJobToken()
 
-    // Standard Mandelbrot also uses this direct renderer at ordinary zooms.
-    // Preserve its lightweight offscreen during fullscreen/Hi DPI interaction.
+    // 通常倍率の Mandelbrot もこの直接描画を使う。全画面・Hi DPI 操作中は軽量なオフスクリーンを保持する。
     const screen =
       this.fractalType === 'mandelbrot'
         ? getMainGpuRenderScreenForState(this)
@@ -1590,7 +1588,7 @@ class Mandelbrot {
     this.jobLevel = -1
     this.jobStartTime = Date.now()
     this.permalinkUpdated = false
-    // The new frame may have come from a permalink or another direct redraw.
+    // 新しいフレームは Permalink や別の直接再描画から届くことがある。
     this._convergenceSupersampling = palette.getConvergenceSupersampling(
       this.paletteComponent, this.iterationFunction, this.renderSupersampling,
     )
@@ -1732,7 +1730,7 @@ class JuliaRenderer {
   applyPalette() {
     this.syncSettings()
     if (!this.offscreens) return
-    // A trap change requires fresh iteration data. GPU Orbit Trap frames store only RGBA.
+    // トラップ変更時は反復データを再計算する。GPU の Orbit Trap フレームには RGBA だけが残る。
     const paletteObj = this.paletteComponent?.palette
     const newTrapSpec = paletteObj?.trapSpec ?? null
     const newTrapKey = _trapSpecKey(newTrapSpec)
@@ -2512,6 +2510,15 @@ function getFractalPresetValueForType(fractalType) {
   return idx >= 0 ? `preset:${idx}` : null
 }
 
+function applyPresetFormula(preset, selectedValue, fractalType) {
+  const expr = preset.expr || String(preset)
+  if (DOM.iterationFunctionInput) DOM.iterationFunctionInput.value = expr
+  fractal.fractalType = fractalType
+  fractal.label = preset.label || preset.expr
+  fractal.iterationFunction = expr
+  fractal.dataPresetIndex = selectedValue
+}
+
 function normalizeFractalTypeParams(params = {}) {
   const fallback = {
     fractalType: DEFAULT_FRACTAL_TYPE,
@@ -2809,7 +2816,7 @@ class PaletteComponent {
     this._updateOrbitTrapPanel(this.palette?.id)
     _applyOrbitTrapSpecToUI(customPalette.trapSpec, customPalette._colorPatternId)
 
-    // --- Shape ---
+    // 形状
     const shapeSelect = document.getElementById('ot-shape')
     shapeSelect?.addEventListener('change', () => {
       customPalette.updateTrapSpec({ shape: shapeSelect.value })
@@ -2817,7 +2824,7 @@ class PaletteComponent {
       applyChanges()
     })
 
-    // --- Mode ---
+    // モード
     const modeSelect = document.getElementById('ot-mode')
     modeSelect?.addEventListener('change', () => {
       customPalette.updateTrapSpec({ mode: modeSelect.value })
@@ -2825,7 +2832,7 @@ class PaletteComponent {
       applyChanges()
     })
 
-    // --- Size ---
+    // サイズ
     const sizeInput = document.getElementById('ot-size')
     sizeInput?.addEventListener('input', () => {
       const v = parseFloat(sizeInput.value)
@@ -2845,7 +2852,7 @@ class PaletteComponent {
       }
     })
 
-    // --- Center X ---
+    // 中心の X 座標
     const txInput = document.getElementById('ot-tx')
     txInput?.addEventListener('input', () => {
       const v = parseFloat(txInput.value)
@@ -2855,7 +2862,7 @@ class PaletteComponent {
       }
     })
 
-    // --- Center Y ---
+    // 中心の Y 座標
     const tyInput = document.getElementById('ot-ty')
     tyInput?.addEventListener('input', () => {
       const v = parseFloat(tyInput.value)
@@ -2876,7 +2883,7 @@ class PaletteComponent {
       }
     })
 
-    // --- Start Iter ---
+    // 開始反復番号
     const startIterInput = document.getElementById('ot-start-iter')
     startIterInput?.addEventListener('input', () => {
       const v = parseInt(startIterInput.value, 10)
@@ -2896,7 +2903,7 @@ class PaletteComponent {
       }
     })
 
-    // --- Color Pattern ---
+    // 配色パターン
     const colorPatternSelect = document.getElementById('ot-color-pattern')
     colorPatternSelect?.addEventListener('change', () => {
       customPalette.setColorPattern(colorPatternSelect.value)
@@ -2904,7 +2911,7 @@ class PaletteComponent {
       applyChanges()
     })
 
-    // --- Bitmap Background ---
+    // ビットマップ背景
     const bitmapBgColorInput = document.getElementById('ot-bitmap-bg-color')
     const applyBitmapBackgroundColor = (value) => {
       const color = _normalizeOrbitTrapColorCode(value)
@@ -3158,12 +3165,10 @@ function getBuddhaSamplingRange(renderer, kind) {
 function applyFixedBuddhaSamples(params, kind, baseline = params) {
   if (DOM.buddha.fixedSamples?.checked) {
     const fixed = fixedBuddhaSamples.apply(params, kind, baseline)
-    // Continuous draws fresh samples, but must keep the locked domain when the
-    // display has moved into a region with no escaping starting coordinates.
+    // Continuous では新しい点を取得する。脱出する開始座標のない表示域へ移動した場合にも、固定済みの取得範囲を保つ。
     return DOM.buddha.continuous?.checked ? { ...fixed, sampleSeed: undefined } : fixed
   }
-  // Retain a replayable root seed even while unlocked, so enabling the lock
-  // can preserve the immediately preceding finite render's coordinates.
+  // 固定を有効にしたときに直前の有限描画と同じ座標を使えるよう、固定前から再現可能な元シードを保持する。
   const { sampleSeed, samplingAspect, convergenceView, ...unlocked } = params
   return { ...unlocked, sampleSeed: DOM.buddha.continuous?.checked
     ? undefined : fixedBuddhaSamples.createSeed() }
@@ -3294,9 +3299,7 @@ try {
           await savedBuddhaImageDataPromise
         }
       } catch (_err) {}
-      // Discarding prepared frames briefly locks controls between the native
-      // input/change events (or while awaiting a saved bitmap). Honor the
-      // already initiated View change when its original state was enabled.
+      // 準備済みフレームの破棄中は input と change の間や保存画像の読み込み中に操作が一時的に無効になる。開始時に有効だった View の変更は受け付ける。
       const lockedByAnimationCleanup = animationLockedControls.get(buddhaToggle) === false &&
         !preparedAnimation?.busy && !animationUiPending
       if (buddhaToggle.disabled && !lockedByAnimationCleanup) return
@@ -3388,8 +3391,7 @@ try {
           if (buddhaActive) stopBuddhaPreserveDisplay()
           try {
             const displayTargetKind = BuddhabrotState.targetKind || target.kind
-            // Navigation leaves ordinary offscreens at the previous view.
-            // Refresh palette data without presenting those stale pixels.
+            // 移動直後の通常描画用オフスクリーンには移動前の画像が残る。古い画素を表示せずパレットデータだけを更新する。
             fractal.initPallete(false)
             redrawBuddhabrotSourceView(displayTargetKind)
           } catch (e) {
@@ -3585,7 +3587,7 @@ function isBuddhabrotViewShownOnJulia() {
   )
 }
 
-// Pointer events own drag/pinch; wheel events use the same rendering session.
+// ドラッグとピンチはポインターイベントで処理し、ホイールも同じ描画セッションを使う。
 function canNavigateBuddhabrot(kind) {
   return lastBuddhaRenderParams &&
     BuddhabrotState.targetKind === kind && (buddhaActive || BuddhabrotState.isViewEnabled())
@@ -3630,7 +3632,7 @@ function drawRealtimeBuddhaFrame(drag, runner, params) {
   ctx.putImageData(img, 0, 0)
   const canvas = drag.canvas
   const display = canvas.getContext('2d')
-  // Reproject delayed frames for both pan and zoom, without rewinding the view.
+  // 遅れて届く画像を現在のパンとズームに投影し、表示位置が巻き戻るのを防ぐ。
   const transform = getBuddhabrotFrameTransform(canvas.width, canvas.height, params, {
     center: { x: drag.renderer.center[0].toNumber(), y: drag.renderer.center[1].toNumber() },
     zoom: drag.renderer.zoom.toNumber(),
@@ -3674,8 +3676,7 @@ function beginRealtimeBuddhaNavigation(canvas, kind) {
   return drag
 }
 
-// A press without movement is only a click. Leave the current runner, its
-// progress and its display intact until the view actually changes.
+// 移動を伴わない押下はクリックとして扱い、実際に表示が変わるまで現在の描画と進捗を保つ。
 function activateRealtimeBuddhaNavigation(drag) {
   if (drag.changed) return
   drag.changed = true
@@ -3701,20 +3702,17 @@ function requestRealtimeBuddhaFrame(drag) {
   const supersampling = parseInt(renderer.supersampling, 10) || 0
   const samples = DOM.buddha.continuous?.checked
     ? CONTINUOUS_SAMPLES : parseInt(DOM.buddha.iterations.value, 10) || 100000
-  // Match normal rendering exactly: supersampling increases the sample budget,
-  // while density buffers keep the canvas dimensions. No interaction quality cap.
+  // 通常描画と同様にスーパーサンプリングでサンプル数を増やし、密度バッファはキャンバス寸法に保つ。操作中も品質を制限しない。
   drag.rendering.request(applyFixedBuddhaSamples({
     ...lastBuddhaRenderParams,
-    // A saved CPU render can be followed by GPU navigation (and vice versa).
-    // Keep the request mode consistent with the current runner selection.
+    // 保存した CPU 描画の後に GPU で移動する場合も、その逆もある。要求のモードを現在選択中の描画処理に合わせる。
     gpu: !!DOM.buddha.gpu?.checked,
     showEmptyPreview: true,
     width: drag.canvas.width, height: drag.canvas.height,
     samples: !DOM.buddha.continuous?.checked && supersampling > 1
       ? Math.floor(samples * supersampling * supersampling) : samples,
     supersampling,
-    // Julia's renderer may still hold the value from the previous render.
-    // Max iterations is shared with the main view; read the latest setting.
+    // Julia 側に前回の値が残る場合があるため、メイン表示と共有する最大反復回数の最新値を読む。
     maxIter: fractal.max_iter,
     renderDelay: getCpuBuddhabrotRenderDelay(DOM.buddha.renderSpeed.value),
     renderPointBatchSize: syncBuddhaPointBatchSize(),
@@ -3762,8 +3760,7 @@ function transformRealtimeBuddhaView(drag, previous, current, factor = 1) {
   ctx.drawImage(drag.copy, x - appliedFactor * px, y - appliedFactor * py,
     canvas.width * appliedFactor, canvas.height * appliedFactor)
   requestRealtimeBuddhaFrame(drag)
-  // Navigation owns pointer/wheel events, so the ordinary overlay refresh
-  // handlers do not run. Reproject pinned orbits and follow the gesture for hover.
+  // 移動中は通常の重ね合わせ更新処理が呼ばれない。固定した軌道は再投影し、ホバー位置はジェスチャーを追従させる。
   if (kind === 'main' && mainOrbitHoverActive) {
     ;[lastX, lastY] = toGraphicsCoordinates(current.x, current.y)
   } else if (kind === 'julia' && juliaOrbitHoverActive) {
@@ -3814,8 +3811,7 @@ function initRealtimeBuddhaDrag(canvas, kind) {
       if (!drag.pointers.size) {
         const pinOrbit = event.type === 'pointerup' && !drag.changed && drag.orbitTapCandidate && orbitDrawEnabled
         finishRealtimeBuddhaDrag()
-        // Pointer events own Buddhabrot clicks/taps. Route only a stationary
-        // single-pointer release to Orbit; compatibility clicks remain suppressed.
+        // Buddhabrot のクリックとタップはポインターイベントで扱う。単一ポインターが動かずに離れた場合だけ Orbit に渡し、互換クリックは抑止する。
         if (pinOrbit) {
           if (kind === 'julia') _togglePinnedJuliaOrbitAtClient(event.clientX, event.clientY)
           else _togglePinnedOrbitAtClient(event.clientX, event.clientY)
@@ -3838,7 +3834,7 @@ function initRealtimeBuddhaDrag(canvas, kind) {
       if (realtimeBuddhaDrag === drag && !drag.pointers.size) finishRealtimeBuddhaDrag()
     }, GPU_WHEEL_FINAL_REDRAW_DELAY_MS)
   }, { capture: true, passive: false })
-  // Suppress the older touch navigation handlers when pointer events own it.
+  // ポインターイベントで処理するときは旧タッチ移動ハンドラーを抑止する。
   for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'click']) {
     addCanvasInteractionListener(canvas, type, (event) => {
       if (!canNavigateBuddhabrot(kind)) return
@@ -3929,9 +3925,8 @@ function redrawBuddhabrotSourceView(targetKind = BuddhabrotState.targetKind) {
     resizeTmpCanvas()
     fractal.resized()
   }
-  // Keep the visible image until the current-view renderer presents pixels.
-  // Clearing here exposes the white canvas background during worker/GPU startup.
-  // The synchronized full-size offscreens above replace the entire canvas.
+  // 現在の表示域の画像が届くまで直前の画像を残し、Worker や GPU の起動中に白い背景が見えるのを防ぐ。
+  // 上で同期した原寸のオフスクリーン画像でキャンバス全体を置き換える。
   redraw()
 }
 
@@ -4020,9 +4015,9 @@ function redrawBuddhaForRenderSettingChange() {
   if (!buddhaActive && !BuddhabrotState.isViewEnabled()) return
   const sampleValue = DOM.buddha.iterations?.value?.trim()
   const samples = Number(sampleValue)
-  // Leave the current display intact while a number is temporarily incomplete.
+  // 数値を入力している途中は現在の表示を保つ。
   if (!DOM.buddha.continuous?.checked && (!sampleValue || !Number.isSafeInteger(samples) || samples < 0)) return
-  // Render once for a changed rendering mode or palette.
+  // 描画モードやパレットの変更に対して一度だけ描画する。
   if (getBuddhaRenderSettingsSignature() === buddhaRenderSettingsSignature) return
   const rendering = startBuddhaRender()
   const generation = buddhaRenderRequestGeneration
@@ -4123,8 +4118,7 @@ async function startBuddhaRender({
   const isBuddhaRenderRequestCurrent = () => renderRequestGeneration === buddhaRenderRequestGeneration
   const abortIfBuddhaRenderCanceled = () => {
     if (isBuddhaRenderRequestCurrent()) return false
-    // Only the current request owns pending state; a superseded request may
-    // finish its GPU initialization while a newer settings render is starting.
+    // 待機状態は現在の要求だけが管理する。新しい設定での描画開始時に古い要求の GPU 初期化が完了する場合がある。
     return true
   }
 
@@ -4160,9 +4154,7 @@ async function startBuddhaRender({
   // すでに Buddhabrot 実行中なら一度止めてからやり直す。
   // View ON で再レンダーする場合は、既存表示を消さずに新しい結果へ差し替える。
   try {
-    // A stopped runner retains callbacks invalidated by View OFF. Navigation
-    // clears buddhaPreservedDisplay without discarding that runner, so rebuild
-    // every inactive runner before starting a new render.
+    // View を閉じると停止済みの描画処理のコールバックは無効になる。移動で buddhaPreservedDisplay は解除されても描画処理は残るため、再開前に非稼働の描画処理を作り直す。
     if (!buddhaActive && buddhaRunner) {
       buddhaRunner.terminate?.()
       buddhaRunner = null
@@ -4359,8 +4351,7 @@ async function startBuddhaRender({
           try {
             if (buddhaRunnerGeneration !== runnerGeneration) return
             if (chunk.presentationId !== undefined) {
-              // The CPU runner already schedules one delayed batch per frame.
-              // Draw it synchronously before acknowledging it to the worker.
+              // CPU はフレームごとに遅延バッチを一つ予約済み。Worker に応答する前に同期描画する。
               drawBuddhaDensityChannels(
                 buddhaRunner.densityR,
                 buddhaRunner.densityG,
@@ -4374,8 +4365,7 @@ async function startBuddhaRender({
                 presentedChunks,
               )
             } else {
-              // Immediate chunks can arrive before the scheduled full draw.
-              // Do not reuse a sparse cache if Slowdown is switched back on.
+              // 予約した全体描画より先に即時チャンクが届くことがある。Slowdown を再度有効にしたら部分更新用キャッシュを作り直す。
               cpuBuddhaColorMaps.delete(buddhaRunner.densityR)
               scheduleDraw()
             }
@@ -4500,9 +4490,9 @@ async function startBuddhaRender({
       hideInactiveBuddhabrotProgress(target.kind)
       // ProgressMonitor はタスク数前提なので、sample 数をそのまま使う
       const progress = getBuddhabrotProgressMonitor(target.kind)
-      // Julia normally has no time label; Buddhabrot uses the shared Render time.
+      // Julia は通常時間を表示しないが、Buddhabrot は共通の Render time を使う。
       progress?.start(samples, { timeElementId: 'renderTimeValue' })
-      // Continuous has no percentage, but still measures elapsed render time.
+      // Continuous では進捗率を表示せず、描画時間だけを測る。
       if (continuous) hideProgressMonitor(progress)
     }
   } catch (e) {
@@ -4524,11 +4514,9 @@ async function startBuddhaRender({
     console.error('index.js: runnerToStart.start is not available', runnerToStart)
   }
   const renderParams = getBuddhaRenderParams(target, { samples, renderDelay, brightness, gamma, pal })
-  // Rebuild editable density for the held animation frame using the same finite
-  // sample sequence. Continuous rendering resumes its normal accumulation mode.
+  // 停止表示中のアニメーションフレームは、同じ有限サンプル列で調整可能な密度を復元する。連続描画は通常の累積方式に戻る。
   if (animationFrameParams && !continuous) renderParams.sampleSeed = animationFrameParams.sampleSeed
-  // Source navigation needs partial images before the configured sample
-  // budget completes; keep the budget and all numerical settings unchanged.
+  // 移動中は指定サンプル数の処理が終わる前に途中画像を表示する。サンプル数や計算条件は維持する。
   renderParams.interactive = preserveSourceRender
   renderParams.showEmptyPreview = showEmptyPreview
   lastBuddhaRenderParams = renderParams
@@ -4613,7 +4601,7 @@ function stopBuddhaPreserveDisplay() {
   cancelRealtimeBuddhaDrag()
   updateBuddhaContinuousSamples(buddhaContinuousSampleCount, true)
   const displayCanvas = getBuddhabrotDisplayCanvas()
-  // Freeze at Stop, before final canvas capture or asynchronous GPU readback.
+  // 停止時は最終画像の取得や GPU の非同期読み戻しに先立って表示を固定する。
   if (buddhaRunner?.continuous) finishBuddhabrotProgress()
   if (buddhaRunner?.running) {
     buddhaRunner.stop()
@@ -4780,8 +4768,7 @@ function drawBuddhaDensityChannels(
     }
     cpuUpdate = cpuFrame.mapper.update(brightness, gamma, presentedChunks)
   } else {
-    // Full-speed/GPU draws and display changes can mutate the same buffers
-    // without sparse notifications. Rebuild when delayed rendering resumes.
+    // 全速・GPU 描画や表示変更では差分通知なしに同じバッファが変わるため、遅延描画の再開時に作り直す。
     cpuBuddhaColorMaps.delete(rBuf)
   }
 
@@ -4991,7 +4978,7 @@ function remapSavedBuddhaImage(brightness, gamma) {
 
 const fractal = new Mandelbrot(canvasElement, new ProgressMonitor(progressElement), paletteComponent)
 
-// ---------- detail popup state -----------------------------------
+// 詳細ポップアップの状態
 let detailPopup = null
 let juliaDetailPopup = null
 let detailEnabled = false
@@ -5030,7 +5017,7 @@ function formatFloatWithCoordPrecision(val) {
   return val.toFixed(precision)
 }
 
-// ── Julia Set State ──────────────────────────────────────────────────────────
+// Julia 集合の状態
 const juliaCanvasElement = document.getElementById('julia-canvas')
 const juliaProgressElement = document.getElementById('julia-progress-canvas')
 
@@ -5076,7 +5063,7 @@ function animationUnavailableReason() {
   return ''
 }
 
-// Stop live density callbacks before presenting prepared animation frames.
+// 準備済みのアニメーションを表示する前に密度更新のコールバックを止める。
 function stopBuddhabrotForAnimationPlayback() {
   if (!buddhaRenderPending && !buddhaActive && !buddhaPreservedDisplay && !BuddhabrotState.isViewEnabled()) return
   buddhaRenderRequestGeneration++
@@ -5204,7 +5191,7 @@ async function prepareAnimation() {
     clearTimeout(redrawTimeout)
     redrawTimeout = null
     cancelActiveMainRender()
-    // Wait for existing device work to settle before entering error scopes.
+    // 既存のデバイス処理が終了してからエラースコープを開始する。
     await Promise.allSettled([
       fractal.mandelbrotGpu.running,
       fractal.mandelbrotCustomGpu.running,
@@ -5232,7 +5219,7 @@ async function prepareAnimation() {
       speed: Number(document.getElementById('anim-speed').value),
       fps: Number(document.getElementById('anim-fps').value),
     })
-    // Inherit geometry helpers, but keep every changing value independent.
+    // 座標計算は継承し、変化する値は独立して保持する。
     const view = Object.assign(Object.create(Mandelbrot.prototype), fractal, {
       center: [...targetCenter],
       zoom: targetZoom,
@@ -5303,9 +5290,7 @@ async function playAnimation() {
     context.drawImage(image, 0, 0)
     savedFractalImageData = null
     if (buddhaAnimation) {
-      // Playback clears the live runner and its parameters. Reattach the exact
-      // prepared settings to the displayed frame so wheel/drag navigation can
-      // start again after completion or Stop, using the held frame's view.
+      // 再生時に通常描画の処理とパラメーターを消去するため、表示フレームに準備時の設定を再接続する。完了・停止後はその画角からホイールやドラッグで移動できる。
       lastBuddhaRenderParams = {
         ...buddhaParams,
         width: canvasElement.width, height: canvasElement.height,
@@ -5315,8 +5300,7 @@ async function playAnimation() {
       BuddhabrotState.targetKind = 'main'
       buddhaPreservedDisplay = true
       DOM.buddha.toggle.checked = true
-      // Unlock with the rest of the controls after completion/Stop. The live
-      // runner was cleared before playback, when View was temporarily disabled.
+      // 完了・停止後に他の操作と一緒にロックを解除する。通常描画の処理は再生前に View を一時無効にした際にクリア済み。
       animationLockedControls.set(DOM.buddha.toggle, false)
       savedBuddhaImageData = {
         type: 'imageData', imageData: context.getImageData(0, 0, canvasElement.width, canvasElement.height),
@@ -5328,9 +5312,8 @@ async function playAnimation() {
     _refreshActiveOrbitOverlays()
   })
   if (buddhaParams && BuddhabrotState.targetKind === 'main' && BuddhabrotState.isViewEnabled()) {
-    // PNG playback has no density buffers. Hand the held view back to the real
-    // renderer so exposure controls, View OFF/ON and navigation work normally.
-    // Keep prepared frames available for replay until a setting/view changes.
+    // PNG 再生には密度バッファがない。表示中の画角を通常描画に引き継ぎ、露出、View の切り替え、移動を再開できるようにする。
+    // 設定や表示が変わるまで、準備済みフレームを再生用に保持する。
     startBuddhaRender({ captureFractalImage: false, animationFrameParams: buddhaParams })
       .catch((error) => console.warn('Could not restore Buddhabrot rendering after animation:', error))
   }
@@ -5905,12 +5888,11 @@ async function redraw(resetCaches, cooldown) {
       if (detailEnabled) _renderDetailIndicator()
     }, cooldown)
   } else {
-    // Start Julia Buddhabrot alongside the source render. Waiting for the
-    // source render to finish delays updates (or starves them during a drag).
+    // メイン描画と並行して Julia Buddhabrot を開始する。メイン描画の完了を待つと更新が遅れ、ドラッグ中は更新できなくなることもある。
     const juliaBuddhabrotVisible = isBuddhabrotViewShownOnJulia()
     if (juliaBuddhabrotVisible) redrawJulia()
     await fractal.render(resetCaches)
-    // Ordinary Julia keeps its existing redraw behavior.
+    // 通常の Julia は従来どおり再描画する。
     if (juliaState.active && !juliaBuddhabrotVisible) redrawJulia()
     if (detailEnabled) _renderDetailIndicator()
   }
@@ -5925,7 +5907,7 @@ function showZoomFactor() {
 let juliaBuddhabrotSourceRedrawFrame = null
 
 function scheduleJuliaBuddhabrotSourceRedraw() {
-  // Coalesce same-frame events without waiting for navigation to stop.
+  // 移動の終了を待たず、同じフレームのイベントをまとめる。
   if (juliaBuddhabrotSourceRedrawFrame !== null) return
   juliaBuddhabrotSourceRedrawFrame = requestAnimationFrame(() => {
     juliaBuddhabrotSourceRedrawFrame = null
@@ -5935,8 +5917,7 @@ function scheduleJuliaBuddhabrotSourceRedraw() {
       lastBuddhaRenderParams?.juliaRe === c.re && lastBuddhaRenderParams?.juliaIm === c.im &&
       lastBuddhaRenderParams?.maxIter === fractal.max_iter
     ) return
-    // The main view and Julia Buddhabrot render independently. Keep the main
-    // render running while replacing the Julia image for the latest source c.
+    // メインと Julia Buddhabrot は別々に描画し、メインの描画を続けながら最新の c に対応する Julia 画像に更新する。
     const rendering = startBuddhaRender({ preserveSourceRender: true })
     const generation = buddhaRenderRequestGeneration
     rendering.catch((error) => {
@@ -6519,16 +6500,13 @@ function startGpuInteractiveRedrawNow(options = {}) {
 }
 
 function scheduleGpuInteractiveRedraw() {
-  // A new interaction supersedes a pending wheel-idle completion. Wheel input
-  // schedules a fresh completion immediately after this function returns.
+  // 新しい操作で、ホイール停止時の完了処理を取り消す。ホイール入力の場合はこの関数から戻った直後に改めて予約する。
   if (gpuInteractiveFinalizeTimer != null) {
     clearTimeout(gpuInteractiveFinalizeTimer)
     gpuInteractiveFinalizeTimer = null
   }
   gpuInteractiveRedrawPending = true
-  // Deep-zoom Mandelbrot uses the perturbation pipeline. Keep the transformed
-  // previous frame responsive, but defer that expensive GPU recomputation until
-  // the drag/pinch ends or wheel input becomes idle.
+  // 深いズームの Mandelbrot は摂動計算を使う。操作中は直前の画像を変形して追従させ、重い GPU 再計算はドラッグ・ピンチの終了時かホイール停止時まで遅らせる。
   if (!shouldRedrawMainGpuDuringInteraction()) return
   const now = Date.now()
   const wait = Math.max(0, GPU_INTERACTIVE_REDRAW_INTERVAL_MS - (now - lastGpuInteractiveRedrawAt))
@@ -6577,7 +6555,7 @@ function flushGpuInteractiveRedraw() {
 function zoomWithFactor(factor, cooldown, options = {}) {
   const buddhaOnJuliaView = isBuddhabrotViewShownOnJulia()
   if (isMainCanvasInteractionBlockedByBuddhabrot()) return
-  // Keep a visible Julia Buddhabrot; redrawJulia() updates it for the new c.
+  // 表示中の Julia Buddhabrot は保持し、redrawJulia() で新しい c を反映する。
   if (!buddhaOnJuliaView) invalidateJuliaBuddhabrotView({ clearVisible: true })
   // stopBuddhaPreserveDisplay は runner が実行中のときだけ呼ぶ。
   // 停止済みで呼ぶと density バッファが同期描画され、ズームのたびに
@@ -7113,7 +7091,7 @@ function parseDecimalString(str, scale = 60) {
   }
 }
 
-// ── Shared Orbit Helpers ────────────────────────────────────────────────
+// 軌道の共通処理
 
 /** 現在の反復式をコンパイルし、失敗時は z^2+c に戻す。 */
 function _getIterFn() {
@@ -7177,9 +7155,7 @@ function _isOrbitZoomWithinLimit(zoom, limit) {
 function _canDrawOrbitReliably(renderer = fractal) {
   if (!_isOrbitZoomWithinLimit(renderer?.zoom, ORBIT_MAX_RELIABLE_ZOOM)) return false
 
-  // iOS Safari/WebKit can drop a single large canvas path much earlier than
-  // desktop browsers. Gradient mode draws each line segment separately, so keep
-  // this stricter limit only for non-gradient line rendering on iOS-like devices.
+  // iOS Safari/WebKit は長いパスをデスクトップより早く描画できなくなる場合がある。グラデーションでは線分ごとに描くため、この厳しい上限は iOS 系の通常線描画だけに適用する。
   const drawsSingleLinePath = orbitMode !== 'dots' && !orbitGradientEnabled
   if (_isIOSLikeBrowser() && drawsSingleLinePath) {
     return _isOrbitZoomWithinLimit(renderer?.zoom, IOS_ORBIT_LINE_PATH_MAX_RELIABLE_ZOOM)
@@ -7390,7 +7366,7 @@ function _paintOrbitOnCtx(
   ctx.stroke()
 }
 
-// ── Orbit Visualization ───────────────────────────────────────────────────
+// 軌道表示
 function clearOrbitCanvas() {
   const orbitCanvas = document.getElementById('orbit-canvas')
   if (!orbitCanvas) return
@@ -7551,7 +7527,7 @@ function _refreshActiveOrbitOverlays() {
   }
 }
 
-// ── Julia Orbit Visualization ─────────────────────────────────────────────
+// Julia の軌道表示
 function clearJuliaOrbitCanvas() {
   const jOrbitCanvas = document.getElementById('julia-orbit-canvas')
   if (!jOrbitCanvas) return
@@ -7743,7 +7719,7 @@ function _togglePinnedOrbitAtClient(clientX, clientY) {
 
 function _togglePinnedJuliaOrbitAtClient(clientX, clientY) {
   const renderer = juliaState.renderer
-  // Orbit is an independent overlay, including while Julia Buddhabrot renders.
+  // Julia Buddhabrot の描画中も軌道は独立した重ね合わせとして扱う。
   if (!juliaState.active || !renderer) return
   const [px, py] = toGraphicsCoordinatesOnCanvas(renderer.canvas, clientX, clientY)
   const jZoom = renderer.zoom.toNumber ? renderer.zoom.toNumber() : 1
@@ -7955,8 +7931,7 @@ function onMouseUp(evt) {
 }
 
 function updateMousePos(evt) {
-  // Use client coordinates and bounding rect for robust mapping across
-  // scrolling, CSS transforms, and different device pixel ratios.
+  // スクロール、CSS 変形、端末の画素比を考慮し、クライアント座標と表示矩形から位置を求める。
   const [clientX, clientY] = _getClientCoordinatesFromEvent(evt)
   ;[lastX, lastY] = toGraphicsCoordinates(clientX, clientY)
 }
@@ -8051,7 +8026,7 @@ function computeCenterDetails(isJulia) {
 
 function formatDetailInfo(info) {
   function joinReIm(reStr, imStr) {
-    // imStr may already include sign; normalize
+    // imStr に含まれる場合もある符号を正規化する。
     let sign = '+'
     let norm = imStr
     if (imStr.startsWith('-')) {
@@ -8222,12 +8197,12 @@ function _centerAfterPixelDelta(center, zoom, dx, dy, precision = fractal.precis
   const w_fx = fxp.fromNumber(fractal.width, precision)
   const scale_fx = zoom.withScale(precision).multiply(w_fx).divide(fxp.fromNumber(4, precision))
 
-  const denom = scale_fx.bigInt // integer representing scale_fx * 2^precision
+  const denom = scale_fx.bigInt // scale_fx * 2^precision を表す整数
   // 1 ピクセル差分を表現できる中心座標スケールを決める。
   // denom が 2^(S+P) より大きいと 1 ピクセルが 1 未満の中心単位になるため、
   // denom のビット長から必要な S' を見積もる。
   const denomBitLen = scale_fx.bigInt === 0n ? 1 : scale_fx.bigInt.toString(2).length
-  const marginBits = 4 // small safety margin
+  const marginBits = 4 // 小さな余裕を設ける。
   const minS = Math.max(center[0].scale, Math.max(0, denomBitLen - precision - marginBits))
 
   const S = minS // 差分計算に使う中心座標のスケール
@@ -8237,9 +8212,9 @@ function _centerAfterPixelDelta(center, zoom, dx, dy, precision = fractal.precis
   function computeDeltaBig(pxInt) {
     const sign = pxInt < 0n ? -1n : 1n
     const absPx = pxInt < 0n ? -pxInt : pxInt
-    // numerator = absPx * 2^(S+P)
+    // 分子は absPx * 2^(S+P)
     const numerator = absPx << shift
-    // rounding: (numerator + denom/2) / denom
+    // 丸めは (numerator + denom/2) / denom
     const rounded = (numerator + denom / 2n) / denom
     return rounded * sign
   }
@@ -8483,8 +8458,7 @@ function setStyleIfChanged(element, property, value) {
 function setCanvasBufferSizeIfChanged(canvas, width, height, preservePixels = false) {
   if (!canvas) return false
   if (canvas.width === width && canvas.height === height) return false
-  // Buffer resizing clears the canvas. Keep the current frame visible while
-  // the CPU/GPU asynchronously renders the new Hi DPI resolution.
+  // バッファのサイズ変更で画面が消えるため、CPU/GPU が新しい Hi DPI 画像を描く間は元の画像を表示する。
   let previousFrame = null
   if (preservePixels && canvas.width > 0 && canvas.height > 0) {
     previousFrame = document.createElement('canvas')
@@ -8541,10 +8515,9 @@ function refreshDevicePixelBoxSize() {
 }
 
 function resizeToCanvasSize({ preservePixels = false } = {}) {
-  // Changing the canvas buffer clears its pixels. Always redraw a changed size,
-  // including rapid Julia toggles immediately after stopping Buddhabrot.
+  // バッファ寸法を変えたら必ず再描画する。Buddhabrot 停止直後に Julia を連続で切り替える場合も同様。
   invalidateAnimation()
-  // ── Julia Mode ──────────────────────────────────────────────────────────
+  // Julia モード
   if (juliaState?.active) {
     // ── Julia プレビュー表示: Julia はメイン表示、MB は設定内のプレビューサイズ ──
     if (usesJuliaPreviewLayout()) {
@@ -8694,8 +8667,7 @@ function resizeToCanvasSize({ preservePixels = false } = {}) {
           buddhaRunner.gamma,
         )
       } catch (_e) {}
-      // Julia Buddhabrot owns only the Julia canvas. Resizing the source canvas
-      // clears it too, so restart its ordinary render even while Buddhabrot is shown.
+      // Julia Buddhabrot が管理するのは Julia キャンバスだけ。メインのサイズ変更でも画像が消えるので、Buddhabrot 表示中でもメインの通常描画を再開する。
       if (mainCanvasChanged) fractal.render()
       showZoomFactor()
       return mainCanvasChanged || juliaCanvasChanged
@@ -9332,7 +9304,7 @@ function initListeners() {
         }
         onMouseMove(evt)
         if (document.fullscreenElement != null) {
-          // no preventDefault in full-screen mode because this may be used to exit full-screen
+          // 全画面の終了にも使われるため、全画面中は既定の動作を抑止しない。
         }
       }
       if (evt.touches.length === 2) {
@@ -9488,14 +9460,7 @@ function initListeners() {
       const idx = parseInt(sel.dataset.presetIndex, 10)
       const preset = functionPresets[idx]
       if (preset) {
-        // 反復式の UI と内部状態を反映する
-        const expr = preset.expr || String(preset)
-        const iterInput = document.getElementById('iterationFunction')
-        if (iterInput) iterInput.value = expr
-        fractal.fractalType = selectedType
-        fractal.label = preset?.label ? preset.label : preset.expr
-        fractal.iterationFunction = expr
-        fractal.dataPresetIndex = event.target.value
+        applyPresetFormula(preset, event.target.value, selectedType)
         if (preset.palette && paletteComponent.palette.id === 'mandelbrot') {
           paletteComponent.setPalette(palette.getPalette(preset.palette))
           fractal.initPallete(false)
@@ -9523,8 +9488,7 @@ function initListeners() {
           console.warn('Could not apply preset z0 to fractal', e)
         }
 
-        // プリセットの虚部は上が正なので、内部座標に変換するときに符号を反転する。
-        fractal.setCenter([fxp.fromNumber(preset.coordX ?? 0), fxp.fromNumber(-(preset.coordY ?? 0))])
+        fractal.setCenter(getPresetCenter(preset))
       }
     }
 
@@ -9955,7 +9919,7 @@ function initListeners() {
     })
   }
 
-  // Render-affecting controls apply immediately only while Buddhabrot is shown.
+  // 描画に関わる操作を直ちに適用するのは Buddhabrot 表示中だけ。
   for (const control of [DOM.buddha.palette, DOM.buddha.mode,
     DOM.buddha.bandMode]) {
     control?.addEventListener('change', redrawBuddhaForRenderSettingChange)
@@ -10338,8 +10302,7 @@ function initListeners() {
           }
           requestAnimationFrame(() => {
             resizeToCanvasSize()
-            // Julia changes main-view quality even when the canvas size stays the same.
-            // Recompute rather than restoring the unsampled Julia source image.
+            // Julia の切り替えでは寸法が同じでもメインの品質が変わる。サンプル数の異なる元画像を復元せず、再計算する。
             if (fractal.supersampling > 0) redraw(true)
             else if (stoppedBuddhabrotRendering) restoreOrRedrawFractalDisplayAfterClearingBuddha('main')
             // ミニマップ上で固定した通常軌道を、通常サイズの overlay バッファへ
@@ -10372,7 +10335,7 @@ let lastIterationFunctionValue = ''
 
 function captureSettingsControls() {
   const controls = readSettingsControls(document)
-  // Continuous displays progress in Samples; save the configured finite limit.
+  // Continuous では Samples が進捗を示すため、有限描画で指定した上限を保存する。
   if (DOM.buddha.continuous?.checked && buddhaFiniteSampleValue !== null) {
     controls['buddha-iterations'] = buddhaFiniteSampleValue
   }
@@ -10382,7 +10345,7 @@ function captureSettingsControls() {
 function applySettingsControls(controls) {
   if (!controls) return
   fixedBuddhaSamples.clear()
-  // Restore Samples before enabling Continuous so its finite limit is retained.
+  // Continuous を有効にする前に Samples を復元し、有限描画の上限を保つ。
   if (DOM.buddha.continuous.checked) {
     DOM.buddha.continuous.checked = false
     syncBuddhaContinuousModeUi()
@@ -10392,7 +10355,7 @@ function applySettingsControls(controls) {
   fractal.useGpu = DOM.gpuToggle.checked
   fractal.supersampling = Number(DOM.supersamplingToggle.value)
   syncBuddhaContinuousModeUi()
-  // The old slider maximum may have clamped the restored batch size.
+  // 以前のスライダー上限でバッチサイズが切り詰められている場合がある。
   syncBuddhaPointBatchSize()
   if (controls['buddha-point-batch-size'] !== undefined) {
     DOM.buddha.pointBatchSize.value = controls['buddha-point-batch-size']
@@ -10422,17 +10385,12 @@ function reset() {
     buddhaActive = false
     buddhaLockedByFractalChange = false
     _clearPinnedOrbits()
-    // Keep the selected Fractal Type. Presets reset their formula and initial
-    // values; a custom formula remains selected and keeps its expression.
+    // 選択中の Fractal Type を保つ。プリセットは式と初期値を戻し、手入力のカスタム式は選択と内容を維持する。
     const selectedPresetValue = DOM.fractalTypeSelect.value
     const selectedPresetIndex = Number.parseInt(selectedPresetValue.split(':')[1], 10)
     const selectedPreset = functionPresets[selectedPresetIndex]
     if (selectedPreset) {
-      fractal.fractalType = selectedPreset.fractalType || 'custom'
-      fractal.iterationFunction = selectedPreset.expr || String(selectedPreset)
-      fractal.dataPresetIndex = selectedPresetValue
-      fractal.label = selectedPreset.label || selectedPreset.expr
-      DOM.iterationFunctionInput.value = fractal.iterationFunction
+      applyPresetFormula(selectedPreset, selectedPresetValue, selectedPreset.fractalType || 'custom')
     }
     setIterationFunctionLabelError(false)
     lastIterationFunctionValue = fractal.iterationFunction
@@ -10448,13 +10406,12 @@ function reset() {
     DOM.z0Real.value = String(initialZ0Real)
     DOM.z0Imag.value = String(initialZ0Imag)
     fractal.setZoom(getInitialFractalZoom(fractal.precision, selectedPreset?.zoom))
-    fractal.setCenter([fxp.fromNumber(selectedPreset?.coordX ?? 0),
-      fxp.fromNumber(-(selectedPreset?.coordY ?? 0))])
+    fractal.setCenter(getPresetCenter(selectedPreset))
     paletteComponent.setPalette(palette.getPalette(selectedPreset?.palette ?? 'mandelbrot'))
     paletteComponent.setDensity(1)
     paletteComponent.setRotate(0)
     const custom = palette.CUSTOM_ORBIT_TRAP_PALETTE
-    // Reset All also clears the uploaded image; the panel reset remains separate.
+    // Reset All ではアップロード画像も消去する。パネル単独のリセットとは独立して扱う。
     custom.trapSpec = {}
     custom.resetTrapSpec()
     for (const editor of Object.values(customPaletteEditors)) editor.set()
@@ -10501,7 +10458,7 @@ function resetPosition() {
   const presetIndex = parseInt(val.split(':')[1], 10)
   const preset = functionPresets[presetIndex]
   fractal.setZoom(getInitialFractalZoom(fractal.precision, preset?.zoom))
-  fractal.setCenter([fxp.fromNumber(preset?.coordX ?? 0), fxp.fromNumber(-(preset?.coordY ?? 0))])
+  fractal.setCenter(getPresetCenter(preset))
 
   // 保存済み画像は現在の状態と合わないため破棄する
   savedFractalImageData = null
@@ -10614,10 +10571,9 @@ function updatePermalink() {
     customColors: Object.fromEntries(Object.entries(customPaletteEditors).map(([id, editor]) => [id, editor.read()])),
   }
 
-  // Preserve custom settings even while a different palette is selected.
+  // 別のパレットを選択中でもカスタム設定を保つ。
   const custom = palette.CUSTOM_ORBIT_TRAP_PALETTE
-  // The selected image is intentionally local-only. It can make a URL huge and
-  // must not be included when a permalink is copied or shared.
+  // 選択画像はローカルに保持する。URL が巨大になるため、Permalink のコピーや共有には含めない。
   const spec = { ...custom.trapSpec }
   delete spec.bitmapData
   delete spec.bitmapWidth
@@ -10942,7 +10898,7 @@ function initNativeCanvasSave(canvas) {
 
 // 読み込み時に URL のパーマリンクを確認する
 async function init() {
-  // Capture the incoming link before initialization can update browser history.
+  // 初期化がブラウザー履歴を更新する前に、受け取ったリンクを保持する。
   const params = new URL(window.location).searchParams.get('params')
   applyingSettings = true
   initUI()
@@ -10952,7 +10908,7 @@ async function init() {
   // パラメータ復元より先にリスナーを初期化する
   initListeners()
   initialSettingsControls = captureSettingsControls()
-  // Record every setting edit, including controls whose handlers only update UI.
+  // 画面だけを更新する操作も含め、すべての設定変更を記録する。
   document.addEventListener('click', (event) => {
     if (event.target.closest?.('button')) setTimeout(updatePermalink, 0)
   })
@@ -10994,10 +10950,9 @@ async function init() {
   fractal.useGpu = DOM.gpuToggle.checked
   fractal.supersampling = Number(DOM.supersamplingToggle.value)
   await redraw()
-  // redraw() queues worker/GPU jobs; it does not wait for their pixels.
-  // Do not cache the unfinished initial canvas as the View OFF image.
+  // redraw() は Worker/GPU の処理を予約して戻る。初期描画が完了する前の画像を View OFF 用に保存しない。
   if (restoredParams?.buddhaView) {
-    // Julia Buddhabrot replaces only the Julia view. Let the queued source render finish.
+    // Julia Buddhabrot は Julia 画像だけを置き換える。予約済みのメイン描画は完了まで続ける。
     await startBuddhaRender({ captureFractalImage: false, preserveSourceRender: juliaState.active })
   } else {
     const prepareBuddhabrot = () => {
@@ -11006,13 +10961,13 @@ async function init() {
         import('./buddhabrotWebGPU.mjs').then(({ prepareBuddhabrotGpu }) => {
           if (!buddhaRenderPending && !buddhaRunner && DOM.buddha.gpu?.checked) prepareBuddhabrotGpu()
         }).catch(() => {
-          // The render request still handles module load failures and CPU fallback.
+          // モジュール読み込みの失敗と CPU への切り替えは描画要求側で扱う。
         })
       } else {
         void prepareBuddhabrotWorkers(DEFAULT_WORKER_COUNT)
       }
     }
-    // Prepare the selected renderer after the initial fractal render is queued.
+    // 初回のフラクタル描画を予約してから選択中の描画処理を準備する。
     if (window.requestIdleCallback) window.requestIdleCallback(prepareBuddhabrot, { timeout: 200 })
     else window.setTimeout(prepareBuddhabrot, 100)
   }
@@ -11096,7 +11051,7 @@ function initFromParams(params) {
         if (p.palette.colorPattern && typeof custom.setColorPattern === 'function') {
           custom.setColorPattern(p.palette.colorPattern)
         }
-        // Trap spec
+        // トラップの設定
         restorePermalinkTrapSpec(custom, p.palette.trapSpec)
         _applyOrbitTrapSpecToUI(custom.trapSpec, custom._colorPatternId)
       }

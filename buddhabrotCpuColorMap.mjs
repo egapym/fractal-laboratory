@@ -1,7 +1,6 @@
 import { DensityExposure, getDensityExposure, mapDensityChannel } from './buddhabrotExposure.mjs'
 
-// Incremental CPU exposure mapping. Density only grows between sparse updates;
-// a changed exposure or display setting requires recoloring occupied pixels.
+// CPU で露出を差分更新する。部分更新の間は密度が増えるだけだが、露出や表示設定が変われば密度のある画素を配色し直す。
 export class CpuDensityColorMap {
   constructor(r, g, b, width, height, pixels) {
     this.r = r
@@ -64,8 +63,8 @@ export class CpuDensityColorMap {
     }
     let x = width, y = height, right = 0, bottom = 0
     if (full) {
-      // Zero-density pixels stay black for the supported positive gamma range.
-      // Even a normalization change only needs to revisit occupied pixels.
+      // 対応する正のガンマ値では、密度ゼロの画素は黒のままになる。
+      // 正規化が変わったときも、密度のある画素だけを更新すればよい。
       if (gamma > 0) {
         for (const i of this.active) color(i)
       } else {
@@ -93,8 +92,7 @@ export class CpuDensityColorMap {
   }
 }
 
-// Complete animation frames need no sparse-update bookkeeping. Match the full
-// mapper's metering and integer rounding without a Set and per-pixel peak array.
+// 完成済みのアニメーションフレームでは部分更新の管理が不要。Set や画素別ピーク配列を使わず、全体描画と同じ測光と整数丸めを行う。
 export function mapBuddhabrotFrame(r, g, b, pixels, brightness, gamma) {
   const scale = getDensityExposure(r, g, b)
   for (let i = 0; i < r.length; i++) {

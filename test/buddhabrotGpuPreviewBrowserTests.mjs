@@ -12,8 +12,7 @@ const params = {
 const channels = runner => ['densityR', 'densityG', 'densityB'].map(key => runner[key])
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-// Pace completed GPU groups so even fast hardware exercises multiple real
-// one-second previews with a small sample budget. Sampling/shaders stay intact.
+// 完了済み GPU グループの進行を調整し、高速な機器でも少数サンプルで1秒間隔のプレビューを複数回検証する。サンプリングとシェーダーは共通。
 function pacedDevice(device, fallback) {
   const queue = new Proxy(device.queue, { get(target, key) {
     if (key === 'onSubmittedWorkDone') return async () => {
@@ -24,8 +23,7 @@ function pacedDevice(device, fallback) {
     return typeof value === 'function' ? value.bind(target) : value
   } })
   const limits = new Proxy(device.limits, { get(target, key) {
-    // Each histogram fits, but the combined Float32 readback does not. This
-    // selects the alternative six-integer-buffer readback on the same GPU.
+    // 個別のヒストグラムは収まるが Float32 の一括読み戻しは上限を超える条件で、同じ GPU の整数バッファ6本による読み戻しを選ぶ。
     return fallback && key === 'maxStorageBufferBindingSize'
       ? params.width * params.height * 4 : Reflect.get(target, key, target)
   } })
@@ -77,8 +75,7 @@ async function run() {
         assert(previews >= (stop ? 1 : 2), 'Missing finite previews')
         assert(stop ? processed < params.samples : processed === params.samples, 'Incorrect completed sample count')
         assert(!!runner._cachedBuffers.densityReadback === !fallback, 'Wrong readback path')
-        // Animation-style completion-only readback is an independent reference:
-        // preview and Stop must retain exactly the same sampled contributions.
+        // アニメーションと同じ完了時のみの読み戻しを基準に、プレビューと停止でも同じサンプルの寄与がすべて残ることを確認する。
         let referencePreviews = 0
         reference.onChunk = () => referencePreviews++
         await reference.start({ ...params, samples: processed, reusePipelines: true })

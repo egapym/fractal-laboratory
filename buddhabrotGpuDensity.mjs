@@ -1,18 +1,20 @@
 /** This file is part of Mandelbrot Formula Explorer. Licensed under GPL-3.0. */
-// Convert the exact two-word histograms on the GPU. Read back only the three
-// Float32 channels the display uses, rather than six integer channels.
+// 2ワードの整数ヒストグラムを GPU で変換し、表示に使う Float32 の3チャンネルだけを読み戻す。
 export function createGpuDensityReadback(device, lowBuffers, highBuffers, size, scale) {
-  if (size * 3 > (device.limits?.maxStorageBufferBindingSize || 134217728) ||
-    Math.ceil(size / 4 / 256) > (device.limits?.maxComputeWorkgroupsPerDimension || 65535)) return null
-  const output = device.createBuffer({ size: size * 3,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
+  if (
+    size * 3 > (device.limits?.maxStorageBufferBindingSize || 134217728) ||
+    Math.ceil(size / 4 / 256) > (device.limits?.maxComputeWorkgroupsPerDimension || 65535)
+  )
+    return null
+  const output = device.createBuffer({ size: size * 3, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
   try {
-    const module = device.createShaderModule({ code: `
-${[...lowBuffers, ...highBuffers].map((_, i) =>
-  `@group(0) @binding(${i}) var<storage, read> counts${i}: array<u32>;`).join('\n')}
+    const module = device.createShaderModule({
+      code: `
+${[...lowBuffers, ...highBuffers]
+  .map((_, i) => `@group(0) @binding(${i}) var<storage, read> counts${i}: array<u32>;`)
+  .join('\n')}
 @group(0) @binding(6) var<storage, read_write> density: array<f32>;
-// Round the integer only once. Casting each word before adding can double
-// round the low word at a Float32 midpoint after the counter carries.
+// 整数は一度だけ丸める。ワードごとに変換してから足すと、桁上がり後に Float32 の丸め境界で下位ワードを二重に丸めることがある。
 fn wideToFloat(low: u32, high: u32) -> f32 {
   if (high == 0u) { return f32(low); }
   let shift = firstLeadingBit(high) + 9u;
@@ -40,12 +42,18 @@ fn wideToFloat(low: u32, high: u32) -> f32 {
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
   if (i >= ${size / 4}u) { return; }
-  ${lowBuffers.map((_, ch) => `density[i + ${ch * size / 4}u] =
-    wideToFloat(counts${ch}[i], counts${ch + 3}[i]) / ${scale}.0;`).join('\n')}
+  ${lowBuffers
+    .map(
+      (_, ch) => `density[i + ${(ch * size) / 4}u] =
+    wideToFloat(counts${ch}[i], counts${ch + 3}[i]) / ${scale}.0;`,
+    )
+    .join('\n')}
 }
-` })
+`,
+    })
     const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } })
-    const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
+    const group = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
       entries: [...lowBuffers, ...highBuffers, output].map((buffer, binding) => ({ binding, resource: { buffer } })),
     })
     return {
@@ -57,7 +65,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         pass.dispatchWorkgroups(Math.ceil(size / 4 / 256))
         pass.end()
       },
-      destroy() { output.destroy() },
+      destroy() {
+        output.destroy()
+      },
     }
-  } catch (error) { output.destroy(); throw error }
+  } catch (error) {
+    output.destroy()
+    throw error
+  }
 }

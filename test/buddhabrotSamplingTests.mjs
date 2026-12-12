@@ -23,7 +23,7 @@ assert.deepEqual(streamSeeds, Array.from({ length: 20 }, (_, i) => getBuddhabrot
 fixed.clear()
 assert.notEqual(fixed.apply(first, 'main').sampleSeed, original.sampleSeed)
 
-// Enabling a lock adopts the last render's seed without requesting entropy.
+// 固定を有効にしたら新しい乱数を要求せず、直前の描画のシードを使う。
 const inherited = new FixedBuddhabrotSamples(() => seeds++)
 const beforeAdopt = seeds
 const adopted = inherited.apply({ ...first, sampleSeed: 123456 }, 'main')
@@ -36,10 +36,9 @@ assert.deepEqual(refreshed.samplingCenter, first.center, 'Manual reseeding must 
 assert.equal(refreshed.samplingZoom, first.zoom)
 assert.equal(inherited.apply(first, 'main').sampleSeed, refreshed.sampleSeed)
 
-// Exercise actual toggle synchronization, including preserving the fixed sample lock.
+// 固定サンプルのロックを保つ処理を含め、実際の切り替えの同期を検証する。
 const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
-// Continuous must sample the locked domain even when the display is entirely
-// inside the Mandelbrot set, where local Buddha samples would all be rejected.
+// 表示域全体が Mandelbrot 集合の内部に入り、表示域からのサンプルがすべて不採用になる場合も、Continuous は固定範囲から点を取る。
 const executionLock = new FixedBuddhabrotSamples(() => 456)
 const executionContext = {
   DOM: { buddha: { fixedSamples: { checked: true }, continuous: { checked: false } } },
@@ -74,7 +73,7 @@ const unlockedContinuous = executionContext.applyFixedBuddhaSamples(insideView, 
 assert.equal(unlockedContinuous.samplingCenter, undefined, 'Unlocked Continuous must follow Current View')
 assert.equal(unlockedContinuous.sampleSeed, undefined)
 console.log('PASS: Continuous retains locked rectangular/disk domains for CPU/GPU and main/Julia; finite seed survives')
-// Exercise the range selection used by both normal and realtime rendering.
+// 通常描画とリアルタイム描画に共通の範囲選択を検証する。
 const samplingContext = {
   getInitialBuddhabrotSamplingRange,
   document: { getElementById: () => null },
@@ -126,7 +125,7 @@ for (const iterationFunction of ['sin(c)+z', 'c*c+z', 'z*c+1', 'z*z+c-c', 'exp(1
 for (const escapeRadius of [0, -1, Infinity, NaN]) assert.deepEqual(range({ escapeRadius }), range())
 assert.deepEqual(range({ iterationFunction: '1e-40*c' }), range(), 'Unrepresentable GPU disks must fall back')
 assert.equal(range({ fractalType: 'julia-custom', iterationFunction: 'sin(c)', escapeRadius: 8 }).samplingRadius, 8)
-// A fixed sequence keeps its originally derived domain, even if the next request differs.
+// 次の要求の条件が変わっても、固定した列では最初に求めた取得範囲を保つ。
 const adaptiveLock = new FixedBuddhabrotSamples(() => 42)
 const adaptiveLocked = adaptiveLock.apply({ ...first, ...range({ iterationFunction: reportedFormula }) }, 'main')
 const replay = adaptiveLock.apply({ ...first, ...range({ iterationFunction: '2*c' }) }, 'main')
@@ -185,7 +184,7 @@ assert.equal(context.DOM.buddha.fixedSamples.checked, false, 'Continuous must al
 assert.equal(context.DOM.buddha.regenerateSeed.disabled, true)
 console.log('PASS: fixed sample ranges, deterministic streams, independent targets, reset and lock preservation across Continuous')
 
-// Sampling Range must preserve ON/OFF while clearing both targets before redraw, even when hidden.
+// Sampling Range は非表示でも再描画前に両対象をクリアし、ON/OFF は保つ。
 let rangeChange
 let rangeRedraws = 0
 let expectedFixedSamples = true
@@ -225,7 +224,7 @@ for (const enabled of [true, false]) {
 assert.equal(rangeRedraws, 2)
 console.log('PASS: Sampling Range preserves Fixed Samples ON/OFF and clears both target ranges before redraw')
 
-// Render replays the locked seed; only the explicit seed button changes it.
+// Render は固定シードを再利用し、明示的にシードボタンを押した場合だけ変更する。
 const callbacks = {}
 const renderFixed = new FixedBuddhabrotSamples(() => seeds++)
 const locked = renderFixed.apply(first, 'main')

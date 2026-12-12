@@ -1,5 +1,5 @@
-// Frozen pre-optimization shader for GPU output parity tests.
-// Based on Bert Baron's perturbation renderer; keep independent of production changes.
+// GPU 出力の一致を検証するための最適化前の固定版シェーダー。
+// Bert Baron の摂動描画を基にした比較用の固定版。本体とは独立して保持する。
 export function legacyPerturbationShader(workgroupSize, smooth, bailout, supersampling) {
     let smoothCode = ''
     if (smooth)
@@ -10,9 +10,9 @@ export function legacyPerturbationShader(workgroupSize, smooth, bailout, supersa
             smoothBuffer[i] = u32(255.0 * (1.0 - modf.fract));
         `
 
-    // Perturbation formula for Mandelbrot — also tracks lastZz for sign computation
+    // Mandelbrot の摂動式。符号計算のため lastZz も追跡する。
     const perturbationCode = `
-                    // Mandelbrot perturbation
+                    // Mandelbrot の摂動計算
                     let zz = z + ez * eExpFactor;
                     lastZz = zz;
                     zzq = dot(zz, zz);
@@ -24,7 +24,7 @@ export function legacyPerturbationShader(workgroupSize, smooth, bailout, supersa
                     ez = vec2f(dot(ez_2z, vec2f(ez.x, -ez.y)), dot(ez_2z, vec2f(ez.y, ez.x))) + dc;
                 `
 
-    // Generate compute function based on supersampling mode
+    // スーパーサンプリングのモードに応じて計算関数を生成する。
     let computeFunction = ''
     if (supersampling > 0) {
       const samples = supersampling
@@ -36,10 +36,10 @@ export function legacyPerturbationShader(workgroupSize, smooth, bailout, supersa
                 if (iid >= spec.size) {
                     return;
                 }
-                let i = u32(indexBuffer[iid]);  // input will always be >=0
+                let i = u32(indexBuffer[iid]);  // 入力は常にゼロ以上
                 let xy = vec2f(f32(i % spec.w), f32(i / spec.w));
 
-                // Supersampling: ${samples}x${samples} samples per pixel
+                // スーパーサンプリング ${samples}x${samples} samples per pixel
                 var totalIter = 0.0;
                 var totalSmooth = 0.0;
                 var sampleCount = 0;
@@ -89,7 +89,7 @@ export function legacyPerturbationShader(workgroupSize, smooth, bailout, supersa
                         }
 
                         if (iter >= 0 && iter < spec.max_iter && zzq > ${bailout}) {
-                            // Capture sign from first sample (sy=0, sx=0)
+                            // 最初のサンプル（sy=0、sx=0）から符号を取得する。
                             if (sy == 0 && sx == 0) {
                                 let sameSign = (lastZz.x >= 0.0) == (lastZz.y >= 0.0);
                                 capturedSign = select(2u, 1u, sameSign);
@@ -136,7 +136,7 @@ export function legacyPerturbationShader(workgroupSize, smooth, bailout, supersa
                 if (iid >= spec.size) {
                     return;
                 }
-                let i = u32(indexBuffer[iid]);  // input will always be >=0
+                let i = u32(indexBuffer[iid]);  // 入力は常にゼロ以上
                 let xy = vec2f(f32(i % spec.w), f32(i / spec.w));
                 var dc = fma(xy, spec.dd, spec.dd0) - spec.reff;
 
@@ -214,11 +214,8 @@ export function legacyPerturbationShader(workgroupSize, smooth, bailout, supersa
             @group(0) @binding(8) var<storage, read_write> zimagBuffer: array<f32>;
 
             /**
-             * This is the authors own code. In particular, the idea to use an implicit
-             * extended exponent to overcome the limit of float32 is the authors own.
-             * Feel free to use or adapt this code in your own projects.
-             * If you do, I would greatly appreciate it if you could reference the original source.
-             * Thank you!
+             * このコードと、暗黙の拡張指数で float32 の範囲を超える手法は原作者の考案です。
+             * ご自身のプロジェクトで自由に利用・改変できます。その際は原典を明記していただけると幸いです。
              */
 
             ${computeFunction}

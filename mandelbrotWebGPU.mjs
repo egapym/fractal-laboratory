@@ -195,8 +195,7 @@ export class MandelbrotWebGPU {
         bailout,
         skipTopLeft,
         supersampling: task.supersampling,
-        // Every pass needs unresolved indices, but full pixel channels are
-        // needed only for visible updates, completion, or a stopped frame.
+        // 未解決の画素番号は毎パスで必要だが、全画素のチャンネルは画面更新、完了、停止時だけ必要。
         deferReadback: true,
       })
       const remainingIndices = result.indices
@@ -236,7 +235,7 @@ export class MandelbrotWebGPU {
       //   return {
       //     values,
       //     smooth,
-      //     // Don't set error field - rendering is successful even if some pixels remain
+      //     // 未解決の画素が残っていても描画は成功なので、エラーフィールドを設定しない。
       //   };
       // }
       indices = remainingIndices
@@ -435,7 +434,7 @@ export class MandelbrotWebGPU {
       size: zqErrorBoundBuffer.length,
       zBuffer,
       zqErrorBoundBuffer,
-      signBuffer: null, // No sign buffer needed for Mandelbrot
+      signBuffer: null, // Mandelbrot には符号バッファが不要。
       escZr,
       escZi,
     }
@@ -448,7 +447,7 @@ export class MandelbrotWebGPU {
    * @param {number} bailout
    * @param {BigInt} bigScale
    * @param {number} scale
-   * @returns {[number, BigInt, [number, number, zq][]]} [iterations, zq, sequence] where sequence is a list of [zr, zi, zq] tuples
+   * @returns {[number, BigInt, [number, number, zq][]]} [iterations, zq, sequence]。sequence の要素は [zr, zi, zq]。
    */
   mandelbrot_high_precision(re, im, max_iter, bailout, bigScale, scale) {
     const scale_1 = bigScale - 1n
@@ -489,22 +488,20 @@ class MandelbrotPipeline {
     this.pipeline = null
     this.pipelineKey = null
 
-    this.workgroupSize = 64 // recommended default
+    this.workgroupSize = 64 // 推奨する既定値
     this.testsem = 0
     this.buffers = new Map()
     this.bufferDevice = null
   }
 
   /**
-   * Prepares a new rendering run. Creates a bindgroup and fill all the buffers that will not change during the different
-   * passes.
+   * 新しい描画用のバインドグループを作成し、パス間で変わらないバッファに値を設定する。
    * @param data
    * @returns {Promise<void>}
    */
   async beforeRun(data) {
-    // Safety net: max_iter must be a finite positive integer.
-    // If the user cleared the input field, NaN can reach here; clamp it to avoid
-    // createBuffer receiving NaN as size (which throws a TypeError).
+    // max_iter は有限の正整数に制限する。
+    // 入力欄が空だと NaN が届くことがある。createBuffer に無効なサイズを渡して TypeError になるのを防ぐ。
     if (!Number.isFinite(data.max_iter) || data.max_iter < 1) {
       data.max_iter = 1000
     }
@@ -546,8 +543,7 @@ class MandelbrotPipeline {
 
     this.zBuffer = this.reuseBuffer(device, 'zBuffer', {
       label: 'zr buffer',
-      // The final allowed iteration may escape; the reference generator then
-      // appends one more point for the escape value. Reserve both extra points.
+      // 最終反復でも脱出し得るため、参照列には脱出値を表す点がさらに追加される。追加の2点分を確保する。
       size: 4 * (data.max_iter + 2) * 2,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     })
@@ -558,12 +554,12 @@ class MandelbrotPipeline {
     })
     this.smoothBuffer = this.reuseBuffer(device, 'smoothBuffer', {
       label: 'smooth buffer',
-      size: data.w * data.h * 4, // u32, WebGPU does not support u8 or similar
+      size: data.w * data.h * 4, // WebGPU には u8 がないため u32 を使う。
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
     })
     this.signsBuffer = this.reuseBuffer(device, 'signsBuffer', {
       label: 'signs buffer',
-      size: data.w * data.h * 4, // u32 per pixel (0=in-set, 1=same-sign, 2=diff-sign)
+      size: data.w * data.h * 4, // 画素ごとに u32 を使う。0 は集合内、1 は同符号、2 は異符号。
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
     })
     this.zrealBuffer = this.reuseBuffer(device, 'zrealBuffer', {
@@ -577,7 +573,7 @@ class MandelbrotPipeline {
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
     })
 
-    // Pre-create the buffers that will be used later to copy the results into
+    // 結果のコピー先バッファをあらかじめ作成する。
     this.resultIndexBuffer = this.reuseBuffer(device, 'resultIndexBuffer', {
       label: 'result index buffer',
       size: data.indices.byteLength,
@@ -609,8 +605,7 @@ class MandelbrotPipeline {
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     })
 
-    // Fresh allocations are zeroed by WebGPU. Reused output buffers must have
-    // the same initial contents, including pixels not yet solved by perturbation.
+    // WebGPU の新規バッファはゼロで初期化される。摂動で未解決の画素も含め、再利用時に同じ初期状態に戻す。
     const clear = device.createCommandEncoder()
     for (const buffer of [this.valuesBuffer, this.smoothBuffer, this.signsBuffer, this.zrealBuffer, this.zimagBuffer]) {
       clear.clearBuffer(buffer)
@@ -642,23 +637,22 @@ class MandelbrotPipeline {
    */
   async run(data) {
     const device = await this.devicePromise
-    // Guard before writeBuffer: validation failures otherwise arrive asynchronously
-    // and can leave the perturbation loop running on invalid reference data.
+    // writeBuffer の前に検証する。失敗が非同期で通知されると、無効な参照データで摂動ループを続けるおそれがある。
     if (data.zBuffer.byteLength > this.zBuffer.size || data.zqErrorBoundBuffer.byteLength > this.zqErrorBoundBuffer.size) {
       throw new RangeError('Reference orbit exceeds the allocated GPU buffer capacity')
     }
     device.queue.writeBuffer(this.zBuffer, 0, data.zBuffer)
     device.queue.writeBuffer(this.zqErrorBoundBuffer, 0, data.zqErrorBoundBuffer)
 
-    // split data.indices into chunks so that we are more responsive
-    // Reduce chunk size during interactive animation to improve responsiveness
+    // 応答性を保つため data.indices を小分けにする。
+    // 対話的なアニメーション中はチャンクを小さくして応答性を上げる。
     const maxWorkersCount = data.animationQuick ? 1 << 16 : 2 ** 18
     const indices = data.indices
     const remainingIndices = []
     for (let i = 0; i < indices.length; i += maxWorkersCount) {
       const chunk = indices.slice(i, i + maxWorkersCount)
       const remainingChunk = await this.doRun(data, chunk)
-      // here we can already start calculating a new reference point in another thread if needed
+      // 必要ならここで別スレッドによる次の参照点の計算を開始できる。
       for (const element of remainingChunk) {
         remainingIndices.push(element)
       }
@@ -695,7 +689,7 @@ class MandelbrotPipeline {
         data.ddr,
         data.ddi,
         data.dExp,
-        2 ** data.dExp, // Can be pre-calculated of course
+        2 ** data.dExp, // 事前に計算可能。
       ],
       6,
     )
@@ -711,15 +705,14 @@ class MandelbrotPipeline {
     })
     pass.setPipeline(this.pipeline)
     pass.setBindGroup(0, this.bindGroup)
-    // Use safe dispatch to avoid exceeding device limits for workgroups per dimension
+    // 各次元のワークグループ数がデバイス上限を超えないよう分割して投入する。
     const maxPerDim = (device.limits?.maxComputeWorkgroupsPerDimension) || 65535
     let remainingWg = workgroupCount
     while (remainingWg > 0) {
       const chunk = Math.min(remainingWg, maxPerDim)
       pass.dispatchWorkgroups(chunk, 1, 1)
       remainingWg -= chunk
-      // Note: we keep the same pass/pipeline; some drivers may require separate passes
-      // but most accept multiple dispatches within the same pass.
+      // 同じパスとパイプラインを使う。多くのドライバーはパス内の複数回の投入に対応するが、個別のパスを必要とするものもある。
     }
     pass.end()
 
@@ -754,7 +747,7 @@ class MandelbrotPipeline {
     for (const [source, target] of pairs) encoder.copyBufferToBuffer(source, 0, target, 0, target.size)
     device.queue.submit([encoder.finish()])
 
-    // Start all mappings together; wait for every settlement before cleanup on failure.
+    // すべてのマッピングを同時に開始し、失敗時も全件の終了を待ってから後始末する。
     try {
       const results = await Promise.allSettled(pairs.map(([, target]) => target.mapAsync(GPUMapMode.READ)))
       const failure = results.find((result) => result.status === 'rejected')
@@ -782,8 +775,7 @@ class MandelbrotPipeline {
   }
 
   async finish() {
-    // Keep allocations for the next serialized render. beforeRun clears output
-    // channels once per job; subsequent perturbation passes retain their results.
+    // バッファは次に順次実行する描画でも再利用する。beforeRun でジョブごとに一度だけ出力をクリアし、後続の摂動パスには結果を引き継ぐ。
   }
 
   dispose() {
@@ -827,15 +819,15 @@ class MandelbrotPipeline {
             smoothBuffer[i] = u32(255.0 * (1.0 - modf.fract));
         `
 
-    // Perturbation formula for Mandelbrot — also tracks lastZz for sign computation
+    // Mandelbrot の摂動式。符号計算のため lastZz も追跡する。
     const perturbationCode = `
-                    // Mandelbrot perturbation
+                    // Mandelbrot の摂動計算
                     let zz = z + ez * eExpFactor;
                     lastZz = zz;
                     zzq = dot(zz, zz);
                     if (zzq < zqErrorBound) {
-                        // No channel is published until every sample succeeds.
-                        // A failed sample invalidates this entire reference pass.
+                        // 全サンプルが成功してから各チャンネルを反映する。
+                        // 一つでも失敗したらこの参照パス全体を無効にする。
                         return;
                     }
 
@@ -843,7 +835,7 @@ class MandelbrotPipeline {
                     ez = vec2f(dot(ez_2z, vec2f(ez.x, -ez.y)), dot(ez_2z, vec2f(ez.y, ez.x))) + dc;
                 `
 
-    // Generate compute function based on supersampling mode
+    // スーパーサンプリングのモードに応じて計算関数を生成する。
     let computeFunction = ''
     if (supersampling > 0) {
       const samples = supersampling
@@ -855,10 +847,10 @@ class MandelbrotPipeline {
                 if (iid >= spec.size) {
                     return;
                 }
-                let i = u32(indexBuffer[iid]);  // input will always be >=0
+                let i = u32(indexBuffer[iid]);  // 入力は常にゼロ以上
                 let xy = vec2f(f32(i % spec.w), f32(i / spec.w));
 
-                // Supersampling: ${samples}x${samples} samples per pixel
+                // スーパーサンプリング ${samples}x${samples} samples per pixel
                 var totalIter = 0.0;
                 var totalSmooth = 0.0;
                 var sampleCount = 0;
@@ -886,8 +878,7 @@ class MandelbrotPipeline {
                                 break;
                             }
                             if (iter >= spec.refSize) {
-                                // Leave the pixel pending for the next reference;
-                                // computing its remaining samples cannot rescue it.
+                                // 残りのサンプルを処理しても解決できないため、この画素は次の参照点で再計算する。
                                 return;
                             }
 
@@ -908,7 +899,7 @@ class MandelbrotPipeline {
                         }
 
                         if (iter >= 0 && iter < spec.max_iter && zzq > ${bailout}) {
-                            // Capture sign from first sample (sy=0, sx=0)
+                            // 最初のサンプル（sy=0、sx=0）から符号を取得する。
                             if (sy == 0 && sx == 0) {
                                 let sameSign = (lastZz.x >= 0.0) == (lastZz.y >= 0.0);
                                 capturedSign = select(2u, 1u, sameSign);
@@ -955,7 +946,7 @@ class MandelbrotPipeline {
                 if (iid >= spec.size) {
                     return;
                 }
-                let i = u32(indexBuffer[iid]);  // input will always be >=0
+                let i = u32(indexBuffer[iid]);  // 入力は常にゼロ以上
                 let xy = vec2f(f32(i % spec.w), f32(i / spec.w));
                 var dc = fma(xy, spec.dd, spec.dd0) - spec.reff;
 
@@ -965,8 +956,7 @@ class MandelbrotPipeline {
                 var ez = dc;
                 var lastZz = vec2f(0.0, 0.0);
 
-                // The first limit reached decides whether the pixel is interior
-                // or needs another reference. Keep max_iter precedence on ties.
+                // 先に達した上限で集合内か別の参照点が必要かを決める。同時なら max_iter を優先する。
                 let iterationLimit = min(spec.max_iter, spec.refSize);
                 var iter = -1;
                 var zzq = 0.0;
@@ -1035,11 +1025,8 @@ class MandelbrotPipeline {
             @group(0) @binding(8) var<storage, read_write> zimagBuffer: array<f32>;
 
             /**
-             * This is the authors own code. In particular, the idea to use an implicit
-             * extended exponent to overcome the limit of float32 is the authors own.
-             * Feel free to use or adapt this code in your own projects.
-             * If you do, I would greatly appreciate it if you could reference the original source.
-             * Thank you!
+             * このコードと、暗黙の拡張指数で float32 の範囲を超える手法は原作者の考案です。
+             * ご自身のプロジェクトで自由に利用・改変できます。その際は原典を明記していただけると幸いです。
              */
 
             ${computeFunction}
@@ -1048,7 +1035,7 @@ class MandelbrotPipeline {
 }
 
 /**
- * Reference implementation in javascript
+ * JavaScript による参照実装
  */
 class MandelbrotReference {
   constructor() {}
@@ -1056,7 +1043,7 @@ class MandelbrotReference {
   async beforeRun(data) {
     this.values = new Int32Array(data.w * data.h)
 
-    // Split interleaved zBuffer into separate real and imaginary buffers
+    // 交互に格納された zBuffer を実部と虚部のバッファに分ける。
     const size = data.zBuffer.length / 2
     this.zrBuffer = new Float32Array(size)
     this.ziBuffer = new Float32Array(size)
@@ -1076,7 +1063,7 @@ class MandelbrotReference {
     const remainingIndices = []
 
     if (data.supersampling > 0) {
-      // Supersampling: data.supersampling x data.supersampling samples per pixel
+      // 画素ごとに data.supersampling の二乗個のサンプルを取る。
       for (const offset of indices) {
         const x = offset % data.w
         const y = Math.floor(offset / data.w)
@@ -1125,7 +1112,7 @@ class MandelbrotReference {
         }
       }
     } else {
-      // Normal rendering without supersampling
+      // スーパーサンプリングを使わない通常描画
       for (const offset of indices) {
         const x = offset % data.w
         const y = Math.floor(offset / data.w)
@@ -1159,7 +1146,7 @@ class MandelbrotReference {
   }
 
   /**
-   * @param {number} idx the pixel index
+   * @param {number} idx 画素番号
    * @param {number} dExp
    * @param {number} dcr
    * @param {number} dci
@@ -1240,7 +1227,7 @@ class MandelbrotReference {
   }
 
   async finish() {
-    // nothing to do
+    // 処理不要
   }
 }
 
@@ -1248,7 +1235,7 @@ const _f32buf = new Float32Array(1)
 function f32(f) {
   _f32buf[0] = f
   const result = _f32buf[0]
-  // validate if f is a valid float32 (not inf, -inf, nan)
+  // f が有効な float32 か確認する（±Infinity と NaN は除外）。
   // if (!Number.isFinite(result)) {
   //     console.error(`Invalid float32: ${result}`)
   // }

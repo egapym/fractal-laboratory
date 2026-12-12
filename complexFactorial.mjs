@@ -1,4 +1,4 @@
-// Lanczos coefficients (g = 7) from GSL specfunc/gamma.c.
+// GSL の specfunc/gamma.c に基づく Lanczos 係数（g = 7）。
 const LANCZOS_COEFFICIENTS = [
   0.99999999999980993,
   676.5203681218851,
@@ -13,7 +13,7 @@ const LANCZOS_COEFFICIENTS = [
 const LOG_SQRT_TWO_PI = 0.9189385332046727
 const DIVERGED = 1e20
 
-// log(Gamma(x + i*y + 1)) for x >= -0.5.
+// x >= -0.5 で log(Gamma(x + i*y + 1)) を計算する。
 function logFactorial(x, y) {
   let sumReal = LANCZOS_COEFFICIENTS[0]
   let sumImag = 0
@@ -50,12 +50,12 @@ export function complexFactorial([x, y]) {
   } else {
     const reflected = logFactorial(-1 - x, -y)
     // Gamma(x+1+iy) = pi / (sin(pi*(x+1+iy)) * Gamma(-x-iy)).
-    // Reduce the angle before taking sin so values near poles remain accurate.
+    // 極の近くでも精度を保つため、sin を取る前に角度を縮約する。
     const nearest = Math.round(x)
     const parity = nearest % 2 === 0 ? -1 : 1
     const angle = Math.PI * (x - nearest)
     const b = Math.PI * y
-    // Factor out exp(|b|) for large |b| to avoid overflowing sinh/cosh.
+    // |b| が大きいときは exp(|b|) をくくり出し、sinh と cosh のオーバーフローを防ぐ。
     const scale = Math.abs(b) < 1 ? 0 : Math.abs(b)
     const tail = Math.exp(-2 * scale)
     const real = parity * Math.sin(angle) * (scale === 0 ? Math.cosh(b) : (1 + tail) / 2)
@@ -117,7 +117,7 @@ fn complexFactorial(z: vec2<f32>) -> vec2<f32> {
     var scale = 0.0;
     var hyperbolic: vec2<f32>;
     if (abs(b) < 1.0) {
-      // The small-argument series avoids cancellation in implementations of sinh.
+      // 小さい引数では級数展開を使い、sinh の桁落ちを避ける。
       let sinhB = select(sinh(b), b * (1.0 + b * b / 6.0), abs(b) < 0.01);
       hyperbolic = vec2<f32>(cosh(b), sinhB);
     } else {

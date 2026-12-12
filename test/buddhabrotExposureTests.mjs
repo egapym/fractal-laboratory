@@ -55,7 +55,7 @@ mapper.update(1.2, 20)
 assert.equal(mapper.scale, scale, 'Manual gamma changed metering')
 console.log('PASS: dark default midpoint, independent Gamma and smooth Brightness exposure')
 
-// Exercise the real UI scheduling/reset paths with frozen density after Stop.
+// 停止後の密度を固定し、実際の UI の描画予約とリセットを検証する。
 const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
 const toggle = { checked: false }, control = { value: '3' }, output = { textContent: '3' }
 let drawCalls = 0

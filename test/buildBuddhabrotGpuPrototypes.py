@@ -1,10 +1,10 @@
 from pathlib import Path
 from subprocess import check_output
-# Experimental benchmark modules only; the application never imports them.
+# 実験用ベンチマークのモジュール。アプリからは読み込まない。
 # python3 test/buildBuddhabrotGpuPrototypes.py
-# Then open test/buddhabrotGpuProfileBrowserTests.html with:
+# 次のクエリを付けて test/buddhabrotGpuProfileBrowserTests.html を開く。
 # ?candidate=./fixtures/gpu-prototypes/interior.mjs,./fixtures/gpu-prototypes/queued.mjs,./fixtures/gpu-prototypes/compact.mjs
-# Remove test/fixtures/gpu-prototypes after the experiment.
+# 実験後に test/fixtures/gpu-prototypes を削除する。
 root = Path(__file__).resolve().parents[1]
 output = root / 'test' / 'fixtures' / 'gpu-prototypes'
 output.mkdir(parents=True, exist_ok=False)
@@ -29,7 +29,7 @@ parity_reference = parity_reference.replace(
 parity_reference = parity_reference.replace('params.center?.y ?? 0.0', '0 - (params.center?.y ?? 0)')
 parity_reference = parity_reference.replace('samplingCenter?.y ?? 0.0', '0 - (samplingCenter?.y ?? 0)')
 (output / 'parity-reference.mjs').write_text(parity_reference)
-# Pin the measured baseline: the production renderer now uses general queues.
+# 比較元の版を固定する。現在の本体では汎用キューを使う。
 base = renderer_at('4396f85')
 (output / 'before.mjs').write_text(base)
 interior = base.replace('    const historyDeclarations = [', r"""    const skipInterior = (params.mode || 'buddha') === 'buddha' &&
@@ -107,15 +107,15 @@ insertion=r'''
 '''
 assert marker in source
 source=source.replace(marker,insertion+'\n'+marker,1)
-# Raw strings above contain escaped newlines for the JS string literals only.
+# 上記の raw 文字列内のエスケープされた改行は JS の文字列リテラル用。
 source=source.replace("'@compute @workgroup_size(64)\\\\nfn main'", "'@compute @workgroup_size(64)\\nfn main'")
 source=source.replace("'override queueKind: u32 = 0u;\\\\n'", "'override queueKind: u32 = 0u;\\n'")
 source=source.replace("'  let id = gid.x + u.invocationOffset;\\\\n  if", "'  let id = gid.x + u.invocationOffset;\\n  if")
 source=source.replace("        { binding: 5, resource: { buffer: bandContribBuf } },", "        { binding: 5, resource: { buffer: bandContribBuf } },\n        ...(compactBuffers ? [\n          { binding: 6, resource: { buffer: compactBuffers.ids } },\n          { binding: 7, resource: { buffer: compactBuffers.counts } },\n        ] : []),",1)
 marker='    const fractalType = params.fractalType || params.type || \'mandelbrot\''
-# Insert extra pipelines after the main bind group, before uniform initialization.
+# メインのバインドグループの後、ユニフォームの初期化前に追加パイプラインを挿入する。
 marker='    const totalSamples ='
-# Actual totalSamples precedes pipeline in this source, so use the bind group tail.
+# このソースでは totalSamples が pipeline より前にあるため、バインドグループの末尾を目印にする。
 start=source.index('    const bindGroup = device.createBindGroup({')
 end=source.index('\n    })',start)+len('\n    })')
 source=source[:end]+r'''

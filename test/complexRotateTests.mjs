@@ -9,7 +9,7 @@ const probes = [
   [8191.25, 0.125, -0.5, 0.75],
   [-4095.625, -0.5, 0.5, 0.25],
 ]
-// Independent Cartesian reference for c * exp(i * (real + i * imaginary)).
+// c * exp(i * (real + i * imaginary)) を直交座標で独立に計算する参照値。
 function reference([zr, zi, cr, ci], real, imaginary, addSquare = false) {
   const scale = Math.exp(-imaginary)
   return [
@@ -36,7 +36,7 @@ function close(actual, expected, tolerance, label) {
 
 export function checkComplexRotateCpu() {
   for (const [expr, angle, addSquare] of cases) {
-    // Exercise both the optimized compiler and the complexity > 10 fallback.
+    // 最適化したコンパイラと複雑度が10を超える場合の代替経路を両方検証する。
     for (const suffix of ['', ' + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0']) {
       const fn = compileIterationFunction(expr + suffix)
       for (const probe of probes) close(fn(...probe, 0), reference(probe, ...angle(probe), addSquare), 1e-12, expr + suffix)

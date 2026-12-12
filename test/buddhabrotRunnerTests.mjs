@@ -221,8 +221,7 @@ emit(parallel, parallel.workers[0], 'chunk', { ...chunk(undefined), r: [2] })
 assert.equal(displayed.at(-1), 2, 'Zero Delay did not merge immediately')
 parallel.terminate()
 
-// Exercise the UI mapping with a canvas draw slower than the former 5ms
-// maximum. Every nonzero setting must still wait after that draw completes.
+// 従来の上限5msより遅いキャンバス描画で UI の値の対応を検証する。ゼロ以外の設定では描画完了後にも待機すること。
 const uiSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
 const delayFunction = uiSource.match(/function getCpuBuddhabrotRenderDelay\(value\) \{[\s\S]*?\n\}/)[0]
 const getDelay = runInNewContext(`(${delayFunction})`)

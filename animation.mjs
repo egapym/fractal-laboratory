@@ -2,8 +2,7 @@ import * as fxp from './fxp.mjs'
 
 export const IMAGE_BUDGET = 128 * 1024 ** 2
 export const STORAGE_BUDGET = 2 * 1024 ** 3
-// Animation tuning: increase DECELERATION_MS to make the destination approach
-// gentler, or MAX_LOG_RATE_PER_MS to raise the maximum default zoom speed.
+// DECELERATION_MS を増やすと終点付近の減速が緩やかになり、MAX_LOG_RATE_PER_MS を増やすと既定の最高ズーム速度が上がる。
 export const ZOOM_PROFILE = {
   MAX_LOG_RATE_PER_MS: 0.002,
   ACCELERATION_MS: 150,
@@ -27,8 +26,7 @@ export function resolveAnimationMinimum(value, targetMaxIter) {
   return Math.min(minimum, targetMaxIter)
 }
 
-// Probe shaders run without smoothing or supersampling. Values 0..3 are
-// skipped/in-set markers; an escaped value stores the zero-based iteration + 4.
+// 試し描きでは平滑化とスーパーサンプリングを無効にする。0～3 はスキップまたは集合内の印で、脱出時は 0 始まりの反復番号に 4 を足す。
 export function analyzeAnimationIterations(values) {
   const escaped = Array.from(values)
     .filter((v) => Number.isFinite(v) && v >= 4)
@@ -43,8 +41,7 @@ export function analyzeAnimationIterations(values) {
   return { count: escaped.length, high: quantile(0.999), spread: quantile(0.95) - quantile(0.05) }
 }
 
-// Equal-weight isotonic regression. Pooling adjacent violations preserves the
-// candidate range; a bounded minimum/maximum endpoint stays fixed.
+// 等重みの単調回帰。順序に反する隣接区間をまとめて候補範囲を保ち、上下限に達した端点は固定する。
 function monotoneCurve(candidates) {
   const blocks = []
   for (const value of candidates) {
@@ -58,8 +55,7 @@ function monotoneCurve(candidates) {
   }
   const values = blocks.flatMap(({ sum, count }) => Array(count).fill(sum / count))
   const differences = values.slice(1).map((value, i) => value - values[i])
-  // Harmonic-mean interior tangents (uniform-grid PCHIP), with stationary
-  // endpoints to enter/leave the zoom without a sudden parameter change.
+  // 等間隔の PCHIP では内部の接線勾配に調和平均を使う。両端の勾配をゼロにしてズームの開始と終了を滑らかにする。
   const slopes = values.map((_, i) => {
     if (!i || i === values.length - 1) return 0
     const a = differences[i - 1]
@@ -114,8 +110,7 @@ export function createAnimationAdjustmentProfile({
   })
   iterations[0] = minIter
   iterations[iterations.length - 1] = targetMaxIter
-  // Keep the measured starting density during the pan; forcing zero here
-  // would discard the first depth's appearance estimate.
+  // パン中は開始時に測った密度を保つ。ここでゼロにすると最初の深度での見え方の推定が失われる。
   densities[densities.length - 1] = Math.abs(targetDensity)
   const iterationAt = monotoneCurve(iterations)
   const densityAt = monotoneCurve(densities)
@@ -178,8 +173,7 @@ export function animationErrorMessage(error, phase = 'prepare') {
   return 'The animation could not be prepared. Please try again. If the problem continues, reload the page.'
 }
 
-// Sample the original pan and logarithmic acceleration profile independently
-// of rendering speed. Both endpoints are explicit, including a zero-length zoom.
+// 描画速度と独立に元のパンと対数ズームの加速曲線をサンプリングする。移動距離がゼロでも両端を含める。
 export function createAnimationPath({ startCenter, startZoom, targetCenter, targetZoom, speed = 0.15, fps = 30 }) {
   const a = startZoom.toNumber()
   const b = targetZoom.toNumber()
@@ -193,9 +187,7 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
   const delta = Math.log(b) - Math.log(a)
   const amount = Math.abs(delta)
   const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS, DEFAULT_SPEED } = ZOOM_PROFILE
-  // The area beneath the rate curve is the log-zoom distance. This duration
-  // keeps the current maximum speed and reserves a long deceleration instead
-  // of reaching the target during the cruising phase and stopping abruptly.
+  // 速度曲線の積分が対数ズームの移動量になる。最高速度を保ちつつ減速時間を確保し、巡航中に終点に達して急停止するのを防ぐ。
   const profileMs = Math.max(
     ACCELERATION_MS + DECELERATION_MS,
     amount / MAX_LOG_RATE_PER_MS + (ACCELERATION_MS + DECELERATION_MS) / 2,
@@ -242,7 +234,7 @@ export function validateAnimationSize({ width, height, maxIter, bitmapBytes = 4,
   if (![width, height, maxIter].every((v) => Number.isSafeInteger(v) && v > 0) || !Number.isSafeInteger(bytes)) {
     throw new Error('Invalid animation dimensions or iteration count')
   }
-  // Two decoded images may coexist during playback (current and next).
+  // 再生中は現在と次のフレームの復号画像が同時に存在し得る。
   if (bytes * 2 > IMAGE_BUDGET) throw new Error('Animation resolution exceeds the 128 MiB image budget')
   const sizes = [bytes, bitmapBytes, ...(perturbation ? [(maxIter + 2) * 8] : [])]
   if (
@@ -264,8 +256,7 @@ export function validateAnimationSize({ width, height, maxIter, bitmapBytes = 4,
   return bytes
 }
 
-// Each directory is protected by a Web Lock for its entire lifetime. Cleanup
-// only removes directories whose lock can be acquired, including crashed tabs.
+// 各ディレクトリの使用中は Web Lock を保持する。異常終了したタブの残りも含め、ロックを取得できたディレクトリだけを削除する。
 export class AnimationStore {
   static supported() {
     return !!(globalThis.navigator?.storage?.getDirectory && globalThis.navigator?.locks)
@@ -348,7 +339,7 @@ export class AnimationStore {
     const writer = this.writer
     await writer.close()
     this.writer = null
-    // One immutable snapshot serves all playback frames without reopening OPFS.
+    // OPFS を開き直さず、全フレームを同じ不変のスナップショットから再生する。
     this.file = await this.packedFile.getFile()
   }
   async get(index) {
@@ -453,8 +444,8 @@ export class PreparedAnimation {
         }
         for (let i = 0; i < path.count; i++) {
           checkSignal(controller.signal)
-          // Capture/encode the previous canvas while the next frame computes.
-          // Only two independent snapshots may be in flight; writes stay ordered.
+          // 次のフレームを計算する間に直前のキャンバスを取得して符号化する。
+          // 同時処理は独立したスナップショット2枚までとし、書き込み順を保つ。
           const frame = await render(path.at(i), controller.signal)
           const encoded = Promise.resolve(frame?.blob ?? frame)
           encoders.add(encoded)
@@ -466,11 +457,11 @@ export class PreparedAnimation {
             await store.put(i, blob)
             checkSignal(controller.signal)
             this.progress = (analyze ? 10 : 0) + ((i + 1) / path.count) * (analyze ? 90 : 100)
-            // A packed file is not committed until finalize() closes its writer.
+            // finalize() が書き込み先を閉じて初めて、まとめたファイルが確定する。
             if (store.finalize && i === path.count - 1) this.progress = 99.9
             this.notify()
           })
-          // Attach a handler immediately, including while GPU work is in flight.
+          // GPU の実行中でも直ちにハンドラーを登録する。
           writes.catch(() => {})
           pending.push(writes)
           if (pending.length >= 2) await pending.shift()
@@ -491,8 +482,7 @@ export class PreparedAnimation {
         this.progress = 0
         this.reportError(error)
       } finally {
-        // Stop and failures must settle PNG encoders/writes before deleting data
-        // or allowing the session's render buffers to be disposed.
+        // 停止時や失敗時も PNG の符号化と書き込みが終了してから、データや描画バッファを解放する。
         await Promise.allSettled(pending)
         await Promise.allSettled(encoders)
         await writes.catch(() => {})

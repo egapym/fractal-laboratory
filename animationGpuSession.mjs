@@ -5,8 +5,7 @@ import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
 import { getConvergenceSupersampling, initPallet } from './palette.js'
 import { WorkerContext } from './workerContext.mjs'
 
-// Dedicated buffers and callbacks, shared devices. The main renderer cannot
-// publish partial preparation frames or fall back to CPU on our behalf.
+// デバイスを共有し、バッファとコールバックは分ける。準備途中の画像の表示や CPU への切り替えをメインの描画処理に任せない。
 export class AnimationGpuSession {
   constructor({ view, sources, select, createScreen, z0, colorPatternId }) {
     Object.assign(this, { view, sources, select, createScreen, z0, colorPatternId })
@@ -53,15 +52,14 @@ export class AnimationGpuSession {
         renderer.newTask = null
       }
     })
-    // Bound the perturbation reference cache, including JS reference sequence overhead.
+    // JavaScript の参照軌道列の容量も含め、摂動用の参照キャッシュに上限を設ける。
     if (kind === 'perturbation') {
       const calculateReference = renderer.calculate_reference.bind(renderer)
       const references = new Map()
       let cachedBytes = 0
       this.referenceCache = references
       renderer.calculate_reference = async (...args) => {
-        // Reuse only the exact same reference calculation. The renderer still
-        // chooses reference points afresh for every frame, preserving results.
+        // 条件が完全に一致する参照計算だけを再利用する。参照点は毎フレーム選び直して計算結果を保つ。
         const key = `${args.join(':')}:${renderer.max_iter}`
         const cached = references.get(key)
         if (cached) {
@@ -77,7 +75,7 @@ export class AnimationGpuSession {
           throw new Error('Animation reference memory limit reached')
         const reference = await calculateReference(...args)
         const size = reference.zBuffer.byteLength + reference.zqErrorBoundBuffer.byteLength
-        // Keep cache memory separate from the active frame's reference budget.
+        // キャッシュ容量は処理中のフレームの参照計算用メモリとは別に管理する。
         while (references.size && (cachedBytes + size > IMAGE_BUDGET / 4 || references.size >= 64)) {
           const oldest = references.keys().next().value
           const value = references.get(oldest)
@@ -156,7 +154,7 @@ export class AnimationGpuSession {
       convergenceSupersampling: analysis ? null : getConvergenceSupersampling(
         view.paletteComponent, view.iterationFunction, view.supersampling, frame.paletteDensity ?? this.targetDensity,
       ),
-      // Rebuild reference selection per frame; exact calculations are memoized.
+      // フレームごとに参照点を選び直し、同一の参照計算を再利用する。
       paramHash: this.token,
       resetCaches: true,
       onUpdate: onGpuUpdate,
@@ -169,7 +167,7 @@ export class AnimationGpuSession {
     device.pushErrorScope('validation')
     let failure
     try {
-      // process resolves only after readback/unmap, even if Stop was requested.
+      // 停止を要求されても、読み戻しとマッピング解除後に process が完了する。
       await renderer.process(task)
     } catch (error) {
       failure = error
@@ -227,7 +225,7 @@ export class AnimationGpuSession {
   }
 
   dispose() {
-    // Called only after prepare has settled, never while buffers are in flight.
+    // prepare の終了後、バッファの処理が完了してから呼ぶ。
     this.closed = true
     for (const remove of this.listeners) remove()
     for (const { renderer } of this.renderers.values()) {

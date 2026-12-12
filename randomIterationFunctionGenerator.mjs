@@ -158,8 +158,7 @@ function minimumDepthForOperators(operatorCount) {
 }
 
 /**
- * Generates a syntactically valid expression. The injected random source keeps
- * the generator deterministic in tests while the UI uses Math.random.
+ * 構文上正しい式を生成する。テストでは乱数源を注入して結果を再現し、UI では Math.random を使う。
  */
 export function generateRandomIterationFunction(configInput = {}, random = Math.random) {
   const config = normalizeRandomIterationFunctionConfig(configInput)
@@ -195,7 +194,7 @@ export function generateRandomIterationFunction(configInput = {}, random = Math.
   const maximumOperators = 2 ** (effectiveDepth - 1) - 1
   if (requestedOperatorCount > maximumOperators) {
     let excess = requestedOperatorCount - maximumOperators
-    // First discard optional occurrences above each selected lower bound.
+    // まず選択した下限を超えた任意の出現分を取り除く。
     for (const operator of ITERATION_FUNCTION_GENERATION_CATALOG.operators) {
       const removable = Math.max(0, targetCounts[operator] - config.operators[operator].min)
       const removed = Math.min(excess, removable)
@@ -204,8 +203,7 @@ export function generateRandomIterationFunction(configInput = {}, random = Math.
       if (excess === 0) break
     }
     if (excess > 0) {
-      // The requested lower bounds themselves cannot fit even after depth
-      // expansion, so relax them only as a final fallback.
+      // 深さを増やしても指定された下限を満たせない場合に限り、最後の手段として下限を緩和する。
       for (const operator of ITERATION_FUNCTION_GENERATION_CATALOG.operators) {
         const protectedCount = operator === compositionOperator ? 1 : 0
         const removable = Math.max(0, targetCounts[operator] - protectedCount)
@@ -259,7 +257,7 @@ export function generateRandomIterationFunction(configInput = {}, random = Math.
           ? `(${leaves[leafIndex]} ${argumentOperator} ${operand(random, config)})`
           : leaves[leafIndex]
         const selectedFunction = pickRegularFunction(random, config)
-        // Absolute-value bars cannot be nested in the parser's formula syntax.
+        // パーサーの式構文では絶対値の縦線を入れ子にできない。
         if (selectedFunction.id === 'abs' && argument.includes('|')) return
         leaves[leafIndex] = applyRegularFunction(argument, selectedFunction, random, config)
       }
@@ -275,7 +273,7 @@ export function generateRandomIterationFunction(configInput = {}, random = Math.
   }
 
   expression = removeNeutralArithmetic(expression, random)
-  // compileIterationFunction is the source-of-truth syntax validation.
+  // 構文の妥当性は compileIterationFunction で判定する。
   compileIterationFunction(expression)
   return { expression, adjustments, config }
 }

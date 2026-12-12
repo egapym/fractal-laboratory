@@ -168,7 +168,7 @@ test('Julia labels each period independently and skips a period whose regions ar
   assert.deepEqual(labels.map(({ period, x, y }) => [period, x, y]), [[5, 3.5, 5], [5, 10.5, 5], [1, 18, 5], [15, 25, 5]])
 })
 
-// Always compute the trap in a second pass, independent of the recorded trace.
+// 記録した軌道とは独立に、必ず2回目のパスでトラップを計算する。
 class SeparateTrapRenderer extends MandelbrotCustom {
   calculateOrbitTraps(...args) {
     this._trapReplay = null

@@ -29,9 +29,8 @@ function scalar(text) {
   return /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN
 }
 
-// Inspect the parser's structured complex operations, never estimate a
-// derivative from sample values: nonlinear/mixed c expressions must stay raw.
-// A residual is a z-dependent term that is independent of c.
+// パーサーの複素演算の構造を調べる。サンプルから導関数を推定すると、非線形または他の項と混在した c まで変換してしまう。
+// ここでいう残余項は z に依存し、c には依存しない項を指す。
 function affine(expression) {
   const number = scalar(expression)
   if (Number.isFinite(number)) return constant([number, 0])
@@ -97,8 +96,7 @@ function affine(expression) {
     }
   }
   if (/\b(?:cReal|cImag)\b/.test(expression)) return null
-  // Keep complete nonlinear z subexpressions intact; constants inside them
-  // belong to f(z), not to the separately added parameter transformation.
+  // z の非線形部分式は分割しない。その中の定数はパラメーター変換ではなく f(z) に属する。
   if (/\b(?:z|zReal|zImag|iterIndex|history|complexZAt|complexZDelay)\b/.test(expression)) {
     return { a: [0, 0], b: [0, 0], residual: true }
   }
@@ -106,11 +104,7 @@ function affine(expression) {
 }
 
 /**
- * For f(z) + a*c + b, display orbit hits at (z-b)/a so their axes match
- * ordinary parameter-plane rendering. Iteration, sampling and escape tests
- * still use the original formula/coordinates. Julia's axes already represent
- * z0, so Julia and expressions without a proven invertible affine c term keep
- * their original projection.
+ * f(z) + a*c + b の軌道は (z-b)/a に表示してパラメーター平面の座標軸に合わせる。反復・サンプリング・脱出判定には元の座標と式を使う。軸が z0 を表す Julia と、c の可逆なアフィン変換を確認できない式では元の投影を使う。
  */
 function calculateProjection(expression) {
   try {
@@ -131,11 +125,9 @@ function calculateProjection(expression) {
   }
 }
 
-// Prove the c coefficient structurally; numerical probes cannot distinguish
-// affine expressions from nonlinear expressions that agree at a few points.
+// 有限個の点で一致する非線形式とアフィン式を区別するため、式の構造から c の係数を求める。
 export function getBuddhabrotParameterCoefficient(expression) {
-  // Bypass the parser's scalar-JS shortcuts for common presets so all formulas
-  // reach the same structured complex-operation analysis.
+  // 共通プリセットのスカラー演算用の近道を避け、すべての式を同じ複素演算の構造として解析する。
   const parsed = isConvergenceIteration(expression)
     ? getParsedIteration(expression).seed
     : getParsedExpression(`(${expression}) + 0`)
@@ -152,8 +144,7 @@ export function getBuddhabrotProjection(expression, fractalType = 'custom') {
   return projection
 }
 
-// Emit only necessary operations. In particular, a quarter-turn becomes y/-x,
-// without zero multiplies, unit multiplies or a general matrix in the GPU loop.
+// 必要な演算だけを生成する。90度回転では y と -x を使い、GPU のループ内での不要な乗算や行列演算を省く。
 export function getBuddhabrotProjectionWGSL(projection) {
   const coordinate = (real, imag, offset) => {
     const terms = []

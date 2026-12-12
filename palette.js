@@ -96,17 +96,17 @@ export function getPalette(id) {
 
 export function initPallet(palette, density, rotate, _exp, max_iter) {
   const rgbaBuffer = new Uint8ClampedArray(max_iter * 4 + 20)
-  // 0 and 1 = transparent (skipped)
-  // 2 and 3 = color for points in the set (not diverged)
+  // 0 と 1 は透明として読み飛ばす。
+  // 2 と 3 は発散しなかった集合内の点の色。
   // スムージング時に 1 つずらして参照するため、先頭側を重ねて確保する
 
   // セット内の点の色を設定する (index 2 と 3)
   const [inSetR, inSetG, inSetB] = palette.inSetColor || [0, 0, 0]
-  rgbaBuffer[8] = inSetR // index 2 * 4
+  rgbaBuffer[8] = inSetR // 添字 2 × 4
   rgbaBuffer[9] = inSetG
   rgbaBuffer[10] = inSetB
   rgbaBuffer[11] = 255
-  rgbaBuffer[12] = inSetR // index 3 * 4
+  rgbaBuffer[12] = inSetR // 添字 3 × 4
   rgbaBuffer[13] = inSetG
   rgbaBuffer[14] = inSetB
   rgbaBuffer[15] = 255
@@ -191,7 +191,7 @@ class BlueGoldPalette extends NormalPalette {
     this.name = 'Blue & Gold'
     this.wavelengths = [80, 81, 85]
     this.mirrorPosition = 565
-    this.inSetColor = [0, 0, 0] // Black for points in the set
+    this.inSetColor = [0, 0, 0] // 集合内の点を黒にする。
   }
 
   getColor(v, rotate) {
@@ -216,7 +216,7 @@ class GrayScalePalette extends NormalPalette {
     this.name = name
     this.min = min
     this.max = max
-    this.inSetColor = [0, 0, 0] // Black for points in the set
+    this.inSetColor = [0, 0, 0] // 集合内の点を黒にする。
   }
 
   getColor(v, rotate) {
@@ -232,7 +232,7 @@ class SingleColorPalette extends NormalPalette {
     this.id = id
     this.name = name
     this.color = color
-    this.inSetColor = [0, 0, 0] // Black for points in the set
+    this.inSetColor = [0, 0, 0] // 集合内の点を黒にする。
   }
 
   getColor() {
@@ -258,7 +258,7 @@ class IndexedPalette extends NormalPalette {
     if (mirror) {
       this.colors = this.colors.concat(this.colors.slice(1, this.colors.length - 1).reverse())
     }
-    this.inSetColor = inSetColor || [0, 0, 0] // Default to black if not specified
+    this.inSetColor = inSetColor || [0, 0, 0] // 未指定なら黒を使う。
   }
 
   getColor(v, rotate) {
@@ -846,7 +846,7 @@ export class CustomOrbitTrapPalette extends OrbitTrapPalette {
 
   get patternColors() {
     const colors = this.colorsByPattern[this._colorPatternId]
-    // The two preset swatches represent a full Cross (Cosine) cycle.
+    // 2つのプリセット色見本で Cross (Cosine) の1周期を表す。
     if (this._colorPatternId === COLOR_PATTERN.COSINE_RGB &&
       CROSS_COSINE_SWATCHES.every((color, i) => color.every((channel, j) => channel === colors[i][j]))) {
       return undefined

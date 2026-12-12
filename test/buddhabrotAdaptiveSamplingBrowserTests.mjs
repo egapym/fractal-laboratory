@@ -9,8 +9,7 @@ try {
   assert(device, 'WebGPU unavailable')
   const rows = []
   try {
-    // c+5 requires seeds centered at -5. The old radius-4 disk at 0 misses
-    // the left half of the projected orbit domain; the derived disk covers all.
+    // c+5 の初期点は -5 を中心に選ぶ必要がある。原点中心・半径4の旧円盤では投影範囲の左半分が欠けるが、式から求めた円盤は全域を覆う。
     for (const gpu of [false, true]) {
       const runner = gpu
         ? new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) })

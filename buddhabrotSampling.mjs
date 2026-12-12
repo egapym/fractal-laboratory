@@ -1,19 +1,23 @@
 /** This file is part of Mandelbrot Formula Explorer. Licensed under GPL-3.0. */
-import { compileIterationFunction } from './customFunctionParser.mjs'
 import { getBuddhabrotParameterCoefficient } from './buddhabrotProjection.mjs'
+import { compileIterationFunction } from './customFunctionParser.mjs'
 
-// Only first-step survivors can contribute orbit points: the escaping point
-// itself is excluded by both samplers. For z1=a*c+b their domain is an exact disk.
+// 両サンプラーとも脱出点を除くため、初回の反復で脱出しない点だけが軌道に寄与する。z1=a*c+b ならその範囲は円盤になる。
 export function getInitialBuddhabrotSamplingRange({
-  iterationFunction = 'z*z + c', fractalType = 'custom',
-  z0Real = 0, z0Imag = 0, escapeRadius = 4,
+  iterationFunction = 'z*z + c',
+  fractalType = 'custom',
+  z0Real = 0,
+  z0Imag = 0,
+  escapeRadius = 4,
 } = {}) {
   const disk = (x, y, radius) => ({
-    samplingCenter: { x: x || 0, y: y || 0 }, samplingZoom: 2 / radius, samplingRadius: radius,
+    samplingCenter: { x: x || 0, y: y || 0 },
+    samplingZoom: 2 / radius,
+    samplingRadius: radius,
   })
   const fallback = () => disk(0, 0, 4)
   if (!(escapeRadius > 0) || !Number.isFinite(escapeRadius)) return fallback()
-  // Julia samples z0 rather than c; initial points outside R never contribute.
+  // Julia では z0 をサンプリングし、半径 R の外にある初期点は計上しない。
   if (fractalType === 'julia' || fractalType === 'julia-custom') return disk(0, 0, escapeRadius)
   try {
     const a = getBuddhabrotParameterCoefficient(iterationFunction)
@@ -24,9 +28,13 @@ export function getInitialBuddhabrotSamplingRange({
     const radius = escapeRadius / magnitude
     const x = -(b[0] * (a[0] / magnitude) + b[1] * (a[1] / magnitude)) / magnitude
     const y = -(b[1] * (a[0] / magnitude) - b[0] * (a[1] / magnitude)) / magnitude
-    // The same domain is sent to float32 GPU uniforms/shader constants.
-    if (![x, y, radius, 2 / radius].every((value) => Number.isFinite(Math.fround(value))) ||
-        Math.fround(radius) <= 0 || Math.fround(2 / radius) <= 0) return fallback()
+    // 同じ範囲を GPU の float32 のユニフォームとシェーダー定数に渡す。
+    if (
+      ![x, y, radius, 2 / radius].every((value) => Number.isFinite(Math.fround(value))) ||
+      Math.fround(radius) <= 0 ||
+      Math.fround(2 / radius) <= 0
+    )
+      return fallback()
     return disk(x, y, radius)
   } catch {
     return fallback()
@@ -50,7 +58,9 @@ export class FixedBuddhabrotSamples {
     this.createSeed = createSeed
     this.views = new Map()
   }
-  clear() { this.views.clear() }
+  clear() {
+    this.views.clear()
+  }
   reseed(kind) {
     const view = this.views.get(kind)
     if (view) view.sampleSeed = this.createSeed()

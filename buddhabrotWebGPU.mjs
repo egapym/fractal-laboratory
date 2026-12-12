@@ -185,8 +185,7 @@ export class BuddhabrotWebGPU {
       this._cachedBuffers.bBuf = bBuf
       this._cachedBuffers.highBuffers = null
     }
-    // A carry word preserves exact integer contributions without forcing a
-    // full-image CPU readback every few hundred long orbits.
+    // 桁上がり用ワードで整数の寄与を正確に保ち、長い軌道を数百本描くたびに全画像を CPU へ読み戻すのを避ける。
     this._cachedBuffers.highBuffers ||= Array.from({ length: 3 }, () =>
       device.createBuffer({ size: bufSize,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }))
@@ -305,7 +304,7 @@ export class BuddhabrotWebGPU {
       len <= maxGroups * 64 && len * 8 <= (device.limits?.maxStorageBufferBindingSize || 134217728)
     const samplingRadius = Number.isFinite(params.samplingRadius) && params.samplingRadius > 0 ? params.samplingRadius : 0
     const sampleCoordinates = `  let spt = u.samplesPerThread;
-  // Uniform-only values are constant throughout sampling.
+  // ユニフォームだけで決まる値はサンプリング中に変化しない。
   let iterationLimit = u.maxIter;
   ${convergence ? '' : 'let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;'}
   // サンプリングで繰り返し使う不変値を先に計算しておく
@@ -325,7 +324,7 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
 
 	    let c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), u.isJulia != 0u);
 	    var z = select(vec2<f32>(u.z0x, u.z0y), sample, u.isJulia != 0u);
-	    // An already escaped initial point contributes no density in either mode.
+	    // 初期点がすでに脱出していれば、どちらのモードでも密度に加算しない。
     if (${outsideOrbit('z')}) { continue; }
 `
     const escapePass = (limit) => `	    var escaped = false;
@@ -454,7 +453,7 @@ fn classify(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (id >= min(u.invocations, u.invocationEnd)) { return; }
 ${sampleCoordinates}
 ${escapePass('min(32u, iterationLimit)')}
-  // Classification only schedules work; replay alone decides whether to draw.
+  // 分類は処理順だけを決め、描画の可否は再計算時に決める。
   if (escaped || iter >= iterationLimit) {
     let slot = atomicAdd(&sampleCounts[0], 1u);
     sampleIds[slot] = id;
@@ -479,7 +478,7 @@ ${compactSamples ? `
 ${sampleCoordinates}
 ${escapePass('iterationLimit')}
 	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { continue; }
-	  // Compute the band denominator once per accepted orbit, outside replay.
+	  // 採用した軌道ごとに、再計算の前に色帯の分母を一度求める。
 	  let iterationDenominator = f32(max(1u, iterationLimit));
 	  // z0 から軌道をもう一度たどり、密度へ加算する
 	  z = select(vec2<f32>(u.z0x, u.z0y), sample, u.isJulia != 0u);
@@ -521,11 +520,9 @@ ${historyReset}
         addDensity(idx0, contribVec0.xyz);
       }
     }
-    // Replay every accepted point, just like the CPU. Pixel overlap can hide
-    // later motion at another zoom and must not discard later palette colors.
+    // CPU と同様に採用した全点を再計算する。画素が重なっていても倍率によって動きが見えるため、後続の色を捨てない。
     ${cacheOrbitDensity ? `
-    // Keep the two most recent pixels locally. Stationary/two-pixel tails
-    // retain every quantized color, but issue atomics only on eviction/end.
+    // 直近の2画素をローカルに保持する。静止・2画素間を移動する軌道でも量子化した色をすべて蓄積し、追い出し時と終了時だけアトミック加算する。
     var cachedPixel0 = 0xffffffffu;
     var cachedPixel1 = 0xffffffffu;
     var cachedColor0 = vec3<u32>(0u);
@@ -538,7 +535,7 @@ ${historyBefore('oi')}
       ${wgslIterationStep(customWGSLIteration, '_tmp_iter')}
 ${historyAfter('oi')}
       if (${outsideOrbit('_tmp_iter')}) {
-        // The escape point is excluded from density accumulation.
+        // 脱出点は密度の累積対象から除く。
         break;
       }
       z = _tmp_iter;
@@ -665,7 +662,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     device.queue.writeBuffer(uniformBuf, 68, isJuliaView.buffer, 0, isJuliaView.byteLength)
     const juliaView = new Float32Array([params.juliaRe ?? 0, params.juliaIm ?? 0])
     device.queue.writeBuffer(uniformBuf, 72, juliaView.buffer, 0, juliaView.byteLength)
-    // Sampling coordinates are independent of the display transform at offset 44.
+    // サンプル座標はオフセット44の表示変換とは独立している。
     const samplingCenter = params.samplingCenter || params.center
     const samplingView = new Float32Array([
       samplingCenter?.x ?? 0.0,
@@ -782,7 +779,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     device.queue.writeBuffer(bandContribBuf, 0, bandContribs.buffer, 0, bandContribs.byteLength)
 
-    // Clear on the GPU; avoid allocating and uploading a full-sized CPU zero array.
+    // CPU で画像大のゼロ配列を確保・転送せず、GPU 上でクリアする。
     const zeroEncoder = device.createCommandEncoder()
     zeroEncoder.clearBuffer(rBuf)
     zeroEncoder.clearBuffer(gBuf)
@@ -803,9 +800,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const MAX_SAMPLES_PER_THREAD = 1
     const MAX_SAMPLES_PER_BATCH = Math.max(1, invocations)
 
-    // Continuous/interactive rendering drains the histogram into CPU densities.
-    // Finite previews only read it: retain exact integer totals so preview timing
-    // cannot change the final density through repeated Float32 accumulation.
+    // 連続描画と対話描画ではヒストグラムを CPU の密度に移してクリアする。
+    // 有限描画のプレビューでは読み取りだけを行う。整数の累計を保ち、Float32 の加算回数によって最終密度が変化するのを防ぐ。
     const accumulateDensity = continuous || params.interactive
     let hasReadDensity = false
     const readDensity = async () => {
@@ -869,15 +865,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sampleOffset = 0
     const invocationEndAndOffset = new Uint32Array(3)
     let samplesRemaining = totalSamples
-    // At 800x600/1000 iterations this allows eight batches. Larger or deeper
-    // jobs queue fewer batches so Stop does not inherit an unbounded backlog.
+    // 800×600・1000反復では8バッチを許容する。大きな画像や深いズームでは待機バッチを減らして停止の遅延を抑える。
     const completionBatchCount = params.interactive ? 1 : Math.max(1, Math.min(8,
       Math.floor(3_840_000_000 / (invocations * Math.max(1000, this.maxIter)))))
     let pendingSamples = 0
     let queuedBatches = 0
-    // Animation changes uniforms for every frame, but its shader, histogram
-    // layout and sample queue capacity usually stay identical. Keep one bounded
-    // pipeline/queue set rather than compiling and allocating for every frame.
+    // アニメーションのユニフォームは毎フレーム変わるが、シェーダー、ヒストグラム配置、キュー容量は通常共通。パイプラインとキューを再利用してフレームごとのコンパイルと確保を避ける。
     const samplingBuffers = [uniformBuf, rBuf, gBuf, bBuf, bandBuf, bandContribBuf, ...highBuffers]
     let sampling = this._animationSampling
     const matches = sampling?.device === device && sampling.code === wgsl &&
@@ -935,15 +928,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         pendingSamples += samplesThisBatch
         sampleOffset += samplesThisBatch
         queuedBatches++
-        // writeBuffer/submit are ordered on the queue. Bound queued work to keep
-        // Stop responsive while avoiding a host round trip for every dispatch.
+        // writeBuffer と submit はキューの順で実行される。待機量に上限を設け、投入ごとの応答待ちを避けながら停止操作に応じる。
         if (queuedBatches < completionBatchCount && samplesRemaining > samplesThisBatch) {
           samplesRemaining -= samplesThisBatch
           continue
         }
 
-        // Notify progress after this bounded group completes. Queue ordering
-        // already preserves uniform writes and dispatches between batches.
+        // このグループの完了後に進捗を通知する。バッチ間のユニフォーム書き込みと投入の順序はキューが保証する。
         if (device.queue && typeof device.queue.onSubmittedWorkDone === 'function') {
           // GPU 完了待ちと abort を競合させ、stop() で中断できるようにする
           const waitRes = await Promise.race([device.queue.onSubmittedWorkDone(), this._abortPromise])
@@ -952,8 +943,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // ここまでにたまった密度だけでも読み戻し、画面が空白にならないようにする
             try {
               await readDensity()
-              // The readback is queued after every dispatch in this batch;
-              // successful mapping proves these submitted samples finished.
+              // バッチの全投入後に読み戻しを予約するため、マッピングの成功時には対象サンプルの処理が終わっている。
               this.onProgress({ delta: pendingSamples, total: totalSamples })
             } catch (abortReadErr) {
               console.warn(
@@ -995,8 +985,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       })
       return
     } finally {
-      // Includes Stop/readback errors; GPU queue IDs are never retained by a
-      // cancelled navigation renderer or a later render generation.
+      // 停止・読み戻しのエラーも対象。取り消した描画や次世代の描画に GPU のキュー ID を引き継がない。
       if (!params.reusePipelines) sampling.destroy()
     }
 
@@ -1004,8 +993,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   initGpu() {
-    // Hand the prepared device to one runner. Subsequent jobs keep their own
-    // device and queue, as a stopped job can still have submitted commands.
+    // 準備したデバイスは一つの描画処理に渡す。停止後も投入済みの命令が残り得るため、次のジョブには別のデバイスとキューを使う。
     const device = preparedDevice
     preparedDevice = undefined
     return device || requestBuddhabrotDevice()
@@ -1131,7 +1119,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (params.gpu) {
       try {
         // 必要な storage buffer をこの device が束縛できるか確認する
-        const bufSize = this.width * this.height * 4 // bytes per channel
+        const bufSize = this.width * this.height * 4 // チャンネル当たりのバイト数
         const curMax = device.limits?.maxStorageBufferBindingSize || 0
         if (bufSize > curMax) {
           console.warn(
@@ -1254,7 +1242,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // 結果を書き込む GPU バッファを作り、後で CPU 側へ読み戻す
     try {
-      const resultBufferSize = this.width * this.height * 4 * 3 // 3 channels float32
+      const resultBufferSize = this.width * this.height * 4 * 3 // float32 の3チャンネル
       const gpuBuffer = device.createBuffer({
         size: resultBufferSize,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE,
@@ -1386,7 +1374,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  // Animation owns a dedicated runner. Call after start() and readbacks settle.
+  // アニメーション専用の描画処理。start() と読み戻しが終わってから呼ぶ。
   dispose() {
     this.stop()
     this._cpuRunner?.terminate?.()
@@ -1483,7 +1471,7 @@ export async function colorMapDensity({ rBuf, gBuf, bBuf, width, height, brightn
       let gv = inBuf[base + 1u];
       let bv = inBuf[base + 2u];
       let values = max(vec3<f32>(rv, gv, bv), vec3<f32>(0.0)) * params.densityScale * (params.brightness / ${BUDDHA_REFERENCE_BRIGHTNESS});
-      // Match CPU expm1 near zero: subtraction loses faint detail at low Gamma.
+      // ゼロ付近を CPU の expm1 に合わせ、低ガンマ時の減算で淡い模様が失われるのを防ぐ。
       let shoulder = select(vec3<f32>(1.0) - exp(-values),
         values * (vec3<f32>(1.0) - values * 0.5 + values * values / 6.0),
         values < vec3<f32>(0.001));
@@ -1501,7 +1489,7 @@ export async function colorMapDensity({ rBuf, gBuf, bBuf, width, height, brightn
     compute: { module, entryPoint: 'main' },
   })
 
-  // Shared metering keeps GPU, CPU, and Stop-preserved frames at the same exposure.
+  // GPU、CPU、停止時に保持したフレームで同じ測光条件を使う。
   const densityScale = getDensityExposure(rBuf, gBuf, bBuf)
   const uniformData = new Float32Array([densityScale, brightness, gamma, 0])
   // 16 byte 境界に合わせつつ width / height も入れる

@@ -109,7 +109,7 @@ async function run(name, repeat) {
     const calculate = renderer.mandelbrot_high_precision.bind(renderer)
     renderer.mandelbrot_high_precision = (...args) => { stats.references++; return calculate(...args) }
   }
-  // The benchmark shares a device across cases; session disposal must not own it.
+  // ベンチマークではケース間でデバイスを共有するため、セッション終了時にデバイスを破棄しない。
   const originalDispose = session.dispose.bind(session)
   session.dispose = () => {
     if (session.runner?.devicePromise) session.runner.devicePromise = null

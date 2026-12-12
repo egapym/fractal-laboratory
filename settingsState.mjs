@@ -1,5 +1,4 @@
-// Settings not already represented by the fractal/palette model. Keep transient
-// actions (Jump To, file picker, playback) out of this list.
+// フラクタルとパレットのモデルに含まれない設定。Jump To、ファイル選択、再生などの一時的な操作は含めない。
 export const SETTING_CONTROL_IDS = [
   'gpu', 'fullres', 'supersampling',
   'orbit-toggle', 'orbit-mode', 'orbit-gradient-toggle', 'coordinate-grid-toggle', 'detail-toggle',
@@ -85,7 +84,7 @@ function encodeBytes(bytes) {
 
 export function decodeSettings(encoded) {
   const binary = atob(encoded)
-  // Old permalinks used Latin-1 btoa(JSON.stringify(...)).
+  // 旧 Permalink では Latin-1 の btoa(JSON.stringify(...)) を使っていた。
   try {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(
       Uint8Array.from(binary, (char) => char.charCodeAt(0)),

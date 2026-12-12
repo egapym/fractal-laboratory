@@ -184,8 +184,7 @@ self.onmessage = (e) => {
     }
     // 本番ではデバッグメッセージは出さない
     runSampling({ ...data, iterationFunctionCompiled: compiledIter }).then(() => {
-      // An old async sampling loop can resume after a newer start message.
-      // It must not emit completion for the newer job.
+      // 新しい開始指示の後で古い非同期ループが再開しても、新しいジョブの完了通知は送らない。
       if (running && currentJobId === jobId) {
         postMessage({ type: 'done', jobId })
       }
@@ -241,8 +240,7 @@ async function runSampling(opts) {
   const projection = getBuddhabrotProjection(opts.iterationFunction, fractalType)
   const projectPoints = !projection.identity
   const { xx, xy, yx, yy, tx, ty } = projection
-  // Only unusually large radii need separate component-limit checks. For
-  // normal radii the squared-magnitude comparison rejects huge values too.
+  // 成分ごとの上限確認は極端に大きい半径でだけ必要。通常は絶対値の二乗の比較で十分に大きい値も除ける。
   const checkComponentLimit = escapeRadiusSq >= 1e40
   const fixedJuliaRe = typeof opts.juliaRe === 'number' ? opts.juliaRe : 0
   const fixedJuliaIm = typeof opts.juliaIm === 'number' ? opts.juliaIm : 0
@@ -276,7 +274,7 @@ async function runSampling(opts) {
   // 表示の上端から下端に向けて、虚部は減る。
   const top = -center.y + (1 / zoom) * SAMPLING_CONFIG.VIEW_SPAN * aspect
   const bottom = -center.y - (1 / zoom) * SAMPLING_CONFIG.VIEW_SPAN * aspect
-  // Sampling may use the initial view while orbit hits still map to the current view.
+  // 初期表示の範囲からサンプリングする場合も、軌道は現在の表示座標に投影する。
   const samplingCenter = opts.samplingCenter || center
   const samplingRadius = Number.isFinite(opts.samplingRadius) && opts.samplingRadius > 0 ? opts.samplingRadius : 0
   const samplingZoom = opts.samplingZoom || zoom
@@ -289,9 +287,7 @@ async function runSampling(opts) {
   const sampleWidth = sampleRight - sampleLeft
   const sampleHeight = sampleBottom - sampleTop
 
-  // Fixed/Initial sampling can replay exact accepted points and skip rejected
-  // orbits across animation frames. View projection and coloring still run for
-  // every point. A bounded cache falls back to recomputing uncached trajectories.
+  // 取得範囲を固定するとアニメーションの各フレームで採用点を再利用し、不採用点を省ける。投影と配色は毎回行い、容量制限でキャッシュできない軌道は再計算する。
   const cacheBudget = Math.min(32 * 1024 ** 2, Math.max(0, Number(opts.orbitCacheBytes) || 0))
   const cacheKey = cacheBudget && renderDelay === 0 && Number.isSafeInteger(samples) &&
     samples > 0 && samples <= cacheBudget / 2 && opts.sampleSeed !== undefined
@@ -449,8 +445,8 @@ async function runSampling(opts) {
 
   const useBands = bandsLen > 0
   const gradient = paletteStops?.gradient === true
-  // Each band starts at its configured color and blends to the next color.
-  // Keep the final color constant, and skip zero-width bands via band selection.
+  // 各色帯は設定色から始まり、次の色に向けて補間する。
+  // 最終色は一定に保ち、幅がゼロの色帯は選択時に飛ばす。
   const gradientColor = (bi, frac, channel) => {
     const offset = bi * 3
     if (bandColors[offset] === 0 && bandColors[offset + 1] === 0 && bandColors[offset + 2] === 0) return 0
@@ -477,7 +473,7 @@ async function runSampling(opts) {
     const x = mixBuddhabrotSampleWord(sampleIndex ^ streamKey)
     const randomX = x / 0x100000000
     const randomY = mixBuddhabrotSampleWord(streamKey ^ x ^ 0x9e3779b9) / 0x100000000
-    // sqrt(u) gives uniform area density throughout the disk, without rejection.
+    // sqrt(u) を使うと棄却なしで円盤内を面積に対して一様にサンプリングできる。
     const radius = samplingRadius ? samplingRadius * Math.sqrt(randomX) : 0
     const angle = samplingRadius ? 2 * Math.PI * randomY : 0
     const sampleRe = samplingRadius ? samplingCenter.x + radius * Math.cos(angle) : sampleLeft + randomX * sampleWidth
@@ -529,8 +525,7 @@ async function runSampling(opts) {
           x2 = zx * zx - zy * zy + cr
           y2 = 2 * zx * zy + ci
         }
-        // Negating <= rejects NaN as well as out-of-radius values, without
-        // separate finite/absolute-value checks on every ordinary iteration.
+        // <= の否定で半径外と NaN の両方を除き、通常の反復での個別の有限値・絶対値判定を省く。
         if (
           !(x2 * x2 + y2 * y2 <= escapeRadiusSq) ||
           (checkComponentLimit && (Math.abs(x2) >= 1e20 || Math.abs(y2) >= 1e20))
@@ -554,8 +549,7 @@ async function runSampling(opts) {
         rememberOrbit(sampleIndex, trajBuf.subarray(0, trajLen * 2))
     }
 
-    // Color components retain the original Float32 palette rounding, followed
-    // by double-precision multiplication and Float32 density accumulation.
+    // 色成分は元のパレットと同じ Float32 の丸めを保ち、倍精度で乗算して Float32 の密度に加算する。
     let colorR = 0
     let colorG = 0
     let colorB = 0
@@ -577,12 +571,11 @@ async function runSampling(opts) {
     }
 
     const points = cachedPoints || (stepped ? trajBuf.slice(0, trajLen * 2) : trajBuf)
-    // Prime the trajectory without drawing: every active orbit starts at step zero.
+    // 全軌道がステップ0から始まるよう、描画せずに軌道を初期化する。
     if (stepped) yield true
 
-    // Pixel overlap is not orbit convergence: zoom can reveal later motion,
-    // and even a stationary orbit must retain its later palette contributions.
-    // Replay every accepted point, independently of the display or seed lock.
+    // 同じ画素を通っても軌道が収束したとは限らない。拡大で後続の動きが見える場合があり、静止していても後の色の寄与は残す。
+    // 表示やシード固定の有無にかかわらず採用した全点を再計算する。
     // Buddhabrot worker ではスーパーサンプリングを省略し、
     // 1 サンプルマッピングのみを使う
     for (let k = 0; k < trajLen; k++) {
@@ -606,7 +599,7 @@ async function runSampling(opts) {
         const idx = py * chunkW_local + px
         if (useBands) {
           if (!perTrajectory) {
-            // k increases monotonically: an earlier band cannot match again.
+            // k は単調に増えるため、以前の色帯には戻らない。
             const frac = k / iterationDenominator
             while (pointBand < bandsLen && frac >= bandCums[pointBand]) pointBand++
             const offset = Math.min(pointBand, bandsLen - 1) * 3
@@ -643,15 +636,14 @@ async function runSampling(opts) {
   let nextSample = 0
   let completedSamples = 0
   let invisibleSteps = 0
-  // Yield often enough for Stop/live controls, without paying a timer roundtrip
-  // for every 100 cheap samples. This clock controls scheduling only.
+  // 軽いサンプル100件ごとのタイマー待ちを避けつつ、停止や設定変更を受け取るため定期的に制御を返す。この時計はスケジューリングだけに使う。
   let sliceStarted = Date.now()
   const displayInterval = opts.interactive ? 0 : SAMPLING_CONFIG.FULL_SPEED_DISPLAY_INTERVAL_MS
   let lastDensityFlush = sliceStarted
 
   while (jobCtx.isActive() && (nextSample < samples || trajectories.length > 0)) {
     if (renderDelay === 0) {
-      // Keep immediate rendering on the original full-trajectory mapping path.
+      // 即時描画には元の軌道全体の投影処理を使う。
       if (trajectories.length > 0) {
         const trajectory = trajectories.shift()
         while (!trajectory.next().done && jobCtx.isActive()) {}
@@ -660,15 +652,14 @@ async function runSampling(opts) {
         drawTrajectory().next()
       }
       completedSamples++
-      // Preserve the first frame's Float32 chunk boundaries while replaying,
-      // regardless of how much faster cached trajectories become.
+      // キャッシュで再計算が速くなっても、最初のフレームと同じ Float32 のチャンク境界を保つ。
       if (orbitCache?.complete && orbitCache.flushes.has(completedSamples)) flushSparse(jobCtx)
       if (
         completedSamples % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0 &&
         Date.now() - sliceStarted >= SAMPLING_CONFIG.COOPERATIVE_TIME_SLICE_MS
       ) {
-        // Finite and continuous jobs share the same hot loop and display cadence.
-        // Always flush the final remainder after the loop, even for short jobs.
+        // 有限描画と連続描画で反復ループと表示間隔を共通にする。
+        // 短いジョブでもループ後に残りを必ず反映する。
         if (!orbitCache?.complete && Date.now() - lastDensityFlush >= displayInterval) {
           flushSparse(jobCtx)
           if (orbitCache) orbitCache.flushes.add(completedSamples)
@@ -687,8 +678,8 @@ async function runSampling(opts) {
       continue
     }
 
-    // Batch size controls concurrent sampled coordinates, never steps along one orbit.
-    // On a decrease, extra trajectories wait; on an increase, new slots start at step zero.
+    // バッチサイズは同時に処理する座標数を指定する。一つの軌道内のステップ数は変えない。
+    // 枠を減らすと余分な軌道は待機し、増やした枠ではステップ0から始める。
     while (trajectories.length < activeSlotCount() && nextSample < samples && jobCtx.isActive()) {
       nextSample++
       const trajectory = drawTrajectory(true)
@@ -719,7 +710,7 @@ async function runSampling(opts) {
       if (jobCtx.shouldStop()) break
       jobCtx.sendProgress(completedSamples, samples)
     } else if (++invisibleSteps % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0) {
-      // Invisible or black-band trajectories still accept Stop and live settings.
+      // 非表示や黒い色帯の軌道でも停止と設定変更を受け付ける。
       await new Promise((resolve) => setTimeout(resolve, 0))
       if (jobCtx.shouldStop()) break
       jobCtx.sendProgress(completedSamples, samples)

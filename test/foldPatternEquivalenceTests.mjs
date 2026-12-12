@@ -1,9 +1,9 @@
 /*
- * Fold pattern equivalence tests
+ * 折り畳みパターンの等価性テスト
  *
- * Based on bertbaron/mandelbrot by Bert Baron
- * This file is part of the Mandelbrot Formula Explorer project.
- * Licensed under GPL-3.0. See LICENSE file for details.
+ * Bert Baron による bertbaron/mandelbrot を基に作成。
+ * Mandelbrot Formula Explorer プロジェクトの一部。
+ * GPL-3.0 に基づき提供。詳細は LICENSE を参照。
  *
  */
 

@@ -99,7 +99,7 @@ async function checkReferenceBoundaryAndFinalReadback() {
   device.pushErrorScope('validation')
   try {
     renderer.max_iter = 1000
-    // Escapes on the last allowed iteration and appends the escape-value point.
+    // 許容される最後の反復で脱出し、脱出値を示す点を追加する。
     const ref = await renderer.calculate_reference(fxp.fromNumber(0.2500098571777344, 64).bigInt, 0n, 64n, 64, 256)
     assert(ref.zBuffer.byteLength === 8016, 'Fixture no longer reproduces the reported 8016-byte orbit')
     const params = { w: 7, h: 5, indices: new Uint32Array(35), max_iter: 1000, doSmooth: true, bailout: 256, supersampling: 0 }
@@ -189,7 +189,7 @@ async function run() {
     assert(renderer.pipeline.pipeline === pipeline, 'Uniform-only change recompiled the shader')
     equal(reference, await renderer.renderDirect(params))
 
-    // Exercise device buffer-limit fallback at a small size instead of allocating a huge image.
+    // 巨大な画像を確保せず、小さいサイズでデバイスのバッファ上限に対する代替経路を検証する。
     renderer.pipeline.disposeResources()
     const limitedDevice = new Proxy(device, {
       get(target, key) {
@@ -207,7 +207,7 @@ async function run() {
     renderer.pipeline.devicePromise = Promise.resolve(device)
     equal(reference, await renderer.renderDirect(params))
 
-    // A mapping rejection must release the cached resources and allow the next render to recover.
+    // マッピング失敗時にキャッシュを解放し、次の描画で復旧できること。
     renderer.pipeline.resources.readBuffers[0].mapAsync = async () => { throw new Error('injected mapping failure') }
     let rejected = false
     try { await renderer.renderDirect(params) } catch { rejected = true }

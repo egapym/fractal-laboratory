@@ -1,4 +1,4 @@
-// Standalone benchmark; no timing instrumentation is added to the application.
+// アプリに計測処理を加えず、単独で実行するベンチマーク。
 // BUDDHA_REFERENCE_WORKER=/path/to/old-worker.mjs node test/buddhabrotCpuBenchmark.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -72,8 +72,7 @@ try {
       }
       run.worker.on('message', run.collect)
     }
-    // Alternate versions so JIT warmup, temperature and background work do not
-    // systematically favor the version measured later. Exclude two warmups.
+    // 後に測る版が JIT の暖機、温度、バックグラウンド処理で有利にならないよう交互に実行する。最初の暖機2回は除く。
     for (let trial = 0; trial < repetitions + 2; trial++) {
       for (const run of trial % 2 ? runs.toReversed() : runs) {
         run.chunks = 0

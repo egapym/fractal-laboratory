@@ -44,7 +44,7 @@ try {
     toggle(doc, 'orbit-toggle', true)
     const canvas = doc.getElementById(julia ? 'julia-canvas' : 'mandelbrot-canvas')
     const overlay = doc.getElementById(julia ? 'julia-orbit-canvas' : 'orbit-canvas')
-    // Synthetic pointers cannot acquire native capture.
+    // 合成ポインターではネイティブのキャプチャを取得できない。
     canvas.setPointerCapture = () => {}
     for (const pinned of [false, true]) {
       const rect = canvas.getBoundingClientRect()

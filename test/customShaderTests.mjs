@@ -8,12 +8,11 @@ export async function checkCustomShaderParity(device) {
   const create = () => new MandelbrotCustomWebGPU({ onGpuUpdate() {} }, new WorkerContext(),
     error => { throw new Error(error) }, { devicePromise: Promise.resolve(device) })
   const baseline = create()
-  // Keep the frozen loop implementation as the scheduling reference, while
-  // applying the intentional escape/coloring corrections to both versions.
+  // スケジューリングの基準には固定版のループを使い、脱出と配色の意図的な修正は比較する両方に適用する。
   baseline.pipeline.generateShader = function (iteration, doSmooth, supersampling, historyRequirements) {
     return legacyCustomShader.call(this, iteration.step, doSmooth, undefined, supersampling, historyRequirements)
-      .replace('// Treat as diverged\n      break;',
-        'z = vec2<f32>(1e20, 0.0);\n      zq = 1e30;\n      break;')
+      .replace('if (!is_valid) {',
+        'if (!is_valid) {\n      z = vec2<f32>(1e20, 0.0);\n      zq = 1e30;')
       .replace('iter >= 0 && zq > 4.0', 'iter >= 0 && zq > 1.0')
       .replace('iter = i32(floor(f32(iter) + 1.0 - nu));',
         'iter = max(0, i32(floor(f32(iter) + 1.0 - nu)));')
@@ -32,7 +31,7 @@ export async function checkCustomShaderParity(device) {
   device.pushErrorScope('validation')
   try {
     for (const iterationFunction of expressions) {
-      // Also cover the shared iterate() helper through the existing SS path.
+      // 既存のスーパーサンプリング経路でも共通の iterate() を検証する。
       for (const supersampling of [0, 2]) for (const doSmooth of [false, true]) {
         for (const [max_iter, z0] of [[1, [0, 0]], [2, [0.25, -0.1]], [1000, [0, 0]], [1000, [32, 0]]]) {
           const params = {

@@ -5,14 +5,11 @@
  */
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
-import { getBuddhabrotSampleSeed } from './buddhabrotSampling.mjs'
 import { getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
+import { getBuddhabrotSampleSeed } from './buddhabrotSampling.mjs'
 import { createWorkerFrom } from './workerLoader.mjs'
 
-// CPU Buddhabrot is recreated when its view is rerendered, but a Worker does
-// not need to be recreated with it.  Keeping idle workers avoids refetching
-// the module (and its imports) for every Render click.  Workers are released
-// only after stop/terminate and remain owned by this page until it unloads.
+// CPU 描画をやり直すときも待機中の Worker は再利用し、Render のたびにモジュールと依存先を取得するのを防ぐ。ページが所有し、停止・終了後に解放する。
 const idleWorkers = []
 let nextRunnerId = 0
 
@@ -32,20 +29,22 @@ async function createBuddhabrotWorker() {
 
 export async function prepareBuddhabrotWorkers(workerCount) {
   const missing = Math.max(0, workerCount - idleWorkers.length)
-  await Promise.allSettled(Array.from({ length: missing }, async () => {
-    idleWorkers.push(await createBuddhabrotWorker())
-  }))
+  await Promise.allSettled(
+    Array.from({ length: missing }, async () => {
+      idleWorkers.push(await createBuddhabrotWorker())
+    }),
+  )
 }
 
 function releaseWorker(worker) {
   worker.onmessage = null
   try {
-    // The next start is delivered after this stop on the same Worker.
-    // Job IDs keep any queued replies from reaching the new runner.
+    // 同じ Worker への次の開始指示は、この停止指示の後に届く。
+    // キューに残った古い応答をジョブ ID で除外する。
     worker.postMessage({ cmd: 'stop' })
     idleWorkers.push(worker)
   } catch (_e) {
-    // A worker that is no longer usable must not be put back in the pool.
+    // 利用できなくなった Worker はプールに戻さない。
     try {
       worker.terminate()
     } catch (_ignored) {}
@@ -165,7 +164,10 @@ export class BuddhabrotRunner {
     this.running = false
     // 各軌道を 1 ステップずつ進める間隔（ミリ秒）。
     this.renderDelay = options.renderDelay ?? 0
-    this.renderPointBatchSize = normalizeRenderPointBatchSize(options.renderPointBatchSize, this.maxRenderPointBatchSize)
+    this.renderPointBatchSize = normalizeRenderPointBatchSize(
+      options.renderPointBatchSize,
+      this.maxRenderPointBatchSize,
+    )
     // 描画セッション管理用の ID。古い worker メッセージを除外する
     this._runnerId = ++nextRunnerId
     this._currentJobId = null
@@ -185,9 +187,7 @@ export class BuddhabrotRunner {
     for (let i = 0; i < this.workerCount; i++) {
       const p = acquireWorker()
         .then((w) => {
-          // terminate() can run while an asynchronously created worker is
-          // still loading.  Return that worker to the pool instead of leaking
-          // it or attaching it to a disposed runner.
+          // 非同期で生成した Worker の読み込み中に terminate() が呼ばれることがある。その Worker はプールに戻してリークや破棄済みの描画処理への接続を防ぐ。
           if (this._terminated) {
             releaseWorker(w)
             return null
@@ -263,8 +263,7 @@ export class BuddhabrotRunner {
     this._assignTrajectorySlots()
   }
 
-  // Divide the global concurrency budget; completed workers release their slots
-  // immediately instead of holding up the remaining workers.
+  // 並列数の上限を分配し、終了した Worker は直ちに枠を解放する。
   _assignTrajectorySlots(notify = true) {
     const slots = this.workers.map(() => 0)
     let remaining = this.renderPointBatchSize
@@ -284,7 +283,8 @@ export class BuddhabrotRunner {
     if (notify) {
       this.workers.forEach((worker, i) => {
         worker.postMessage({
-          cmd: 'setPointBatchSize', renderPointBatchSize: this.renderPointBatchSize,
+          cmd: 'setPointBatchSize',
+          renderPointBatchSize: this.renderPointBatchSize,
           trajectorySlots: slots[i],
         })
       })
@@ -299,15 +299,14 @@ export class BuddhabrotRunner {
   async start(params = {}) {
     if (this.running) return
     this._clearPresentationQueue()
-    // Do not let an earlier async start() send its job after a newer request
-    // has already started on this runner.
+    // 新しい要求の開始後に以前の非同期 start() がジョブを送るのを防ぐ。
     if (this._currentJobId !== null) this._startToken++
     const startToken = ++this._startToken
     this._terminated = false
     this.resetDensity()
     this.maxIter = params.maxIter ?? this.maxIter
     this.continuous = !!params.continuous
-    this.samples = this.continuous ? Infinity : params.samples ?? this.samples
+    this.samples = this.continuous ? Infinity : (params.samples ?? this.samples)
     this.width = params.width || this.width
     this.height = params.height || this.height
     // 指定があれば待ち時間を更新する
@@ -453,10 +452,10 @@ export class BuddhabrotRunner {
     this._lastPresentationTimes = new Map()
   }
 
-  // Every worker has its own presentation clock. A missing/long-running worker
-  // must never prevent another ready worker from advancing its trajectories.
+  // 表示時刻は Worker ごとに管理する。未応答や処理の遅い Worker が他の軌道の更新を妨げないようにする。
   _schedulePresentation() {
-    if (this._presentationFrame != null || this._presentationTimer != null || this._presentationQueue.length === 0) return
+    if (this._presentationFrame != null || this._presentationTimer != null || this._presentationQueue.length === 0)
+      return
     const present = () => {
       this._presentationFrame = null
       this._presentationTimer = null
@@ -476,14 +475,14 @@ export class BuddhabrotRunner {
       }
       if (presented.length > 0) {
         try {
-          // Every ready worker has already contributed to the density buffers.
-          // Recolor the full canvas once, then release all of them together.
-          // Calling onChunk once per worker made a larger Points per Batch value
-          // spend most of its time repeatedly recoloring the same canvas.
-          this.onChunk(presented[0].data.chunk, presented.map(({ data }) => data.chunk))
+          // 準備済みの Worker の密度はすでに反映されている。キャンバス全体を一度配色し、まとめて解放する。
+          // Worker ごとに onChunk を呼ぶと、Points per Batch が大きい場合に同じキャンバスの再配色に時間を費やしてしまう。
+          this.onChunk(
+            presented[0].data.chunk,
+            presented.map(({ data }) => data.chunk),
+          )
         } finally {
-          // Start the wait after the synchronous canvas draw. Measuring from
-          // the merge would let expensive recoloring consume the entire delay.
+          // 同期描画の後から待機時間を測る。密度の統合時から測ると、重い再配色で待機時間を使い切ってしまう。
           const completedAt = Date.now()
           for (const { data, worker } of presented) {
             this._lastPresentationTimes.set(worker, completedAt)
@@ -493,9 +492,7 @@ export class BuddhabrotRunner {
       }
       this._schedulePresentation()
     }
-    // requestAnimationFrame has a practical minimum interval of one display
-    // frame.  Short delays must use a timer so that lowering the slider really
-    // accelerates an orbit instead of being capped at roughly 60 steps/sec.
+    // requestAnimationFrame の最短間隔は画面の1フレーム分。短い待機にはタイマーを使い、スライダーを下げると毎秒約60ステップを超えて軌道を加速できるようにする。
     if (this.renderDelay > 0 && this.renderDelay < 16) {
       let wait = this.renderDelay
       for (const entry of this._presentationQueue) {

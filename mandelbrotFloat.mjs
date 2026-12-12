@@ -302,7 +302,7 @@ export class MandelbrotFloat {
     }
 
     if (supersampling > 0) {
-      // supersampling x supersampling samples per pixel
+      // 画素ごとに supersampling の二乗個のサンプルを取る。
       const samples = supersampling
       let totalIter = 0
       let totalNu = 0
@@ -311,7 +311,7 @@ export class MandelbrotFloat {
 
       for (let sy = 0; sy < samples; sy++) {
         for (let sx = 0; sx < samples; sx++) {
-          // Sample at subpixel centers: (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)
+          // サブピクセルの中心で取得する。2×2 の例は (0.25, 0.25)、(0.75, 0.25)、(0.25, 0.75)、(0.75, 0.75)。
           const offsetX = (sx + 0.5) / samples
           const offsetY = (sy + 0.5) / samples
           const sampleRe = re + dr * offsetX
@@ -349,7 +349,7 @@ export class MandelbrotFloat {
         smooth[offset] = Math.round(255 - 255 * (totalNu / sampleCount))
       }
     } else {
-      // Normal single sample
+      // 通常の単一サンプル
       if (smooth) {
         let [iter, zq, zrE, ziE] = this.mandelbrot(re, im, this.max_iter, BAILOUT_SMOOTH)
         let nu = 1
@@ -382,9 +382,9 @@ export class MandelbrotFloat {
    * @returns {(number|number)[]|number[]}
    */
   /**
-   * Julia set iteration: z0 = (z0re, z0im), c fixed at this.juliaRe/Im
-   * @param {number} z0re - starting real part (pixel position)
-   * @param {number} z0im - starting imaginary part (pixel position)
+   * Julia の初期値は (z0re, z0im)、c は this.juliaRe と this.juliaIm に固定する。
+   * @param {number} z0re - 初期値の実部（画素位置）
+   * @param {number} z0im - 初期値の虚部（画素位置）
    * @param {number} max_iter
    * @param {number} bailout
    * @returns {[number, number]}
@@ -412,7 +412,7 @@ export class MandelbrotFloat {
   }
 
   mandelbrot(re, im, max_iter, bailout) {
-    // Initialize z from provided z0 if present (for custom initial z support)
+    // z0 が指定されていれば、その値で z を初期化する。
     let zr = this.z0Real !== undefined ? this.z0Real : 0.0
     let zi = this.z0Imag !== undefined ? this.z0Imag : 0.0
     let iter = -1

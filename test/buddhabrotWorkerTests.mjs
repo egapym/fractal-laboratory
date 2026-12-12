@@ -11,8 +11,7 @@ const source = readFileSync(
   process.env.BUDDHA_WORKER_SOURCE || new URL('../buddhabrotWorker.mjs', import.meta.url),
   'utf8',
 ).replace(/^import .*$/gm, '')
-// Observe the worker's actual contributions before Float32 buffering, so batching
-// must preserve every hit and band color exactly even when rounded sums differ.
+// Float32 への格納前に Worker の実際の寄与を観測し、丸めによる合計差があってもバッチ処理で各ヒットと色が正確に保たれることを確認する。
 function observe(workerSource) {
   const instrumented = workerSource.replace(
     /local([RGB])\[idx\] \+= ([^\n]+)/g,
@@ -122,7 +121,7 @@ function equalDensity(expected, actual, exact = false) {
   if (exact) assert.deepEqual(actual.density, expected.density, 'Immediate Float32 density changed')
   for (let c = 0; c < 3; c++) {
     for (let i = 0; i < expected.density[c].length; i++) {
-      // Batching changes Float32 addition grouping, but must retain all hits and colors.
+      // バッチ化で Float32 の加算単位が変わっても、すべてのヒットと色を保持すること。
       const tolerance = Math.max(0.0001, Math.abs(expected.density[c][i]) * 0.0001)
       assert.ok(
         Math.abs(expected.density[c][i] - actual.density[c][i]) <= tolerance,
@@ -132,8 +131,7 @@ function equalDensity(expected, actual, exact = false) {
   }
 }
 
-// Observe actual sampled coordinates: the same seed and saved sampling bounds
-// must survive display pan/zoom, even when the canvas aspect ratio changes.
+// 実際に取得した座標を観測し、画面の縦横比が変わるパンやズームでも同じシードと取得範囲を保持することを確認する。
 const seeded = await sample({ sampleSeed: 12345 })
 const replayed = await sample({ sampleSeed: 12345 })
 assert.deepEqual(seeded.sampledCoordinates, replayed.sampledCoordinates)
@@ -142,7 +140,7 @@ const movedSeeded = await sample({ sampleSeed: 12345, center: { x: 10, y: 20 }, 
 assert.deepEqual(seeded.sampledCoordinates, movedSeeded.sampledCoordinates)
 assert.notDeepEqual(seeded.sampledCoordinates, (await sample({ sampleSeed: 54321 })).sampledCoordinates)
 
-// Observe actual sampled coordinates, not just the requested bounds.
+// 要求した範囲だけでなく、実際のサンプル座標を観測する。
 const diskOptions = { samples: 4096, maxIter: 1, iterationFunction: 'c', z0Real: 0,
   escapeRadius: 10, sampleSeed: 12345, samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5, samplingRadius: 4 }
 const disk = await sample(diskOptions)
@@ -162,8 +160,8 @@ assert.ok(Math.abs(radiusSquaredSum / diskOptions.samples - 8) < 0.3,
 assert.ok(quadrants.every(n => n > 850 && n < 1200), 'Disk samples must cover all four quadrants')
 console.log('PASS: worker disk sampling bounds, uniform area density and navigation/aspect independence')
 
-// A long orbit may enter a deep zoom only after its first 200 points.
-// Offscreen points in the current view must not truncate the locked orbit.
+// 長い軌道は最初の200点を過ぎてから拡大表示域に入る場合がある。
+// 現在の表示域外に出ても固定した軌道を打ち切らないこと。
 const lateEntry = { samples: 1, maxIter: 600, mode: 'antibuddha',
   iterationFunction: 'z+0.005', z0Real: 0, center: { x: 1.5, y: 0 }, zoom: 1000,
   sampleSeed: 12345, samplingCenter: { x: 0, y: 0 }, samplingZoom: 1,
@@ -171,8 +169,8 @@ const lateEntry = { samples: 1, maxIter: 600, mode: 'antibuddha',
 assert.ok((await sample(lateEntry)).hits.size > 0, 'Deep zoom discarded an orbit before it entered the view')
 equalDensity(await sample({ ...lateEntry, convergenceView: undefined }), await sample(lateEntry))
 
-// Preset-05's yellow/red bands occur after the first 200 orbit steps.
-// Zooming OUT from a small locked grid must still color its offscreen steps.
+// Preset-05 の黄・赤の色帯は軌道の最初の200ステップより後に現れる。
+// 小さな固定格子から縮小しても、その外にあったステップが配色されること。
 const zoomOutPalette = { samples: 1, maxIter: 600, mode: 'antibuddha',
   iterationFunction: 'z+0.005', z0Real: 0, center: { x: 1.5, y: 0 }, zoom: 1,
   sampleSeed: 12345, samplingCenter: { x: 0, y: 0 }, samplingZoom: 1,
@@ -212,8 +210,7 @@ for (const offset of [0x100000000, 20_000_000_000]) {
   assert.deepEqual(later, await sampleAt(offset, true))
   for (const [i, coordinates] of later.entries()) assert.notDeepEqual(coordinates, earlier[i])
 }
-// Fixed random seeds prove that sampling stays at the initial view after pan/zoom,
-// while drawing still projects orbit hits into the current display bounds.
+// シードを固定し、パンやズーム後も初期範囲から点を取得しながら現在の表示域に軌道を投影することを確認する。
 for (const fractalType of ['mandelbrot', 'julia']) {
   for (const mode of ['buddha', 'antibuddha']) {
     const options = { fractalType, mode, iterationFunction: 'z*z+c', z0Real: 0, juliaRe: -0.7, juliaIm: 0.2 }
@@ -233,8 +230,8 @@ for (const fractalType of ['mandelbrot', 'julia']) {
 const explicitCurrent = await sample({ samplingCenter: base.center, samplingZoom: base.zoom })
 equalDensity(immediate, explicitCurrent, true)
 console.log('PASS: initial-view sampling is independent of pan/zoom; orbit hits use current display bounds')
-// Fast samples should not incur a timer on every sample-count checkpoint.
-// Slow slices still need to accept Stop, even when they have visible density.
+// 高速なサンプル処理では、個数の確認ごとにタイマーを待たないこと。
+// 時間のかかる区間では、表示可能な密度があっても停止を受け付けること。
 const fastSlices = await sample({ clockStep: 0 })
 assert.equal(fastSlices.waits.length, 0, 'Cheap immediate samples paid timer roundtrips')
 assert.equal(fastSlices.chunks, 1, 'Jobs shorter than the display interval must publish their final density')
@@ -245,8 +242,7 @@ assert.equal(stoppedImmediate.waits.length, 1, 'Immediate rendering ignored Stop
 assert.ok(!stoppedImmediate.progress.includes(base.samples))
 for (const delay of [0.01, 1, 10, 100]) {
   const delayed = await sample({}, delay)
-  // Full orbits now run to maxIter even when they overlap on screen. Timers
-  // should scale with concurrent frames, not samples times orbit length.
+  // 画面上で重なる全軌道も maxIter まで進む。タイマーの回数はサンプル数と軌道長の積ではなく、並行する表示フレームに応じて増えること。
   const maxFrames = base.maxIter * Math.ceil(base.samples / DEFAULT_RENDER_POINT_BATCH_SIZE)
   assert.ok(delayed.waits.length <= maxFrames + Math.ceil(base.samples / 100),
     `Long anti-buddhabrot orbits waited ${delayed.waits.length} times`)
@@ -288,8 +284,7 @@ for (const fractalType of ['julia', 'julia-custom']) {
   }
 }
 
-// Exercise Float32/Float64 trajectory storage, convergence boundaries and
-// palette rounding at zero/negative ratios with non-default initial states.
+// 既定値以外の初期状態で Float32/Float64 の軌道格納、収束境界、ゼロ・負の比率でのパレットの丸めを検証する。
 for (const maxIter of [0, 199, 200, 201, 5000, 5001]) {
   for (const buddhaBandMode of ['perPoint', 'perTrajectory']) {
     const opts = {
@@ -359,7 +354,7 @@ for (const count of [1, 4, 16]) {
 }
 assert.deepEqual((await sample(batchOptions, 10, null, 64)).waits, defaultBatch.waits)
 
-// Exercise the actual ceiling with enough drawable orbits to fill every slot.
+// 描画できる軌道で全枠を埋め、実際の上限を検証する。
 const boundaryOptions = { ...batchOptions, samples: 1025, maxIter: 4 }
 const boundaryImmediate = await sample(boundaryOptions)
 for (const requested of [1023, 1024, 1025]) {
@@ -414,8 +409,7 @@ equalDensity(pointwise, acknowledged)
 assert.equal(staleAcks, acknowledged.chunks)
 console.log(`PASS: ${cases} density comparisons; concurrent trajectories advance one step per Delay, live resize, ACK and Stop`)
 
-// A known orbit visits fractions 0, 1/4, 1/2, 3/4. A gray-to-white
-// gradient over the first half contributes 0.4, 0.8, 1.2, 1.2 per channel.
+// 既知の軌道が比率 0、1/4、1/2、3/4 を順に通る。前半を灰色から白に補間すると各チャンネルへの寄与は順に 0.4、0.8、1.2、1.2 になる。
 const gradientBands = [{ color: [85, 85, 85], ratio: 1 }, { color: [255, 255, 255], ratio: 1 }]
 for (const [buddhaBandMode, iterationFunction, mode, expected] of [
   ['perPoint', 'z+0.25', 'antibuddha', 3.6],

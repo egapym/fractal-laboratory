@@ -31,7 +31,7 @@ assert.equal(controls.get('buddha-iterations').value, '900')
 writeSettingsControls(document, initial)
 assert.deepEqual(readSettingsControls(document), initial, 'All controls return to their captured defaults')
 
-// Audit every HTML setting so additions cannot silently miss persistence/reset.
+// HTML のすべての設定を調べ、追加時に保存やリセットの対応漏れを検出する。
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 const modelControls = new Set(['fractalType', 'iterationFunction', 'max-iterations', 'smooth',
   'z0-real', 'z0-imag', 'escape-radius', 'palette-dropdown', 'palette-density',

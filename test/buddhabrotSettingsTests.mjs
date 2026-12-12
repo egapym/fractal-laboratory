@@ -5,7 +5,7 @@ import { CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS, buildBuddhaStops, setCust
 
 assert.deepEqual(buildBuddhaStops(CUSTOM_BUDDHA_PALETTE.id), buildBuddhaStops('Preset-01'))
 
-// Run the actual UI handler without canvas/GPU initialization.
+// キャンバスや GPU を初期化せず、実際の UI ハンドラーを実行する。
 const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
 const start = source.indexOf('function getBuddhaRenderSettingsSignature()')
 const end = source.indexOf('/**\n * Buddhabrot の描画ジョブを開始する', start)

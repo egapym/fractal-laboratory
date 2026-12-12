@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { BuddhabrotRealtimeRenderer, getBuddhabrotFrameTransform } from '../buddhabrotRealtime.mjs'
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
-// Check reprojection numerically, including zoom-out and a moved pinch midpoint.
+// 縮小やピンチの中心移動も含め、再投影を数値で検証する。
 for (const [width, height] of [[1600, 900], [390, 844]]) {
   for (const from of [
     { center: { x: -0.5, y: 0 }, zoom: 1 },
@@ -100,8 +100,7 @@ assert.deepEqual(errors, ['unavailable'])
 assert.equal(failing.closed, true)
 console.log('Buddhabrot realtime rendering tests passed')
 
-// Exercise the real UI request builder: a saved CPU snapshot must not send
-// gpu:false to a newly created GPU runner after the toggle is switched on.
+// 実際の UI の要求生成を検証する。GPU に切り替えた後、新しい GPU 描画処理に保存済みの CPU 設定 gpu:false が渡らないこと。
 const appSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
 const requestHandler = appSource.slice(
   appSource.indexOf('function requestRealtimeBuddhaFrame(drag) {'),
@@ -152,14 +151,14 @@ for (const gpu of [true, false]) {
 }
 console.log('PASS: CPU/GPU switches update navigation requests without reducing quality')
 
-// A settings change is deferred until the next render request, including a
-// source refresh with the same Julia c. Do not mutate the active density job.
+// 同じ Julia の c でのメイン再描画も含め、設定変更は次の描画要求から適用する。実行中の密度計算は変更しない。
 let refreshFrame
 let refreshed = 0
 const settingsContext = {
   fractal: { max_iter: 1000, initPallete() {} },
   DOM: { iterations: { value: '1000' } },
   buddhaRunner: { maxIter: 1000 },
+  _clearPinnedOrbits() {},
   updatePermalink() {},
   juliaState: { active: true },
   isBuddhabrotViewShownOnJulia: () => true,

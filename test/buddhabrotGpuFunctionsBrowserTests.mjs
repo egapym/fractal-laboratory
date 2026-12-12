@@ -1,6 +1,5 @@
-// Generate the baseline with: python3 test/buildBuddhabrotGpuPrototypes.py
-// Mode/Julia/band combinations exercise the same sample stream against the
-// renderer from before finite previews. Use ?reference= to override it.
+// 比較元の生成には python3 test/buildBuddhabrotGpuPrototypes.py を使う。
+// 有限描画にプレビューを追加する前の描画処理と、モード・Julia・色帯の組み合わせごとに同じサンプル列で比較する。比較先は ?reference= で指定できる。
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
 import { isConvergenceIteration } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'

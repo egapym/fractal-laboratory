@@ -16,7 +16,7 @@ const CACHE_CONFIG = {
 
 const NUMBER_LITERAL_PATTERN = /^-?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?$/
 
-// Canonical spellings for formula generation. Aliases such as delayZ are only parsed.
+// 式の生成には標準の綴りを使う。delayZ などの別名は読み取り時だけ認める。
 export const ITERATION_FUNCTION_GENERATION_CATALOG = {
   leaves: ['z', 'c', 'n', 'i', 'pi', 'e', 'number'].map((id) => ({ id })),
   unaryFunctions: [
@@ -698,7 +698,7 @@ export function getParsedExpression(functionStr) {
 function analyzeComplexity(expr) {
   let complexity = 0
 
-  // Count function calls
+  // 関数呼び出しを数える。
   const funcMatches = expr.match(
     /\b(sin|cos|tan|sinh|cosh|tanh|exp|log|ln|sqrt|atanSqrt|zeta|conj|Re|Im|abs|arg|abs2|fract|mod|rotate|fold|boxFold)\s*\(/g,
   )
@@ -715,8 +715,7 @@ function analyzeComplexity(expr) {
   return complexity
 }
 
-// Convert postfix factorials before operator parsing, so they bind to one
-// operand before powers and unary minus. Keep scientific literals intact.
+// 演算子の解析前に後置階乗を変換し、べき乗や単項マイナスより先に一つのオペランドに結び付ける。指数表記の数値は分割しない。
 function rewritePostfixFactorials(expr) {
   const parts = []
   const groups = []
@@ -886,7 +885,7 @@ function parseExpression(expr) {
   // これをしないと |c*c| が JS では配列同士の乗算になり NaN になる。
   code = code.replace(/\|([^|]+)\|/g, (_, inner) => `[complexAbs(${convertGenericExpression(inner)}), 0]`)
 
-  // Convert factorial arguments only after |...| has become a single operand.
+  // |...| が一つのオペランドになった後で階乗の引数を変換する。
   for (let i = 0; i < 20; i++) {
     const updated = replaceNamedFunction(
       code,

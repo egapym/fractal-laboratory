@@ -3,9 +3,8 @@
  * Licensed under GPL-3.0.
  */
 
-// Reuse matching iteration steps between normal coloring and Orbit Trap.
-// Each pixel starts a new trace. Only a bounded prefix is retained, and a
-// different trajectory (including sentinel substitution) falls back to fn.
+// 通常配色と Orbit Trap で一致する反復ステップを再利用する。
+// 画素ごとに軌道の記録を開始し、先頭の限られた区間だけを保持する。番兵値への置換を含め、軌道が異なったら fn で計算する。
 export class OrbitReplay {
   constructor(fn, maxIter, usesHistory = false) {
     this.fn = fn

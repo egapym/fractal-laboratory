@@ -77,15 +77,13 @@ for (const fractalType of ['mandelbrot', 'julia']) {
     }
   }
 }
-// Bounded storage keeps rejected classifications and recomputes trajectories
-// whose full point buffers do not fit. It never truncates accepted orbits.
+// 容量制限のあるキャッシュには不採用判定を保存し、全点が収まらない軌道は再計算する。採用した軌道は途中で切らない。
 const bounded = worker()
 await bounded.run({ ...base, mode: 'antibuddha', orbitCacheBytes: 2048 })
 const small = await bounded.run({ ...base, mode: 'antibuddha', orbitCacheBytes: 2048, zoom: 2 })
 assert.deepEqual(small.channels, (await worker().run({ ...base, mode: 'antibuddha', orbitCacheBytes: 0, zoom: 2 })).channels)
 assert.ok(small.calls > 0, 'The bounded cache did not fall back to recomputing full orbits')
-// The first frame's timed flush boundaries must survive faster replay, retaining
-// Float32 summation groups even when replay consumes no simulated compute time.
+// 再生時の模擬計算時間がゼロでも、初回の時間単位の反映境界と Float32 の加算のまとまりを保つ。
 const timed = worker()
 const timedOptions = { ...base, samples: 4096, mode: 'antibuddha', orbitCacheBytes: 8 * 1024 ** 2, iterationCost: 1 }
 const first = await timed.run(timedOptions)

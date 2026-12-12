@@ -3,7 +3,7 @@ import { getRenderPointBatchLimit } from './buddhabrotRenderConfig.mjs'
 
 export const CONTINUOUS_SAMPLES = Infinity
 
-// One native job retains workers/pipelines and cumulative density until Stop.
+// 停止まで同じジョブで Worker、パイプライン、累積密度を保持する。
 export class BuddhabrotContinuousRunner {
   constructor({ runner, createCpuRunner, onProgress, onChunk, onComplete }) {
     Object.assign(this, { runner, createCpuRunner })
@@ -100,8 +100,7 @@ export class BuddhabrotContinuousRunner {
     this.runner.stop?.()
     this.runner._cpuRunner?.stop?.()
     this._report(0, true)
-    // GPU Stop reads submitted work back asynchronously; CPU has already merged
-    // all delivered chunks and its stop intentionally sends no completion event.
+    // GPU は停止時に投入済みの処理結果を非同期で読み戻す。CPU は受信済みのチャンクを統合済みで、停止時には完了イベントを送らない。
     if (!this.useGpu || !this.started) {
       const generation = this.generation
       queueMicrotask(() => {

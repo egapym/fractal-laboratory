@@ -168,8 +168,7 @@ export class MandelbrotCustom {
     const zimag = new Float32Array(w * h)
     this._trapData = task.trapSpec ? new Float32Array(w * h) : null
     this._trapSpec = task.trapSpec
-    // Recording costs more than repeating simple arithmetic. Reuse only
-    // expensive transcendental/history expressions, with supersampling OFF.
+    // 単純な算術は記録する方が高コスト。スーパーサンプリングが無効なときだけ、高価な超越関数や履歴式の結果を再利用する。
     const replayWorthwhile =
       /\b(?:sin|cos|tan|sinh|cosh|tanh|exp|log|log10|sqrt|atanSqrt|zAt|zDelay|delayZ)\s*\(/i.test(functionStr)
     this._trapReplay =
@@ -528,7 +527,7 @@ export class MandelbrotCustom {
           )
         }
       } else {
-        // Normal single sample
+        // 通常の単一サンプル
         if (smooth) {
           let [iter, zq, zrE, ziE, converged] = this.iterate(re, im, this.max_iter, this.escapeRadius * this.escapeRadius)
           let nu = 1
@@ -571,13 +570,13 @@ export class MandelbrotCustom {
   }
 
   /**
-   * Julia iteration using the compiled custom function.
-   * z0 = (z0re, z0im) is the pixel coordinate; c = (juliaRe, juliaIm) is fixed.
-   * @param {number} z0re - starting real part
-   * @param {number} z0im - starting imaginary part
+   * コンパイル済みのカスタム式で Julia を反復する。
+   * 画素座標を初期値 z0 とし、c は (juliaRe, juliaIm) に固定する。
+   * @param {number} z0re - 初期値の実部
+   * @param {number} z0im - 初期値の虚部
    * @param {number} max_iter
-   * @param {number} bailout - bailout radius squared
-   * @returns {[number, number]} - [iterations, |z|^2]
+   * @param {number} bailout - 脱出半径の二乗
+   * @returns {[number, number]} - [反復回数, |z|^2]
    */
   juliaIterate(z0re, z0im, max_iter, bailout) {
     const cReal = this.juliaRe
@@ -616,17 +615,16 @@ export class MandelbrotCustom {
   }
 
   /**
-   * Iterate the custom function
-   * @param {number} cReal - Real part of c
-   * @param {number} cImag - Imaginary part of c
-   * @param {number} max_iter - Maximum iterations
-   * @param {number} bailout - Bailout radius squared
-   * @returns {[number, number]} - [iterations, |z|^2]
+   * カスタム式を反復する。
+   * @param {number} cReal - c の実部
+   * @param {number} cImag - c の虚部
+   * @param {number} max_iter - 最大反復回数
+   * @param {number} bailout - 脱出半径の二乗
+   * @returns {[number, number]} - [反復回数, |z|^2]
    */
   iterate(cReal, cImag, max_iter, bailout) {
-    // Allow caller to provide initial z0 via task (z0Real, z0Imag) when creating
-    // the task. If not provided, default to 0.0 to preserve existing behavior.
-    // Note: the public API (worker task) should pass z0Real/z0Imag fields.
+    // タスク作成時に呼び出し側が z0Real、z0Imag で初期値を渡せる。省略時は従来どおり 0.0 を使う。
+    // 公開 API の Worker タスクでは z0Real、z0Imag フィールドを渡す。
     let zReal = this.z0Real !== undefined ? this.z0Real : DEFAULT_Z0_COMPONENT
     let zImag = this.z0Imag !== undefined ? this.z0Imag : DEFAULT_Z0_COMPONENT
     let iter = -1
@@ -638,11 +636,11 @@ export class MandelbrotCustom {
         return [ITERATION_CONFIG.IN_SET_INDEX, 0, 0, 0]
       }
 
-      // Apply the custom iteration function
+      // カスタム反復式を適用する。
       const result = this.compiledFunction(zReal, zImag, cReal, cImag, iter, history)
       if (result[2]) return [iter + ITERATION_CONFIG.ESCAPE_OFFSET, 0, zReal, 0 - zImag, true]
 
-      // Normalize result to finite sentinel when GPU uses large finite sentinel
+      // GPU が大きな有限値を番兵に使う場合は、結果も有限の番兵値にそろえる。
       let r0 = result[0]
       let r1 = result[1]
       if (
@@ -651,7 +649,7 @@ export class MandelbrotCustom {
         Math.abs(r0) >= SAFE_SENTINEL ||
         Math.abs(r1) >= SAFE_SENTINEL
       ) {
-        // Replace Infinity/NaN with large finite sentinel to match WGSL behavior
+        // WGSL と合わせて Infinity と NaN を大きな有限の番兵値に置き換える。
         r0 = SAFE_SENTINEL
         r1 = 0.0
         return [iter + ITERATION_CONFIG.ESCAPE_OFFSET, 1e30, r0, r1]
@@ -660,10 +658,10 @@ export class MandelbrotCustom {
       zReal = r0
       zImag = r1
 
-      // Ensure we compute a finite magnitude for bailout checks
+      // 脱出判定用の絶対値が有限になるようにする。
       zq = zReal * zReal + zImag * zImag
       if (!Number.isFinite(zq) || Number.isNaN(zq)) {
-        // coerce to large finite number
+        // 大きな有限値に変換する。
         zq = SAFE_SENTINEL * SAFE_SENTINEL
       }
     }

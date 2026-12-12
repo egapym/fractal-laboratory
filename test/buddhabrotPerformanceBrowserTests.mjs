@@ -18,7 +18,7 @@ async function run() {
   assert(adapter, 'WebGPU unavailable')
   const timestamps = adapter.features.has('timestamp-query')
   const device = await adapter.requestDevice({ requiredFeatures: timestamps ? ['timestamp-query'] : [] })
-  // Full orbits may require many overflow-safe histogram dispatches per run.
+  // 全軌道の処理には、桁あふれを避けるため1回の描画でヒストグラムへの投入を何度も分ける場合がある。
   const timestampCapacity = 1024
   const querySet = timestamps ? device.createQuerySet({ type: 'timestamp', count: timestampCapacity }) : null
   const resolveBuffer = timestamps
@@ -37,7 +37,7 @@ async function run() {
     get(target, key) {
       if (key === 'writeBuffer')
         return (buffer, offset, data, dataOffset = 0, size) => {
-          // Fix the actual sampler seed without replacing its random generator.
+          // 乱数生成器を置き換えず、実際のサンプラーのシードを固定する。
           if (offset === 0 && data instanceof ArrayBuffer && size === 44) {
             const copy = new Uint32Array(data.slice(dataOffset, dataOffset + size))
             copy[8] = 0x1badb002
@@ -127,7 +127,7 @@ async function run() {
       if (query.has('cases') && !query.get('cases').split(',').includes(label)) continue
       const timings = runners.map(() => ({ wall: [], gpu: [], maps: [] }))
       let expected
-      // Alternate versions on every round; exclude compilation/warmup rounds.
+      // 毎ラウンド比較する版の順序を交替し、コンパイルと暖機は計測から除く。
       for (let round = 0; round < measuredRounds + 2; round++) {
         for (let i = 0; i < runners.length; i++) {
           const { name, runner } = runners[i]
@@ -202,8 +202,7 @@ async function run() {
           densityMaps: median(timings[i].maps),
         })
     }
-    // Force periodic readback boundaries without a wall-clock wait. With the
-    // same seed each batch, clearing/accumulating must preserve every channel.
+    // 実時間を待たずに定期的な読み戻しの境界を作る。各バッチのシードをそろえ、クリアと累積の後も全チャンネルが保たれることを確認する。
     const clockDescriptor = Object.getOwnPropertyDescriptor(performance, 'now')
     let elapsedDisplayTime = 0
     Object.defineProperty(performance, 'now', { configurable: true, value: () => elapsedDisplayTime })
@@ -229,8 +228,7 @@ async function run() {
           if (!previews) expected = channels.map(channel => channel.slice())
           else {
             assert(frames >= 2, 'Periodic GPU readback did not publish updates')
-            // Overflow-safe flushing and periodic presentation can group
-            // Float32 additions differently while retaining all contributions.
+            // 桁あふれ防止の反映と定期表示では Float32 の加算順が異なり得るが、寄与はすべて保つ。
             for (let ch = 0; ch < channels.length; ch++)
               assert(channels[ch].every((value, i) =>
                 Math.abs(value - expected[ch][i]) <= Math.max(1 / 1024, Math.abs(expected[ch][i]) * 0.000002)),
@@ -282,8 +280,7 @@ async function run() {
       }
     }
     sampleBase = 0
-    // A locked long orbit can enter a deep viewport after >200 offscreen
-    // steps. Its convergence grid must remain at the pre-zoom coordinates.
+    // 固定した長い軌道は画面外で200ステップ以上進んでから拡大表示域に入る場合がある。収束判定用の格子は拡大前の座標に固定する。
     for (const zoom of [100, 1000]) {
       let unlockedChannels
       for (const locked of [false, true]) {
@@ -305,7 +302,7 @@ async function run() {
           'Enabling Fixed Samples added or removed orbit contributions')
       }
     }
-    // Preset-05 must retain late yellow/red bands outside the locked viewport.
+    // Preset-05 は固定表示域外の後半の黄・赤の色帯を保持すること。
     let widePaletteChannels
     for (const locked of [false, true]) {
       const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })

@@ -1,4 +1,4 @@
-// Node exercises CPU; the HTML entry point exercises real workers and WebGPU.
+// Node では CPU、HTML では実際の Worker と WebGPU を検証する。
 import { getBuddhaPalette } from '../buddhaPalettes.mjs'
 
 const assert = (ok, message) => { if (!ok) throw new Error(message) }
@@ -51,8 +51,7 @@ async function cpuDensity(params) {
   } finally { worker.terminate() }
 }
 
-// Independent full-orbit oracle, with analytic real-valued recurrence and
-// Preset-05's four equal intervals. No renderer convergence logic is reused.
+// 実数の漸化式と Preset-05 の均等な4区間から全軌道の期待値を求める。描画側の収束判定とは独立させる。
 function oracle(test, params) {
   const points = []
   let z = 0, escaped = false
@@ -89,7 +88,7 @@ async function run() {
   }
   try {
     for (const test of cases) for (const buddhaBandMode of ['perPoint', 'perTrajectory']) {
-      // Same seed/range across a wide view and a deep view of the late drift.
+      // 広い表示域と軌道後半のずれを拡大した表示域でシードと取得範囲をそろえる。
       for (const zoom of [1, 1024]) for (const renderDelay of browser ? [0] : [0, 1]) {
         const params = { width: 160, height: 90, samples: 1,
           maxIter: test.maxIter || 1024,
@@ -98,13 +97,12 @@ async function run() {
           escapeRadius: test.escapeRadius || 4, mode: test.mode || 'antibuddha',
           z0Real: 0, z0Imag: 0, fractalType: 'custom', iterationFunction: test.expression,
           buddhaBandMode, renderDelay, palette,
-          // Legacy saved grids must have no effect, however coarse or fine.
+          // 旧設定に保存された格子は粗さにかかわらず結果に影響してはならない。
           convergenceView: { center: { x: 0, y: 0 }, zoom: zoom === 1 ? 1000 : 1, width: 160, height: 90 },
         }
         const outputs = [['CPU', await cpuDensity(params)]]
         if (gpuRunner && renderDelay === 0) {
-          // Exceeds u32 histogram capacity without clearing mid-batch. Keep
-          // CPU at one orbit to isolate this GPU integer accumulation check.
+          // バッチ途中でクリアせず u32 のヒストグラム容量を超える。GPU の整数加算だけを検証するため、CPU は1軌道に制限する。
           const samples = test.name === 'stationary' ? 512 : 1
           let failure
           gpuRunner.onComplete = data => { failure = data.error }
@@ -117,7 +115,7 @@ async function run() {
         for (const [backend, actual, samples = 1] of outputs) {
           const expected = oracle(test, { ...params, samples })
           for (let ch = 0; ch < 3; ch++) for (let i = 0; i < expected.hits.length; i++) {
-            // GPU quantizes each contribution to 1/1024; CPU buffers Float32.
+            // GPU は各寄与を 1/1024 単位に量子化し、CPU は Float32 に蓄積する。
             const tolerance = 0.001 * expected.hits[i] + 0.0001
             assert(Math.abs(actual[ch][i] - expected.channels[ch][i]) < tolerance,
               `${backend}: ${test.name}, ${buddhaBandMode}, zoom=${zoom}, delay=${renderDelay}, channel=${ch}, pixel=${i}: ${actual[ch][i]} != ${expected.channels[ch][i]}`)
@@ -127,8 +125,7 @@ async function run() {
       }
     }
     if (gpuRunner) {
-      // Carry conversion must round once, including the Float32 midpoints
-      // where independently rounding the two words loses a half-unit.
+      // 桁上がり時の変換では一度だけ丸める。各ワードを別々に丸めると半単位を失う Float32 の中点も含める。
       const { createGpuDensityReadback } = await import('../buddhabrotGpuDensity.mjs')
       const lows = new Uint32Array([0, 1, 0xffffffff, 0x20000101, 0x200000ff, 0x80000000, 0, 0xffffffff])
       const highs = new Uint32Array([0, 0, 0, 1, 1, 3, 1 << 23, 0x80000000])
@@ -159,9 +156,7 @@ async function run() {
         assert(!error, error?.message)
         checks++
       } finally { read.destroy(); converted.destroy(); for (const buffer of inputs) buffer.destroy() }
-      // Force smaller dispatches while keeping the original batch seed. A
-      // c-dependent orbit detects missing, duplicated or resampled IDs at the
-      // histogram boundary, including a non-workgroup-aligned final chunk.
+      // 元のバッチシードのまま投入単位を小さくする。c に依存する軌道を使い、末尾がワークグループ幅の倍数でない場合も含め、ヒストグラム境界での ID の欠落・重複・再抽選を検出する。
       const limits = new Proxy(device.limits, { get(target, key) {
         return key === 'maxComputeWorkgroupsPerDimension' ? 1 : Reflect.get(target, key, target)
       } })
@@ -175,8 +170,7 @@ async function run() {
       try {
         for (const size of [
           { width: 160, height: 90, samples: 513, maxIter: 10000 },
-          // Exercises compact fast/slow queues across histogram readbacks,
-          // compared with the same seeds through the noncompact path.
+          // ヒストグラム読み戻しをまたいで高速・低速の圧縮キューを使い、同じシードの非圧縮経路と比較する。
           { width: 32, height: 32, samples: 65537, maxIter: 64 },
         ]) {
           let expected

@@ -76,7 +76,7 @@ try {
       assert(!('trapSpec' in result.answers[i].task), 'Trap bitmap copied back with a tile')
     }
   }
-  // A revoked job must stop even while a long-running task blocks onmessage.
+  // 長いタスクが onmessage を塞いでも、取り消されたジョブが停止すること。
   const stoppedToken = URL.createObjectURL(new Blob())
   URL.revokeObjectURL(stoppedToken)
   const stopped = await send({

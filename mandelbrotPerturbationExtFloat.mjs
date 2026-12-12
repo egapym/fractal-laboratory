@@ -275,7 +275,7 @@ export class MandelbrotPerturbationExtFloat {
         this.paramHash = task.paramHash
         this.referencePoints = []
       } else {
-        // Keep reference points that are within the total frame when job parameters did not change
+        // ジョブのパラメーターが同じ場合は、フレーム全体に含まれる参照点を保持する。
         const oldReferencePoints = this.referencePoints
         this.referencePoints = []
         const oldPrecision = this.precision
@@ -300,7 +300,7 @@ export class MandelbrotPerturbationExtFloat {
   }
 
   /**
-   * @param {number} dExp exp of dcr and dci
+   * @param {number} dExp dcr と dci の指数
    * @param {number} dcr
    * @param {number} dci
    * @param {number} max_iter
@@ -372,10 +372,10 @@ export class MandelbrotPerturbationExtFloat {
   }
 
   /**
-   * @param {BigInt} refr fixed point reference point real part
-   * @param {BigInt} refi fixed point reference point imaginary part
-   * @param {number} dr the delta relative to the reference point real part as floating point with implicit exponent 2^-scale
-   * @param {number} di the delta relative to the reference point imaginary part as floating point with implicit exponent 2^-scale
+   * @param {BigInt} refr 固定小数点で表した参照点の実部
+   * @param {BigInt} refi 固定小数点で表した参照点の虚部
+   * @param {number} dr 参照点の実部からの差。暗黙の係数 2^-scale を用いた浮動小数点値。
+   * @param {number} di 参照点の虚部からの差。暗黙の係数 2^-scale を用いた浮動小数点値。
    * @param {BigInt} bigScale
    * @param {number} scale
    * @param {number} bailout
@@ -410,7 +410,7 @@ export class MandelbrotPerturbationExtFloat {
    * @param {number} bailout
    * @param {BigInt} bigScale
    * @param {number} scale
-   * @returns {[number, BigInt, [number, number, zq][]]} [iterations, zq, sequence] where sequence is a list of [zr, zi, zq] tuples
+   * @returns {[number, BigInt, [number, number, zq][]]} [iterations, zq, sequence]。sequence の要素は [zr, zi, zq]。
    */
   mandelbrot_high_precision(re, im, max_iter, bailout, bigScale, scale) {
     const scale_1 = bigScale - 1n

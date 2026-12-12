@@ -2,8 +2,7 @@ import { checkSignal, IMAGE_BUDGET } from './animation.mjs'
 import { createBuddhaRunner } from './buddhabrot.mjs'
 import { mapBuddhabrotFrame } from './buddhabrotCpuColorMap.mjs'
 
-// A dedicated runner replaces its density for each frame. No callback can repaint
-// the visible canvas, and Stop cancels both worker startup and active sampling.
+// 専用の描画処理はフレームごとに密度を置き換える。表示中のキャンバスには描画せず、停止時は Worker の起動と進行中のサンプリングを取り消す。
 export class AnimationBuddhabrotSession {
   constructor({ view, params, samplingRange, workerCount, createRunner = createBuddhaRunner }) {
     const bytes = params.width * params.height * 4
@@ -28,7 +27,7 @@ export class AnimationBuddhabrotSession {
       zoom: view.zoom.toNumber(),
       ...this.samplingRange(view),
     }
-    // Fixed Samples retains the original sampling region as well as seed.
+    // Fixed Samples は乱数シードと元のサンプリング範囲を保持する。
     if (this.params.sampleSeed !== undefined && this.params.samplingAspect !== undefined) {
       for (const key of ['samplingCenter', 'samplingZoom', 'samplingAspect', 'samplingRadius']) params[key] = this.params[key]
     }

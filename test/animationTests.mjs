@@ -64,7 +64,7 @@ test('path preserves pan first, slows through the full ending ramp, exact endpoi
   assert.equal(path.panMs, 700)
   assert.equal(path.at(0).center[0].toNumber(), -0.5)
   assert.equal(path.at(10).zoom.toNumber(), 1)
-  const frame = path.at(30) // 1000ms, including 700ms pan and 300ms zoom
+  const frame = path.at(30) // パン700msとズーム300msで合計1000ms。
   assert.equal(frame.center[0].toNumber(), options.targetCenter[0].toNumber())
   assert.ok(frame.zoom.toNumber() > 1 && frame.zoom.toNumber() < options.targetZoom.toNumber())
   const framesBeforeEnd = [3, 2, 1].map((frames) => path.at(path.count - 1 - frames).zoom.toNumber())
@@ -334,7 +334,7 @@ test('measured iteration quantiles and exponential palette coefficients set nonl
   const middle = profile.atZoom(fxp.fromNumber(100))
   assert.equal(middle.maxIter, 440)
   assert.equal(middle.paletteDensity, 10)
-  // At the middle anchor, frequency * spread agrees with the target.
+  // 中央の基準点では周波数と広がりの積が目標値に一致する。
   assert.equal(2 ** (middle.paletteDensity / 10) * 80, 2 ** (20 / 10) * 40)
   assert.deepEqual(profile.atZoom(fxp.fromNumber(10000)), { maxIter: 1000, paletteDensity: 20 })
 })

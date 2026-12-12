@@ -1,4 +1,4 @@
-// Native GPU timestamps cover every dispatch, not only the last sample batch.
+// GPU のタイムスタンプで最終バッチを含む全投入を測定する。
 // ?samples=100000000&rounds=5&cases=provided&candidate=./fixtures/prototype.mjs
 import { BuddhabrotWebGPU, colorMapDensity } from '../buddhabrotWebGPU.mjs'
 import { getBuddhaPalette } from '../buddhaPalettes.mjs'

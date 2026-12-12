@@ -3,9 +3,9 @@
  * Licensed under GPL-3.0.
  */
 
-// Keep only the latest requested view and run one configured-quality render at a time.
-// CPU start() resolves after dispatch; GPU start() resolves after completion.
-// In both cases onComplete, rather than the start promise, advances the queue.
+// 最新の表示要求だけを保持し、指定品質で一度に1件描画する。
+// CPU の start() は処理の配布後、GPU の start() は描画の完了後に解決する。
+// どちらも onComplete で次の要求へ進む。
 export class BuddhabrotRealtimeRenderer {
   constructor({ createRunner, draw, onError }) {
     this.createRunner = createRunner
@@ -21,8 +21,7 @@ export class BuddhabrotRealtimeRenderer {
     if (this.closed) return
     this.pending = params
     if (this.runner?.continuous && this.busy) {
-      // A continuous view never completes. Replace it when navigation requests
-      // new coordinates; use a fresh runner so old GPU readbacks cannot race it.
+      // Continuous は自動で完了しない。新しい座標への移動では描画処理を作り直し、以前の GPU の読み戻しとの競合を避ける。
       this.generation++
       this.runner.terminate()
       this.runner = null
@@ -60,7 +59,7 @@ export class BuddhabrotRealtimeRenderer {
         }
         this.draw(runner, params)
         this.busy = false
-        // Avoid reentering start() from inside a runner's completion handler.
+        // 完了ハンドラーの実行中に start() を再度呼ぶのを避ける。
         queueMicrotask(() => void this._pump())
       }
       await runner.start(params)
@@ -81,13 +80,13 @@ export class BuddhabrotRealtimeRenderer {
   }
 }
 
-// Map a completed density frame into the current pan/zoom without changing axes.
+// 完成した密度画像の座標軸を保ち、現在のパンとズームに合わせる。
 export function getBuddhabrotFrameTransform(width, height, from, to) {
   const scale = to.zoom / from.zoom
-  const pixelsPerUnit = to.zoom * width / 4
+  const pixelsPerUnit = (to.zoom * width) / 4
   return {
     scale,
-    x: width / 2 * (1 - scale) + (from.center.x - to.center.x) * pixelsPerUnit,
-    y: height / 2 * (1 - scale) + (from.center.y - to.center.y) * pixelsPerUnit,
+    x: (width / 2) * (1 - scale) + (from.center.x - to.center.x) * pixelsPerUnit,
+    y: (height / 2) * (1 - scale) + (from.center.y - to.center.y) * pixelsPerUnit,
   }
 }

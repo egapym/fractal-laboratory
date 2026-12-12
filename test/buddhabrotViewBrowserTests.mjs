@@ -1,5 +1,4 @@
-// Exercise the real toggle and GPU callbacks, including the synchronous frame
-// that used to repaint ordinary offscreens from before Buddhabrot navigation.
+// 切り替えと GPU コールバックを実行し、以前は移動前の通常描画用オフスクリーンを再表示していた同期フレームも検証する。
 import { decodeSettings, encodeSettings } from '../settingsState.mjs'
 
 const result = document.getElementById('result')
@@ -26,7 +25,7 @@ function hasColoredPixels(canvas) {
 try {
   const passed = []
   const params = new URLSearchParams(location.search)
-  // Run ?gpu=false separately so each renderer mode starts in a fresh page.
+  // 各描画モードが新しいページから始まるよう ?gpu=false は別に実行する。
   const gpuModes = [params.get('gpu') !== 'false']
   for (const gpu of gpuModes) {
     const frame = document.createElement('iframe')
@@ -44,9 +43,7 @@ try {
     doc.getElementById('buddha-iterations').value = '8192'
     await delay(500)
     if (gpu && !await win.navigator.gpu?.requestAdapter()) throw new Error('GPU adapter unavailable')
-    // A fresh permalink starts Buddhabrot before ordinary worker/GPU jobs
-    // finish. View OFF must render the fractal instead of restoring that
-    // unfinished (possibly entirely transparent) initial canvas.
+    // 新しい Permalink では通常描画の Worker/GPU が完了する前に Buddhabrot が始まる。View を閉じた際は、透明の可能性がある未完成の初期画像を復元せずフラクタルを描く。
     const settings = decodeSettings(new URL(win.location.href).searchParams.get('params'))
     for (const julia of params.has('navigationOnly') ? [] : [false, true]) {
       const linkedFrame = document.createElement('iframe')
@@ -110,7 +107,7 @@ try {
           bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY: 100,
         }))
       } else {
-        // Synthetic pointer events cannot acquire native capture.
+        // 合成ポインターイベントではネイティブのキャプチャを取得できない。
         canvas.setPointerCapture = () => {}
         for (const [type, dx, buttons] of [['pointerdown', 0, 1], ['pointermove', 40, 1], ['pointerup', 40, 0]]) {
           canvas.dispatchEvent(new win.PointerEvent(type, {
@@ -132,8 +129,7 @@ try {
         throw new Error(`View OFF exposed a transparent white frame after ${gesture}`)
       }
       if (cachedDraws !== 0) throw new Error(`Stale ordinary frame was drawn synchronously after ${gesture}: ${cachedDraws} draws`)
-      // Stop flushes the current Buddhabrot density synchronously; count only
-      // subsequent frames when waiting for the ordinary renderer.
+      // 停止時の Buddhabrot 密度は同期反映される。通常描画を待つ際は、それ以降のフレームだけを数える。
       draws = 0
       await waitFor(() => draws > 0, 'Ordinary renderer did not present a fresh frame')
       await delay(500)
@@ -146,8 +142,7 @@ try {
       passed.push(`PASS: GPU ${gpu ? 'ON' : 'OFF'}, ${gesture}: no stale frame; fresh colored fractal rendered`)
       result.textContent = passed.join('\n')
 
-      // View OFF invalidates runner callbacks. Ordinary navigation also drops
-      // the preserved-display flag; the next Render must rebuild that runner.
+      // View を閉じると描画コールバックが無効になり、通常の移動で表示保持フラグも消える。次の Render で描画処理を作り直すこと。
       const sourceRect = canvas.getBoundingClientRect()
       const sourceX = sourceRect.x + sourceRect.width / 2
       const sourceY = sourceRect.y + sourceRect.height / 2

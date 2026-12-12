@@ -62,24 +62,23 @@
           <label for="debug" hidden>Debug</label>
           <canvas id="palette-canvas" hidden></canvas>
           <canvas id="coordinate-grid-canvas"></canvas>
-          <!-- Orbit visualization overlay (pointer-events:none so mouse passes through) -->
+          <!-- 軌道表示の重ね合わせ。pointer-events:none でポインター操作を背面へ通す。 -->
           <canvas id="orbit-canvas"></canvas>
           <canvas id="detail-crosshair-canvas"></canvas>
-          <!-- Center crosshair shown in Julia mode -->
+          <!-- Julia モードで表示する中心の十字線 -->
           <div id="julia-crosshair" class="julia-crosshair" hidden></div>
           <div id="detail-center-dot" class="julia-crosshair detail-center-dot" hidden></div>
           <div id="detail-popup" hidden></div>
         </div>
-        <!-- menu-toggle lives directly in #mandelbrot so it stays put when
-                 #mandelbrot-canvas-wrap is moved into the settings preview -->
+        <!-- 設定プレビューへ #mandelbrot-canvas-wrap を移してもボタンが動かないよう、menu-toggle は #mandelbrot の直下に置く。 -->
         <button id="menu-toggle" type="button" aria-label="Hide settings" aria-expanded="true" title="Hide settings"></button>
-        <!-- Julia set canvas shown when Julia mode is active -->
+        <!-- Julia モードで表示するキャンバス -->
         <div id="julia-section" hidden>
           <div class="canvas-wrap julia-canvas-wrap">
             <canvas id="julia-canvas"></canvas>
             <canvas id="julia-progress-canvas" width="20" height="20"></canvas>
             <canvas id="julia-coordinate-grid-canvas"></canvas>
-            <!-- Orbit visualization overlay for Julia canvas -->
+            <!-- Julia キャンバスの軌道表示 -->
             <canvas id="julia-orbit-canvas"></canvas>
             <canvas id="julia-detail-crosshair-canvas"></canvas>
             <div id="julia-detail-center-dot" class="julia-crosshair detail-center-dot" hidden></div>
@@ -146,11 +145,11 @@
               </div>
             </div>
           </div>
-          <!-- Mandelbrot mini-preview shown in settings when Julia mode is active (fullscreen) -->
+          <!-- 全画面の Julia モードで設定内に表示する Mandelbrot のプレビュー -->
           <div id="julia-mb-preview-wrap" class="mb-2 row" hidden>
             <div class="col col-sm-12" id="julia-mb-preview-col">
               <label class="col-form-label py-0" style="font-size: 0.82em; opacity: 0.7">Fractal View</label>
-              <!-- #mandelbrot-canvas-wrap is moved here when in fullscreen Julia mode -->
+              <!-- 全画面の Julia モードでは #mandelbrot-canvas-wrap をここに移す。 -->
             </div>
           </div>
           <div class="mb-2 row">
@@ -234,7 +233,7 @@
                 class="form-select form-select-sm py-0"
                 title="Select the color palette used to render the fractal"
               >
-                <!-- populated by JS -->
+                <!-- JavaScript で選択肢を追加する。 -->
               </select>
             </div>
           </div>
@@ -602,7 +601,7 @@
               />
             </div>
           </div>
-          <!-- Buddhabrot controls -->
+          <!-- Buddhabrot の操作項目 -->
           <div id="buddhabrot-section">
             <hr />
             <div id="buddhabrot-controls" class="mb-2 g-1">
@@ -669,7 +668,7 @@
                         class="form-select form-select-sm py-0"
                         title="Select the color palette used for Buddhabrot rendering"
                       >
-                        <!-- populated by JS -->
+                        <!-- JavaScript で選択肢を追加する。 -->
                       </select>
                     </div>
                   </div>

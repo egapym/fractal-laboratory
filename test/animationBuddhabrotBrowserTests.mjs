@@ -20,8 +20,7 @@ function pixels(doc) {
   return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
 }
 async function editExposure(doc, phase) {
-  // Allow the normal runner to finish rebuilding editable density for this
-  // small fixture, independently of the animation's already enabled controls.
+  // アニメーション操作の有効化と独立に、小さなテスト画像の編集可能な密度を通常描画が再構築し終わるまで待つ。
   await delay(500)
   for (const [id, value] of [['buddha-brightness', '0.3'], ['buddha-gamma', '3']]) {
     const input = doc.getElementById(id)
@@ -52,11 +51,10 @@ async function switchView(doc, phase) {
     assert(!toggle.disabled, `View disabled after ${phase}`)
     toggle.checked = false
     toggle.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }))
-    // Native checkbox events and saved-bitmap waits can yield to cleanup UI
-    // updates before change runs. Reproduce that ordering explicitly.
+    // チェックボックス操作や保存画像の待機では change の前に後始末の UI 更新が入る。その順序を明示的に再現する。
     await Promise.resolve()
     toggle.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true }))
-    // Exclude Stop's synchronous density flush; require a later ordinary frame.
+    // 停止時の同期的な密度反映を除き、その後に通常フレームが届くことを確認する。
     normalDraws = 0
     const switching = pixels(doc)
     assert(switching.some((v, i) => i % 4 === 3 && v > 0), `View OFF exposed a blank/white canvas after ${phase}`)
@@ -86,7 +84,7 @@ async function navigate(doc, gesture, phase) {
       bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY: 100,
     }))
   } else {
-    // Synthetic pointer events have no native pointer capture.
+    // 合成ポインターイベントではネイティブのポインターキャプチャを取得できない。
     const capture = canvas.setPointerCapture
     canvas.setPointerCapture = () => {}
     try {
@@ -125,8 +123,7 @@ try {
       'Buddhabrot render missing')
     change(doc, 'buddha-fixed-samples', true)
     await waitFor(() => !doc.getElementById('buddha-toggle').disabled, 'Fixed Samples render missing')
-    // Exact fixed-seed endpoint parity proves that preparation used the same
-    // Buddhabrot kernel, sampling rectangle, palette, bands and exposure.
+    // 固定シードで終点画像が完全一致すれば、同じ Buddhabrot カーネル、取得矩形、パレット、色帯、露出が使われたと確認できる。
     const baseline = pixels(doc)
     change(doc, 'anim-enable', true)
     change(doc, 'anim-fps', '15')

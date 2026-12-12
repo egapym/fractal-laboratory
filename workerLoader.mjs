@@ -1,7 +1,7 @@
 /**
- * Based on bertbaron/mandelbrot by Bert Baron
- * This file is part of the Mandelbrot Formula Explorer project.
- * Licensed under GPL-3.0.
+ * Bert Baron による bertbaron/mandelbrot を基に作成。
+ * Mandelbrot Formula Explorer プロジェクトの一部。
+ * GPL-3.0 に基づき提供。
  */
 
 // ============================================================================
@@ -40,7 +40,7 @@ const ErrorHelpers = {
 
 const _blobUrlCache = new Map() // absoluteUrl -> Promise<string>
 
-// Resolve worker entry points beside this module, including from test pages.
+// テストページからも、このモジュールと同じ場所を基準に Worker のエントリーポイントを解決する。
 function _resolveAbsolute(scriptPath) {
   try {
     return new URL(scriptPath, import.meta.url).href
@@ -138,11 +138,8 @@ export async function getWorkerBlobUrl(scriptPath) {
  * @returns {Promise<Worker>}
  */
 export async function createWorkerFrom(scriptPath, options = { type: 'module' }) {
-  // iOS Safari can create a module Worker from a Blob URL, but fail when that
-  // Blob imports other Blob URLs.  The failure is reported asynchronously by
-  // the Worker, leaving callers with a worker that never returns a result.
-  // A same-origin module URL keeps the import base intact and works in both
-  // Safari and the other supported browsers.
+  // iOS Safari では Blob URL からモジュール Worker を生成できても、その中から他の Blob URL を読み込めない場合がある。失敗は非同期で通知され、呼び出し側に結果が届かなくなる。
+  // 同一オリジンのモジュール URL を使うと相対 import の基準を保ち、Safari を含む対応ブラウザーで動作する。
   return new Worker(_resolveAbsolute(scriptPath), options)
 }
 
