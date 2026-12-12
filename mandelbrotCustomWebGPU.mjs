@@ -5,9 +5,9 @@
  */
 
 
-import { getIterationHistoryRequirements, isConvergenceIteration } from './customFunctionParser.mjs'
+import { getIterationHistoryRequirements, isAutonomousIteration, isConvergenceIteration, isQuadraticIteration } from './customFunctionParser.mjs'
 import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
-import { CONVERGED_FLAG } from './sharedCalculations.mjs'
+import { CONVERGED_FLAG, MAIN_BULBS_WGSL } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // ============================================================================
@@ -416,7 +416,8 @@ class CustomFractalPipeline {
       }
     }
 
-    const shaderCode = this.generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples)
+    const shaderCode = this.generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples,
+      isAutonomousIteration(iterationFunction), isQuadraticIteration(iterationFunction))
 
     try {
       const shaderModule = device.createShaderModule({
@@ -521,7 +522,7 @@ class CustomFractalPipeline {
     }
   }
 
-  generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples) {
+  generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples, detectCycle, quadratic) {
     const ssScale = supersampling > 0 ? supersampling : 1
     const ssSamples = ssScale * ssScale
     const historyDeclarations = [
@@ -581,6 +582,7 @@ ${doSmooth ? '@group(0) @binding(2) var<storage, read_write> smoothValues: array
 
 ${CUSTOM_FUNCTION_WGSL_HELPERS}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
+${quadratic ? MAIN_BULBS_WGSL : ''}
 
 struct IterResult {
   iterVal: u32,
@@ -595,7 +597,11 @@ struct IterResult {
 fn iterate(z_init: vec2<f32>, c: vec2<f32>) -> IterResult {
   // ユニフォームだけで決まる変換は反復の外で一度だけ評価する。
   let iterationLimit = i32(spec.max_iter);
+  ${quadratic ? `if (all(z_init == vec2<f32>(0.0)) && spec.bailout >= 4.0 && insideMainBulbs(c)) {
+    return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
+  }` : ''}
   var z = z_init;
+  ${detectCycle ? 'var checkpoint = z_init;' : ''}
   var iter: i32 = -1;
   var zq: f32 = z.x * z.x + z.y * z.y;
 ${historyDeclarations}
@@ -628,6 +634,12 @@ ${historyAfter}
       break;
     }
 
+    ${detectCycle ? `if ((iter & 15) == 15) {
+      if (all(bitcast<vec2<u32>>(z_next) == bitcast<vec2<u32>>(checkpoint))) {
+        return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
+      }
+      if ((iter & (iter + 1)) == 0) { checkpoint = z_next; }
+    }` : ''}
     z = z_next;
     zq = z.x * z.x + z.y * z.y;
   }

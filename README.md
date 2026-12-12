@@ -365,8 +365,11 @@ node test/renderPerformanceBenchmark.mjs --baseline HEAD --backend all --workloa
 Julia, custom formulas, and Orbit Trap, it scales the pixel count approximately
 by that factor while preserving the aspect ratio and view. For Buddhabrot and
 Anti-Buddhabrot, it multiplies the sample count and keeps the resolution fixed.
-Both revisions use identical settings. The table shows the actual resolution and
-sample count. Increase `--timeout` if a backend needs more than 600 seconds.
+Use `--max-iter N` to set the iteration limit independently. The
+`mandelbrot-direct` case exercises the GPU path used at ordinary zoom levels,
+and `mandelbrot` exercises the perturbation shader. Both revisions use identical
+settings. The table shows the actual resolution, iteration limit and sample count.
+Increase `--timeout` if a backend needs more than 600 seconds.
 
 The cases cover standard Mandelbrot, Julia, custom formulas, fixed and variable
 rotation, Orbit Trap, Buddhabrot, and Anti-Buddhabrot. Each case uses matching

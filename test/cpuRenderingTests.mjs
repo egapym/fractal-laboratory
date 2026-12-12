@@ -42,6 +42,26 @@ function periodTask(re, im = 0) {
   }
 }
 
+test('quadratic shortcuts preserve bounded and escaping orbits at high iteration limits', () => {
+  const renderer = new MandelbrotFloat(context)
+  const maxIter = 10000
+  for (const [cr, ci] of [[0, 0], [-1, 0], [0.250001, 0], [-1.25001, 0.01], [-0.7, 0], [-0.75, 0.1]]) {
+    for (const [zr, zi] of [[0, 0], [0.5, 0.125], [3, 0]]) {
+      for (const bailout of [0.125, 0.25, 4, 128]) {
+        let x = zr, y = zi, iter = -1
+        while (iter <= maxIter && x * x + y * y <= bailout) {
+          const nextRe = x * x - y * y + cr
+          y = 2 * x * y + ci
+          x = nextRe
+          iter++
+        }
+        const expected = iter > maxIter ? [2, 0, 0, 0] : [iter + 4, x * x + y * y, x, y]
+        assert.deepEqual(renderer.iterateQuadratic(zr, zi, cr, ci, maxIter, bailout), expected)
+      }
+    }
+  }
+})
+
 test('Orbit Period distinguishes the shortest period, unresolved orbits and escapes', async () => {
   const standard = new MandelbrotFloat(context)
   const custom = new MandelbrotCustom(context)

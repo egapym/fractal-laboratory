@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createGpuSamplingPipelines } from '../buddhabrotGpuSampling.mjs'
-globalThis.GPUBufferUsage = { STORAGE: 1, COPY_DST: 2 }
+globalThis.GPUBufferUsage = { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 }
 function device(failAt = Infinity) {
   const buffers = [], entries = []
   let pipelines = 0
@@ -46,4 +46,14 @@ assert.deepEqual(wide.entries[0].map(e => e.binding), [0, 6, 7], 'Classification
 assert.deepEqual(wide.entries[1].map(e => e.binding), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 assert.deepEqual(wide.entries[1].slice(-3).map(e => e.resource.buffer), highBuffers)
 wideSampling.destroy()
+const colored = device()
+const coloredSampling = createGpuSamplingPipelines(colored, 'palette shader', uniformAndDensity, 160, true, highBuffers, 1024)
+assert.equal(coloredSampling.prepareColors.pipeline.compute.entryPoint, 'prepareColors')
+assert.deepEqual(colored.entries[0].map(e => e.binding), [0, 4, 5, 11])
+const colorTable = colored.entries[0].at(-1).resource.buffer
+assert.equal(colorTable.size, 1024 * 16)
+assert.equal(colorTable.usage, GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE)
+assert.equal(colored.entries[2].at(-1).resource.buffer, colorTable)
+coloredSampling.destroy()
+assert.ok(colored.buffers.every(b => b.destroyed === 1))
 console.log('PASS: generic GPU queue binding, bounded capacity, cleanup on Stop/completion/setup failure and small-job path')

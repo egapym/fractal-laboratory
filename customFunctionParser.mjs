@@ -569,8 +569,8 @@ function buildScalarFunctionCall(functionName, converted) {
 
 // 高速判定用のパターン対応表
 const patternMap = new Map([
-  ['z^2+c', 'mendelbrot'],
-  ['z*z+c', 'mendelbrot'],
+  ['z^2+c', 'mandelbrot'],
+  ['z*z+c', 'mandelbrot'],
   ['(|re(z)|+i*|im(z)|)^2+c', 'burning_ship'],
   ['fold(z)^2+c', 'burning_ship'],
   ['fold(z)*fold(z)+c', 'burning_ship'],
@@ -600,11 +600,22 @@ export function compileIterationFunction(functionStr) {
       usesIterationHistory(expr),
       convergence,
     )
+  compiled.isQuadratic = isQuadraticIteration(normalized)
+  compiled.autonomous = isAutonomousIteration(expr)
   if (functionCache.size >= CACHE_CONFIG.MAX_SIZE) {
     functionCache.delete(functionCache.keys().next().value)
   }
   functionCache.set(functionStr, compiled)
   return compiled
+}
+
+export function isQuadraticIteration(expr) {
+  return typeof expr === 'string' && patternMap.get(expr.toLowerCase().replace(/\s+/g, '')) === 'mandelbrot'
+}
+
+// 同じ z と c だけで次の値が決まる式に限り、軌道の完全一致から未脱出を確定できる。
+export function isAutonomousIteration(expr) {
+  return !/\bn\b/i.test(expr) && !usesIterationHistory(expr) && !isConvergenceIteration(expr)
 }
 
 export function isConvergenceIteration(expr) {
@@ -666,7 +677,7 @@ export function getParsedExpression(functionStr) {
   if (patternMap.has(normalized)) {
     // よくある式は簡単な生成ロジックで返す
     switch (patternMap.get(normalized)) {
-      case 'mendelbrot':
+      case 'mandelbrot':
         return '[zReal*zReal - zImag*zImag + cReal, 2*zReal*zImag + cImag]'
       case 'burning_ship':
         return '[abs(zReal)*abs(zReal) - abs(zImag)*abs(zImag) + cReal, 2*abs(zReal)*abs(zImag) + cImag]'
@@ -1215,7 +1226,7 @@ function matchAndCompilePattern(normalized) {
   }
 
   switch (patternType) {
-    case 'mendelbrot':
+    case 'mandelbrot':
       return (() => {
         const _p = [new Float64Array(2), new Float64Array(2)]
         let _pi = 0

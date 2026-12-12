@@ -125,6 +125,28 @@ async function run() {
       }
     }
     if (gpuRunner) {
+      // 同じ軌道を 2 倍の回数だけ描き、色表の末尾を越えた点とパレット変更後の再利用を検証する。
+      const { BuddhabrotWebGPU } = await import('../buddhabrotWebGPU.mjs')
+      const cached = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) })
+      try {
+        for (const [id, maxIter, buddhaBandMode] of [
+          ['Preset-05', 1025, 'perPoint'], ['Preset-03', 2051, 'perPoint'], ['Preset-03', 1031, 'perTrajectory'],
+        ]) {
+          const params = { width: 128, height: 64, center: { x: 0, y: 0 }, zoom: 1, sampleSeed: 12345,
+            gpu: true, mode: 'antibuddha', iterationFunction: '0.25-z', fractalType: 'custom',
+            palette: getBuddhaPalette(id), maxIter, buddhaBandMode }
+          device.pushErrorScope('validation')
+          await gpuRunner.start({ ...params, samples: 16384 })
+          await cached.start({ ...params, samples: 32768, reusePipelines: true })
+          const validation = await device.popErrorScope()
+          assert(!validation && !cached._cpuRunner && !gpuRunner._cpuRunner, validation?.message || 'GPU fallback')
+          assert(gpuRunner.densityR.some(v => v !== 0), 'Direct palette produced no hits')
+          for (const ch of ['densityR', 'densityG', 'densityB']) {
+            assert(cached[ch].every((v, i) => v === 2 * gpuRunner[ch][i]), 'Palette table changed ' + ch)
+          }
+          checks++
+        }
+      } finally { cached.dispose() }
       // 桁上がり時の変換では一度だけ丸める。各ワードを別々に丸めると半単位を失う Float32 の中点も含める。
       const { createGpuDensityReadback } = await import('../buddhabrotGpuDensity.mjs')
       const lows = new Uint32Array([0, 1, 0xffffffff, 0x20000101, 0x200000ff, 0x80000000, 0, 0xffffffff])
@@ -165,7 +187,6 @@ async function run() {
         const value = Reflect.get(target, key, target)
         return typeof value === 'function' ? value.bind(target) : value
       } })
-      const { BuddhabrotWebGPU } = await import('../buddhabrotWebGPU.mjs')
       const other = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(limited) })
       try {
         for (const size of [

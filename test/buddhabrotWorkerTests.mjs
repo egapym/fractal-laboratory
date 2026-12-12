@@ -5,6 +5,7 @@ import { BUDDHA_PALETTES } from '../buddhaPalettes.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
 import { compileIterationFunction, isConvergenceIteration } from '../customFunctionParser.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
+import { insideMainBulbs } from '../sharedCalculations.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 
 const source = readFileSync(
@@ -60,6 +61,7 @@ async function sample(options = {}, delay = 0, onYield = null, pointBatchSize = 
     compileIterationFunction,
     isConvergenceIteration,
     getBuddhabrotProjection,
+    insideMainBulbs,
     mixBuddhabrotSampleWord,
     DEFAULT_RENDER_POINT_BATCH_SIZE,
     normalizeRenderPointBatchSize,
@@ -249,6 +251,16 @@ for (const delay of [0.01, 1, 10, 100]) {
   assert.ok(delayed.chunks > 0, 'Missing visible density')
   assert.equal(delayed.progress.at(-1), base.samples)
   equalDensity(immediate, delayed)
+}
+
+// 同一軌道の全点とグラデーションの色を、少数サンプルの直接計算と比較する。
+for (const buddhaBandMode of ['perPoint', 'perTrajectory']) {
+  const params = { mode: 'antibuddha', iterationFunction: '-z+0.125', z0Real: 0, maxIter: 67,
+    paletteStops: BUDDHA_PALETTES[0], buddhaBandMode, clockStep: 0 }
+  const single = await sample({ ...params, samples: 1 })
+  const many = await sample({ ...params, samples: 1024 })
+  assert.ok(single.hits.size > 0)
+  assert.deepEqual(many.hits, new Map(Array.from(single.hits, ([key, count]) => [key, count * 1024])))
 }
 
 let cases = 4

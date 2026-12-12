@@ -9,7 +9,7 @@ import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
 import { convergenceLight, convergenceRgb, createOrbitTrapSupersampler } from './palette.js'
-import { CONVERGED_FLAG } from './sharedCalculations.mjs'
+import { CONVERGED_FLAG, insideMainBulbs } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // ============================================================================
@@ -579,39 +579,7 @@ export class MandelbrotCustom {
    * @returns {[number, number]} - [反復回数, |z|^2]
    */
   juliaIterate(z0re, z0im, max_iter, bailout) {
-    const cReal = this.juliaRe
-    const cImag = this.juliaIm
-    let zReal = z0re
-    let zImag = z0im
-    let iter = -1
-    let zq = zReal * zReal + zImag * zImag
-    const history = { z: [] }
-    while (zq <= bailout) {
-      if (++iter === max_iter) {
-        return [ITERATION_CONFIG.IN_SET_INDEX, 0, 0, 0]
-      }
-      const result = this.compiledFunction(zReal, zImag, cReal, cImag, iter, history)
-      if (result[2]) return [iter + ITERATION_CONFIG.ESCAPE_OFFSET, 0, zReal, 0 - zImag, true]
-      let r0 = result[0]
-      let r1 = result[1]
-      if (
-        !Number.isFinite(r0) ||
-        !Number.isFinite(r1) ||
-        Math.abs(r0) >= SAFE_SENTINEL ||
-        Math.abs(r1) >= SAFE_SENTINEL
-      ) {
-        r0 = SAFE_SENTINEL
-        r1 = 0.0
-        return [iter + ITERATION_CONFIG.ESCAPE_OFFSET, 1e30, r0, r1]
-      }
-      zReal = r0
-      zImag = r1
-      zq = zReal * zReal + zImag * zImag
-      if (!Number.isFinite(zq) || Number.isNaN(zq)) {
-        zq = SAFE_SENTINEL * SAFE_SENTINEL
-      }
-    }
-    return [Math.max(0, iter) + ITERATION_CONFIG.ESCAPE_OFFSET, zq, zReal, 0 - zImag]
+    return this.iterateOrbit(z0re, z0im, this.juliaRe, this.juliaIm, max_iter, bailout)
   }
 
   /**
@@ -623,10 +591,17 @@ export class MandelbrotCustom {
    * @returns {[number, number]} - [反復回数, |z|^2]
    */
   iterate(cReal, cImag, max_iter, bailout) {
-    // タスク作成時に呼び出し側が z0Real、z0Imag で初期値を渡せる。省略時は従来どおり 0.0 を使う。
-    // 公開 API の Worker タスクでは z0Real、z0Imag フィールドを渡す。
-    let zReal = this.z0Real !== undefined ? this.z0Real : DEFAULT_Z0_COMPONENT
-    let zImag = this.z0Imag !== undefined ? this.z0Imag : DEFAULT_Z0_COMPONENT
+    return this.iterateOrbit(this.z0Real ?? DEFAULT_Z0_COMPONENT, this.z0Imag ?? DEFAULT_Z0_COMPONENT,
+      cReal, cImag, max_iter, bailout)
+  }
+
+  iterateOrbit(zReal, zImag, cReal, cImag, max_iter, bailout) {
+    if (this.compiledFunction.isQuadratic && zReal === 0 && zImag === 0 && bailout >= 4 && insideMainBulbs(cReal, cImag)) {
+      return [ITERATION_CONFIG.IN_SET_INDEX, 0, 0, 0]
+    }
+    const detectCycle = this.compiledFunction.autonomous
+    let checkpointRe = zReal
+    let checkpointIm = zImag
     let iter = -1
     let zq = zReal * zReal + zImag * zImag
     const history = { z: [] }
@@ -655,6 +630,13 @@ export class MandelbrotCustom {
         return [iter + ITERATION_CONFIG.ESCAPE_OFFSET, 1e30, r0, r1]
       }
 
+      if (detectCycle && (iter & 15) === 15) {
+        if (Object.is(r0, checkpointRe) && Object.is(r1, checkpointIm)) return [ITERATION_CONFIG.IN_SET_INDEX, 0, 0, 0]
+        if ((iter & (iter + 1)) === 0) {
+          checkpointRe = r0
+          checkpointIm = r1
+        }
+      }
       zReal = r0
       zImag = r1
 

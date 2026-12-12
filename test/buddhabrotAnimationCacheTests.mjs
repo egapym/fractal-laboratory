@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { compileIterationFunction, isConvergenceIteration } from '../customFunctionParser.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
+import { insideMainBulbs } from '../sharedCalculations.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
 
@@ -10,6 +11,7 @@ const source = readFileSync(new URL('../buddhabrotWorker.mjs', import.meta.url),
 function worker() {
   let calls = 0, clock = 0, channels, chunks
   const context = vm.createContext({
+    insideMainBulbs,
     mixBuddhabrotSampleWord,
     self: {}, console, Math,
     Date: { now: () => clock },

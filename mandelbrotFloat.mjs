@@ -6,7 +6,7 @@
 import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { createOrbitTrapSupersampler } from './palette.js'
-import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
+import { BAILOUT_SMOOTH, insideMainBulbs } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // Mandelbrot 標準ステップ関数 (z = z² + c)
@@ -390,31 +390,17 @@ export class MandelbrotFloat {
    * @returns {[number, number]}
    */
   juliaIterate(z0re, z0im, max_iter, bailout) {
-    const cRe = this.juliaRe
-    const cIm = this.juliaIm
-    let zr = z0re
-    let zi = z0im
-    let iter = -1
-    let zrq = zr * zr
-    let ziq = zi * zi
-    let zq = zrq + ziq
-    while (zq <= bailout) {
-      zi = 2 * zr * zi + cIm
-      zr = zrq - ziq + cRe
-      if (iter++ === max_iter) {
-        return [2, 0, 0, 0]
-      }
-      zrq = zr * zr
-      ziq = zi * zi
-      zq = zrq + ziq
-    }
-    return [iter + 4, zq, zr, zi]
+    return this.iterateQuadratic(z0re, z0im, this.juliaRe, this.juliaIm, max_iter, bailout)
   }
 
   mandelbrot(re, im, max_iter, bailout) {
-    // z0 が指定されていれば、その値で z を初期化する。
-    let zr = this.z0Real !== undefined ? this.z0Real : 0.0
-    let zi = this.z0Imag !== undefined ? this.z0Imag : 0.0
+    return this.iterateQuadratic(this.z0Real ?? 0, this.z0Imag ?? 0, re, im, max_iter, bailout)
+  }
+
+  iterateQuadratic(zr, zi, re, im, max_iter, bailout) {
+    if (zr === 0 && zi === 0 && bailout >= 4 && insideMainBulbs(re, im)) return [2, 0, 0, 0]
+    let checkpointRe = zr
+    let checkpointIm = zi
     let iter = -1
     // z0 != (0,0) の場合も正しく初期化する（バグ修正: 以前は常に 0 で初期化していたため
     // 第1反復目の zr 計算が zr = 0 - 0 + re = re になっていた）
@@ -422,11 +408,25 @@ export class MandelbrotFloat {
     let ziq = zi * zi
     let zq = zrq + ziq
     while (zq <= bailout) {
-      zi = 2 * zr * zi + im
-      zr = zrq - ziq + re
+      const nextIm = 2 * zr * zi + im
+      const nextRe = zrq - ziq + re
       if (iter++ === max_iter) {
         return [2, 0, 0, 0]
       }
+      // 16 ステップごとに完全一致を調べ、比較元は 2 のべき乗のステップで更新する。
+      if ((iter & 15) === 15) {
+        if (Object.is(nextRe, checkpointRe) && Object.is(nextIm, checkpointIm)) return [2, 0, 0, 0]
+        if ((iter & (iter + 1)) === 0) {
+          // 現在点を中心とする半径 1/64 の円が自分自身に写る場合、以後の脱出はない。
+          // 円内の変位上限は |次点−現在点| + 2|z|/64 + 1/64² < 1/64。
+          if (zq <= (31 / 64) ** 2 && bailout >= 0.25 &&
+            (nextRe - zr) ** 2 + (nextIm - zi) ** 2 <= (1 / 8192) ** 2) return [2, 0, 0, 0]
+          checkpointRe = nextRe
+          checkpointIm = nextIm
+        }
+      }
+      zr = nextRe
+      zi = nextIm
       zrq = zr * zr
       ziq = zi * zi
       zq = zrq + ziq

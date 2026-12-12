@@ -7,6 +7,7 @@
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import { compileIterationFunction, isConvergenceIteration } from './customFunctionParser.mjs'
 import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
+import { insideMainBulbs } from './sharedCalculations.mjs'
 import { mixBuddhabrotSampleWord } from './buddhabrotSampling.mjs'
 
 // ============================================================================
@@ -232,7 +233,9 @@ async function runSampling(opts) {
   // band の色分け方法。
   // 'perPoint' は各点ごと、'perTrajectory' は軌道全体に 1 つの band を使う。
   const buddhaBandMode = opts.buddhaBandMode || SAMPLING_CONFIG.DEFAULT_BAND_MODE
-  const compiledIter = opts.iterationFunctionCompiled || null
+  // 標準二次式はスカラーで計算し、各点での関数呼び出しと結果配列の読み書きを省く。
+  const compiledIter = opts.iterationFunctionCompiled?.isQuadratic ? null : opts.iterationFunctionCompiled
+  const detectCycle = !compiledIter || compiledIter.autonomous
   const convergence = compiledIter && isConvergenceIteration(opts.iterationFunction)
   const escapeRadiusSq = convergence ? Infinity : (opts.escapeRadius ?? 4) ** 2
   const fractalType = opts.fractalType || 'mandelbrot'
@@ -244,6 +247,7 @@ async function runSampling(opts) {
   const checkComponentLimit = escapeRadiusSq >= 1e40
   const fixedJuliaRe = typeof opts.juliaRe === 'number' ? opts.juliaRe : 0
   const fixedJuliaIm = typeof opts.juliaIm === 'number' ? opts.juliaIm : 0
+  const initialRe = typeof opts.z0Real === 'number' ? opts.z0Real : 0
   const initialIm = typeof opts.z0Imag === 'number' ? opts.z0Imag : 0
 
   // パレット入力を正規化する。対応形式は { bands: [{ color, ratio }, ...] } のみ
@@ -462,7 +466,100 @@ async function runSampling(opts) {
   const band1 = Math.max(1, Math.floor(maxIter * 0.01))
   const band2 = Math.max(band1 + 1, Math.floor(maxIter * 0.1))
 
-  function* drawTrajectory(stepped = false) {
+  // 同じステップの色は全サンプルで共通。よく使う先頭部分だけを倍精度で保持する。
+  const colorCount = useBands && samples >= 1024 ? Math.min(4096, Math.floor(maxIter) + 2) : 0
+  const colorsByStep = new Float64Array(colorCount * 3)
+  for (let k = 0, bi = 0; k < colorCount; k++) {
+    const frac = k / iterationDenominator
+    while (bi < bandsLen - 1 && frac >= bandCums[bi]) bi++
+    for (let channel = 0; channel < 3; channel++) {
+      colorsByStep[k * 3 + channel] = gradient
+        ? gradientColor(bi, frac, channel) : bandColors[bi * 3 + channel] * 1.2
+    }
+  }
+  const rejectMainBulbs = !compiledIter && !isJulia && initialRe === 0 && initialIm === 0 &&
+    mode === 'buddha' && escapeRadiusSq >= 4
+
+  function traceOrbit(zx, zy, cr, ci) {
+    if (
+      !(zx * zx + zy * zy <= escapeRadiusSq) ||
+      (checkComponentLimit && (Math.abs(zx) >= 1e20 || Math.abs(zy) >= 1e20))
+    ) return 0
+    if (rejectMainBulbs && insideMainBulbs(cr, ci)) return 0
+    let escaped = false
+    let trajLen = 0
+    const history = compiledIter ? { z: [] } : null
+    if (isJulia) {
+      trajBuf[0] = zx
+      trajBuf[1] = zy
+      trajLen = 1
+    }
+    let checkpointRe = zx
+    let checkpointIm = zy
+    let checkpointLen = trajLen
+    // trajBuf を再利用し、長さを trajLen で管理する
+    for (let iter = 0; iter < maxIter; iter++) {
+      // コンパイル済み反復関数があればそれを使い、なければ z^2 + c を使う
+      let x2, y2
+      if (compiledIter) {
+        try {
+          const res = compiledIter(zx, zy, cr, ci, iter, history)
+          if (res[2]) {
+            // 収束した軌道を Buddhabrot に集計し、終点の重複は加えない。
+            escaped = true
+            break
+          }
+          x2 = Number(res[0])
+          y2 = Number(res[1])
+        } catch (_e) {
+          escaped = true
+          break
+        }
+      } else {
+        // z = z^2 + c  (実部/虚部)
+        x2 = zx * zx - zy * zy + cr
+        y2 = 2 * zx * zy + ci
+      }
+      // <= の否定で半径外と NaN の両方を除き、通常の反復での個別の有限値・絶対値判定を省く。
+      if (
+        !(x2 * x2 + y2 * y2 <= escapeRadiusSq) ||
+        (checkComponentLimit && (Math.abs(x2) >= 1e20 || Math.abs(y2) >= 1e20))
+      ) {
+        // 次の z が発散する場合は脱出とみなし、脱出点自体は含めない
+        escaped = true
+        break
+      }
+      zx = x2
+      zy = y2
+      // 再利用可能なバッファに保存する
+      const ti = trajLen * 2
+      trajBuf[ti] = zx
+      trajBuf[ti + 1] = zy
+      trajLen++
+      if (detectCycle && (iter & 15) === 15) {
+        if (Object.is(zx, checkpointRe) && Object.is(zy, checkpointIm)) {
+          if (mode === 'buddha') return 0
+          // Anti は周期に入った後の軌道点もすべて描く。記録済みの周期を倍々に複製する。
+          while (trajLen < trajBuf.length / 2) {
+            const count = Math.min(trajLen - checkpointLen, trajBuf.length / 2 - trajLen)
+            trajBuf.copyWithin(trajLen * 2, checkpointLen * 2, (checkpointLen + count) * 2)
+            trajLen += count
+          }
+          break
+        }
+        if ((iter & (iter + 1)) === 0) {
+          checkpointRe = zx
+          checkpointIm = zy
+          checkpointLen = trajLen
+        }
+      }
+    }
+
+    const keep = (mode === 'buddha' && escaped) || (mode === 'antibuddha' && !escaped)
+    return keep ? trajLen : 0
+  }
+
+  function drawTrajectory(stepped = false) {
     const sampleIndex = nextSample - 1
     // 上位語の混合は下位語が一周したときだけ更新する。
     if (sampleIndex >= nextStreamStart) {
@@ -486,65 +583,8 @@ async function runSampling(opts) {
     const cachedPoints = orbitCache?.points.get(sampleIndex)
     let trajLen = cachedPoints ? cachedPoints.length / 2 : 0
     if (!cachedPoints) {
-      // 反復を開始
-      // Julia は画素側を z0 とし、Mandelbrot / Custom は従来どおり固定 z0 から始める
-      let zx = isJulia ? sampleRe : typeof opts.z0Real === 'number' ? opts.z0Real : 0
-      let zy = isJulia ? sampleIm : initialIm
-      if (
-        !(zx * zx + zy * zy <= escapeRadiusSq) ||
-        (checkComponentLimit && (Math.abs(zx) >= 1e20 || Math.abs(zy) >= 1e20))
-      ) { rememberOrbit(sampleIndex, null); return }
-      let escaped = false
-      trajLen = 0
-      const history = { z: [] }
-      if (isJulia) {
-        trajBuf[0] = sampleRe
-        trajBuf[1] = sampleIm
-        trajLen = 1
-      }
-      // trajBuf を再利用し、長さを trajLen で管理する
-      for (let iter = 0; iter < maxIter; iter++) {
-        // コンパイル済み反復関数があればそれを使い、なければ z^2 + c を使う
-        let x2, y2
-        if (compiledIter) {
-          try {
-            const res = compiledIter(zx, zy, cr, ci, iter, history)
-            if (res[2]) {
-              // 収束した軌道を Buddhabrot に集計し、終点の重複は加えない。
-              escaped = true
-              break
-            }
-            x2 = Number(res[0])
-            y2 = Number(res[1])
-          } catch (_e) {
-            escaped = true
-            break
-          }
-        } else {
-          // z = z^2 + c  (実部/虚部)
-          x2 = zx * zx - zy * zy + cr
-          y2 = 2 * zx * zy + ci
-        }
-        // <= の否定で半径外と NaN の両方を除き、通常の反復での個別の有限値・絶対値判定を省く。
-        if (
-          !(x2 * x2 + y2 * y2 <= escapeRadiusSq) ||
-          (checkComponentLimit && (Math.abs(x2) >= 1e20 || Math.abs(y2) >= 1e20))
-        ) {
-          // 次の z が発散する場合は脱出とみなし、脱出点自体は含めない
-          escaped = true
-          break
-        }
-        zx = x2
-        zy = y2
-        // 再利用可能なバッファに保存する
-        const ti = trajLen * 2
-        trajBuf[ti] = zx
-        trajBuf[ti + 1] = zy
-        trajLen++
-      }
-
-      const keep = (mode === 'buddha' && escaped) || (mode === 'antibuddha' && !escaped)
-      if (!keep || trajLen === 0) { rememberOrbit(sampleIndex, null); return }
+      trajLen = traceOrbit(isJulia ? sampleRe : initialRe, isJulia ? sampleIm : initialIm, cr, ci)
+      if (trajLen === 0) { rememberOrbit(sampleIndex, null); return }
       if (orbitCache && !orbitCache.flags[sampleIndex])
         rememberOrbit(sampleIndex, trajBuf.subarray(0, trajLen * 2))
     }
@@ -554,7 +594,11 @@ async function runSampling(opts) {
     let colorG = 0
     let colorB = 0
     let pointBand = 0
-    if (useBands && perTrajectory) {
+    if (perTrajectory && trajLen < colorCount) {
+      colorR = colorsByStep[trajLen * 3]
+      colorG = colorsByStep[trajLen * 3 + 1]
+      colorB = colorsByStep[trajLen * 3 + 2]
+    } else if (useBands && perTrajectory) {
       const fracTraj = trajLen / iterationDenominator
       let bi = 0
       while (bi < bandsLen && fracTraj >= bandCums[bi]) bi++
@@ -571,17 +615,10 @@ async function runSampling(opts) {
     }
 
     const points = cachedPoints || (stepped ? trajBuf.slice(0, trajLen * 2) : trajBuf)
-    // 全軌道がステップ0から始まるよう、描画せずに軌道を初期化する。
-    if (stepped) yield true
 
     // 同じ画素を通っても軌道が収束したとは限らない。拡大で後続の動きが見える場合があり、静止していても後の色の寄与は残す。
-    // 表示やシード固定の有無にかかわらず採用した全点を再計算する。
-    // Buddhabrot worker ではスーパーサンプリングを省略し、
-    // 1 サンプルマッピングのみを使う
-    for (let k = 0; k < trajLen; k++) {
-      // 軌道点の描画ごとにジョブ停止を確認する
-      if (jobCtx.shouldStop()) return
-
+    // 表示やシード固定の有無にかかわらず、採用した全点を投影する。
+    function drawPoint(k) {
       const pr = points[k * 2]
       const pi = points[k * 2 + 1]
       let displayRe = pr
@@ -598,7 +635,11 @@ async function runSampling(opts) {
       if (px >= 0 && px < chunkW_local && py >= 0 && py < chunkH_local) {
         const idx = py * chunkW_local + px
         if (useBands) {
-          if (!perTrajectory) {
+          if (!perTrajectory && k < colorCount) {
+            colorR = colorsByStep[k * 3]
+            colorG = colorsByStep[k * 3 + 1]
+            colorB = colorsByStep[k * 3 + 2]
+          } else if (!perTrajectory) {
             // k は単調に増えるため、以前の色帯には戻らない。
             const frac = k / iterationDenominator
             while (pointBand < bandsLen && frac >= bandCums[pointBand]) pointBand++
@@ -627,9 +668,18 @@ async function runSampling(opts) {
           pendingNonzeroCount++
         }
       }
-
-      if (stepped) yield k + 1 < trajLen
     }
+
+    function* drawTrajectorySteps() {
+      // ステップ 0 で待機し、表示のたびに 1 点ずつ進める。
+      yield true
+      for (let k = 0; k < trajLen; k++) {
+        drawPoint(k)
+        yield k + 1 < trajLen
+      }
+    }
+    if (stepped) return drawTrajectorySteps()
+    for (let k = 0; k < trajLen; k++) drawPoint(k)
   }
 
   const trajectories = []
@@ -649,7 +699,7 @@ async function runSampling(opts) {
         while (!trajectory.next().done && jobCtx.isActive()) {}
       } else {
         nextSample++
-        drawTrajectory().next()
+        drawTrajectory()
       }
       completedSamples++
       // キャッシュで再計算が速くなっても、最初のフレームと同じ Float32 のチャンク境界を保つ。
@@ -683,8 +733,10 @@ async function runSampling(opts) {
     while (trajectories.length < activeSlotCount() && nextSample < samples && jobCtx.isActive()) {
       nextSample++
       const trajectory = drawTrajectory(true)
-      if (trajectory.next().done) completedSamples++
-      else trajectories.push(trajectory)
+      if (trajectory) {
+        trajectory.next()
+        trajectories.push(trajectory)
+      } else completedSamples++
       if (nextSample % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0) {
         await new Promise((resolve) => setTimeout(resolve, 0))
         if (jobCtx.shouldStop()) break

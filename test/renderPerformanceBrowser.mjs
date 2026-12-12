@@ -4,6 +4,7 @@ const QUERY_CAPACITY = 2048
 
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
+  'mandelbrot-direct': {},
   julia: { type: 'julia' },
   'burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c' },
   custom: { type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
@@ -20,7 +21,7 @@ export const renderCases = {
   'rotate-buddhabrot': { route: 'buddha', type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },
 }
 
-function settingsFor(spec, cpu, workload) {
+function settingsFor(spec, cpu, workload, maxIter) {
   const buddha = spec.route === 'buddha'
   const standardSize = !cpu && (!spec.route || spec.route === 'mandelbrot')
   // 画角を変えずに画素数を増やすため、16:9 の縦横比を保つ。
@@ -28,7 +29,7 @@ function settingsFor(spec, cpu, workload) {
   return {
     width: 16 * size,
     height: 9 * size,
-    maxIter: standardSize ? 384 : 256,
+    maxIter: maxIter ?? (standardSize ? 384 : 256),
     center: spec.rotateView ? { x: 0, y: -0.5 } : { x: -0.5, y: 0 },
     zoom: 1,
     escapeRadius: 4,
@@ -175,16 +176,18 @@ async function createBuddhabrot(path, settings, device) {
   }
   const { BuddhabrotWebGPU } = await import(path('buddhabrotWebGPU.mjs'))
   const renderer = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) })
-  let completion
+  let completion, processedSamples
   renderer.onComplete = (result) => { completion = result }
-  renderer.onProgress = () => {}
+  renderer.onProgress = ({ delta }) => { processedSamples += delta }
   return {
     async render() {
       completion = undefined
+      processedSamples = 0
       await renderer.start({ ...settings, palette, gpu: true })
       if (!completion || completion.error || renderer._cpuRunner) {
         throw new Error(completion?.error ?? 'Buddhabrot did not complete on WebGPU')
       }
+      if (processedSamples !== settings.samples) throw new Error('WebGPU did not process the requested sample count')
       if (!renderer.densityR?.length) throw new Error('Buddhabrot did not return a density buffer')
     },
     close() {
@@ -288,7 +291,7 @@ async function createRenderer(variant, spec, settings, device) {
 
 async function compareCase(name, config, timer) {
   const spec = renderCases[name]
-  const settings = settingsFor(spec, config.backend === 'cpu', config.workload)
+  const settings = settingsFor(spec, config.backend === 'cpu', config.workload, config.maxIter)
   const renderers = []
   try {
     for (const variant of ['before', 'after']) {

@@ -6,6 +6,7 @@
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGHTNESS, getDensityExposure } from './buddhabrotExposure.mjs'
 
+import { MAIN_BULBS_WGSL } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
@@ -228,6 +229,7 @@ export class BuddhabrotWebGPU {
 
     // 簡易 WGSL カーネルを組み立てる。
     // CPU 版と完全一致ではないが、GPU 側での加算処理を行える。
+    let quadratic = true
     let customWGSLIteration = null
     let historyRequirements = { zAt: [], zDelay: [], supportedOnGpu: true }
     let customIterationSupported =
@@ -235,6 +237,7 @@ export class BuddhabrotWebGPU {
     if (params.iterationFunction) {
       try {
         const parser = await import('./customFunctionParser.mjs')
+        quadratic = parser.isQuadraticIteration(params.iterationFunction)
         historyRequirements = parser.getIterationHistoryRequirements(params.iterationFunction)
         if (!historyRequirements.supportedOnGpu) {
           throw new Error('GPU supports zAt()/zDelay() only with static non-negative integer arguments')
@@ -300,8 +303,16 @@ export class BuddhabrotWebGPU {
     const maxGroups = device.limits?.maxComputeWorkgroupsPerDimension || 65535
     const continuous = !!params.continuous
     const cacheOrbitDensity = params.mode === 'antibuddha' || params.mode === 'anti'
-    const compactSamples = this.maxIter > 32 && (params.samples || this.samples) >= 32768 &&
+    const manySamples = (params.samples || this.samples) >= 32768
+    const compactSamples = this.maxIter > 32 && manySamples &&
       len <= maxGroups * 64 && len * 8 <= (device.limits?.maxStorageBufferBindingSize || 134217728)
+    const testMainBulbs = quadratic && !cacheOrbitDensity && fractalType !== 'julia' && fractalType !== 'julia-custom' &&
+      (params.z0Real ?? 0) === 0 && (params.z0Imag ?? 0) === 0 && Math.abs(params.escapeRadius ?? 4) >= 2
+    // 色は軌道上のステップだけで決まる。多数のサンプルが共有する先頭部分を GPU 自身の丸めで求める。
+    const colorCount = manySamples ? Math.min(1024, maxGroups * 64,
+      Math.floor(device.limits.maxUniformBufferBindingSize / 16),
+      Math.floor(device.limits.maxStorageBufferBindingSize / 16)) : 0
+    const perTrajectory = params.buddhaBandMode === 'perTrajectory'
     const samplingRadius = Number.isFinite(params.samplingRadius) && params.samplingRadius > 0 ? params.samplingRadius : 0
     const sampleCoordinates = `  let spt = u.samplesPerThread;
   // ユニフォームだけで決まる値はサンプリング中に変化しない。
@@ -346,7 +357,7 @@ ${historyAfter('iter')}
       }
       z = _tmp_iter;
       iter = iter + 1u;
-	    }
+    }
 `
 
     // customWGSLIteration を使って統一形式の WGSL カーネルを作る
@@ -361,7 +372,7 @@ const MAX_BANDS: u32 = 16u;
 struct Uniforms {
   width: u32, height: u32, maxIter: u32, samplesPerThread: u32, contrib: u32,
   bandCount: u32, invocations: u32, invocationOffset: u32, seed: u32, mode: u32,
-  bandMode: u32,
+  padding: u32,
   centerX: f32, centerY: f32, zoom: f32,
   z0x: f32, z0y: f32,
   escapeRadius: f32,
@@ -416,6 +427,27 @@ fn gradientContribution(bi: u32, frac: f32) -> vec4<u32> {
 }
 ` : ''}
 
+fn colorAtStep(step: u32) -> vec4<u32> {
+  let frac = f32(step) / f32(max(1u, u.maxIter));
+  var bi = 0u;
+  while (bi < u.bandCount && frac >= bands[bi].color.a) { bi++; }
+  bi = min(bi, u.bandCount - 1u);
+  return ${params.palette?.gradient === true ? 'gradientContribution(bi, frac)' : 'bandContribs[bi]'};
+}
+
+${colorCount ? `
+@group(0) @binding(11) var<storage, read_write> colorOutput: array<vec4<u32>>;
+@group(0) @binding(12) var<uniform> stepColors: array<vec4<u32>, ${colorCount}>;
+@compute @workgroup_size(64)
+fn prepareColors(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x < ${colorCount}u) { colorOutput[gid.x] = colorAtStep(gid.x); }
+}
+
+fn sampleColor(step: u32) -> vec4<u32> {
+  if (step < ${colorCount}u) { return stepColors[step]; }
+  return colorAtStep(step);
+}` : 'fn sampleColor(step: u32) -> vec4<u32> { return colorAtStep(step); }'}
+
 ${CUSTOM_FUNCTION_WGSL_HELPERS}
 ${customWGSLIteration.seed ? CONVERGENCE_WGSL : ''}
 
@@ -435,6 +467,7 @@ fn samplePair(offset: u32) -> vec2<f32> {
   return vec2<f32>(f32(x), f32(y)) * (1.0 / 4294967296.0);
 }
 
+${testMainBulbs ? MAIN_BULBS_WGSL : ''}
 fn coordToIndex(x: f32, y: f32) -> vec2<f32> {
   let scale = u.zoom * f32(u.width);
   // CPU レンダラーと同じ座標変換を使う。横方向の表示幅は 4 / zoom
@@ -452,8 +485,9 @@ fn classify(@builtin(global_invocation_id) gid: vec3<u32>) {
   let id = gid.x + u.invocationOffset;
   if (id >= min(u.invocations, u.invocationEnd)) { return; }
 ${sampleCoordinates}
+    ${testMainBulbs ? 'if (insideMainBulbs(c)) { continue; }' : ''}
 ${escapePass('min(32u, iterationLimit)')}
-  // 分類は処理順だけを決め、描画の可否は再計算時に決める。
+  // 残ったサンプルは脱出までの長さでまとめ、密度への加算時に元の軌道をたどる。
   if (escaped || iter >= iterationLimit) {
     let slot = atomicAdd(&sampleCounts[0], 1u);
     sampleIds[slot] = id;
@@ -476,26 +510,13 @@ ${compactSamples ? `
   if (id >= min(u.invocations, u.invocationEnd)) { return; }
 ` }
 ${sampleCoordinates}
+    ${testMainBulbs && !compactSamples ? 'if (insideMainBulbs(c)) { continue; }' : ''}
 ${escapePass('iterationLimit')}
 	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { continue; }
-	  // 採用した軌道ごとに、再計算の前に色帯の分母を一度求める。
-	  let iterationDenominator = f32(max(1u, iterationLimit));
-	  // z0 から軌道をもう一度たどり、密度へ加算する
-	  z = select(vec2<f32>(u.z0x, u.z0y), sample, u.isJulia != 0u);
+	  // 採用した軌道を z0 からたどり直す。
+    z = select(vec2<f32>(u.z0x, u.z0y), sample, u.isJulia != 0u);
 ${historyReset}
-    // bandMode == 1（perTrajectory）なら軌道全体で使う band を先に決める
-    var trajBandIdx: u32 = 0u;
-    ${params.palette?.gradient === true ? 'var trajContrib = vec4<u32>(0u);' : ''}
-    if (u.bandMode == 1u) {
-      var denom_t: u32 = 1u;
-      if (iter > 1u) { denom_t = iter - 1u; }
-      let fracTraj = f32(iter) / iterationDenominator;
-      var bi_t: u32 = 0u;
-      while (bi_t < u.bandCount && fracTraj >= bands[bi_t].color.a) { bi_t = bi_t + 1u; }
-      trajBandIdx = bi_t;
-      if (trajBandIdx >= u.bandCount) { trajBandIdx = u.bandCount - 1u; }
-      ${params.palette?.gradient === true ? 'trajContrib = gradientContribution(trajBandIdx, fracTraj);' : ''}
-    }
+    ${perTrajectory ? 'let trajectoryColor = sampleColor(iter);' : ''}
     if (u.isJulia != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
       let pcoords0 = coordToIndex(sample.x, sample.y);
       let fx0 = pcoords0.x;
@@ -504,20 +525,7 @@ ${historyReset}
         let px0 = u32(fx0);
         let py0 = u32(fy0);
         let idx0 = py0 * u.width + px0;
-        var bandIdx0: u32 = 0u;
-        if (u.bandMode == 1u) {
-          bandIdx0 = trajBandIdx;
-        } else {
-          var bi0: u32 = 0u;
-          while (bi0 < u.bandCount && 0.0 >= bands[bi0].color.a) { bi0 = bi0 + 1u; }
-          bandIdx0 = bi0;
-          if (bandIdx0 >= u.bandCount) { bandIdx0 = u.bandCount - 1u; }
-        }
-        ${params.palette?.gradient === true ? `
-        var contribVec0 = trajContrib;
-        if (u.bandMode != 1u) { contribVec0 = gradientContribution(bandIdx0, 0.0); }
-        ` : 'let contribVec0 = bandContribs[bandIdx0];'}
-        addDensity(idx0, contribVec0.xyz);
+        addDensity(idx0, ${perTrajectory ? 'trajectoryColor' : 'sampleColor(0u)'}.xyz);
       }
     }
     // CPU と同様に採用した全点を再計算する。画素が重なっていても倍率によって動きが見えるため、後続の色を捨てない。
@@ -546,30 +554,7 @@ ${historyAfter('oi')}
         let px = u32(fx_px);
         let py = u32(fy_py);
         let idx = py * u.width + px;
-        // CPU worker と同様に、軌道位置を [0..1] に正規化する
-        var frac: f32 = 0.0;
-        if (u.bandMode == 1u) {
-          // perTrajectory では frac は点ごとの選択に使わない
-          frac = 0.0;
-        } else {
-          // perPoint（旧 perIteration）では軌道インデックスを maxIter 比率へ変換する
-          frac = f32(oi) / iterationDenominator;
-        }
-        // CPU と同じになるよう、frac >= 累積値 の間は次の band へ進める
-        var bandIdx: u32 = 0u;
-        if (u.bandMode == 1u) {
-          bandIdx = trajBandIdx;
-        } else {
-          var bi: u32 = 0u;
-          while (bi < u.bandCount && frac >= bands[bi].color.a) { bi = bi + 1u; }
-          bandIdx = bi;
-          if (bandIdx >= u.bandCount) { bandIdx = u.bandCount - 1u; }
-        }
-        // あらかじめ計算した整数寄与量を bandContribs から読む
-        ${params.palette?.gradient === true ? `
-        var contribVec = trajContrib;
-        if (u.bandMode != 1u) { contribVec = gradientContribution(bandIdx, frac); }
-        ` : 'let contribVec = bandContribs[bandIdx];'}
+        let contribVec = ${perTrajectory ? 'trajectoryColor' : 'sampleColor(oi)'};
         ${cacheOrbitDensity ? `
         if (idx == cachedPixel0) {
           accumulateLocal(idx, &cachedColor0, contribVec.xyz);
@@ -598,7 +583,7 @@ ${historyAfter('oi')}
         // 必要な binding だけ定義した安全なフォールバックカーネルを使う。
         // これで `wgsl` が未定義にならず、安全にパイプラインを作成できる。
         wgsl = `struct Band { color: vec4<f32>, };
-struct Uniforms { width: u32, height: u32, maxIter: u32, samplesPerThread: u32, contrib: u32, bandCount: u32, invocations: u32, invocationOffset: u32, seed: u32, mode: u32, bandMode: u32, centerX: f32, centerY: f32, zoom: f32, z0x: f32, z0y: f32, escapeRadius: f32 };
+struct Uniforms { width: u32, height: u32, maxIter: u32, samplesPerThread: u32, contrib: u32, bandCount: u32, invocations: u32, invocationOffset: u32, seed: u32, mode: u32, padding: u32, centerX: f32, centerY: f32, zoom: f32, z0x: f32, z0y: f32, escapeRadius: f32 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read_write> rAcc: array<atomic<u32>>;
 @group(0) @binding(2) var<storage, read_write> gAcc: array<atomic<u32>>;
@@ -628,7 +613,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 再利用可能な u32 の uniform view を作る。
     // samplesPerThread と invocationOffset はバッチごとに更新する。
     const modeVal = params.mode === 'antibuddha' || params.mode === 'anti' ? 1 : 0
-    const u32view = new Uint32Array(11)
+    const u32view = new Uint32Array(10)
     u32view[0] = width
     u32view[1] = height
     u32view[2] = this.maxIter
@@ -639,11 +624,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // u32view[7] = invocationOffset（チャンクごとに設定）
     u32view[8] = params.sampleSeed ?? randomSampleSeed()
     u32view[9] = modeVal
-    let bandModeVal = 0
-    if (params.buddhaBandMode === 'perTrajectory') bandModeVal = 1
-    // 後方互換のため 'perIteration' は廃止済みでも 'perPoint' と同じ扱いにする
-    else if (params.buddhaBandMode === 'perIteration') bandModeVal = 0
-    u32view[10] = bandModeVal
     // まず固定部分の u32 を書き込む
     device.queue.writeBuffer(uniformBuf, 0, u32view.buffer, 0, u32view.byteLength)
     const f32view = new Float32Array([params.center?.x ?? 0.0, 0 - (params.center?.y ?? 0), params.zoom ?? 1.0])
@@ -880,13 +860,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       sampling?.destroy()
       this._animationSampling = null
       sampling = createGpuSamplingPipelines(device, wgsl,
-        samplingBuffers.slice(0, 6), len, compactSamples, highBuffers)
+        samplingBuffers.slice(0, 6), len, compactSamples, highBuffers, colorCount)
       if (params.reusePipelines) {
         Object.assign(sampling, { device, code: wgsl, compact: compactSamples, capacity: len, buffers: samplingBuffers })
         this._animationSampling = sampling
       }
     }
     try {
+      if (sampling.prepareColors) {
+        const encoder = device.createCommandEncoder()
+        const pass = encoder.beginComputePass()
+        pass.setPipeline(sampling.prepareColors.pipeline)
+        pass.setBindGroup(0, sampling.prepareColors.group)
+        pass.dispatchWorkgroups(Math.ceil(colorCount / 64))
+        pass.end()
+        device.queue.submit([encoder.finish()])
+      }
       while (samplesRemaining > 0 && this.running) {
         // このバッチで処理するサンプル数を決める
         const samplesThisBatch = Math.min(samplesRemaining, invocations * MAX_SAMPLES_PER_THREAD, MAX_SAMPLES_PER_BATCH)

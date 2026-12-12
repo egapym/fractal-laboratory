@@ -88,8 +88,9 @@ try {
         h: 16,
         frameWidth: 16,
         frameHeight: 16,
-        frameTopLeft: [fxp.fromNumber(0), fxp.fromNumber(0)],
-        frameBottomRight: [fxp.fromNumber(0), fxp.fromNumber(0)],
+        // 放物型の境界点では周期短縮が働かず、停止確認の時間を超えて反復する。
+        frameTopLeft: [fxp.fromNumber(0.25), fxp.fromNumber(0)],
+        frameBottomRight: [fxp.fromNumber(0.25), fxp.fromNumber(0)],
         fractalType: 'mandelbrot',
         maxIter: 10000000,
         jobToken: stoppedToken,

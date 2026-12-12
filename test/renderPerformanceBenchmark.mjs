@@ -23,6 +23,7 @@ function parseOptions() {
     'save-baseline': { type: 'string' },
     backend: { type: 'string', default: 'native' },
     cases: { type: 'string' },
+    'max-iter': { type: 'string' },
     workload: { type: 'string', default: '1' },
     rounds: { type: 'string', default: '7' },
     warmup: { type: 'string', default: '2' },
@@ -34,7 +35,7 @@ function parseOptions() {
   if (values.help) {
     console.log(
       'node test/renderPerformanceBenchmark.mjs [--baseline REV | --baseline-snapshot DIR] [--backend cpu|native|swift|all]\n' +
-      '  [--cases NAME,NAME] [--workload N] [--rounds N] [--warmup N] [--timeout SECONDS] [--json] [--list]\n' +
+      '  [--cases NAME,NAME] [--workload N] [--max-iter N] [--rounds N] [--warmup N] [--timeout SECONDS] [--json] [--list]\n' +
       'node test/renderPerformanceBenchmark.mjs --save-baseline DIR\n' +
       'Defaults: HEAD, native, all cases, 7 measured pairs, 2 warmup pairs, 600 seconds per backend.\n' +
       '--workload 1–16 (default 1): multiplies pixel count or Buddhabrot samples per render.\n' +
@@ -69,6 +70,7 @@ function parseOptions() {
     saveBaseline: values['save-baseline'],
     backends: values.backend === 'all' ? backends : [values.backend],
     cases,
+    maxIter: values['max-iter'] === undefined ? undefined : readInteger('max-iter', 1, 0x7fffffff),
     workload: readInteger('workload', 1, 16),
     rounds: readInteger('rounds', 1, 1000),
     warmup: readInteger('warmup', 0, 1000),
@@ -322,7 +324,7 @@ async function main() {
     for (const backend of options.backends) {
       console.error(backend + ': ' + options.rounds + ' measured pairs, ' + options.warmup + ' warmup pairs')
       const measured = await runChrome(executable, directory, origin, {
-        backend, cases: options.cases, workload: options.workload,
+        backend, cases: options.cases, workload: options.workload, maxIter: options.maxIter,
         rounds: options.rounds, warmup: options.warmup, timeout: options.timeout,
       }, interruption.signal)
       for (const result of measured.results) {
@@ -346,6 +348,7 @@ async function main() {
         console.log(backend + ' · ' + chrome + (adapter ? ' · ' + adapter.vendor + ' ' + adapter.architecture : ''))
         console.table(rows.map(({ name, settings, wall, gpu }) => ({
           case: name,
+          maxIter: settings.maxIter,
           resolution: `${settings.width}×${settings.height}`,
           ...(settings.samples ? { samples: settings.samples } : {}),
           completion: format(wall),

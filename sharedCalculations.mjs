@@ -20,6 +20,29 @@ export const BAILOUT_SMOOTH = 128
  */
 export const BAILOUT_MIN = 0
 
+// z0=0、脱出半径 2 以上の二次式でのみ使う。主カージオイドと周期 2 の円の
+// 境界付近は f32 の丸めに余裕を取り、通常どおり反復して判定する。
+const INTERIOR_MARGIN = 0.0001
+
+export function insideMainBulbs(re, im) {
+  if (re < -1.25 || re > 0.375 || Math.abs(im) > 0.75) return false
+  const y2 = im * im
+  const x = re - 0.25
+  const q = x * x + y2
+  return (re + 1) * (re + 1) + y2 < 0.0625 - INTERIOR_MARGIN || q * (q + x) < 0.25 * y2 - INTERIOR_MARGIN
+}
+
+export const MAIN_BULBS_WGSL = `
+fn insideMainBulbs(c: vec2<f32>) -> bool {
+  if (c.x < -1.25 || c.x > 0.375 || abs(c.y) > 0.75) { return false; }
+  let y2 = c.y * c.y;
+  let x = c.x - 0.25;
+  let q = x * x + y2;
+  return (c.x + 1.0) * (c.x + 1.0) + y2 < 0.0625 - ${INTERIOR_MARGIN} ||
+         q * (q + x) < 0.25 * y2 - ${INTERIOR_MARGIN};
+}
+`
+
 /**
  * @param {BigInt} re
  * @param {BigInt} im
