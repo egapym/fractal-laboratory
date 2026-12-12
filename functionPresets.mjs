@@ -44,7 +44,7 @@ export const functionPresets = [
   { expr: 'sin(z) + c', label: 'Sine', z0Real: 0, z0Imag: 0 },
   { expr: 'cos(z) + c', label: 'Cosine', z0Real: 0, z0Imag: 0 },
   { expr: 'tan(z)^2 + c', label: 'Tangent', z0Real: 0, z0Imag: 0 },
-  { expr: 'exp(z) + c', label: 'Exponential', z0Real: 0, z0Imag: 0 },
+  { expr: 'exp((z^2*Im(z))) + c', label: 'Exponential', z0Real: 0, z0Imag: 0 },
   { expr: '0.5*(z+0.5)! + c', label: 'Factorial', z0Real: 0, z0Imag: 0 },
   { expr: 'sinh(z*z) + c', label: 'sinh stretch', z0Real: 0, z0Imag: 0 },
   { expr: 'cosh(z*z) + c', label: 'cosh arch', z0Real: 0, z0Imag: 0 },
