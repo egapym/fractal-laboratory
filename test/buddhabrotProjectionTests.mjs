@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
-import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { compileIterationFunction, isConvergenceIteration } from '../customFunctionParser.mjs'
 
 const cases = [
   {
@@ -142,6 +142,7 @@ test('actual CPU worker projects hits while retaining original orbit and escape 
         if (message.type === 'chunk') for (const index of message.chunk.indices) pixels.add(index)
       },
       getBuddhabrotProjection,
+      isConvergenceIteration,
       DEFAULT_RENDER_POINT_BATCH_SIZE,
       normalizeRenderPointBatchSize,
       observe(zr, zi, re, im) {

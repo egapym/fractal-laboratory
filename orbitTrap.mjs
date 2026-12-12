@@ -135,6 +135,7 @@ function prepareTrap(spec) {
  */
 export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapSpec, escapeRadius = 4.0, imaginaryAxis = 1) {
   const mode = trapSpec.mode
+  const convergence = escapeRadius === Infinity
 
   // helper: UV を負の float にエンコード (BITMAP 用)
   const encodeUV = (u, v) => {
@@ -145,7 +146,7 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
 
   // TIA は形状不要のため個別処理
   if (mode === TRAP_MODE.TIA) {
-    return _computeTIA(cr, ci, z0r, z0i, iterFn, maxIter)
+    return _computeTIA(cr, ci, z0r, z0i, iterFn, maxIter, convergence)
   }
 
   // 形状・パラメータの読み出し
@@ -191,6 +192,7 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
     if (res[2]) break
     let nr = res[0]
     let ni = res[1]
+    if (convergence && !(Math.abs(nr) < 1e20 && Math.abs(ni) < 1e20)) break
     // 数値が無限 / NaN になった場合はセンチネル値で置換
     if (!Number.isFinite(nr) || !Number.isFinite(ni)) {
       nr = 1e20
@@ -434,7 +436,7 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
  * orbit trap 3.py の draw_image3 と同等のロジック。
  * スムース補正 (average + (average - average2) * f) 付き。
  */
-function _computeTIA(cr, ci, z0r, z0i, iterFn, maxIter) {
+function _computeTIA(cr, ci, z0r, z0i, iterFn, maxIter, convergence) {
   const OT3_BAILOUT = 1e20
   const LOG2 = Math.log(2)
   const lp2 = Math.log(Math.log(OT3_BAILOUT))
@@ -454,6 +456,7 @@ function _computeTIA(cr, ci, z0r, z0i, iterFn, maxIter) {
     if (res[2]) break
     let nr = res[0]
     let ni = res[1]
+    if (convergence && !(Math.abs(nr) < 1e20 && Math.abs(ni) < 1e20)) break
     if (!Number.isFinite(nr) || !Number.isFinite(ni)) {
       nr = 1e20
       ni = 0.0
@@ -462,7 +465,7 @@ function _computeTIA(cr, ci, z0r, z0i, iterFn, maxIter) {
     zi = ni
     const zq = zr * zr + zi * zi
 
-    if (zq > OT3_BAILOUT) {
+    if (!convergence && zq > OT3_BAILOUT) {
       finalZq = zq
       escaped = true
       break

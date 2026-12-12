@@ -1,4 +1,5 @@
 import { fromNumber, toNumber } from './fxp.mjs'
+import { isConvergenceIteration } from './customFunctionParser.mjs'
 import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
 
 const TOLERANCE_SQUARED = 1e-16
@@ -25,7 +26,7 @@ function createFloatSampler(task, iterate, sentinel, record) {
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
   const fixedRe = isJulia ? (task.juliaRe ?? 0) : (task.z0Real ?? 0)
   const fixedIm = isJulia ? (task.juliaIm ?? 0) : (task.z0Imag ?? 0)
-  const bailout = (task.escapeRadius ?? 4) ** 2
+  const bailout = isCustom && isConvergenceIteration(task.iterationFunction) ? Infinity : (task.escapeRadius ?? 4) ** 2
   const axis = isCustom ? -1 : 1
 
   return (re, screenIm) => {

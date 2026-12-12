@@ -427,7 +427,7 @@
                 </div>
                 <div>
                   <label for="escape-radius" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
-                    title="Escape radius. Points where |z| exceeds this value are treated as diverged. Changing disables smooth coloring.">Escape
+                    title="Escape radius for escape-time formulas. Convergence formulas continue after crossing this radius. Changing disables smooth coloring.">Escape
                     R</label>
                   <input id="escape-radius" type="number" class="form-control form-control-sm py-0" value="4" min="0" step="0.1"
                     style="width: 70px"
@@ -1247,7 +1247,7 @@
 	                </table>
 	              </div>
 <h6>Newton fractals and custom convergence</h6>
-<p class="text-break"><code>converge(z, (2*z^3+c)/(3*z^2+c-1), z^3+(c-1)*z-c, 1e-5)</code></p>
+<p class="text-break"><code>converge(z, (2/3)*z + (c - (2/3)*(c-1)*z)/(3*z^2+(c-1)), z^3+(c-1)*z-c, 1e-5)</code></p>
 <ol>
   <li><strong>Seed</strong> sets the first orbit point at <code>n = 0</code>. In <code>z+c</code>, the main view starts
     at the pixel plus <code>z0</code>. In Julia, it starts at the pixel plus the fixed <code>c</code>.</li>
@@ -1255,7 +1255,8 @@
     <code>rotate(0.8, 0.4)</code> or by a factor that depends on <code>n</code> or <code>zDelay(2)</code>.
   </li>
   <li><strong>Residual</strong> and <strong>tolerance</strong> stop the orbit when
-    <code>|residual| ≤ |tolerance|</code>, before the next step. Escape Radius and Max iterations still apply.
+    <code>|residual| ≤ |tolerance|</code>, before the next step. An orbit may cross Escape R and return to a root.
+    Iteration also stops at Max iterations or when the next point cannot be computed.
   </li>
 </ol>
 	            </div>

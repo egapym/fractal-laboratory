@@ -484,7 +484,7 @@ export class OrbitTrapWebGPU {
   _shaderCode(iteration) {
     const nextTrapPoint = iteration.seed
       ? `let next = safeNext(z, c, f32(i));
-    if (next.z != 0.0) { break; }
+    if (next.z != 0.0 || abs(next.x) >= ${MAX_VALID_VALUE_WGSL}) { break; }
     z = next.xy;`
       : 'z = safeNext(z, c, f32(i));'
     return `
@@ -675,9 +675,9 @@ fn computeIterValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
   var iter = -1;
 
   loop {
-    if (zq > spec.trap0.y) {
+    ${iteration.seed ? '' : `if (zq > spec.trap0.y) {
       break;
-    }
+    }`}
 
     iter = iter + 1;
     if (spec.extra.w == 1u && iter == i32(spec.dims.z)) {
@@ -686,6 +686,10 @@ fn computeIterValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
     ${iteration.seed ? `
     let next = safeNext(z, c, f32(iter));
     if (next.z != 0.0) { return f32(iter + 4); }
+    if (abs(next.x) >= ${MAX_VALID_VALUE_WGSL}) {
+      zq = 1e30;
+      break;
+    }
     z = next.xy;` : 'z = safeNext(z, c, f32(iter));'}
     if (spec.extra.w == 0u && iter - 1 == i32(spec.dims.z)) {
       return 2.0;
@@ -909,9 +913,9 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
       }
     }
 
-    if (dot(z, z) > spec.trap0.x) {
+    ${iteration.seed ? '' : `if (dot(z, z) > spec.trap0.x) {
       break;
-    }
+    }`}
   }
 
   if (spec.dims.w == 0u) {
@@ -1158,11 +1162,11 @@ fn computeTiaValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
       zq = 3e38;
     }
 
-    if (zq > bailout) {
+    ${iteration.seed ? '' : `if (zq > bailout) {
       finalZq = zq;
       escaped = true;
       break;
-    }
+    }`}
 
     if (i > 0u) {
       let delta = z - c;

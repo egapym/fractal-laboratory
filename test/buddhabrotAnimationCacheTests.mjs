@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { compileIterationFunction, isConvergenceIteration } from '../customFunctionParser.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
@@ -14,7 +14,7 @@ function worker() {
     self: {}, console, Math,
     Date: { now: () => clock },
     setTimeout: callback => { queueMicrotask(callback) },
-    getBuddhabrotProjection, compileIterationFunction,
+    getBuddhabrotProjection, compileIterationFunction, isConvergenceIteration,
     DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize,
     postMessage(message) {
       if (message.type !== 'chunk') return

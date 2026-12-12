@@ -4,7 +4,7 @@
  * Licensed under GPL-3.0.
  */
 
-import { getIterationHistoryRequirements } from './customFunctionParser.mjs'
+import { getIterationHistoryRequirements, isConvergenceIteration } from './customFunctionParser.mjs'
 import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
 import { CONVERGED_FLAG } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
@@ -29,6 +29,12 @@ const SHADER_CONSTANTS = {
   IN_SET_INDEX: 2, // 集合内を表す値
   ESCAPE_OFFSET: 4, // 反復回数に加えるオフセット
   SMOOTH_SCALE: 255.0, // smooth 値のスケール
+}
+
+function convergenceAxis(origin, step, offset, pixels) {
+  // 原点に最も近い画素を基準にして、大きい値同士の差で極の座標がずれるのを防ぐ。
+  const anchor = step === 0 ? 0 : Math.max(0, Math.min(pixels - 1, Math.round(-origin / step - offset)))
+  return [origin + (offset + anchor) * step, anchor]
 }
 
 // ============================================================================
@@ -210,6 +216,9 @@ export class MandelbrotCustomWebGPU {
     // 左上座標は f64 で保持する
     const refr = rmin.toNumber()
     const refi = imin.toNumber()
+    const convergence = isConvergenceIteration(this.iterationFunction)
+    const [realOrigin, realOffset] = convergence ? convergenceAxis(refr, ddr, task.xOffset, w) : [refr, ddr0]
+    const [imagOrigin, imagOffset] = convergence ? convergenceAxis(refi, ddi, task.yOffset, h) : [refi, ddi0]
 
     const bailout = (task.escapeRadius ?? 4.0) ** 2
 
@@ -219,10 +228,10 @@ export class MandelbrotCustomWebGPU {
         w,
         h,
         max_iter: task.maxIter,
-        refr,
-        refi,
-        ddr0,
-        ddi0,
+        refr: realOrigin,
+        refi: imagOrigin,
+        ddr0: realOffset,
+        ddi0: imagOffset,
         ddr,
         ddi,
         doSmooth: task.smooth,
@@ -341,7 +350,8 @@ export class MandelbrotCustomWebGPU {
     }
 
     // 行方向の座標を描画開始時に変換し、シェーダーでは複素平面のまま反復する。
-    const result = await this.pipeline.run({ ...params, refi: 0 - params.refi, ddi0: 0 - params.ddi0, ddi: 0 - params.ddi })
+    const ddi0 = isConvergenceIteration(params.iterationFunction) ? params.ddi0 : 0 - params.ddi0
+    const result = await this.pipeline.run({ ...params, refi: 0 - params.refi, ddi0, ddi: 0 - params.ddi })
     await this.pipeline.finish()
     return result
   }
@@ -590,7 +600,7 @@ fn iterate(z_init: vec2<f32>, c: vec2<f32>) -> IterResult {
 ${historyDeclarations}
 ${historyInitialize}
 
-  while (zq <= spec.bailout) {
+  ${iteration.seed ? 'loop' : 'while (zq <= spec.bailout)'} {
     iter = iter + 1;
     if (iter == iterationLimit) {
       return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
@@ -692,8 +702,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let offset_x = (f32(sx) + 0.5) * ss_step - 0.5;
       let offset_y = (f32(sy) + 0.5) * ss_step - 0.5;
 
-      let cr = spec.refr + spec.ddr0 + (f32(gid.x) + offset_x) * spec.ddr;
-      let ci = spec.refi + spec.ddi0 + (f32(gid.y) + offset_y) * spec.ddi;
+      let cr = ${iteration.seed ? 'spec.refr + ((f32(gid.x) - spec.ddr0) + offset_x) * spec.ddr' : 'spec.refr + spec.ddr0 + (f32(gid.x) + offset_x) * spec.ddr'};
+      let ci = ${iteration.seed ? 'spec.refi + ((f32(gid.y) - spec.ddi0) + offset_y) * spec.ddi' : 'spec.refi + spec.ddi0 + (f32(gid.y) + offset_y) * spec.ddi'};
 	      let pixel = vec2<f32>(cr, ci);
 	      let c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), spec.isJulia != 0u);
 	      let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, spec.isJulia != 0u);
@@ -726,8 +736,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   `
       : `
   // No supersampling
-  let cr = spec.refr + spec.ddr0 + f32(gid.x) * spec.ddr;
-  let ci = spec.refi + spec.ddi0 + f32(gid.y) * spec.ddi;
+  let cr = ${iteration.seed ? 'spec.refr + (f32(gid.x) - spec.ddr0) * spec.ddr' : 'spec.refr + spec.ddr0 + f32(gid.x) * spec.ddr'};
+  let ci = ${iteration.seed ? 'spec.refi + (f32(gid.y) - spec.ddi0) * spec.ddi' : 'spec.refi + spec.ddi0 + f32(gid.y) * spec.ddi'};
 	  let pixel = vec2<f32>(cr, ci);
 	  let c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), spec.isJulia != 0u);
 	  let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, spec.isJulia != 0u);

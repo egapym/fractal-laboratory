@@ -111,6 +111,62 @@ async function run() {
       }
     }
 
+    // 極の近く、c によって動く根、保存済みの更新式を同じ描画経路で確認する。
+    const copy = functionPresets.find(({ label }) => label === 'Newton · Mandelbrot Copy')
+    const twisted = functionPresets.find(({ label }) => label === 'Newton · Twisted Relaxation')
+    const moving = functionPresets.find(({ label }) => label === 'Newton · Moving Roots')
+    const newtonCases = [
+      [newton, 0.2, 0, null, roots[0]],
+      [newton, 1e-7, 0, null, roots[0]],
+      ['converge(z+c, (2*z^3+1)/(3*z^2), z^3-1, 1e-5)', 0.00001, 0, null, roots[0]],
+      [newton, 0, 0, null, null],
+      [twisted.expr, -0.8, 0, 1, roots[2]],
+      [moving.expr, -0.7, -0.2, 1, roots[0]],
+      [moving.expr, 1e-8, 0, null, [Math.cbrt(1e-8), 0]],
+      [copy.expr, 1.01, 0, null, roots[0]],
+      [copy.expr, 1, 0, null, null],
+      [copy.expr, 1e-7, 0, 1, roots[0]],
+    ]
+    for (const [iterationFunction, re, im, juliaRe, root] of newtonCases) {
+      const point = [fxp.fromNumber(re), fxp.fromNumber(-im)]
+      const task = {
+        ...shipTask, w: 1, h: 1, frameWidth: 1, frameHeight: 1,
+        frameTopLeft: point, frameBottomRight: point, iterationFunction,
+        fractalType: juliaRe === null ? 'custom' : 'julia-custom', juliaRe, juliaIm: 0,
+        readEscapeZ: true,
+      }
+      gpu.iterationFunction = iterationFunction
+      const cpu = await new MandelbrotCustom(context).process(task)
+      const actual = await gpu.calculate(1, 1, task)
+      const gpuTrap = await trap.render(task)
+      const description = `${iterationFunction} @ ${re} + ${im}i, c=${juliaRe}`
+      for (const result of [cpu, actual]) {
+        assert(Boolean(result.signs[0] & CONVERGED_FLAG) === Boolean(root), `Incorrect convergence: ${description}`)
+        if (root) {
+          const error = Math.hypot(result.zreal[0] - root[0], -result.zimag[0] - root[1])
+          assert(error < 1e-5 * Math.hypot(...root), `Incorrect root (${result.zreal[0]}, ${-result.zimag[0]}): ${description}`)
+        } else {
+          assert(result.values[0] === 5, `The pole must stop the orbit immediately: ${description}`)
+        }
+      }
+      assert(gpuTrap.rgba[0] === actual.values[0], `Orbit Trap stopped at a different step: ${description}`)
+      checks += 3
+    }
+    // 全幅と一部のタイルのどちらでも、中央画素は極そのものを指す。
+    for (const [w, xOffset] of [[800, 0], [3, 399]]) {
+      const task = {
+        ...shipTask, w, h: 1, frameWidth: 800, frameHeight: 1, xOffset,
+        frameTopLeft: [fxp.fromNumber(-2), fxp.fromNumber(0)],
+        frameBottomRight: [fxp.fromNumber(2), fxp.fromNumber(0)],
+        iterationFunction: newton, trapSpec: null,
+      }
+      gpu.iterationFunction = newton
+      const result = await gpu.calculate(w, 1, task)
+      assert(result.values[400 - xOffset] === 5, 'The center pixel must hit the pole')
+      assert(result.signs[401 - xOffset] & CONVERGED_FLAG, 'The pixel next to the pole must converge')
+      checks += 2
+    }
+
     for (const fractalType of ['custom', 'julia-custom']) {
       const iterationFunction = fractalType === 'custom' ? 'converge(c, z, 0, 0)' : 'converge(z, z, 0, 0)'
       const task = {
@@ -132,7 +188,6 @@ async function run() {
       checks += 2
     }
 
-    const copy = functionPresets.find((preset) => preset.label === 'Newton · Mandelbrot Copy')
     for (const [real, imag, converges] of [[0.319, 1.633, false], [0.42, 1.66, true]]) {
       const point = [fxp.fromNumber(real), fxp.fromNumber(-imag)]
       const task = {
@@ -314,7 +369,10 @@ async function run() {
       runner.onComplete = (result) => {
         completion = result
       }
+      device.pushErrorScope('validation')
       await runner.start({ ...base, ...options })
+      const error = await device.popErrorScope()
+      assert(!error, error?.message)
       assert(!runner._cpuRunner, 'Buddhabrot unexpectedly fell back to CPU')
       assert(completion && !completion.error, completion?.error || 'Missing GPU completion')
       const actual = Array.from(runner.densityR.keys()).filter((i) => runner.densityR[i] > 0)
@@ -325,8 +383,8 @@ async function run() {
       checks++
     }
     const convergingOrbit = 'converge(1, z/2, z, 0.25)'
-    await density({ iterationFunction: convergingOrbit, mode: 'buddha' }, [16 * 32 + 16, 16 * 32 + 17, 16 * 32 + 18])
-    await density({ iterationFunction: convergingOrbit, mode: 'antibuddha' }, [])
+    await density({ iterationFunction: convergingOrbit, mode: 'buddha', escapeRadius: 0.1 }, [16 * 32 + 16, 16 * 32 + 17, 16 * 32 + 18])
+    await density({ iterationFunction: convergingOrbit, mode: 'antibuddha', escapeRadius: 0.1 }, [])
     const vertical = [8, 10, 12, 14].map((y) => y * 32 + 16)
     await density({ mode: 'buddha' }, vertical)
     await density({ mode: 'antibuddha' }, [])

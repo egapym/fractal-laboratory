@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
-import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { compileIterationFunction, isConvergenceIteration } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
@@ -18,6 +18,7 @@ async function sample(expr, options = {}, oracle) {
   const orbits = []
   const context = vm.createContext({
     mixBuddhabrotSampleWord,
+    isConvergenceIteration,
     self: {},
     console,
     postMessage() {},
@@ -246,9 +247,10 @@ test('Orbit overlay uses the same radius, iteration limit and invalid-value rule
   const bailoutSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
     .split('function _getOrbitBailout(')[1]
     .split('/**')[0]
-  const bailout = vm.runInNewContext(`(function _getOrbitBailout(${bailoutSource})`, { BAILOUT_SMOOTH: 128 })
+  const bailout = vm.runInNewContext(`(function _getOrbitBailout(${bailoutSource})`, { BAILOUT_SMOOTH: 128, isConvergenceIteration })
   assert.equal(bailout({ fractalType: 'custom', smooth: true, escapeRadius: 4 }), 16)
   assert.equal(bailout({ fractalType: 'julia-custom', smooth: true, escapeRadius: 0.25 }), 0.0625)
+  assert.equal(bailout({ fractalType: 'custom', iterationFunction: 'converge(1, z/2, z, 0.25)', escapeRadius: 0.25 }), Infinity)
   for (const [expr, z0, limit, expected] of [
     ['z+i', 0, 4, false],
     ['z+i', 0, 5, true],
@@ -275,7 +277,7 @@ test('convergence preserves the terminal point and composes with history and the
   assert.equal(renderer.iterate(1, 0, 4, 16)[0], 2)
   assert.equal(renderer.iterate(1, 0, 5, 16)[0], 8)
   assert.equal(renderer.iterate(1, 0, 5, 1)[4], undefined)
-  const orbits = await sample('converge(1, z/2, z, 0.25)')
+  const orbits = await sample('converge(1, z/2, z, 0.25)', { escapeRadius: 0.1 })
   assert.ok(orbits.length > 0)
   assert.ok(orbits.every(({ escaped, length }) => escaped && length === 3))
   for (const invalid of ['converge(z,z,z)', 'converge(z,,z,z,1)', 'converge(z,z,z,1)+z', 'z+converge(z,z,z,1)']) {

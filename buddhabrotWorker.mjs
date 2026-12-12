@@ -5,7 +5,7 @@
  */
 
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
-import { compileIterationFunction } from './customFunctionParser.mjs'
+import { compileIterationFunction, isConvergenceIteration } from './customFunctionParser.mjs'
 import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
 import { mixBuddhabrotSampleWord } from './buddhabrotSampling.mjs'
 
@@ -234,7 +234,8 @@ async function runSampling(opts) {
   // 'perPoint' は各点ごと、'perTrajectory' は軌道全体に 1 つの band を使う。
   const buddhaBandMode = opts.buddhaBandMode || SAMPLING_CONFIG.DEFAULT_BAND_MODE
   const compiledIter = opts.iterationFunctionCompiled || null
-  const escapeRadiusSq = opts.escapeRadius !== undefined ? opts.escapeRadius * opts.escapeRadius : 16
+  const convergence = compiledIter && isConvergenceIteration(opts.iterationFunction)
+  const escapeRadiusSq = convergence ? Infinity : (opts.escapeRadius ?? 4) ** 2
   const fractalType = opts.fractalType || 'mandelbrot'
   const isJulia = fractalType === 'julia' || fractalType === 'julia-custom'
   const projection = getBuddhabrotProjection(opts.iterationFunction, fractalType)

@@ -82,12 +82,6 @@ export class BuddhabrotWebGPU {
     const fractalType = params.fractalType || params.type || 'mandelbrot'
     const projection = getBuddhabrotProjection(params.iterationFunction, fractalType)
     const displayCoordinates = getBuddhabrotProjectionWGSL(projection)
-    // The norm check rejects NaN/Inf too. Separate component-limit checks are
-    // needed only when the selected escape radius can reach that limit.
-    const checkComponentLimit = Math.fround(Math.abs(params.escapeRadius ?? 4.0)) >= Math.fround(1e20)
-    const componentLimit = (name) => checkComponentLimit
-      ? ` || abs(${name}.x) >= 1e20 || abs(${name}.y) >= 1e20`
-      : ''
     const width = this.width
     const height = this.height
     const len = width * height
@@ -260,6 +254,15 @@ export class BuddhabrotWebGPU {
       // 現在の z と c から次の z を求める式
       customWGSLIteration = { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
     }
+    // 収束式では一時的に遠くへ飛ぶ軌道も集計し、数値として扱えない点だけを打ち切る。
+    const convergence = !!customWGSLIteration.seed
+    const checkComponentLimit = Math.fround(Math.abs(params.escapeRadius ?? 4.0)) >= Math.fround(1e20)
+    const outsideOrbit = (point) => {
+      const invalid = `!(abs(${point}.x) < 1e20 && abs(${point}.y) < 1e20)`
+      if (convergence) return invalid
+      const outsideRadius = `!(dot(${point}, ${point}) <= escapeRadiusSquared)`
+      return checkComponentLimit ? `${outsideRadius} || ${invalid}` : outsideRadius
+    }
 
     const historyDeclarations = [
       ...historyRequirements.zAt.map((index) => `    var historyZAt_${index}: vec2<f32> = vec2<f32>(0.0, 0.0);`),
@@ -304,7 +307,7 @@ export class BuddhabrotWebGPU {
     const sampleCoordinates = `  let spt = u.samplesPerThread;
   // Uniform-only values are constant throughout sampling.
   let iterationLimit = u.maxIter;
-  let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;
+  ${convergence ? '' : 'let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;'}
   // サンプリングで繰り返し使う不変値を先に計算しておく
   let scale_local = u.samplingZoom * f32(u.width);
   let invDenom_local = 4.0 / scale_local;
@@ -323,7 +326,7 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
 	    let c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), u.isJulia != 0u);
 	    var z = select(vec2<f32>(u.z0x, u.z0y), sample, u.isJulia != 0u);
 	    // An already escaped initial point contributes no density in either mode.
-	    if (!(dot(z, z) <= escapeRadiusSquared)${componentLimit('z')}) { continue; }
+    if (${outsideOrbit('z')}) { continue; }
 `
     const escapePass = (limit) => `	    var escaped = false;
 	    var iter: u32 = 0u;
@@ -338,9 +341,7 @@ ${historyBefore('iter')}
       ${wgslIterationStep(customWGSLIteration, '_tmp_iter')}
       ${customWGSLIteration.seed ? 'if (converged) { escaped = true; break; }' : ''}
 ${historyAfter('iter')}
-      let zzq = dot(_tmp_iter, _tmp_iter);
-      // Negated <= catches NaN as well as a point outside the escape radius.
-      if (!(zzq <= escapeRadiusSquared)${componentLimit('_tmp_iter')}) {
+      if (${outsideOrbit('_tmp_iter')}) {
         escaped = true;
         break;
       }
@@ -496,7 +497,7 @@ ${historyReset}
       if (trajBandIdx >= u.bandCount) { trajBandIdx = u.bandCount - 1u; }
       ${params.palette?.gradient === true ? 'trajContrib = gradientContribution(trajBandIdx, fracTraj);' : ''}
     }
-    if (u.isJulia != 0u && dot(sample, sample) <= escapeRadiusSquared) {
+    if (u.isJulia != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
       let pcoords0 = coordToIndex(sample.x, sample.y);
       let fx0 = pcoords0.x;
       let fy0 = pcoords0.y;
@@ -536,8 +537,7 @@ ${historyReset}
 ${historyBefore('oi')}
       ${wgslIterationStep(customWGSLIteration, '_tmp_iter')}
 ${historyAfter('oi')}
-      let zzq2 = dot(_tmp_iter, _tmp_iter);
-      if (!(zzq2 <= escapeRadiusSquared)${componentLimit('_tmp_iter')}) {
+      if (${outsideOrbit('_tmp_iter')}) {
         // The escape point is excluded from density accumulation.
         break;
       }

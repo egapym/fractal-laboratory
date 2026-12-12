@@ -114,8 +114,6 @@ export class MandelbrotCustom {
       this.z0Real = undefined
       this.z0Imag = undefined
     }
-    // 脱出半径を受け取る
-    this.escapeRadius = task.escapeRadius !== undefined ? task.escapeRadius : DEFAULT_ESCAPE_RADIUS
     // 'julia-custom' 用の固定 c を受け取る
     if (task.fractalType === 'julia-custom') {
       this.juliaRe = task.juliaRe !== undefined ? task.juliaRe : DEFAULT_JULIA_PARAM
@@ -126,6 +124,9 @@ export class MandelbrotCustom {
 
     // 必要なら反復関数をコンパイルする
     const functionStr = task.iterationFunction || DEFAULT_FUNCTION
+    const convergence = isConvergenceIteration(functionStr)
+    // ニュートン写像では遠くに飛んだ点も根へ戻り得る。
+    this.escapeRadius = convergence ? Infinity : (task.escapeRadius ?? DEFAULT_ESCAPE_RADIUS)
     if (functionStr !== this.currentFunctionStr) {
       this.currentFunctionStr = functionStr
       try {
@@ -172,7 +173,7 @@ export class MandelbrotCustom {
     const replayWorthwhile =
       /\b(?:sin|cos|tan|sinh|cosh|tanh|exp|log|log10|sqrt|atanSqrt|zAt|zDelay|delayZ)\s*\(/i.test(functionStr)
     this._trapReplay =
-      task.trapSpec && !task.supersampling && replayWorthwhile && !isConvergenceIteration(functionStr)
+      task.trapSpec && !task.supersampling && replayWorthwhile && !convergence
         ? new OrbitReplay(this.compiledFunction, task.maxIter, usesIterationHistory(functionStr))
         : null
     this._trapSkipTopLeft = task.skipTopLeft

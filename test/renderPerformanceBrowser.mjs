@@ -7,6 +7,9 @@ export const renderCases = {
   julia: { type: 'julia' },
   'burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c' },
   custom: { type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
+  newton: { type: 'custom', preset: 'Newton · Cube Roots of Unity' },
+  'newton-orbit-trap': { route: 'trap', type: 'custom', preset: 'Newton · Cube Roots of Unity' },
+  'newton-buddhabrot': { route: 'buddha', type: 'custom', preset: 'Newton · Cube Roots of Unity' },
   'rotate-quarter': { type: 'custom', expression: 'rotate(z*z, -pi/2) + c', rotateView: true },
   'rotate-variable': { type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },
   'orbit-trap': { route: 'trap', type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
@@ -193,6 +196,11 @@ async function createBuddhabrot(path, settings, device) {
 
 async function createRenderer(variant, spec, settings, device) {
   const path = (name) => '/' + variant + '/' + name
+  if (spec.preset) {
+    const { functionPresets } = await import(path('functionPresets.mjs'))
+    const { expr } = functionPresets.find(({ label }) => label === spec.preset)
+    settings = { ...settings, iterationFunction: expr }
+  }
   if (spec.route === 'buddha') return createBuddhabrot(path, settings, device)
 
   const fxp = await import(path('fxp.mjs'))
@@ -207,7 +215,7 @@ async function createRenderer(variant, spec, settings, device) {
     frameTopLeft: framePoint(center.x - halfWidth, center.y - halfHeight),
     frameBottomRight: framePoint(center.x + halfWidth, center.y + halfHeight),
     precision: 80, skipTopLeft: false,
-    finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: false, z0: [0, 0],
+    finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset), z0: [0, 0],
   }
   if (!device) {
     const ctx = { shouldStop: () => false }

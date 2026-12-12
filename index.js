@@ -7207,6 +7207,7 @@ function _fxpComplexToOrbitCss(reFxp, imFxp, ow, oh, view = null) {
 }
 
 function _getOrbitBailout(renderer = fractal) {
+  if (isConvergenceIteration(renderer?.iterationFunction)) return Infinity
   if (renderer?.smooth && renderer.fractalType !== 'custom' && renderer.fractalType !== 'julia-custom') {
     return BAILOUT_SMOOTH
   }

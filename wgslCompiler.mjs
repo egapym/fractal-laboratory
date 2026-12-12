@@ -613,6 +613,10 @@ function astToWGSL(node, tokensTable) {
         const imag = `${mulClean(ax, by)} + ${mulClean(ay, bx)}`
         return makeVec2FromChildren({ expr: real, kind: 'scalar' }, { expr: imag, kind: 'scalar' })
       }
+      case 'convergenceDivide': {
+        const [a, b] = argNodes.map((arg) => arg.kind === 'vec2' ? arg.expr : `vec2<f32>(${arg.expr}, 0.0)`)
+        return { expr: `convergenceDivide(${a}, ${b})`, kind: 'vec2' }
+      }
       case 'complexDivide':
       case 'complexDiv': {
         const a = argNodes[0]
@@ -1742,7 +1746,7 @@ export function jsExprToWGSL_ast(expr) {
       wgsl = `vec2<f32>(${wgslObj.x}, ${wgslObj.y})`
     } else {
       const expr = (wgslObj.expr || '').toString().trim()
-      if (/^(?:vec2<f32>|select|complexZeta|complexFactorial)\s*\(/.test(expr)) {
+      if (/^(?:vec2<f32>|select|complexZeta|complexFactorial|convergenceDivide)\s*\(/.test(expr)) {
         wgsl = expr
       } else {
         wgsl = `vec2<f32>(${expr || '0.0'})`
@@ -1768,7 +1772,7 @@ export function jsExprToWGSL_ast(expr) {
   // 安全策として、複雑な式では後段の強い文字列置換を避ける。
   // 少し冗長でも、壊れた WGSL を出さないことを優先する。
   const vec2Count = (wgsl.match(/vec2<f32>/g) || []).length
-  if (wgsl.includes(String(SAFE_EPS)) || wgsl.includes('1e-') || wgsl.includes('max(') || vec2Count > 3) {
+  if (wgsl.includes(String(SAFE_EPS)) || wgsl.includes('1e-') || wgsl.includes('max(') || wgsl.includes('convergenceDivide(') || vec2Count > 3) {
     // 指数表記、max()、多重 vec2、SAFE_EPS を含む式では強い再書換えを避ける
     return ensureVec2Wrapper(wgsl)
   }
@@ -2115,6 +2119,7 @@ function validateVariables(expr) {
     'complexSub',
     'complexMul',
     'complexDiv',
+    'convergenceDivide',
     'complexPower',
     'complexExp',
     'complexLog',
@@ -2196,19 +2201,36 @@ export function compileIterationToWGSL(formula) {
 
 // スケーリングしてからノルムを比較し、二乗時の桁あふれやアンダーフローを避ける。
 export const CONVERGENCE_WGSL = `
+var<private> invalidConvergenceDivision: bool;
+
+fn convergenceDivide(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+  let scale = max(abs(b.x), abs(b.y));
+  if (!(scale > 0.0 && scale <= 3.402823466e38)) {
+    invalidConvergenceDivision = true;
+    return vec2<f32>(0.0);
+  }
+  let unit = b / vec2<f32>(scale);
+  let scaled = (a / vec2<f32>(scale)) / vec2<f32>(dot(unit, unit));
+  return vec2<f32>(dot(scaled, unit), scaled.y * unit.x - scaled.x * unit.y);
+}
+
 fn withinTolerance(residual: vec2<f32>, tolerance: vec2<f32>) -> bool {
-  if (!all(abs(residual) <= vec2<f32>(3.402823466e38)) ||
-      !all(abs(tolerance) <= vec2<f32>(3.402823466e38))) { return false; }
+  // オーバーフローした残差を WebGPU の浮動小数点最適化で収束扱いしない。
+  let exponentMask = vec2<u32>(0x7f800000u);
+  if (any((bitcast<vec2<u32>>(residual) & exponentMask) == exponentMask) ||
+      any((bitcast<vec2<u32>>(tolerance) & exponentMask) == exponentMask)) { return false; }
   let scale = max(max(abs(residual.x), abs(residual.y)), max(abs(tolerance.x), abs(tolerance.y)));
-  if (scale == 0.0) { return true; }
-  let a = residual / vec2<f32>(scale);
-  let b = tolerance / vec2<f32>(scale);
+  // 最大成分で割ると、その逆数が GPU 上で 0 に丸められることがある。
+  let factor = select(select(1.0, 1e-20, scale > 1e19), 1e20, scale < 1e-18);
+  let a = residual * factor;
+  let b = tolerance * factor;
   return dot(a, a) <= dot(b, b);
 }
 `
 
 export function wgslIterationStep(iteration, name) {
   if (!iteration.seed) return `let ${name} = ${iteration.step};`
+  const hasDivision = iteration.step.includes('convergenceDivide(')
   return `
     var ${name} = z;
     var converged = false;
@@ -2216,7 +2238,11 @@ export function wgslIterationStep(iteration, name) {
       ${name} = ${iteration.seed};
     } else {
       converged = withinTolerance(${iteration.residual}, ${iteration.tolerance});
-      if (!converged) { ${name} = ${iteration.step}; }
+      if (!converged) {
+        ${hasDivision ? 'invalidConvergenceDivision = false;' : ''}
+        ${name} = ${iteration.step};
+        ${hasDivision ? `if (invalidConvergenceDivision) { ${name} = vec2<f32>(1e20, 0.0); }` : ''}
+      }
     }
   `
 }

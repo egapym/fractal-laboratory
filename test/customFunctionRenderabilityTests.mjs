@@ -40,7 +40,7 @@ function hasBalancedDelimiters(expr) {
 function hasVec2ResultShape(expr) {
   if (!hasBalancedDelimiters(expr)) return false
   const trimmed = expr.trim()
-  return /^vec2<f32>\s*\(/.test(trimmed) || /^select\s*\(/.test(trimmed)
+  return /^(?:vec2<f32>|select|convergenceDivide)\s*\(/.test(trimmed)
 }
 
 function testRenderability(expr, opts = {}) {

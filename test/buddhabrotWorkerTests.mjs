@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { BUDDHA_PALETTES } from '../buddhaPalettes.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
-import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { compileIterationFunction, isConvergenceIteration } from '../customFunctionParser.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 
@@ -59,6 +59,7 @@ async function sample(options = {}, delay = 0, onYield = null, pointBatchSize = 
     self: {},
     console,
     compileIterationFunction,
+    isConvergenceIteration,
     getBuddhabrotProjection,
     mixBuddhabrotSampleWord,
     DEFAULT_RENDER_POINT_BATCH_SIZE,

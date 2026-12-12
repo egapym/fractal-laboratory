@@ -60,6 +60,18 @@ const complexDivide = (a, b) => {
   return [(a[0] * b[0] + a[1] * b[1]) / denom, (a[1] * b[0] - a[0] * b[1]) / denom]
 }
 
+const convergenceDivide = (a, b) => {
+  // 分母を丸めず、正規化して積の桁あふれを防ぐ。極では軌道を終了する。
+  const scale = Math.max(Math.abs(b[0]), Math.abs(b[1]))
+  if (!(scale > 0) || !Number.isFinite(scale)) return [NaN, NaN]
+  const bx = b[0] / scale
+  const by = b[1] / scale
+  const denominator = bx * bx + by * by
+  const ax = a[0] / scale / denominator
+  const ay = a[1] / scale / denominator
+  return [ax * bx + ay * by, ay * bx - ax * by]
+}
+
 const complexPower = (a, n) => {
   if (typeof n === 'number' && Number.isInteger(n)) {
     if (n === 2) return complexMultiply(a, a)
@@ -328,6 +340,7 @@ const formulaOperations = new Map(
     complexCos,
     complexCosh,
     complexDivide,
+    convergenceDivide,
     complexExp,
     complexFactorial,
     complexFold,
@@ -606,7 +619,7 @@ function parseConvergence(expr) {
   if (args.length !== 4 || args.some((arg) => !arg)) {
     throw new Error('Expected converge(seed, step, residual, tolerance)')
   }
-  const [seed, step, residual, tolerance] = args.map((arg) => {
+  const [seed, step, residual, tolerance] = args.map((arg, index) => {
     // 収束式の z^2・z^3 は積に展開し、係数を含めて積を左から評価する。
     const code = parseExpression(arg)
       .replace(/\bcomplexMultiply\((\[[-+.\deE]+, 0\]), complexPower\(z, 2\)\)/g, (_, coefficient) =>
@@ -624,8 +637,10 @@ function parseConvergence(expr) {
         const [value] = complexDivide([a, 0], [b, 0])
         return `[${value}, 0]`
       })
-    parseFormulaEvaluation(code)
-    return code
+    // 更新式の除算では、小さい導関数でもニュートン写像を変形しない。
+    const result = index === 1 ? code.replace(/\bcomplexDivide\(/g, 'convergenceDivide(') : code
+    parseFormulaEvaluation(result)
+    return result
   })
   return { seed, step, residual, tolerance }
 }

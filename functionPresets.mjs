@@ -62,7 +62,7 @@ export const functionPresets = [
   { expr: 'exp((z^2 + z) / atanSqrt(c^3))', label: 'atan half-angle root', z0Real: 1, z0Imag: -1 },
   { expr: 'zeta(c) + z', label: 'Riemann zeta', z0Real: 0, z0Imag: 0, coordX: 0, coordY: 0 },
   {
-    expr: 'converge(z, (2*z^3+c)/(3*z^2+c-1), z^3+(c-1)*z-c, 1e-5)',
+    expr: 'converge(z, (2/3)*z + (c - (2/3)*(c-1)*z)/(3*z^2+(c-1)), z^3+(c-1)*z-c, 1e-5)',
     label: 'Newton · Mandelbrot Copy',
     palette: 'convergence',
     coordX: 0.36,
@@ -70,17 +70,19 @@ export const functionPresets = [
     zoom: 1.9e2,
   },
   {
-    expr: 'converge(z+c, (2*z^3+1)/(3*z^2), z^3-1, 1e-5)',
+    // 極の近くから遠くへ飛んだ軌道でも、更新式に z^3 の中間値を作らない。
+    expr: 'converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)',
     label: 'Newton · Cube Roots of Unity',
     palette: 'convergence',
   },
   {
-    expr: 'converge(z+c, z - rotate(1, 0.7*sin(|c|))*(z^3-1)/(3*z^2), z^3-1, 1e-5)',
+    expr: 'converge(z+c, (1 - rotate(1/3, 0.7*sin(|c|)))*z + rotate(1, 0.7*sin(|c|))/(3*z^2), z^3-1, 1e-5)',
     label: 'Newton · Twisted Relaxation',
     palette: 'convergence',
   },
   {
-    expr: 'converge(z+0.8+0.2*i, z - (z^3-c)/(3*z^2), z^3-c, 1e-5)',
+    // c が原点に近いときも、根の間隔に応じて残差の許容値を縮める。
+    expr: 'converge(z+0.8+0.2*i, (2/3)*z + c/(3*z^2), z^3-c, (1e-5)*(|Re(c)|+|Im(c)|) + (1e-35))',
     label: 'Newton · Moving Roots',
     palette: 'convergence',
   },
