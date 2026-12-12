@@ -76,14 +76,13 @@ export const functionPresets = [
     palette: 'convergence',
   },
   {
-    expr: 'converge(z+c, (1 - rotate(1/3, 0.7*sin(|c|)))*z + rotate(1, 0.7*sin(|c|))/(3*z^2), z^3-1, 1e-5)',
-    label: 'Newton · Twisted Relaxation',
+    expr: 'converge(sin(2.6*Re(z+c)) + i*sin(2.6*Im(z+c)), (3/4)*z + 1/(4*z^3), z^4-1, 1e-5)',
+    label: 'Newton · Square Weave',
     palette: 'convergence',
   },
   {
-    // c が原点に近いときも、根の間隔に応じて残差の許容値を縮める。
-    expr: 'converge(z+0.8+0.2*i, (2/3)*z + c/(3*z^2), z^3-c, (1e-5)*(|Re(c)|+|Im(c)|) + (1e-35))',
-    label: 'Newton · Moving Roots',
+    expr: 'converge(z+c, z - (cos(z)-1.6)/(-sin(z)), cos(z)-1.6, 1e-5)',
+    label: 'Newton · Cosine Lanterns',
     palette: 'convergence',
   },
   {

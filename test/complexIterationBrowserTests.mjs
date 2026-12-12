@@ -111,18 +111,20 @@ async function run() {
       }
     }
 
-    // 極の近く、c によって動く根、保存済みの更新式を同じ描画経路で確認する。
+    // 極の近く、新しいプリセットの根、保存済みの更新式を同じ描画経路で確認する。
     const copy = functionPresets.find(({ label }) => label === 'Newton · Mandelbrot Copy')
-    const twisted = functionPresets.find(({ label }) => label === 'Newton · Twisted Relaxation')
-    const moving = functionPresets.find(({ label }) => label === 'Newton · Moving Roots')
+    const fifthRoots = functionPresets.find(({ label }) => label === 'Newton · Fifth Roots of Unity')
+    const sineBasins = functionPresets.find(({ label }) => label === 'Newton · Sine Basins')
+    const fifthRoot = [Math.cos(2 * Math.PI / 5), Math.sin(2 * Math.PI / 5)]
     const newtonCases = [
       [newton, 0.2, 0, null, roots[0]],
       [newton, 1e-7, 0, null, roots[0]],
       ['converge(z+c, (2*z^3+1)/(3*z^2), z^3-1, 1e-5)', 0.00001, 0, null, roots[0]],
       [newton, 0, 0, null, null],
-      [twisted.expr, -0.8, 0, 1, roots[2]],
-      [moving.expr, -0.7, -0.2, 1, roots[0]],
-      [moving.expr, 1e-8, 0, null, [Math.cbrt(1e-8), 0]],
+      [fifthRoots.expr, 0.3, 0.8, null, fifthRoot],
+      [fifthRoots.expr, 0.3, 0.8, 0, fifthRoot],
+      [sineBasins.expr, -3, 1.2, null, [-Math.PI, 1]],
+      [sineBasins.expr, 3, 0.8, 0, [Math.PI, 1]],
       [copy.expr, 1.01, 0, null, roots[0]],
       [copy.expr, 1, 0, null, null],
       [copy.expr, 1e-7, 0, 1, roots[0]],
