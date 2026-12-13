@@ -4584,11 +4584,12 @@ async function startBuddhaRender({
 /**
  * Buddhabrot の描画状態をすべて停止・消去する
  * @param {boolean} suppressToggleChange - true ならトグル状態を変えない
+ * @param {object} options
+ * @param {boolean} options.preserveCanvas - 次の描画結果が届くまで現在の画像を残す
  */
-function stopAndClearBuddha(suppressToggleChange = false) {
+function stopAndClearBuddha(suppressToggleChange = false, { preserveCanvas = false } = {}) {
   cancelRealtimeBuddhaDrag()
   lastBuddhaRenderParams = null
-  const displayCanvas = getBuddhabrotDisplayCanvas()
   buddhaRunnerGeneration++
   buddhaRedrawScheduled = false
   if (buddhaRunner?.running) {
@@ -4619,11 +4620,14 @@ function stopAndClearBuddha(suppressToggleChange = false) {
   discardSavedBuddhaImageData()
   _lastHighResBuddhaCanvas = null
 
-  const ctx = displayCanvas.getContext('2d')
-  ctx.save()
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, displayCanvas.width, displayCanvas.height)
-  ctx.restore()
+  if (!preserveCanvas) {
+    const displayCanvas = getBuddhabrotDisplayCanvas()
+    const ctx = displayCanvas.getContext('2d')
+    ctx.save()
+    ctx.fillStyle = 'black'
+    ctx.fillRect(0, 0, displayCanvas.width, displayCanvas.height)
+    ctx.restore()
+  }
 
   // 停止時のトグル状態を整える
   // 明示的に抑止されていない場合だけトグル更新を行う。
@@ -4644,6 +4648,18 @@ function stopAndClearBuddha(suppressToggleChange = false) {
     console.warn('Error finishing progress in stopAndClearBuddha():', e?.message ? e.message : e)
   }
   BuddhabrotState.targetKind = null
+}
+
+// 新しい描画結果が届くまで表示中の画像を残し、古い非同期結果での上書きも防ぐ。
+function stopBuddhaForFractalRedraw() {
+  buddhaRenderRequestGeneration++
+  buddhaDensityDrawGeneration++
+  buddhaRenderPending = false
+  try {
+    stopAndClearBuddha(false, { preserveCanvas: true })
+  } catch (e) {
+    ErrorHelpers.warn('Error stopping Buddhabrot before fractal redraw:', e)
+  }
 }
 
 // Buddhabrot ワーカーだけ止め、表示中のキャンバスは残す
@@ -4929,12 +4945,19 @@ function drawBuddhaDensityChannels(
     const dx = Math.round((dstW - drawW) / 2)
     const dy = Math.round((dstH - drawH) / 2)
 
-    try {
+    const drawDensity = (source) => {
       mainCtx.save()
-      mainCtx.clearRect(0, 0, dstW, dstH)
-      mainCtx.imageSmoothingEnabled = true
-      if (!synchronous && typeof createImageBitmap === 'function') {
-        createImageBitmap(off).then((bitmap) => {
+      try {
+        mainCtx.clearRect(0, 0, dstW, dstH)
+        mainCtx.imageSmoothingEnabled = true
+        mainCtx.drawImage(source, 0, 0, srcW, srcH, dx, dy, drawW, drawH)
+      } finally {
+        mainCtx.restore()
+      }
+    }
+    if (!synchronous && typeof createImageBitmap === 'function') {
+      createImageBitmap(off)
+        .then((bitmap) => {
           if (drawGeneration !== buddhaDensityDrawGeneration) {
             bitmap.close?.()
             return
@@ -4943,16 +4966,13 @@ function drawBuddhaDensityChannels(
             lastHighResBuddhaBitmap.close()
           }
           lastHighResBuddhaBitmap = bitmap
-          mainCtx.drawImage(bitmap, 0, 0, srcW, srcH, dx, dy, drawW, drawH)
-          mainCtx.restore()
+          drawDensity(bitmap)
         })
-      } else {
-        mainCtx.drawImage(off, 0, 0, srcW, srcH, dx, dy, drawW, drawH)
-        mainCtx.restore()
-      }
-    } catch (_e) {
-      mainCtx.drawImage(off, 0, 0, srcW, srcH, dx, dy, drawW, drawH)
-      mainCtx.restore()
+        .catch(() => {
+          if (drawGeneration === buddhaDensityDrawGeneration) drawDensity(off)
+        })
+    } else {
+      drawDensity(off)
     }
   }
 }
@@ -5910,12 +5930,7 @@ function refreshCoordinateGrid() {
  * @param {number} cooldown - 再描画前に待つ任意のミリ秒
  */
 async function redraw(resetCaches, cooldown) {
-  // 明示的に resetCaches が指定されたときだけ Buddhabrot を停止・消去する。
-  try {
-    if (resetCaches) stopAndClearBuddha()
-  } catch (e) {
-    ErrorHelpers.warn('Error stopping/clearing buddhabrot in redraw():', e)
-  }
+  if (resetCaches) stopBuddhaForFractalRedraw()
   showZoomFactor()
   if (redrawTimeout) {
     clearTimeout(redrawTimeout)
@@ -6974,12 +6989,7 @@ function applyCoordinates() {
     )
     const zoomWasClamped = zoom.withScale(targetZoom.scale).bigInt !== targetZoom.bigInt
 
-    // Buddhabrot 実行中なら停止して消去し、パンやズームを再び有効にする
-    try {
-      stopAndClearBuddha()
-    } catch (e) {
-      console.warn('Error stopping/clearing buddha in applyCoordinates():', e?.message ? e.message : e)
-    }
+    stopBuddhaForFractalRedraw()
     // 明示的に表示を変えたので、Buddha トグルをロックして無効化する
     buddhaLockedByFractalChange = true
     const t = document.getElementById('buddha-toggle')
@@ -10496,14 +10506,6 @@ function reset() {
  * 位置だけを初期値へ戻す（center と zoom）
  */
 function resetPosition() {
-  // Buddhabrot の描画は停止する
-  try {
-    stopAndClearBuddha()
-  } catch (e) {
-    console.warn('Error stopping/clearing buddha in resetPosition():', e?.message ? e.message : e)
-  }
-  buddhaActive = false
-
   // 現在のフラクタル種別に応じた初期中心座標を求める
   const fractalTypeSelect = document.getElementById('fractalType')
   const val = fractalTypeSelect?.value || ''
@@ -10524,7 +10526,7 @@ function resetPosition() {
     ]
   }
 
-  // 描き直す
+  // Buddhabrot を停止し、表示中の画像を残したまま描き直す。
   redraw(true)
   _refreshActiveOrbitOverlays()
 }
