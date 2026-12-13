@@ -19,7 +19,7 @@ import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
 } from './buddhaPalettes.mjs'
-import { compileIterationFunction, getIterationHistoryRequirements, getParsedIteration, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
+import { compileIterationFunction, getIterationHistoryRequirements, getParsedIteration, getQuadraticOrbitVariant, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import * as favorites from './favorites.js'
@@ -28,6 +28,7 @@ import * as fxp from './fxp.mjs'
 import * as mcgpu from './mandelbrotCustomWebGPU.mjs'
 import * as mgpu from './mandelbrotWebGPU.mjs'
 import { drawOrbitPeriodLabels } from './orbitPeriodLabels.mjs'
+import { canRenderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
 import * as palette from './palette.js'
@@ -63,6 +64,16 @@ function _trapSpecKey(trapSpec) {
 
 function supportsGpuIterationFunction(iterationFunction) {
   return getIterationHistoryRequirements(iterationFunction).supportedOnGpu
+}
+
+function getCpuTileSize(view, supersampling) {
+  // 比較的軽い周期描画はタイルをまとめ、配色の転送やタスクの受け渡しを減らす。
+  // カスタム Julia の重い軌道は、小さなタイルのままワーカー間で細かく分散する。
+  return view._periodRotation != null && (view.requiredPrecision ?? 0) <= 58 &&
+    view.max_iter <= 1000 && supersampling <= 2 &&
+    (view.fractalType !== 'julia-custom' || getQuadraticOrbitVariant(view.iterationFunction) != null)
+    ? ORBIT_PERIOD_CPU_TILE_SIZE
+    : SQUARE_SIZE
 }
 
 function _orbitTrapColorPatternId(paletteObj) {
@@ -292,6 +303,7 @@ function _applyOrbitTrapSpecToUI(spec, colorPatternId) {
 // ============================================================================
 
 const SQUARE_SIZE = 16 // 偶数である必要がある。全画面タスク時は -1
+const ORBIT_PERIOD_CPU_TILE_SIZE = 32
 const CPU_BATCH_SIZE = 4
 const DEFAULT_ITERATIONS = 1000
 const DEFAULT_FRACTAL_TYPE = 'mandelbrot'
@@ -886,9 +898,9 @@ class Mandelbrot {
   }
 
   _willUseGpuForCurrentRender() {
+    if (this._canUseOrbitPeriodGpu()) return true
     return (
-      this.useGpu &&
-      supportsGpuIterationFunction(this.iterationFunction) &&
+      this.useGpu && supportsGpuIterationFunction(this.iterationFunction) &&
       (this._canUseOrbitTrapGpu?.() ||
         (!this.paletteComponent?.palette?.requiresCpu &&
           ((this.fractalType === 'mandelbrot' && this.mandelbrotGpu?.available) ||
@@ -1005,6 +1017,7 @@ class Mandelbrot {
 
   _revokeJobToken() {
     if (this.jobToken) {
+      if (this.mandelbrotCustomGpu?.newTask === this.jobToken) this.mandelbrotCustomGpu.newTask = null
       URL.revokeObjectURL(this.jobToken)
       this.jobToken = null
     }
@@ -1012,6 +1025,13 @@ class Mandelbrot {
 
   _createJobToken() {
     this.jobToken = URL.createObjectURL(new Blob())
+  }
+
+  _canUseOrbitPeriodGpu() {
+    return this.useGpu &&
+      this.paletteComponent?.palette?.colorsOrbitPeriod &&
+      canRenderOrbitPeriodWebGPU(this) &&
+      this.mandelbrotCustomGpu?.available
   }
 
   _canUseOrbitTrapGpu(options = {}) {
@@ -1052,6 +1072,10 @@ class Mandelbrot {
 
     if (this._canUseOrbitTrapGpu({ consumeSkip: true })) {
       this.startNextOrbitTrapGpuJob(resetCaches)
+      return
+    }
+    if (this._periodGpuFallbackJob !== this.jobId && this._canUseOrbitPeriodGpu()) {
+      this.startNextCustomGpuJob(resetCaches, this._periodRotation)
       return
     }
 
@@ -1099,13 +1123,14 @@ class Mandelbrot {
       updatePermalink()
       // console.log(`Required precision: ${this.requiredPrecision} bits (zoom=${this.zoom.toNumber().toExponential(2)})`)
     }
+    const tileSize = getCpuTileSize(this, this.renderSupersampling)
     if (this.jobLevel === 0) {
       let totalTasks = 0
       for (const screen of this.offscreens) {
         const w = screen.buffer.width
         const h = screen.buffer.height
-        const rowsPerTask = SQUARE_SIZE === -1 ? h : SQUARE_SIZE
-        const colsPerTask = SQUARE_SIZE === -1 ? w : SQUARE_SIZE
+        const rowsPerTask = tileSize === -1 ? h : tileSize
+        const colsPerTask = tileSize === -1 ? w : tileSize
         totalTasks += Math.ceil(h / rowsPerTask) * Math.ceil(w / colsPerTask)
       }
       this.progress.start(totalTasks)
@@ -1130,8 +1155,8 @@ class Mandelbrot {
       const frameBottomRight = this.canvas2complex(roundup(this.width), roundup(this.height))
 
       // 低精度側は行単位でも速いが、まずは重い計算に効く正方タイルを優先する
-      const rowsPerTask = SQUARE_SIZE === -1 ? h : SQUARE_SIZE
-      const colsPerTask = SQUARE_SIZE === -1 ? w : SQUARE_SIZE
+      const rowsPerTask = tileSize === -1 ? h : tileSize
+      const colsPerTask = tileSize === -1 ? w : tileSize
       // 先にタスクを集め、体感応答が良くなる順へ並べ替えられるようにする
       const tasksArr = []
       for (let i = 0; i < Math.ceil(h / rowsPerTask); i++) {
@@ -1422,13 +1447,13 @@ class Mandelbrot {
     this.mandelbrotGpu.process(task)
   }
 
-  startNextCustomGpuJob(resetCaches) {
+  startNextCustomGpuJob(resetCaches, periodRotation = null) {
     this._revokeJobToken()
     this._createJobToken()
 
     // 通常倍率の Mandelbrot もこの直接描画を使う。全画面・Hi DPI 操作中は軽量なオフスクリーンを保持する。
     const screen =
-      this.fractalType === 'mandelbrot'
+      this.fractalType === 'mandelbrot' && periodRotation == null
         ? getMainGpuRenderScreenForState(this)
         : this.offscreens[this.offscreens.length - 1]
     this.activeGpuScreen = screen
@@ -1472,6 +1497,10 @@ class Mandelbrot {
       fractalType: this.fractalType,
       iterationFunction: this.iterationFunction,
       z0: [z0Real, z0Imag],
+      z0Real,
+      z0Imag,
+      periodRotation,
+      showPeriodLabels: periodRotation != null && this._showPeriodLabels,
       escapeRadius: this.escapeRadius,
       animationQuick: this.currentInteractionGpuRedraw,
       readEscapeZ: isConvergenceIteration(this.iterationFunction),
@@ -1494,6 +1523,13 @@ class Mandelbrot {
       if (answer.isFinished) {
         this.progress.finish({ showRenderTime: false })
       }
+      return
+    }
+
+    if (answer.periodGpuError) {
+      console.warn('Orbit Period GPU rendering failed:', answer.periodGpuError)
+      this._periodGpuFallbackJob = this.jobId
+      this.startNextJob(true)
       return
     }
 
@@ -1521,7 +1557,7 @@ class Mandelbrot {
         const progress = Math.round((this.progress.tasks - this.progress.done) / 2)
         this.progress.update(progress)
       }
-      screen.renderRgba(answer.rgba)
+      screen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
       if (
         !this.permalinkUpdated &&
         (answer.isFinished || Date.now() > this.jobStartTime + ANIMATION_CONSTANTS.REDRAW_COOLDOWN)
@@ -1841,6 +1877,7 @@ class JuliaRenderer {
 
   _revokeJobToken() {
     if (this.jobToken) {
+      if (this.juliaGpu?.newTask === this.jobToken) this.juliaGpu.newTask = null
       URL.revokeObjectURL(this.jobToken)
       this.jobToken = null
     }
@@ -1856,8 +1893,10 @@ class JuliaRenderer {
     }
     return (
       this.useGpu &&
-      supportsGpuIterationFunction(this.iterationFunction) &&
-      !this.paletteComponent?.palette?.requiresCpu &&
+      ((!this.paletteComponent?.palette?.requiresCpu && supportsGpuIterationFunction(this.iterationFunction)) ||
+        (this.paletteComponent.palette.colorsOrbitPeriod &&
+          this._periodGpuFallbackJob !== this.jobId &&
+          canRenderOrbitPeriodWebGPU(this))) &&
       this.juliaGpu?.available
     )
   }
@@ -1900,16 +1939,15 @@ class JuliaRenderer {
       if (this.progress) this.progress.finish()
       return
     }
+    const tileSize = getCpuTileSize(this, this.supersampling)
     if (this.jobLevel === 0 && this.progress) {
       // 全レベルぶんのタスク数を先に数える
-      const _rowsPerTaskEst = SQUARE_SIZE === -1 ? 1 : SQUARE_SIZE
-      const _colsPerTaskEst = SQUARE_SIZE === -1 ? 1 : SQUARE_SIZE
       let totalTasks = 0
       for (const s of this.offscreens) {
         const bw = s.buffer ? s.buffer.width : Math.ceil(this.canvas.width / s.scale)
         const bh = s.buffer ? s.buffer.height : Math.ceil(this.canvas.height / s.scale)
-        const rpt = SQUARE_SIZE === -1 ? bh : SQUARE_SIZE
-        const cpt = SQUARE_SIZE === -1 ? bw : SQUARE_SIZE
+        const rpt = tileSize === -1 ? bh : tileSize
+        const cpt = tileSize === -1 ? bw : tileSize
         totalTasks += Math.ceil(bh / rpt) * Math.ceil(bw / cpt)
       }
       this.progress.start(totalTasks)
@@ -1924,8 +1962,8 @@ class JuliaRenderer {
     const frameTopLeft = this.canvas2complex(0, 0)
     const roundup = (v) => Math.ceil(v / screen.scale) * screen.scale
     const frameBottomRight = this.canvas2complex(roundup(this.width), roundup(this.height))
-    const rowsPerTask = SQUARE_SIZE === -1 ? h : SQUARE_SIZE
-    const colsPerTask = SQUARE_SIZE === -1 ? w : SQUARE_SIZE
+    const rowsPerTask = tileSize === -1 ? h : tileSize
+    const colsPerTask = tileSize === -1 ? w : tileSize
 
     let taskNumber = 0
     for (let i = 0; i < Math.ceil(h / rowsPerTask); i++) {
@@ -2079,6 +2117,8 @@ class JuliaRenderer {
       juliaIm: this.juliaCIm,
       iterationFunction: this.iterationFunction,
       z0: [z0Real, z0Imag],
+      periodRotation: this._periodRotation,
+      showPeriodLabels: this._showPeriodLabels,
       escapeRadius: this.escapeRadius,
       readEscapeZ: isConvergenceIteration(this.iterationFunction),
       convergenceSupersampling: this._convergenceSupersampling,
@@ -2127,6 +2167,14 @@ class JuliaRenderer {
   onGpuUpdate(answer) {
     if (answer.jobToken !== this.jobToken) return
 
+    if (answer.periodGpuError) {
+      console.warn('Julia Orbit Period GPU rendering failed:', answer.periodGpuError)
+      this._periodGpuFallbackJob = this.jobId
+      this.jobLevel = -1
+      this.startNextJob()
+      return
+    }
+
     if (answer.error) {
       console.error('Julia GPU rendering error:', answer.error)
       setIterationFunctionLabelError(true)
@@ -2147,7 +2195,7 @@ class JuliaRenderer {
         if (answer.isFinished) this.progress.finish()
         else this.progress.update(Math.round((this.progress.tasks - this.progress.done) / 2))
       }
-      offscreen.renderRgba(answer.rgba)
+      offscreen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
       return
     }
 
@@ -2225,12 +2273,12 @@ class Offscreen {
     }
   }
 
-  renderRgba(rgba, showPeriodLabels = false) {
+  renderRgba(rgba, showPeriodLabels = false, orbitPeriods = this.orbitPeriods) {
     if (rgba) this.buffer.data.set(rgba)
     this.offscreencontext.putImageData(this.buffer, 0, 0)
-    if (showPeriodLabels && this.orbitPeriods) {
-      const pixelRatio = this.canvas.clientWidth ? this.canvas.width / this.canvas.clientWidth : 1
-      drawOrbitPeriodLabels(this.offscreencontext, this.orbitPeriods, pixelRatio)
+    if (showPeriodLabels && orbitPeriods) {
+      const pixelRatio = this.canvas.clientWidth ? this.buffer.width / this.canvas.clientWidth : 1
+      drawOrbitPeriodLabels(this.offscreencontext, orbitPeriods, pixelRatio)
     }
     this.orbitPeriods = null
     this.maincontext.imageSmoothingEnabled = false
@@ -2667,7 +2715,9 @@ class PaletteComponent {
           const opt = document.createElement('option')
           opt.value = p.id
           opt.textContent = p.name
-          if (p.colorsOrbitPeriod) opt.title = 'Color bounded orbits by detected period (CPU)'
+          if (p.colorsOrbitPeriod) {
+            opt.title = 'Color bounded orbits by detected period'
+          }
           if (p.id === this.palette.id) opt.selected = true
           paletteSelect.appendChild(opt)
         }
@@ -6169,6 +6219,7 @@ function isMainRenderGpuPath() {
 }
 
 function shouldRedrawMainGpuDuringInteraction() {
+  if (fractal?._canUseOrbitPeriodGpu()) return false
   return fractal?.fractalType !== 'mandelbrot' || shouldUseDirectMandelbrotGpu(fractal)
 }
 
@@ -6311,8 +6362,7 @@ function resetPendingInteractiveTransform() {
 }
 
 function shouldUseClampedGpuPreview() {
-  // 深い Mandelbrot ズームは摂動計算の完了まで前フレームを変形して見せる。
-  // その既存挙動は保ち、通常の GPU 操作中だけ露出領域を端色で埋める。
+  // 操作中にも GPU で再描画する場合は、次のフレームが届くまで露出領域を端色で埋める。
   return isMainRenderGpuPath() && shouldRedrawMainGpuDuringInteraction()
 }
 
@@ -6506,7 +6556,7 @@ function scheduleGpuInteractiveRedraw() {
     gpuInteractiveFinalizeTimer = null
   }
   gpuInteractiveRedrawPending = true
-  // 深いズームの Mandelbrot は摂動計算を使う。操作中は直前の画像を変形して追従させ、重い GPU 再計算はドラッグ・ピンチの終了時かホイール停止時まで遅らせる。
+  // 深いズームの Mandelbrot と周期パレットは、操作中は直前の画像を変形して追従させ、GPU 再計算は操作終了時まで遅らせる。
   if (!shouldRedrawMainGpuDuringInteraction()) return
   const now = Date.now()
   const wait = Math.max(0, GPU_INTERACTIVE_REDRAW_INTERVAL_MS - (now - lastGpuInteractiveRedrawAt))
@@ -9536,7 +9586,7 @@ function initListeners() {
       const currVal = DOM.iterationFunctionInput ? DOM.iterationFunctionInput.value : ''
       let validationError = null
       try {
-        compileIterationToWGSL(currVal)
+        compileIterationToWGSL(currVal, { orbitHistory: !!paletteComponent.palette.colorsOrbitPeriod })
       } catch (err) {
         validationError = err
       }
@@ -9589,7 +9639,7 @@ function initListeners() {
     // クライアント側で式を検証する。
     let validationError = null
     try {
-      compileIterationToWGSL(value)
+      compileIterationToWGSL(value, { orbitHistory: !!paletteComponent.palette.colorsOrbitPeriod })
     } catch (e) {
       validationError = e
     }

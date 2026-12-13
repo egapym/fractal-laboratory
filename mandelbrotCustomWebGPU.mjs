@@ -9,6 +9,7 @@ import { getIterationHistoryRequirements, isAutonomousIteration, isConvergenceIt
 import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
 import { CONVERGED_FLAG, MAIN_BULBS_WGSL } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
+import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 
 // ============================================================================
 // 定数
@@ -199,6 +200,20 @@ export class MandelbrotCustomWebGPU {
   }
 
   async calculate(w, h, task) {
+    if (task.periodRotation != null) {
+      try {
+        const result = await renderOrbitPeriodWebGPU(await this.devicePromise, task, () => this.shouldStop())
+        if (result && !this.shouldStop()) {
+          this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
+        }
+        return result
+      } catch (error) {
+        if (!this.shouldStop()) {
+          this.p.onGpuUpdate({ jobToken: task.jobToken, isFinished: true, periodGpuError: ErrorHelpers.format(error) })
+        }
+        return null
+      }
+    }
     // フレーム境界は task 側ですでに fxp 形式になっている
     const rmin = task.frameTopLeft[0]
     const rmax = task.frameBottomRight[0]

@@ -51,20 +51,31 @@ const server = http.createServer(async (req, res) => {
   }
   if (!filename) return respond(res, 404)
 
-  let file
   try {
     const filePath = await fs.promises.realpath(path.join(ROOT, filename))
     // 通常の公開ファイルだけを配信し、シンボリックリンクによる別ファイルの参照を拒否する。
     if (path.relative(ROOT, filePath) !== filename.split('/').join(path.sep)) return respond(res, 404)
     const info = await fs.promises.stat(filePath)
     if (!info.isFile()) return respond(res, 404)
-    if (req.method === 'GET') file = await fs.promises.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': CONTENT_TYPES.get(path.extname(filename)),
       'Content-Length': info.size,
-    })
-    if (!file) return res.end()
-    await pipeline(file.createReadStream(), res)
+    }
+    if (res.destroyed) return
+    if (req.method === 'HEAD') {
+      res.writeHead(200, headers)
+      return res.end()
+    }
+
+    const file = await fs.promises.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+    try {
+      if (res.destroyed) return
+      res.writeHead(200, headers)
+      await pipeline(file.createReadStream(), res)
+    } finally {
+      // ストリームの作成前に接続が切れたり、応答の準備が失敗したりしても閉じる。
+      await file.close()
+    }
   } catch (error) {
     if (!res.headersSent && !res.destroyed) {
       respond(res, ['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'].includes(error.code) ? 404 : 500)

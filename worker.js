@@ -92,6 +92,8 @@ function sendResult(result, answers = [result]) {
     for (const answer of answers) {
       // 大きなトラップやビットマップの設定は Worker に保持し、タイルごとにメインスレッドに複製して返すのを避ける。
       delete answer.task.trapSpec
+      delete answer.task.periodGpuRgba
+      delete answer.task.periodGpuLabels
       for (const name of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba', 'orbitPeriods']) {
         if (answer[name]?.buffer) transfers.push(answer[name].buffer)
       }

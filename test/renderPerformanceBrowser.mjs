@@ -5,6 +5,18 @@ const QUERY_CAPACITY = 2048
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
   'mandelbrot-direct': {},
+  'orbit-period': { route: 'period', labels: false },
+  'orbit-period-labels': { route: 'period' },
+  'orbit-period-supersampled': { route: 'period', supersampling: 2 },
+  'julia-period-labels': { route: 'period', type: 'julia' },
+  'julia-period-supersampled': { route: 'period', type: 'julia', supersampling: 2 },
+  'julia-period-complex-c': { route: 'period', type: 'julia', juliaIm: 0.23 },
+  'julia-custom-period-labels': { route: 'period', type: 'julia-custom', preset: 'Sine', juliaRe: -0.5 },
+  'burning-ship-period-labels': { route: 'period', type: 'custom', preset: 'Burning Ship', center: { x: -0.5, y: -0.5 } },
+  'burning-ship-period-supersampled': { route: 'period', type: 'custom', preset: 'Burning Ship', center: { x: -0.5, y: -0.5 }, supersampling: 2 },
+  'tricorn-period-labels': { route: 'period', type: 'custom', preset: 'Tricorn' },
+  'custom-period-labels': { route: 'period', type: 'custom', preset: 'Sine' },
+  'newton-period-labels': { route: 'period', type: 'custom', preset: 'Newton · Cube Roots of Unity' },
   julia: { type: 'julia' },
   'burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c' },
   custom: { type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
@@ -24,13 +36,14 @@ export const renderCases = {
 function settingsFor(spec, cpu, workload, maxIter) {
   const buddha = spec.route === 'buddha'
   const standardSize = !cpu && (!spec.route || spec.route === 'mandelbrot')
-  // 画角を変えずに画素数を増やすため、16:9 の縦横比を保つ。
-  const size = Math.round((standardSize ? 60 : 40) * (buddha ? 1 : Math.sqrt(workload)))
+  const period = spec.route === 'period'
+  // 画角を変えずに画素数を増やすため、ケースごとに縦横比を保つ。
+  const size = Math.round((period ? 50 : standardSize ? 60 : 40) * (buddha ? 1 : Math.sqrt(workload)))
   return {
     width: 16 * size,
-    height: 9 * size,
-    maxIter: maxIter ?? (standardSize ? 384 : 256),
-    center: spec.rotateView ? { x: 0, y: -0.5 } : { x: -0.5, y: 0 },
+    height: (period ? 12 : 9) * size,
+    maxIter: maxIter ?? (period ? 1000 : standardSize ? 384 : 256),
+    center: spec.center ?? { x: spec.rotateView || (period && spec.type?.startsWith('julia')) ? 0 : -0.5, y: spec.rotateView ? -0.5 : 0 },
     zoom: 1,
     escapeRadius: 4,
     fractalType: spec.type ?? 'mandelbrot',
@@ -38,10 +51,10 @@ function settingsFor(spec, cpu, workload, maxIter) {
     z0Real: 0,
     z0Imag: 0,
     // リビジョン間で内部座標の規約が異なっても、同じ Julia 集合を描画する。
-    juliaRe: -0.7,
-    juliaIm: 0,
+    juliaRe: spec.juliaRe ?? -0.7,
+    juliaIm: spec.juliaIm ?? 0,
     smooth: true,
-    supersampling: spec.bitmap ? 2 : 0,
+    supersampling: spec.supersampling ?? (spec.bitmap ? 2 : 0),
     ...(spec.bitmap ? {
       trapSpec: {
         mode: 'distance_closest', shape: 'bitmap', size: 1, bitmapWidth: 2, bitmapHeight: 2,
@@ -115,11 +128,12 @@ function createTimer(gpu) {
 
   return {
     device: instrumented,
-    async measure(render) {
+    async measure(render, usesGpu) {
       count = 0
       const start = performance.now()
       await render()
       const wallMs = performance.now() - start
+      if (!usesGpu) return { wallMs, gpuMs: null }
       if (count === 0) throw new Error('No WebGPU compute pass was submitted')
 
       // タイムスタンプの読み戻しは測定対象の完了時間に含めない。
@@ -220,6 +234,30 @@ async function createRenderer(variant, spec, settings, device) {
     precision: 80, skipTopLeft: false,
     finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset), z0: [0, 0],
   }
+  if (spec.route === 'period') {
+    const url = path('orbitPeriodWebGPU.mjs')
+    const gpuModule = device && (await fetch(url, { method: 'HEAD' })).ok ? await import(url) : null
+    const usesGpu = !!gpuModule && (settings.fractalType === 'mandelbrot' || !!gpuModule.canRenderOrbitPeriodWebGPU)
+    const showPeriodLabels = spec.labels !== false
+    const periodTask = { ...task, periodRotation: 0, showPeriodLabels }
+    const ctx = { shouldStop: () => false }
+    const cpu = usesGpu ? null : settings.fractalType.includes('custom')
+      ? new (await import(path('mandelbrotCustom.mjs'))).MandelbrotCustom(ctx)
+      : new (await import(path('mandelbrotFloat.mjs'))).MandelbrotFloat(ctx)
+    return {
+      usesGpu,
+      async render() {
+        const result = usesGpu
+          ? await gpuModule.renderOrbitPeriodWebGPU(device, periodTask)
+          : await cpu.process(periodTask)
+        const expectedPeriods = showPeriodLabels ? width * height : undefined
+        if (result?.rgba?.length !== width * height * 4 || result.orbitPeriods?.length !== expectedPeriods) {
+          throw new Error('Orbit Period did not return the requested frame')
+        }
+      },
+      close() {},
+    }
+  }
   if (!device) {
     const ctx = { shouldStop: () => false }
     const renderer = settings.fractalType === 'custom'
@@ -304,7 +342,8 @@ async function compareCase(name, config, timer) {
       const pair = {}
       const firstIndex = (trial + startWithAfter) % 2
       for (const index of [firstIndex, 1 - firstIndex]) {
-        pair[index === 0 ? 'before' : 'after'] = await timer.measure(renderers[index].render)
+        const renderer = renderers[index]
+        pair[index === 0 ? 'before' : 'after'] = await timer.measure(renderer.render, renderer.usesGpu ?? true)
       }
       if (trial === 0) first = pair
       if (trial >= config.warmup) samples.push(pair)

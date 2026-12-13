@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Orbit Period WebGPU comparison</title>
+<pre id="results">Running…</pre>
+<script type="module">
+import { fromNumber } from '../fxp.mjs'
+import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { functionPresets } from '../functionPresets.mjs'
+import { renderOrbitPeriod } from '../orbitPeriod.mjs'
+import { drawOrbitPeriodLabels } from '../orbitPeriodLabels.mjs'
+import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
+
+const results = document.getElementById('results')
+try {
+  const adapter = await navigator.gpu?.requestAdapter()
+  if (!adapter) throw new Error('WebGPU adapter unavailable')
+  const device = await adapter.requestDevice()
+  const point = (re, im) => [fromNumber(re, 58), fromNumber(im, 58)]
+  const task = {
+    w: 800, h: 600, frameWidth: 800, frameHeight: 600, xOffset: 0, yOffset: 0,
+    frameTopLeft: point(-2.5, -1.5), frameBottomRight: point(1.5, 1.5),
+    fractalType: 'mandelbrot', requiredPrecision: 20, maxIter: 1000, escapeRadius: 4,
+    periodRotation: 0, showPeriodLabels: true,
+  }
+
+  function draw(answer) {
+    const canvas = document.createElement('canvas')
+    canvas.width = task.w
+    canvas.height = task.h
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    ctx.putImageData(new ImageData(answer.rgba, task.w, task.h), 0, 0)
+    drawOrbitPeriodLabels(ctx, answer.orbitPeriods, 1)
+    document.body.append(canvas)
+    return ctx.getImageData(0, 0, task.w, task.h).data
+  }
+
+  function differentPixels(a, b, stride = 1) {
+    let differences = 0
+    for (let i = 0; i < a.length; i += stride) {
+      for (let channel = 0; channel < stride; channel++) {
+        if (a[i + channel] !== b[i + channel]) {
+          differences++
+          break
+        }
+      }
+    }
+    return differences
+  }
+
+  let stopChecks = 0
+  const stopped = await renderOrbitPeriodWebGPU(device, { ...task, supersampling: 2 }, () => ++stopChecks >= 4)
+  if (stopped !== null) throw new Error('A cancelled batched render returned pixels')
+
+  const summaries = []
+  for (const supersampling of [0, 2]) {
+    const start = performance.now()
+    const cpu = renderOrbitPeriod({ ...task, supersampling }, { shouldStop: () => false })
+    const cpuMs = Math.round(performance.now() - start)
+    const gpuStart = performance.now()
+    const gpu = await renderOrbitPeriodWebGPU(device, { ...task, supersampling })
+    const gpuMs = Math.round(performance.now() - gpuStart)
+    const unlabeled = await renderOrbitPeriodWebGPU(device, { ...task, supersampling, showPeriodLabels: false })
+    if (unlabeled.orbitPeriods !== null || differentPixels(unlabeled.rgba, gpu.rgba, 4) !== 0) {
+      throw new Error('Orbit Period without labels did not return the same colors')
+    }
+    const result = {
+      supersampling,
+      rgbDifferences: differentPixels(cpu.rgba, gpu.rgba, 4),
+      periodDifferences: differentPixels(cpu.orbitPeriods, gpu.orbitPeriods),
+      labeledDifferences: differentPixels(draw(cpu), draw(gpu), 4),
+      cpuMs,
+      gpuMs,
+    }
+    // 細い境界の色差を許容しつつ、ラベルに使う周期マップは全画素で照合する。
+    if (result.periodDifferences !== 0 || result.labeledDifferences > task.w * task.h * 0.0001) {
+      throw new Error('CPU/GPU comparison failed: ' + JSON.stringify(result))
+    }
+    summaries.push(result)
+  }
+  const formulas = [
+    ...functionPresets,
+    { label: 'Julia', expr: 'z*z+c', fractalType: 'julia' },
+    { label: 'Julia (real c)', expr: 'z*z+c', fractalType: 'julia', coordX: 0, juliaIm: 0, supersampling: 2 },
+    { label: 'Julia (complex c)', expr: 'z*z+c', fractalType: 'julia', coordX: 0, maxIter: 257, supersampling: 2 },
+    { label: 'Julia (Sine)', expr: 'sin(z)+c', fractalType: 'julia-custom' },
+    { label: 'Dynamic history', expr: 'z*z+c+0.2*zDelay(1+mod(n,3))-0.15*zAt(mod(n,4))' },
+  ]
+  const comparisons = []
+  for (const entry of formulas) {
+    const {
+      expr, fractalType = 'custom', coordX = -0.5, coordY = 0, zoom = 1, z0Real = 0, z0Imag = 0,
+      juliaIm = 0.23, supersampling = 0, maxIter = 128,
+    } = entry
+    const frame = {
+      ...task, w: 160, h: 120, frameWidth: 160, frameHeight: 120, maxIter,
+      fractalType, iterationFunction: expr, z0Real, z0Imag, juliaRe: -0.7, juliaIm, supersampling,
+      frameTopLeft: point(coordX - 2 / zoom, -coordY - 1.5 / zoom),
+      frameBottomRight: point(coordX + 2 / zoom, -coordY + 1.5 / zoom),
+    }
+    const cpu = renderOrbitPeriod(frame, { shouldStop: () => false },
+      fractalType.includes('custom') ? compileIterationFunction(expr) : null, 1e20)
+    const gpu = await renderOrbitPeriodWebGPU(device, frame)
+    const color = differentPixels(cpu.rgba, gpu.rgba, 4)
+    const periods = differentPixels(cpu.orbitPeriods, gpu.orbitPeriods)
+    const label = entry.label ?? expr
+    if (color > frame.w * frame.h * 0.001 || periods > frame.w * frame.h * 0.001) {
+      throw new Error(`${label}: CPU/GPU comparison failed (${color} colors, ${periods} periods)`)
+    }
+    comparisons.push({ label, color, periods })
+  }
+  results.textContent = JSON.stringify({ adapter: adapter.info.architecture, summaries, comparisons }, null, 2)
+  results.dataset.status = 'passed'
+  device.destroy()
+} catch (error) {
+  results.textContent = error.stack
+  results.dataset.status = 'failed'
+}
+</script>

@@ -4,6 +4,7 @@ import { compileIterationFunction } from '../customFunctionParser.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotFloat } from '../mandelbrotFloat.mjs'
+import { ORBIT_PERIOD_CPU_PIXEL, renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { findOrbitPeriodLabels } from '../orbitPeriodLabels.mjs'
 import { calculatePixelOrbitTrap, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
 import { OrbitReplay } from '../orbitReplay.mjs'
@@ -106,6 +107,59 @@ test('Orbit Period supersampling averages colors across a period boundary', asyn
     Uint8Array.of(2),
   )
   assert.equal((await renderer.process(task)).orbitPeriods, null)
+})
+
+test('Orbit Period CPU rendering and GPU refinement preserve repeated and non-autonomous orbits', () => {
+  for (const [expr, re, autonomous] of [['z*z+c', -1, true], ['mod(n, 95)/20', 0, false], ['-zDelay(1)', 0, false]]) {
+    const compiled = compileIterationFunction(expr)
+    let calls = 0
+    const iterate = Object.assign((...args) => {
+      calls++
+      return compiled(...args)
+    }, { autonomous: compiled.autonomous })
+    assert.equal(iterate.autonomous, autonomous)
+    const task = { ...periodTask(re), fractalType: 'custom', iterationFunction: expr, maxIter: 1001, showPeriodLabels: true }
+    const reference = renderOrbitPeriod(task, context, (...args) => {
+      calls++
+      return compiled(...args)
+    }, 1e20)
+    const referenceCalls = calls
+    calls = 0
+    const cpu = renderOrbitPeriod(task, context, iterate, 1e20)
+    assert.deepEqual(cpu.rgba, reference.rgba)
+    assert.deepEqual(cpu.orbitPeriods, reference.orbitPeriods)
+    if (autonomous) assert.ok(calls < referenceCalls)
+    else assert.equal(calls, referenceCalls)
+    calls = 0
+    const refined = renderOrbitPeriod({
+      ...task,
+      periodGpuRgba: Uint8ClampedArray.of(0, 0, 0, ORBIT_PERIOD_CPU_PIXEL),
+    }, context, iterate, 1e20)
+    assert.deepEqual(refined.rgba, reference.rgba)
+    assert.deepEqual(refined.orbitPeriods, reference.orbitPeriods)
+    if (autonomous) assert.ok(calls < referenceCalls)
+    else assert.equal(calls, referenceCalls)
+  }
+})
+
+test('Orbit Period CPU fast paths match the compiled iteration when refining GPU pixels', () => {
+  for (const iterationFunction of ['(|Re(z)| - i*|Im(z)|)^2 + c', 'fold(z)^2+c', 'conj(z)^2+c', 'sin(z)+c']) {
+    const iterate = compileIterationFunction(iterationFunction)
+    const task = {
+      ...periodTask(-1.72, 0.03), fractalType: 'custom', iterationFunction, maxIter: 1000,
+      z0Real: 0.05, z0Imag: -0.01, showPeriodLabels: true,
+    }
+    const cpu = renderOrbitPeriod(task, context, (...args) => iterate(...args), 1e20)
+    const optimized = renderOrbitPeriod(task, context, iterate, 1e20)
+    assert.deepEqual(optimized.rgba, cpu.rgba)
+    assert.deepEqual(optimized.orbitPeriods, cpu.orbitPeriods)
+    const refined = renderOrbitPeriod({
+      ...task,
+      periodGpuRgba: Uint8ClampedArray.of(0, 0, 0, ORBIT_PERIOD_CPU_PIXEL),
+    }, context, iterate, 1e20)
+    assert.deepEqual(refined.rgba, cpu.rgba)
+    assert.deepEqual(refined.orbitPeriods, cpu.orbitPeriods)
+  }
 })
 
 test('Orbit Period labels use the largest fitting size, then the nearest position to the center', () => {

@@ -680,6 +680,11 @@ function astToWGSL(node, tokensTable) {
           y: `historyZDelay_${step}.y`,
         }
       }
+      case 'orbitHistoryAt':
+      case 'orbitHistoryDelay': {
+        const lookup = `${name}(${comp(argNodes[0], 'x')}, n)`
+        return { expr: lookup, kind: 'vec2', x: `${lookup}.x`, y: `${lookup}.y` }
+      }
       case 'complexRe': {
         const a = argNodes[0]
         return { expr: comp(a, 'x'), kind: 'scalar' }
@@ -2148,6 +2153,8 @@ function validateVariables(expr) {
     'complexConj',
     'complexSqrt',
     'complexAtanSqrt',
+    'orbitHistoryAt',
+    'orbitHistoryDelay',
     // 補助関数
     'vec2',
     'f32',
@@ -2188,11 +2195,11 @@ export function jsExprToWGSL_safe(expr) {
   return ensureVec2Wrapper(s)
 }
 
-export function compileIterationToWGSL(formula) {
+export function compileIterationToWGSL(formula, { orbitHistory = false } = {}) {
   const iteration = getParsedIteration(formula)
   return Object.fromEntries(Object.entries(iteration).map(([key, expression]) => [
     key,
-    jsExprToWGSL_safe(expression)
+    jsExprToWGSL_safe(orbitHistory ? expression.replace(/\bcomplexZ(At|Delay)\(/g, 'orbitHistory$1(') : expression)
       .replace(/\b__([A-Za-z0-9_]+)/g, '_$1')
       .replace(/\+\s*-/g, '-')
       .replace(/-\s*-/g, '+'),

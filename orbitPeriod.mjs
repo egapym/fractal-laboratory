@@ -2,8 +2,11 @@ import { fromNumber, toNumber } from './fxp.mjs'
 import { isConvergenceIteration } from './customFunctionParser.mjs'
 import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
 
-const TOLERANCE_SQUARED = 1e-16
-const REPEATS = 3
+export const TOLERANCE_SQUARED = 1e-16
+export const REPEATS = 3
+export const ORBIT_PERIOD_CPU_PIXEL = 254
+let cachedRotation
+let cachedColors
 
 function detectPeriod(real, imag, length) {
   const maxPeriod = Math.min(MAX_ORBIT_PERIOD, Math.floor(length / REPEATS))
@@ -21,13 +24,99 @@ function detectPeriod(real, imag, length) {
   return 0
 }
 
-function createFloatSampler(task, iterate, sentinel, record) {
+function createQuadraticSampler(task, first, real, imag, customAxis) {
+  const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
+  const axis = customAxis ? -1 : 1
+  const fixedRe = isJulia ? task.juliaRe ?? 0 : task.z0Real ?? 0
+  const fixedIm = -axis * (isJulia ? task.juliaIm ?? 0 : task.z0Imag ?? 0)
+  const bailout = Math.min((task.escapeRadius ?? 4) ** 2, Number.MAX_VALUE)
+  const last = real.length - 1
+
+  return (re, screenIm) => {
+    const im = axis * screenIm
+    const cr = isJulia ? fixedRe : re
+    const ci = isJulia ? fixedIm : im
+    let zr = isJulia ? re : fixedRe
+    let zi = isJulia ? im : fixedIm
+
+    // 周期判定に使う末尾だけを書き出し、それ以前の反復では記録位置の分岐を省く。
+    for (let n = 0; n < first; n++) {
+      const rr = zr * zr
+      const ii = zi * zi
+      if (!(rr + ii <= bailout)) return -1
+      zi = 2 * zr * zi + ci
+      zr = rr - ii + cr
+    }
+    for (let i = 0; i < last; i++) {
+      const rr = zr * zr
+      const ii = zi * zi
+      if (!(rr + ii <= bailout)) return -1
+      real[i] = zr
+      imag[i] = zi
+      zi = 2 * zr * zi + ci
+      zr = rr - ii + cr
+    }
+    if (!(zr * zr + zi * zi <= bailout)) return -1
+    real[last] = zr
+    imag[last] = zi
+    return null
+  }
+}
+
+function createBurningShipSampler(task, first, real, imag, imagFactor) {
+  const isJulia = task.fractalType === 'julia-custom'
+  const fixedRe = isJulia ? task.juliaRe ?? 0 : task.z0Real ?? 0
+  const fixedIm = isJulia ? task.juliaIm ?? 0 : task.z0Imag ?? 0
+  const bailout = (task.escapeRadius ?? 4) ** 2
+  const last = real.length - 1
+
+  return (re, screenIm) => {
+    const im = -screenIm
+    const cr = isJulia ? fixedRe : re
+    const ci = isJulia ? fixedIm : im
+    let zr = isJulia ? re : fixedRe
+    let zi = isJulia ? im : fixedIm
+    for (let n = 0; n < first; n++) {
+      const rr = zr * zr
+      const ii = zi * zi
+      if (!(rr + ii <= bailout)) return -1
+      zi = imagFactor * Math.abs(zr) * Math.abs(zi) + ci
+      zr = rr - ii + cr
+    }
+    for (let i = 0; i < last; i++) {
+      const rr = zr * zr
+      const ii = zi * zi
+      if (!(rr + ii <= bailout)) return -1
+      real[i] = zr
+      imag[i] = zi
+      zi = imagFactor * Math.abs(zr) * Math.abs(zi) + ci
+      zr = rr - ii + cr
+    }
+    if (!(zr * zr + zi * zi <= bailout)) return -1
+    real[last] = zr
+    imag[last] = zi
+    return null
+  }
+}
+
+function createFloatSampler(task, iterate, sentinel, first, real, imag) {
   const isCustom = task.fractalType === 'custom' || task.fractalType === 'julia-custom'
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
   const fixedRe = isJulia ? (task.juliaRe ?? 0) : (task.z0Real ?? 0)
   const fixedIm = isJulia ? (task.juliaIm ?? 0) : (task.z0Imag ?? 0)
   const bailout = isCustom && isConvergenceIteration(task.iterationFunction) ? Infinity : (task.escapeRadius ?? 4) ** 2
   const axis = isCustom ? -1 : 1
+  // 脱出判定が上限値より先に効く場合は、コンパイル済みの2次式と同じ演算を直接行う。
+  const variant = bailout < sentinel ** 2 ? iterate?.orbitVariant : null
+  if (!iterate || variant === 'mandelbrot') return createQuadraticSampler(task, first, real, imag, isCustom)
+  const burningShipFactor = variant === 'burning_ship_conjugate' ? -2 : variant === 'burning_ship' ? 2 : 0
+  if (burningShipFactor) return createBurningShipSampler(task, first, real, imag, burningShipFactor)
+  const tricorn = variant === 'tricorn'
+  const sine = variant === 'sin'
+  const evaluate = tricorn || sine ? null : iterate
+  // 非周期の境界軌道が多い式は、比較の負荷を加えずに反復する。
+  const skipRepeated = !tricorn && iterate.autonomous === true && task.maxIter >= 64
+  const checkStride = task.periodGpuRgba ? 1 : 8
 
   return (re, screenIm) => {
     const im = axis * screenIm
@@ -35,23 +124,74 @@ function createFloatSampler(task, iterate, sentinel, record) {
     const ci = isJulia ? -axis * fixedIm : im
     let zr = isJulia ? re : fixedRe
     let zi = isJulia ? im : -axis * fixedIm
-    const history = iterate ? { z: [] } : null
+    const history = evaluate && !evaluate.autonomous ? { z: [] } : null
+    let checkpointRe = zr
+    let checkpointIm = zi
+    let checkpointAt = 0
+    let checkpointSpan = checkStride
+    let lastRe = NaN
+    let lastIm = NaN
+    let sinRe, cosRe, sinhIm, coshIm
     for (let n = 0; n <= task.maxIter; n++) {
       const rr = zr * zr
       const ii = zi * zi
       const magnitude = rr + ii
       if (!(magnitude <= bailout) || magnitude === Infinity) return -1
-      record(n, zr, zi)
+      if (skipRepeated && (n & (checkStride - 1)) === 0) {
+        if (n >= first && checkpointAt < first) {
+          checkpointRe = zr
+          checkpointIm = zi
+          checkpointAt = n
+          checkpointSpan = checkStride
+        } else if (n > checkpointAt) {
+          const cycle = n - checkpointAt
+          // -0 の符号も含めて完全一致したときだけ、同じ軌道を繰り返すと判定する。
+          if (Object.is(zr, checkpointRe) && Object.is(zi, checkpointIm)) {
+            if (n >= first) {
+              for (let i = n - first; i < real.length; i++) {
+                real[i] = real[i - cycle]
+                imag[i] = imag[i - cycle]
+              }
+              break
+            }
+            n += Math.floor((first - n) / cycle) * cycle
+          } else if (cycle === checkpointSpan) {
+            checkpointRe = zr
+            checkpointIm = zi
+            checkpointAt = n
+            checkpointSpan *= 2
+          }
+        }
+      }
+      if (n >= first) {
+        real[n - first] = zr
+        imag[n - first] = zi
+      }
       if (n === task.maxIter) break
-      if (iterate) {
-        const result = iterate(zr, zi, cr, ci, n, history)
+      if (tricorn) {
+        const cross = zr * -zi
+        zi = cross + cross + ci
+        zr = rr - ii + cr
+      } else if (sine) {
+        // 片方の成分が先に収束しても、その成分の三角・双曲線関数の値を再利用できる。
+        if (zr !== lastRe || (zr === 0 && !Object.is(zr, lastRe))) {
+          lastRe = zr
+          sinRe = Math.sin(zr)
+          cosRe = Math.cos(zr)
+        }
+        if (zi !== lastIm || (zi === 0 && !Object.is(zi, lastIm))) {
+          lastIm = zi
+          sinhIm = Math.sinh(zi)
+          coshIm = Math.cosh(zi)
+        }
+        zr = sinRe * coshIm + cr
+        zi = cosRe * sinhIm + ci
+      } else if (evaluate) {
+        const result = evaluate(zr, zi, cr, ci, n, history)
         if (result[2]) return 0
         zr = result[0]
         zi = result[1]
         if (Math.abs(zr) >= sentinel || Math.abs(zi) >= sentinel) return -1
-      } else {
-        zi = 2 * zr * zi + ci
-        zr = rr - ii + cr
       }
     }
     return null
@@ -81,7 +221,7 @@ function createFixedSampler(task, scale, record) {
   }
 }
 
-function sampleAxis(start, end, offset, size, frameSize, samples, fixed) {
+export function sampleAxis(start, end, offset, size, frameSize, samples, fixed) {
   if (fixed) {
     const span = end.bigInt - start.bigInt
     const denominator = BigInt(2 * samples * frameSize)
@@ -114,18 +254,21 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
       real[n - first] = toNumber(zr, scale)
       imag[n - first] = toNumber(zi, scale)
     })
-    : createFloatSampler(task, iterate, sentinel, (n, zr, zi) => {
-      if (n < first) return
-      real[n - first] = zr
-      imag[n - first] = zi
-    })
-  const colors = Array.from({ length: MAX_ORBIT_PERIOD + 2 }, (_, i) => orbitPeriodRgb(i - 1, periodRotation))
-  const rgba = new Uint8ClampedArray(w * h * 4)
-  const orbitPeriods = task.showPeriodLabels ? new Uint8Array(w * h) : null
+    : createFloatSampler(task, iterate, sentinel, first, real, imag)
+  // 同じワーカーが処理するタイル間では回転済みのパレットを共用する。
+  if (!cachedColors || cachedRotation !== periodRotation) {
+    cachedColors = Array.from({ length: MAX_ORBIT_PERIOD + 2 }, (_, i) => orbitPeriodRgb(i - 1, periodRotation))
+    cachedRotation = periodRotation
+  }
+  const colors = cachedColors
+  const rgba = task.periodGpuRgba ?? new Uint8ClampedArray(w * h * 4)
+  const orbitPeriods = task.showPeriodLabels ? task.periodGpuLabels ?? new Uint8Array(w * h) : null
   const sampleCount = samples * samples
   for (let y = 0; y < h; y++) {
     if (ctx.shouldStop(task.jobToken)) break
     for (let x = 0; x < w; x++) {
+      const offset = (y * w + x) * 4
+      if (task.periodGpuRgba && rgba[offset + 3] !== ORBIT_PERIOD_CPU_PIXEL) continue
       let red = 0
       let green = 0
       let blue = 0
@@ -140,7 +283,6 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
           blue += color[2]
         }
       }
-      const offset = (y * w + x) * 4
       if (orbitPeriods && pixelPeriod > 0) orbitPeriods[offset / 4] = pixelPeriod
       rgba[offset] = red / sampleCount
       rgba[offset + 1] = green / sampleCount

@@ -470,6 +470,7 @@ function compileFormulaEvaluation(code, optimized, usesHistory, convergence = nu
   const seed = convergence && parseFormulaEvaluation(convergence.seed, optimized).evaluate
   const residual = convergence && parseFormulaEvaluation(convergence.residual, optimized).evaluate
   const tolerance = convergence && parseFormulaEvaluation(convergence.tolerance, optimized).evaluate
+  const constantLimit = Array.isArray(tolerance?.constant) ? Math.hypot(...tolerance.constant) : undefined
   const evaluateStep = convergence
     ? (frame) => {
         if (frame.index === 0) {
@@ -477,7 +478,7 @@ function compileFormulaEvaluation(code, optimized, usesHistory, convergence = nu
           return [value[0], value[1]]
         }
         const error = Math.hypot(...residual(frame))
-        const limit = Math.hypot(...tolerance(frame))
+        const limit = constantLimit ?? Math.hypot(...tolerance(frame))
         // 第3要素で、軌道を進めず現在の z で収束したことを伝える。
         return Number.isFinite(limit) && error <= limit ? [...frame.z, true] : evaluate(frame)
       }
@@ -602,6 +603,7 @@ export function compileIterationFunction(functionStr) {
     )
   compiled.isQuadratic = isQuadraticIteration(normalized)
   compiled.autonomous = isAutonomousIteration(expr)
+  compiled.orbitVariant = getQuadraticOrbitVariant(normalized) ?? (normalized === 'sin(z)+c' ? 'sin' : null)
   if (functionCache.size >= CACHE_CONFIG.MAX_SIZE) {
     functionCache.delete(functionCache.keys().next().value)
   }
@@ -611,6 +613,14 @@ export function compileIterationFunction(functionStr) {
 
 export function isQuadraticIteration(expr) {
   return typeof expr === 'string' && patternMap.get(expr.toLowerCase().replace(/\s+/g, '')) === 'mandelbrot'
+}
+
+export function getQuadraticOrbitVariant(expr) {
+  const normalized = (expr ?? '').toLowerCase().replace(/\s+/g, '')
+  const pattern = patternMap.get(normalized)
+  if (pattern === 'mandelbrot' || pattern === 'burning_ship' || pattern === 'burning_ship_conjugate') return pattern
+  if (normalized === 'conj(z)^2+c') return 'tricorn'
+  return null
 }
 
 // 同じ z と c だけで次の値が決まる式に限り、軌道の完全一致から未脱出を確定できる。

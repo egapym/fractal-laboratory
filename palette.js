@@ -977,7 +977,7 @@ class OrbitPeriodPalette extends NormalPalette {
     super()
     this.id = showPeriodLabels ? 'orbit_period_labels' : 'orbit_period'
     this.name = showPeriodLabels ? 'Orbit Period (Labels)' : 'Orbit Period'
-    // f32 の丸めで、同じ軌道の近接点が別の周期として検出されるため、CPU 描画に統一する。
+    // 汎用 GPU 経路の f32 反復を避け、標準 Mandelbrot では専用の固定小数点経路を使う。
     this.requiresCpu = true
     this.supportsSmooth = false
     this.colorsOrbitPeriod = true

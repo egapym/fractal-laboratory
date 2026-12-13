@@ -74,7 +74,7 @@ At very high resolutions, switching can happen at different zoom levels to reduc
 - Julia Set toggle with dedicated reset button
 - Custom Iteration Function input with parser-supported math functions
 - Editable Newton fractal presets, custom convergence criteria, and a Convergence Basins palette
-- Orbit Period palettes use CPU rendering to color bounded Mandelbrot and Julia orbits by their detected period, with optional numeric labels
+- Orbit Period palettes color bounded orbits by their detected period. Both support WebGPU for Mandelbrot, Julia, and custom formulas. Quadratic formulas use fixed-point GPU arithmetic. Other formulas use WebGPU to classify clear early escapes or convergence, and CPU Workers to check the remaining pixels at the original precision. Orbit Period (Labels) overlays numbers with Canvas 2D. While zooming or dragging the main view, the previous frame follows the gesture. WebGPU renders the new view with the selected settings when the gesture ends. Deep zooms and unsupported settings use the CPU renderer.
 - z0 real and imaginary inputs for initial value control
 - Max iterations control
 
@@ -369,6 +369,9 @@ Use `--max-iter N` to set the iteration limit independently. The
 `mandelbrot-direct` case exercises the GPU path used at ordinary zoom levels,
 and `mandelbrot` exercises the perturbation shader. Both revisions use identical
 settings. The table shows the actual resolution, iteration limit and sample count.
+The `orbit-period` and `orbit-period-labels` cases measure the time to produce the
+colors, plus the period map for labels, including GPU readback when available. Compare CPU and GPU images
+in [the Orbit Period browser test](test/orbitPeriodGpuBrowserTests.html).
 Increase `--timeout` if a backend needs more than 600 seconds.
 
 The cases cover standard Mandelbrot, Julia, custom formulas, fixed and variable
