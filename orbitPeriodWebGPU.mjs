@@ -293,7 +293,7 @@ export function canRenderOrbitPeriodWebGPU({ escapeRadius, max_iter: maxIter, re
   )
 }
 
-export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => false) {
+export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => false, borrowWorker = () => null) {
   if (!device) throw new Error('WebGPU device unavailable')
   if (shouldStop()) return null
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
@@ -484,7 +484,9 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
       }
     }
   }
-  return needsCpu ? refineOnCpu(task, rgba, orbitPeriods, markedRows, needsCpu, shouldStop) : { rgba, orbitPeriods }
+  return needsCpu
+    ? refineOnCpu(task, rgba, orbitPeriods, markedRows, needsCpu, shouldStop, borrowWorker)
+    : { rgba, orbitPeriods }
 }
 
 function oppositeJuliaSample(axes, start, index, candidate, samples) {
@@ -545,10 +547,12 @@ function writeFloat(target, offset, value) {
   target[offset] = value
 }
 
-async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop) {
+async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop, borrowWorker) {
   const { w, h } = task
-  const slices = Math.min(markedPixels, h, 4, navigator.hardwareConcurrency || 1)
-  // 再評価画素は図形の境界に偏るため、行数ではなく再評価画素数で分割する。
+  const samples = Math.max(1, task.supersampling || 1)
+  const workerCount = Math.min(h, navigator.hardwareConcurrency || 4, Math.ceil((markedPixels * samples ** 2) / 12_000))
+  // 密度を目安に小分けし、各ワーカーが計算を終えた順に次の帯を受け取る。
+  const slices = workerCount * 3
   const bounds = [markedRows.findIndex((count) => count > 0)]
   const last = markedRows.findLastIndex((count) => count > 0) + 1
   let count = 0
@@ -558,6 +562,10 @@ async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, s
   }
   bounds.push(last)
   const workers = []
+  const frameTopLeft = task.frameTopLeft.map((point) => point.toJSON())
+  const frameBottomRight = task.frameBottomRight.map((point) => point.toJSON())
+  let next = 0
+  let stopped = false
   let cancel
   const cancelled = new Promise((resolve) => {
     cancel = resolve
@@ -566,38 +574,60 @@ async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, s
     if (shouldStop()) cancel(null)
   }, 16)
   try {
-    const jobs = bounds.slice(0, -1).map(async (first, index) => {
-      const end = bounds[index + 1]
-      const pixels = rgba.slice(first * w * 4, end * w * 4)
-      const labels = orbitPeriods?.slice(first * w, end * w)
-      const worker = await createWorkerFrom('./worker.js')
-      workers.push(worker)
-      const answer = await new Promise((resolve, reject) => {
-        worker.onmessage = ({ data }) => {
-          if (data.type === 'answer') resolve(data)
-          else if (data.type === 'error') reject(new Error(data.error ?? data.message))
+    const jobs = Array.from({ length: Math.min(workerCount, bounds.length - 1) }, async () => {
+      const lease = borrowWorker()
+      const worker = lease?.worker ?? (await createWorkerFrom('./worker.js'))
+      if (!lease) {
+        if (stopped) {
+          worker.terminate()
+          return
         }
-        worker.onerror = (error) => reject(new Error(error.message))
-        worker.onmessageerror = () => reject(new Error('Could not read Orbit Period Worker response'))
-        worker.postMessage(
-          {
-            ...task,
-            type: 'task',
-            h: end - first,
-            yOffset: task.yOffset + first,
-            frameTopLeft: task.frameTopLeft.map((point) => point.toJSON()),
-            frameBottomRight: task.frameBottomRight.map((point) => point.toJSON()),
-            periodGpuRgba: pixels,
-            periodGpuLabels: labels,
-          },
-          labels ? [pixels.buffer, labels.buffer] : [pixels.buffer],
-        )
-      })
-      rgba.set(answer.rgba, first * w * 4)
-      if (orbitPeriods) orbitPeriods.set(answer.orbitPeriods, first * w)
+        workers.push(worker)
+      }
+      try {
+        while (!stopped && !shouldStop() && next < bounds.length - 1) {
+          const first = bounds[next++]
+          const end = bounds[next]
+          const pixels = rgba.slice(first * w * 4, end * w * 4)
+          const labels = orbitPeriods?.slice(first * w, end * w)
+          const answer = await new Promise((resolve, reject) => {
+            let reportedError
+            worker.onmessage = ({ data }) => {
+              if (data.type === 'error') reportedError = new Error(data.error ?? data.message)
+              // エラー通知のあとにも結果が届く。ワーカーを返すのはその結果を受け取ってから。
+              else if (data.type === 'answer') {
+                if (reportedError) reject(reportedError)
+                else resolve(data)
+              }
+            }
+            worker.onerror = (error) => reject(new Error(error.message))
+            worker.onmessageerror = () => reject(new Error('Could not read Orbit Period Worker response'))
+            worker.postMessage(
+              {
+                ...task,
+                type: 'task',
+                h: end - first,
+                yOffset: task.yOffset + first,
+                frameTopLeft,
+                frameBottomRight,
+                periodGpuRgba: pixels,
+                periodGpuLabels: labels,
+              },
+              labels ? [pixels.buffer, labels.buffer] : [pixels.buffer],
+            )
+          })
+          if (stopped || shouldStop()) return
+          rgba.set(answer.rgba, first * w * 4)
+          if (orbitPeriods) orbitPeriods.set(answer.orbitPeriods, first * w)
+        }
+      } finally {
+        // 中断後も、実行中のタスクが応答するまでは借りたワーカーを通常描画へ返さない。
+        lease?.release()
+      }
     })
     return await Promise.race([cancelled, Promise.all(jobs).then(() => (shouldStop() ? null : { rgba, orbitPeriods }))])
   } finally {
+    stopped = true
     clearInterval(stopCheck)
     for (const worker of workers) worker.terminate()
   }

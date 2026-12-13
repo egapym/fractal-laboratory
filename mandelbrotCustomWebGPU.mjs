@@ -202,13 +202,21 @@ export class MandelbrotCustomWebGPU {
   async calculate(w, h, task) {
     if (task.periodRotation != null) {
       try {
-        const result = await renderOrbitPeriodWebGPU(await this.devicePromise, task, () => this.shouldStop())
-        if (result && !this.shouldStop()) {
+        const stopped = () => task.jobToken !== this.newTask
+        const borrowWorker = () => {
+          for (const candidate of this.p?.workers ?? []) {
+            const lease = candidate.borrowForPeriodRefinement?.()
+            if (lease) return lease
+          }
+          return null
+        }
+        const result = await renderOrbitPeriodWebGPU(await this.devicePromise, task, stopped, borrowWorker)
+        if (result && !stopped()) {
           this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
         }
         return result
       } catch (error) {
-        if (!this.shouldStop()) {
+        if (task.jobToken === this.newTask) {
           this.p.onGpuUpdate({ jobToken: task.jobToken, isFinished: true, periodGpuError: ErrorHelpers.format(error) })
         }
         return null

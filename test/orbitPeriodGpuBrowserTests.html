@@ -9,6 +9,7 @@ import { functionPresets } from '../functionPresets.mjs'
 import { renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { drawOrbitPeriodLabels } from '../orbitPeriodLabels.mjs'
 import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
+import { createWorkerFrom } from '../workerLoader.mjs'
 
 const results = document.getElementById('results')
 try {
@@ -50,6 +51,40 @@ try {
   let stopChecks = 0
   const stopped = await renderOrbitPeriodWebGPU(device, { ...task, supersampling: 2 }, () => ++stopChecks >= 4)
   if (stopped !== null) throw new Error('A cancelled batched render returned pixels')
+
+  const refinementTask = {
+    ...task, w: 64, h: 48, frameWidth: 64, frameHeight: 48, maxIter: 256,
+    fractalType: 'custom', iterationFunction: 'cos(z) + c',
+  }
+  const worker = await createWorkerFrom('./worker.js')
+  try {
+    let leased = false
+    let released = 0
+    let onRelease
+    const borrowWorker = () => {
+      if (leased) throw new Error('A busy Worker was lent twice')
+      leased = true
+      return { worker, release: () => { leased = false; released++; onRelease?.() } }
+    }
+    const own = await renderOrbitPeriodWebGPU(device, refinementTask)
+    const borrowed = await renderOrbitPeriodWebGPU(device, refinementTask, () => false, borrowWorker)
+    if (released !== 1 || differentPixels(own.rgba, borrowed.rgba, 4) || differentPixels(own.orbitPeriods, borrowed.orbitPeriods)) {
+      throw new Error('Reusing a Worker changed the Orbit Period output')
+    }
+    let cancelled = false
+    const postMessage = worker.postMessage.bind(worker)
+    worker.postMessage = (...args) => {
+      postMessage(...args)
+      cancelled = true
+    }
+    const returned = new Promise((resolve) => { onRelease = resolve })
+    const aborted = await renderOrbitPeriodWebGPU(device, refinementTask, () => cancelled, borrowWorker)
+    if (aborted !== null) throw new Error('Cancelled CPU refinement returned a frame')
+    await returned
+    if (leased || released !== 2) throw new Error('Cancelled CPU refinement did not return the Worker')
+  } finally {
+    worker.terminate()
+  }
 
   const summaries = []
   for (const supersampling of [0, 2]) {

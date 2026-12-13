@@ -735,6 +735,23 @@ class MyWorker {
     }
   }
 
+  borrowForPeriodRefinement() {
+    if (this.busy || !this.workerReady) return null
+    const worker = this.worker
+    const { onmessage, onerror, onmessageerror } = worker
+    this.busy = true
+    return {
+      worker,
+      release: () => {
+        worker.onmessage = onmessage
+        worker.onerror = onerror
+        worker.onmessageerror = onmessageerror
+        this.busy = false
+        this.pickTask()
+      },
+    }
+  }
+
   onAnswer(answer) {
     if (answer.type === 'batch-answer') {
       for (const result of answer.answers) {
