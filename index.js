@@ -7324,6 +7324,7 @@ function _getOrbitGradientColor(iterationIndex, totalIterations) {
  * @param directCx/Cy     任意の事前計算済み CSS 座標
  *                        （深いズームでの Float64 桁落ちを避けるため、指定時は
  *                         マーカーに complexToScreen を使わない）
+ * @param compactStartDot マーカー内の始点を通常の軌道点と同じ大きさにする
  */
 function _paintOrbitOnCtx(
   ctx,
@@ -7334,11 +7335,12 @@ function _paintOrbitOnCtx(
   markerIm,
   directCx = null,
   directCy = null,
+  compactStartDot = false,
 ) {
   const lineColor = escaped ? 'rgba(255, 90, 90, 0.85)' : 'rgba(100, 180, 255, 0.85)'
   const dotColor = escaped ? 'rgba(255, 90, 90, 1)' : 'rgba(100, 180, 255, 1)'
   const dotRadius = 2.5
-  const firstDotRadius = 4
+  const firstDotRadius = compactStartDot ? dotRadius : 4
   const lastDotRadius = 3.5
 
   if (orbitMode !== 'dots') {
@@ -7644,7 +7646,7 @@ function drawOrbitOnJuliaCanvasAtComplex(z0Real, z0Imag, refPixX = null, refPixY
   )
 
   // 軌道の反復回数表示 UI は廃止されたため更新しない
-  _paintOrbitOnCtx(ctx, orbit, escaped, complexToOrbit, z0Real, z0Imag, baseCssX, baseCssY)
+  _paintOrbitOnCtx(ctx, orbit, escaped, complexToOrbit, z0Real, z0Imag, baseCssX, baseCssY, true)
 }
 
 function drawOrbitOnJuliaCanvas(clientX, clientY) {
