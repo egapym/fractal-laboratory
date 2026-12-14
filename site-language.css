@@ -1,0 +1,42 @@
+.site-language {
+  position: relative;
+}
+
+.site-language summary {
+  cursor: pointer;
+  color: #baf29d;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.site-language ul {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  min-inline-size: max-content;
+  max-block-size: 60vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.25rem;
+  border: 1px solid #779d7c;
+  border-radius: 0.35rem;
+  background: #101916;
+  list-style: none;
+}
+
+.site-language ul a {
+  display: block;
+  padding: 0.3rem 0.6rem;
+  color: #baf29d;
+}
+
+.site-language summary:focus-visible {
+  outline: 2px solid #baf29d;
+  outline-offset: 2px;
+}
+
+.site-language ul a:hover,
+.site-language ul a:focus-visible {
+  background: #223c2b;
+}

@@ -146,6 +146,7 @@ assert.equal(rectangleLock.apply(diskParams, 'main').samplingRadius, undefined,
 console.log('PASS: Initial View default disk; Current View and Fixed Samples retain their ranges')
 
 const context = {
+  t: (text) => text,
   DOM: { buddha: {
     iterations: { value: '1000', readOnly: false },
     regenerateSeed: { disabled: false },
@@ -232,6 +233,7 @@ const otherTarget = renderFixed.apply(first, 'julia')
 let rendered
 let redraws = 0
 const buttonContext = {
+  t: (text) => text,
   DOM: { buddha: {
     fixedSamples: { checked: true }, continuous: { checked: false },
     regenerateSeed: { addEventListener(event, callback) { callbacks.reseed = callback } },

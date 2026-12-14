@@ -19,6 +19,7 @@
     <meta property="og:image:alt" content="The Mandelbrot set rendered with colored bands along the boundary" />
     <link rel="stylesheet" href="./learn.css" />
     <script type="module" src="./site-analytics.mjs"></script>
+    <link rel="stylesheet" href="./site-language.css" />
   </head>
   <body>
     <header class="learn-header">
@@ -26,6 +27,7 @@
       <nav aria-label="Explore and learn">
         <a href="./user-guide.html" aria-current="page">User Guide</a>
         <a href="./examples.html">Examples</a>
+        <!--language-links-->
       </nav>
     </header>
     <main class="learn-main">
@@ -110,16 +112,36 @@
             functions, and orbit-history expressions such as <code>zAt(k)</code> and <code>zDelay(k)</code>.
             On WebGPU, these expressions need a constant nonnegative integer for <code>k</code>.</li>
         </ul>
+        <h3>Rotate a point with <code>rotate(x, a)</code></h3>
+        <p><code>x</code> is the point to rotate about the origin, and <code>a</code> is the angle in radians.
+          A positive angle turns counterclockwise. For example, <code>rotate(1, pi/2)</code> turns
+          <code>1</code> 90° toward <code>i</code>, and <code>rotate(z*z, pi/2) + c</code> rotates the squared
+          value before adding <code>c</code>. A real angle leaves the distance from the origin unchanged.
+          For a complex <code>a</code>, the real part sets the angle and the imaginary part scales that
+          distance by <code>exp(-Im(a))</code>.</p>
         <h3>Newton’s method and convergence</h3>
         <p>Choose <strong>Newton · Cube Roots of Unity</strong> to see which root of
           <code>z^3 = 1</code> each starting point approaches. The preset uses this formula:</p>
         <pre><code>converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)</code></pre>
-        <p><code>converge(initial, update, residual, tolerance)</code> evaluates the initial value
-          once and iterates until the residual magnitude reaches the tolerance, the iteration
-          limit is reached, or calculation becomes invalid. The <strong>Convergence Basins</strong>
-          palette colors the result using the final value’s angle and the iteration count.
-          Compare the cube-root preset with <strong>Newton · Fifth Roots of Unity</strong> or
-          <strong>Newton · Sine Basins</strong> to see different arrangements of roots.</p>
+        <p>Enter <code>converge(seed, step, residual, tolerance)</code> as the entire
+          <strong>Iteration Function</strong>. The four arguments in the preset work as follows:</p>
+        <ol>
+          <li><strong>Starting value (<code>seed</code>).</strong> <code>z+c</code> is evaluated once
+            at <code>n = 0</code>. In the main view, if <strong>z0</strong> is zero, each orbit starts
+            at its pixel coordinate <code>c</code>.</li>
+          <li><strong>Update rule (<code>step</code>).</strong> <code>(2/3)*z + 1/(3*z^2)</code>
+            calculates the next <code>z</code> using Newton’s method for <code>z^3 = 1</code>.</li>
+          <li><strong>Residual (<code>residual</code>).</strong> <code>z^3-1</code> measures how
+            close the current <code>z</code> is to satisfying the equation. It is zero at a root.</li>
+          <li><strong>Tolerance (<code>tolerance</code>).</strong> <code>1e-5</code> sets the largest
+            acceptable residual magnitude to <code>0.00001</code>.</li>
+        </ol>
+        <p>After initialization, the explorer checks <code>|residual| ≤ |tolerance|</code> before each update.
+          When it passes, the current <code>z</code> is the final point. The iteration limit and invalid
+          calculations can also stop the orbit. <code>converge(...)</code> ignores the escape radius.</p>
+        <p>The <strong>Convergence Basins</strong> palette colors the result using the final value’s angle
+          and the iteration count. Compare the cube-root preset with <strong>Newton · Square Weave</strong>
+          or <strong>Newton · Cosine Lanterns</strong>.</p>
         <p><a href="./examples.html#fractal-formulas">See illustrated fractal formula examples</a>.</p>
       </section>
 

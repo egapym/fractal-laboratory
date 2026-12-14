@@ -25,7 +25,6 @@ html.embedded-mode body {
 
 html.embedded-mode .site-title,
 html.embedded-mode .site-header,
-html.embedded-mode .site-footer,
 html.embedded-mode #settings,
 html.embedded-mode #menu-toggle,
 html.embedded-mode #progress-canvas,
@@ -396,13 +395,6 @@ kbd {
   border-radius: 3px;
   background-color: #f7f7f7;
   font-family: monospace;
-}
-
-footer {
-  font-family: var(--sans-font-family);
-  font-size: 80%;
-  text-align: center;
-  padding-top: 10px;
 }
 
 #debug {
@@ -915,7 +907,7 @@ footer {
 }
 
 .support-copy h2 {
-  margin: 0 0 0.35rem;
+  margin: 0 0 0.6rem;
   font-family: var(--sans-font-family);
   font-size: clamp(1.7rem, 4vw, 2.2rem);
   font-weight: 750;
@@ -932,7 +924,7 @@ footer {
 }
 
 .support-copy p:last-child {
-  margin-bottom: 1.1rem;
+  margin-bottom: 1.35rem;
 }
 
 .support-donate-link {

@@ -1,6 +1,7 @@
 // 開発環境での操作を公開サイトの計測に含めない。
 const measurementId = 'G-4W09FBQQKN'
 const pageLocation = new URL(window.location.href)
+const siteLanguage = document.documentElement.lang
 pageLocation.search = ''
 pageLocation.hash = ''
 
@@ -10,7 +11,7 @@ if (pageLocation.hostname === 'mandelbrot-formula-explorer.com') {
     window.dataLayer.push(arguments)
   }
   window.gtag('js', new Date())
-  const config = { page_location: pageLocation.href }
+  const config = { page_location: pageLocation.href, site_language: siteLanguage }
   if (document.referrer) {
     const referrer = new URL(document.referrer)
     if (referrer.origin === pageLocation.origin) {
@@ -37,5 +38,5 @@ if (pageLocation.hostname === 'mandelbrot-formula-explorer.com') {
 }
 
 export function trackSiteEvent(name, parameters = {}) {
-  window.gtag?.('event', name, { page_location: pageLocation.href, ...parameters })
+  window.gtag?.('event', name, { page_location: pageLocation.href, site_language: siteLanguage, ...parameters })
 }

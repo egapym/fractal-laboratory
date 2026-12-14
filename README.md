@@ -29,6 +29,7 @@ This project extends the original work by Bert Baron with advanced rendering mod
 
 For the hosted explorer, see the [User Guide](https://mandelbrot-formula-explorer.com/user-guide.html)
 and [rendered examples](https://mandelbrot-formula-explorer.com/examples.html).
+The [Japanese explorer](https://mandelbrot-formula-explorer.com/ja/) includes its own guide and gallery.
 
 1. Clone this repository.
 2. Start the local server:
@@ -43,11 +44,25 @@ node server.js
 http://localhost:3030
 ```
 
+## Adding a language
+
+The English HTML files at the repository root are the page templates. Register a new language in
+`locales/site.cjs` and add its `site.json`, guide content, and `runtime.mjs` under `locales/<language>/`.
+The site catalog holds page metadata, translations for static HTML labels, and HTML copy for the
+paragraphs marked with `data-copy`. The runtime dictionary covers text that the app generates,
+including accessible labels, controls, preset names, and error messages. Keep formula syntax,
+option values, and saved settings independent of the display language.
+
+`node server.js` and the Pages build use the same page generator. It writes the locale URLs,
+language links, reciprocal hreflang tags, and sitemap from the language registry. English remains
+at the original URLs, and every translated page has its own canonical URL. Use `node --test
+test/siteLocalizationTests.mjs` to check the generated metadata, navigation, and example permalinks.
+
 ## Search and donation reporting
 
 After publishing the site, submit `https://mandelbrot-formula-explorer.com/sitemap.xml` in Search Console and inspect the home page, User Guide, and Examples. Compare search impressions and clicks by page and query. GA4 also shows visits from other search engines.
 
-Use the GA4 `explorer_open_click` event to count clicks from the User Guide and Examples. The `source_page` parameter distinguishes those pages.
+Use the GA4 `explorer_open_click` event to count clicks from the User Guide and Examples. The `source_page` parameter distinguishes those pages, and `site_language` distinguishes the localized site versions.
 
 Use GA4 sessions for the donation funnel. On the production host, the app records these events:
 

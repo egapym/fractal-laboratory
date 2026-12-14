@@ -38,7 +38,8 @@
     <script src="./embedded-mode.js"></script>
     <link rel="stylesheet" href="./style.css" />
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
-    <link href="bootstrap.min.css" rel="stylesheet" />
+    <link href="./bootstrap.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="./site-language.css" />
   </head>
 
   <body id="app">
@@ -51,6 +52,7 @@
       <nav class="site-nav" aria-label="Explore and learn">
         <a href="./user-guide.html">User Guide</a>
         <a href="./examples.html">Examples</a>
+        <!--language-links-->
       </nav>
     </header>
     <div id="main">
@@ -258,7 +260,7 @@
   <div class="mb-2 row g-2" id="ot-primary-controls-row">
     <div class="col-6">
       <label for="ot-mode" class="col-form-label py-0" style="font-size:0.8em">Mode</label>
-      <select id="ot-mode" class="form-select form-select-sm py-0" title="データ収集モードを選択">
+      <select id="ot-mode" class="form-select form-select-sm py-0" title="Choose the orbit trap mode">
         <option value="distance_closest">Distance Closest</option>
         <option value="distance_farthest">Distance Farthest</option>
         <option value="distance_average">Distance Average</option>
@@ -269,7 +271,7 @@
     </div>
     <div class="col-6" id="ot-shape-group">
       <label for="ot-shape" class="col-form-label py-0" style="font-size:0.8em">Shape</label>
-      <select id="ot-shape" class="form-select form-select-sm py-0" title="トラップ形状を選択">
+      <select id="ot-shape" class="form-select form-select-sm py-0" title="Choose the trap shape">
         <option value="ring">Circle (Ring)</option>
         <option value="cross">Cross</option>
         <option value="point">Point</option>
@@ -286,7 +288,7 @@
   <div class="mb-2 row g-2" id="ot-secondary-controls-row">
     <div class="col-4" id="ot-color-pattern-group">
       <label for="ot-color-pattern" class="col-form-label py-0" style="font-size:0.8em">Color</label>
-      <select id="ot-color-pattern" class="form-select form-select-sm py-0" title="着色パターンを選択">
+      <select id="ot-color-pattern" class="form-select form-select-sm py-0" title="Choose the coloring pattern">
         <option value="cosine_rgb">Cosine RGB</option>
         <option value="hsl_capture">HSL Capture</option>
         <option value="tia_triangle">TIA Triangle</option>
@@ -295,12 +297,12 @@
     <div class="col-4" id="ot-size-group">
       <label for="ot-size" class="col-form-label py-0" style="font-size:0.8em">Size</label>
       <input id="ot-size" type="number" class="form-control form-control-sm py-0" value="0.5" step="0.1" min="0"
-        title="形状のサイズ (半径 / 辺長など)" />
+        title="Size of the shape (radius or side length)" />
     </div>
     <div class="col-4" id="ot-angle-group">
       <label for="ot-angle" class="col-form-label py-0" style="font-size:0.8em">Angle (°)</label>
       <input id="ot-angle" type="number" class="form-control form-control-sm py-0" value="0" step="15"
-        title="形状の回転角 (度)" />
+        title="Rotation angle in degrees" />
     </div>
   </div>
 
@@ -328,7 +330,7 @@
       <div id="ot-bitmap-bg-color-group" class="d-none">
         <label for="ot-bitmap-bg-color">Background</label>
         <input id="ot-bitmap-bg-color" type="color" class="form-control form-control-color form-control-sm p-1"
-          value="#002580" title="背景色" />
+          value="#002580" title="Background color" />
       </div>
       <div id="ot-inside-color" class="palette-color-fields"></div>
     </div>
@@ -339,12 +341,12 @@
     <div class="col-6">
       <label for="ot-tx" class="col-form-label py-0" style="font-size:0.8em">Center X</label>
       <input id="ot-tx" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
-        title="トラップ中心のX座標" />
+        title="X coordinate of the trap center" />
     </div>
     <div class="col-6">
       <label for="ot-ty" class="col-form-label py-0" style="font-size:0.8em">Center Y</label>
       <input id="ot-ty" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
-        title="トラップ中心のY座標" />
+        title="Y coordinate of the trap center" />
     </div>
   </div>
 
@@ -353,12 +355,12 @@
     <div class="col-6">
       <label for="ot-threshold" class="col-form-label py-0" style="font-size:0.8em">Threshold</label>
       <input id="ot-threshold" type="number" class="form-control form-control-sm py-0" value="0.5" step="0.05" min="0"
-        title="捕捉閾値: この距離以下のとき捕捉する" />
+        title="Capture when the distance is at or below this value" />
     </div>
     <div class="col-6" id="ot-start-iter-group">
       <label for="ot-start-iter" class="col-form-label py-0" style="font-size:0.8em">Start Iter</label>
       <input id="ot-start-iter" type="number" class="form-control form-control-sm py-0" value="0" step="1" min="0"
-        title="何反復目以降で捕捉を開始するか" />
+        title="Iteration at which capture can begin" />
     </div>
   </div>
 
@@ -367,7 +369,7 @@
     <div class="col-6">
       <label for="ot-capture-step" class="col-form-label py-0" style="font-size:0.8em">N-th Step</label>
       <input id="ot-capture-step" type="number" class="form-control form-control-sm py-0" value="1" step="1" min="1"
-        title="何番目の反復の値を採用するか (1から)" />
+        title="Iteration to capture, starting from 1" />
     </div>
   </div>
 
@@ -379,7 +381,7 @@
       </label>
       <div class="d-flex align-items-center gap-2">
         <input id="ot-bitmap-file" type="file" class="form-control form-control-sm py-0" accept="image/*"
-          title="Orbit trapに使用する画像を選択 (矩形領域にマッピングされます)" />
+          title="Choose an image to map onto the rectangular orbit trap" />
         <canvas id="ot-bitmap-preview" width="40" height="40" class="border rounded d-none"
           style="image-rendering:pixelated"></canvas>
       </div>
@@ -715,7 +717,7 @@
                       <select
                         id="buddha-sampling-range"
                         class="form-select form-select-sm py-0"
-                        title="Choose the range used to generate random coordinates. Initial View always samples uniformly inside the circle centered at (0, 0) with radius 4, regardless of zoom. Orbits are drawn in the current view. Changes redraw immediately while Buddhabrot is shown."
+                        title="Choose the region to sample. Initial View uses a region derived from the formula and settings. Orbits are drawn in the current view."
                       >
                         <option value="current" selected>Current View</option>
                         <option value="initial">Initial View</option>
@@ -758,7 +760,7 @@
                     max="6.0"
                     step="0.01"
                     value="1.0"
-                    title="Adjust Buddhabrot exposure. Lower values darken the image; higher values brighten it. Default: 1.0."
+                    title="Adjust Buddhabrot exposure. Lower values darken the image; higher values brighten it."
                   />
                 </div>
                 <div class="col col-sm-6">
@@ -781,7 +783,7 @@
                     max="20"
                     step="0.01"
                     value="1.5"
-                    title="Adjust Buddhabrot midtones and contrast. Lower values reveal dark detail; higher values darken the background and emphasize bright orbits. Default: 1.5."
+                    title="Adjust Buddhabrot midtones and contrast. Lower values reveal dark detail; higher values darken the background and emphasize bright orbits."
                   />
                 </div>
               </div>
@@ -1039,7 +1041,7 @@
               <button type="button" class="btn-close support-close" data-bs-dismiss="modal" aria-label="Close"></button>
               <div class="support-copy">
                 <h2 id="support-title">Support Mandelbrot Formula Explorer</h2>
-                <p>Your donation supports ongoing development and maintenance of this fractal explorer.</p>
+                <p>If you find this tool useful, your support helps keep it free and enables ongoing development and maintenance.</p>
                 </div>
                 <a class="support-donate-link" href="https://donate.stripe.com/3cIeVdegP1wq9gYf9ef7i00" target="_blank"
                   rel="noopener noreferrer">
@@ -1064,7 +1066,7 @@
 	              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 	            </div>
 	            <div class="modal-body">
-	              <p class="small text-muted mb-3">
+                <p class="small text-muted mb-3" data-copy="function-intro">
 	                Enter the next value of z for each iteration. For example, the standard Mandelbrot set is
 	                <code>z*z + c</code>.
 	              </p>
@@ -1096,16 +1098,18 @@
 	                    </tr>
 	                    <tr>
 	                      <td><code>zAt(k)</code></td>
-	                      <td>The z value at iteration k. It is <code>0</code> until that iteration has been reached.</td>
+                        <td data-copy="history-at">The z value at iteration k. It is <code>0</code> until that iteration has been reached.</td>
 	                      <td><code>z*z + c - 0.2*zAt(20)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>zDelay(k)</code></td>
-	                      <td>The z value from k iterations ago. It is <code>0</code> while there is insufficient history.</td>
+                        <td data-copy="history-delay">The z value from k iterations ago. It is <code>0</code> while there is insufficient
+                          history.</td>
 	                      <td><code>z*z + c + 0.2*zDelay(5)</code></td>
 	                    </tr>
 	                    <tr>
-	                      <td colspan="3" class="small text-muted">WebGPU supports static non-negative integer values for <code>k</code>. Other valid history expressions use CPU rendering.</td>
+                        <td colspan="3" class="small text-muted" data-copy="history-webgpu">WebGPU supports static non-negative integer values
+                          for <code>k</code>. Other valid history expressions use CPU rendering.</td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>i</code></td>
@@ -1199,7 +1203,7 @@
 	                    </tr>
 	                    <tr>
 	                      <td><code>atanSqrt(x)</code></td>
-	                      <td>Square root using <code>atan(Im(x)/Re(x))</code> for the half-angle.</td>
+                        <td data-copy="atan-root">Square root using <code>atan(Im(x)/Re(x))</code> for the half-angle.</td>
 	                      <td><code>exp((z^2 + z) / atanSqrt(c^3))</code></td>
 	                    </tr>
 	                    <tr>
@@ -1228,9 +1232,14 @@
                         <td><code>z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5*i)</code></td>
 	                    </tr>
 	                    <tr>
-	                      <td><code>rotate(x,a)</code></td>
-	                      <td>Multiply x by exp(i*a): rotate by Re(a) radians and scale by exp(-Im(a)).</td>
-                        <td><code>rotate(z*z, pi/2) + c</code></td>
+	                      <td><code>rotate(x, a)</code></td>
+	                      <td data-copy="rotate-meaning">Rotate the point <code>x</code> about the origin. A real
+	                        <code>a</code> is an angle in radians: positive turns counterclockwise and negative turns
+	                        clockwise. For example, <code>rotate(1, pi/2)</code> turns 90° counterclockwise
+	                        from <code>1</code> to approximately <code>i</code>.
+	                        If <code>a</code> is complex, its real part sets the angle and its imaginary part
+	                        also scales the distance from the origin by <code>exp(-Im(a))</code>.</td>
+                        <td><code>rotate(1, pi/2)</code><br /><code>rotate(z*z, pi/2) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>fold(x)</code></td>
@@ -1246,24 +1255,24 @@
 	                </table>
 	              </div>
 <h6>Newton fractals and custom convergence</h6>
-<p class="text-break"><code>converge(z, (2/3)*z + (c - (2/3)*(c-1)*z)/(3*z^2+(c-1)), z^3+(c-1)*z-c, 1e-5)</code></p>
+<p data-copy="newton-intro">Use <code>converge(seed, step, residual, tolerance)</code> as the entire
+  iteration function. This Newton example solves <code>z^3 = 1</code>:</p>
+<p class="text-break"><code>converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)</code></p>
 <ol>
-  <li><strong>Seed</strong> sets the first orbit point at <code>n = 0</code>. In <code>z+c</code>, the main view starts
-    at the pixel plus <code>z0</code>. In Julia, it starts at the pixel plus the fixed <code>c</code>.</li>
-  <li><strong>Step</strong> updates <code>z</code>. Try multiplying the Newton correction by
-    <code>rotate(0.8, 0.4)</code> or by a factor that depends on <code>n</code> or <code>zDelay(2)</code>.
-  </li>
-  <li><strong>Residual</strong> and <strong>tolerance</strong> stop the orbit when
-    <code>|residual| ≤ |tolerance|</code>, before the next step. An orbit may cross Escape R and return to a root.
-    Iteration also stops at Max iterations or when the next point cannot be computed.
-  </li>
+  <li data-copy="newton-seed"><strong>Starting value (<code>seed</code>).</strong> The first <code>z</code>, calculated once.</li>
+  <li data-copy="newton-step"><strong>Update rule (<code>step</code>).</strong> The expression that calculates the next <code>z</code>.</li>
+  <li data-copy="newton-residual"><strong>Residual (<code>residual</code>).</strong> An expression that is zero at a solution. Here, it is <code>z^3-1</code>.</li>
+  <li data-copy="newton-tolerance"><strong>Tolerance (<code>tolerance</code>).</strong> The largest acceptable residual magnitude. Here, <code>1e-5</code> is <code>0.00001</code>.</li>
 </ol>
+<p data-copy="newton-stop">Before each update, <code>|residual| ≤ |tolerance|</code> means the current
+  <code>z</code> has converged. The iteration limit and invalid calculations can also stop the orbit.
+  The escape radius is ignored.</p>
 	            </div>
 	          </div>
 	        </div>
 	      </div>
 	      <script type="module" src="./index.js"></script>
-	      <script src="bootstrap.bundle.min.js"></script>
+	      <script src="./bootstrap.bundle.min.js"></script>
     </div>
   </body>
 </html>

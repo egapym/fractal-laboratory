@@ -2,6 +2,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
+const { languages, pageRoutes, renderPage, renderSitemap } = require('./locales/site.cjs')
 
 const PORT = 3030
 const ROOT = fs.realpathSync(__dirname)
@@ -22,13 +23,14 @@ function respond(res, status) {
   res.end()
 }
 
-function publicPath(rawUrl) {
-  const pathname = decodeURIComponent(rawUrl.split('?')[0])
+function publicPath(pathname) {
   if (pathname === '/') return 'index.html'
   if (!pathname.startsWith('/') || /[\\\x00-\x1f\x7f]/.test(pathname)) return null
   const parts = pathname.slice(1).split('/')
   if (parts.some((part) => !part || part.startsWith('.'))) return null
-  if (parts.length > 1 && parts[0] !== 'images' && parts[0] !== 'test') return null
+  const localeAsset = parts.length === 3 && parts[0] === 'locales' &&
+    Object.hasOwn(languages, parts[1]) && parts[2] === 'runtime.mjs'
+  if (parts.length > 1 && parts[0] !== 'images' && parts[0] !== 'test' && !localeAsset) return null
   const filename = parts.join('/')
   if (filename === 'server.js' || !CONTENT_TYPES.has(path.extname(filename))) return null
   return filename
@@ -43,12 +45,27 @@ const server = http.createServer(async (req, res) => {
     return respond(res, 405)
   }
 
-  let filename
+  let pathname
   try {
-    filename = publicPath(req.url)
+    pathname = decodeURIComponent(req.url.split('?')[0])
   } catch {
     return respond(res, 400)
   }
+  const page = pageRoutes.get(pathname)
+  if (page || pathname === '/sitemap.xml') {
+    try {
+      const body = page ? renderPage(page.language, page.file) : renderSitemap()
+      res.writeHead(200, {
+        'Content-Type': page ? CONTENT_TYPES.get('.html') : CONTENT_TYPES.get('.xml'),
+        'Content-Length': Buffer.byteLength(body),
+      })
+      return res.end(req.method === 'HEAD' ? undefined : body)
+    } catch (error) {
+      return respond(res, ['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'].includes(error.code) ? 404 : 500)
+    }
+  }
+
+  const filename = publicPath(pathname)
   if (!filename) return respond(res, 404)
 
   try {

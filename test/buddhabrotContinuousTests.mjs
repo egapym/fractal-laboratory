@@ -64,6 +64,7 @@ const input = {
   set value(value) { sampleText = value; writes.push({ value, time: now }) },
 }
 const ui = {
+  t: (text) => text,
   DOM: { buddha: { continuous: { checked: true }, iterations: input } },
   performance: { now: () => now },
   syncBuddhaPointBatchSize() {},

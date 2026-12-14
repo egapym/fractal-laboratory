@@ -19,6 +19,22 @@ function pixels(doc) {
   const canvas = doc.getElementById('mandelbrot-canvas')
   return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
 }
+
+function assertPlaybackLock(doc) {
+  for (const id of ['anim-enable', 'gpu']) {
+    const toggle = doc.getElementById(id)
+    assert(toggle.disabled, `${id} was enabled during playback`)
+    const checked = toggle.checked
+    toggle.click()
+    assert(toggle.checked === checked, `${id} changed during playback`)
+  }
+  assert(!doc.getElementById('anim-play').disabled, 'Stop was disabled during playback')
+}
+
+function assertPlaybackUnlock(doc, gpuWasDisabled) {
+  assert(!doc.getElementById('anim-enable').disabled, 'Animation toggle stayed disabled after playback')
+  assert(doc.getElementById('gpu').disabled === gpuWasDisabled, 'GPU toggle did not return to its original availability')
+}
 async function editExposure(doc, phase) {
   // アニメーション操作の有効化と独立に、小さなテスト画像の編集可能な密度を通常描画が再構築し終わるまで待つ。
   await delay(500)
@@ -128,11 +144,14 @@ try {
     change(doc, 'anim-enable', true)
     change(doc, 'anim-fps', '15')
     doc.getElementById('anim-prepare').click()
-    await waitFor(() => doc.getElementById('anim-status').textContent === 'Ready to play from the beginning.',
+    await waitFor(() => !doc.getElementById('anim-play').disabled && doc.getElementById('anim-play').textContent === 'Play',
       `Prepare failed: ${doc.getElementById('anim-status').textContent}`)
+    const gpuWasDisabled = doc.getElementById('gpu').disabled
     doc.getElementById('anim-play').click()
     await waitFor(() => doc.getElementById('anim-play').textContent === 'Stop', 'Playback did not start')
+    assertPlaybackLock(doc)
     await waitFor(() => doc.getElementById('anim-play').textContent === 'Play', 'Playback did not finish')
+    assertPlaybackUnlock(doc, gpuWasDisabled)
     const actual = pixels(doc)
     assert(baseline.every((v, i) => v === actual[i]), `${gpu}: Buddhabrot endpoint pixels changed`)
     assert(actual.some((v, i) => i % 4 !== 3 && v > 0), 'Blank animation')
@@ -142,13 +161,16 @@ try {
     await navigate(doc, 'wheel', 'completion')
     await navigate(doc, 'drag', 'completion')
     doc.getElementById('anim-prepare').click()
-    await waitFor(() => doc.getElementById('anim-status').textContent === 'Ready to play from the beginning.',
+    await waitFor(() => !doc.getElementById('anim-play').disabled && doc.getElementById('anim-play').textContent === 'Play',
       'Could not prepare again after completed animation navigation')
     doc.getElementById('anim-play').click()
     await waitFor(() => doc.getElementById('anim-play').textContent === 'Stop', 'Replay did not start')
     await waitFor(() => doc.getElementById('buddha-toggle').checked, 'Replay did not present a Buddhabrot frame')
+    assertPlaybackLock(doc)
     doc.getElementById('anim-play').click()
     await waitFor(() => doc.getElementById('anim-play').textContent === 'Play', 'Stop failed')
+    await waitFor(() => !doc.getElementById('anim-enable').disabled, 'Toggles did not unlock after Stop')
+    assertPlaybackUnlock(doc, gpuWasDisabled)
     await switchView(doc, 'playback Stop')
     await editExposure(doc, 'playback Stop')
     await navigate(doc, 'wheel', 'playback Stop')

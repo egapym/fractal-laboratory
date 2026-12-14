@@ -1,0 +1,164 @@
+<main class="learn-main">
+  <h1>マンデルブロ集合ビューアの使い方</h1>
+  <p class="learn-lead">Mandelbrot Formula Explorer は、ブラウザでマンデルブロ集合を拡大・描画できるフラクタルビューアです。
+    反復式を変えて模様を見比べたり、ジュリア集合やブッダブロ（Buddhabrot）を描いたりできます。</p>
+  <p><a class="learn-action" href="./" data-explorer-launch="guide">Mandelbrot Formula Explorer を開く</a></p>
+
+  <nav aria-labelledby="contents">
+    <h2 id="contents">目次</h2>
+    <ul class="guide-contents">
+      <li><a href="#getting-started">マンデルブロ集合を拡大する</a></li>
+      <li><a href="#coordinates">座標と拡大率を指定する</a></li>
+      <li><a href="#julia-sets">ジュリア集合を描く</a></li>
+      <li><a href="#custom-formulas">反復式を変える・ニュートンフラクタルを描く</a></li>
+      <li><a href="#rendering">配色と画質を調整する</a></li>
+      <li><a href="#orbits">軌道を表示する・軌道トラップで着色する</a></li>
+      <li><a href="#buddhabrot">ブッダブロを描く</a></li>
+      <li><a href="#animation">ズームアニメーションを再生する</a></li>
+      <li><a href="#save-and-share">画像を保存する・設定を共有する</a></li>
+      <li><a href="#troubleshooting">描画が遅い・画像が暗いとき</a></li>
+    </ul>
+  </nav>
+
+  <section aria-labelledby="getting-started">
+    <h2 id="getting-started">マンデルブロ集合を拡大する</h2>
+    <p>パソコンではマウスホイール、スマートフォンでは2本指のピンチ操作で拡大・縮小できます。
+      見たい位置へは画像をドラッグして移動します。</p>
+    <figure class="guide-figure">
+      <img src="./images/mandelbrot-set.webp" width="800" height="600" loading="lazy"
+        alt="ハート形の本体と左の丸い部分を青と金色の縞が囲むマンデルブロ集合" />
+      <figcaption>ハート形の本体と左の丸い部分が接する場所の少し上を拡大すると、渦巻きが見つかります。</figcaption>
+    </figure>
+    <ol>
+      <li><strong>フラクタルの種類</strong>で<strong>マンデルブロ集合</strong>を選びます。設定欄が見えないときは、画像上の<strong>設定を表示</strong>を押します。</li>
+      <li>渦巻きの中心に向かって拡大します。色を変えて見比べるには<strong>カラーパレット</strong>を切り替えます。</li>
+      <li>境界の細部を描きたいときは<strong>最大反復回数</strong>を少しずつ増やします。</li>
+    </ol>
+    <p><strong>座標をリセット</strong>で、選択中のプリセットの位置と拡大率に戻せます。
+      <strong>設定をリセット</strong>は、フラクタルの種類を保ったまま配色や反復回数などを初期状態に戻し、軌道トラップに読み込んだ画像も消去します。
+      描画領域を広げるには<strong>全画面</strong>を押します。</p>
+  </section>
+
+  <section aria-labelledby="coordinates">
+    <h2 id="coordinates">座標と拡大率を指定する</h2>
+    <p><strong>X（実部）</strong>と<strong>Y（虚部）</strong>に画像の中心座標を入力し、<strong>座標・拡大率を反映</strong>を押します。
+      画面の上が虚部の正の向きです。<strong>拡大率</strong>には <code>4.70e3</code> のような指数表記も使えます。
+      座標軸と目盛りを確認したいときは<strong>グリッド</strong>をオンにします。</p>
+  </section>
+
+  <section aria-labelledby="julia-sets">
+    <h2 id="julia-sets">ジュリア集合を描く</h2>
+    <p><strong>ジュリア集合</strong>をオンにすると、メイン画像の中心座標を定数 <code>c</code> として使い、ジュリア集合を描きます。
+      メイン画像をドラッグし、中心がマンデルブロ集合の境界をまたぐ前後で、ジュリア集合の形を見比べてください。</p>
+    <p>小さい画面や全画面表示では、設定欄の<strong>メイン画像</strong>を動かすと <code>c</code> を変えられます。
+      ジュリア集合の画像は別に拡大・移動でき、スイッチ横のリセットボタンで初期表示に戻せます。</p>
+  </section>
+
+  <section aria-labelledby="custom-formulas">
+    <h2 id="custom-formulas">反復式を変える・ニュートンフラクタルを描く</h2>
+    <p>マンデルブロ集合では、各画素の座標を複素数 <code>c</code> とし、<code>z = 0</code> から <code>z*z + c</code> を繰り返します。
+      反復するたびに <code>z</code> がたどる点の並びが<strong>軌道</strong>です。標準の配色では、最大反復回数まで発散半径を超えなかった点を暗く表示します。</p>
+    <p><strong>反復式</strong>に <code>z*z*z + c</code> を入力し、欄の外を選んでみてください。二乗を三乗に変えるだけで輪郭が変わります。
+      <code>sin(z) + c</code> や、実部・虚部を折り返す<strong>バーニングシップ</strong>（Burning Ship）も試せます。</p>
+    <ul>
+      <li><code>z</code> は現在の値、<code>c</code> は画素の座標（ジュリア集合では固定の定数）、<code>i</code> は虚数単位、<code>n</code> は反復番号です。</li>
+      <li><strong>z0</strong>はメイン画像で反復を始める値です。標準のマンデルブロ集合では実部・虚部ともに0です。</li>
+      <li>使用できる関数は<strong>反復式の書き方</strong>で確認できます。WebGPUで <code>zAt(k)</code> や <code>zDelay(k)</code> を使うには、<code>k</code> に0以上の整数を定数で指定します。</li>
+    </ul>
+    <h3><code>rotate(x, a)</code> で点を回転する</h3>
+    <p><code>x</code> は回転させる点、<code>a</code> はラジアンで指定する角度です。回転の中心は原点で、
+      正の角度は反時計回りです。たとえば <code>rotate(1, pi/2)</code> は <code>1</code> を反時計回りに90度回して、
+      ほぼ <code>i</code> に移します。<code>rotate(z*z, pi/2) + c</code> では、二乗した値を回してから <code>c</code> を足します。
+      <code>a</code> が実数なら原点からの距離は変わりません。複素数なら、実部で回転角を決め、虚部に応じて距離を
+      <code>exp(-Im(a))</code> 倍します。</p>
+    <h3>ニュートン法で根に収束する様子を見る</h3>
+    <p>プリセットの<strong>ニュートン法：1の立方根</strong>では、出発点ごとに <code>z^3 = 1</code> のどの根に近づくかを色で見分けられます。</p>
+    <pre><code>converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)</code></pre>
+    <p><strong>反復式</strong>には <code>converge(seed, step, residual, tolerance)</code> 全体を入力します。
+      このプリセットでは、4つの引数は次の値に対応します。</p>
+    <ol>
+      <li><strong>初期値（<code>seed</code>）</strong>。<code>z+c</code> は <code>n = 0</code> で1回だけ計算します。
+        メイン画像で <strong>z0</strong> が0なら、画素の座標 <code>c</code> が出発点になります。</li>
+      <li><strong>更新式（<code>step</code>）</strong>。<code>(2/3)*z + 1/(3*z^2)</code> は、<code>z^3 = 1</code>
+        をニュートン法で解くときの、現在の <code>z</code> から次の <code>z</code> を求める式です。</li>
+      <li><strong>残差（<code>residual</code>）</strong>。<code>z^3-1</code> で、現在の <code>z</code> が方程式を
+        どれだけ満たしているかを調べます。根では0です。</li>
+      <li><strong>許容誤差（<code>tolerance</code>）</strong>。<code>1e-5</code> は、残差の絶対値が
+        <code>0.00001</code> 以下なら収束とみなす設定です。</li>
+    </ol>
+    <p>初期値を求めたあと、更新する前に毎回 <code>|残差| ≤ |許容誤差|</code> を確認します。条件を満たした時点の
+      <code>z</code> が終点です。最大反復回数に達した場合や、次の値を計算できない場合も停止します。
+      <code>converge(...)</code> は発散半径を使わずに反復します。</p>
+    <p>カラーパレットの<strong>収束先で色分け</strong>は、終点の偏角で色を、反復回数で明るさを決めます。</p>
+    <p><a href="./examples.html#fractal-formulas">数式ごとの作例を見る</a></p>
+  </section>
+
+  <section aria-labelledby="rendering">
+    <h2 id="rendering">配色と画質を調整する</h2>
+    <dl class="guide-controls">
+      <dt>最大反復回数</dt><dd>1画素あたりに反復する回数の上限です。まず300〜1,000回を目安に試し、さらに拡大して細部を見たいときに増やします。</dd>
+      <dt>カラーパレット・色帯の密度・色の開始位置</dt><dd>カラーパレットで色の組み合わせを、色帯の密度で色が繰り返される間隔を変えます。色の開始位置を変えると、パレット内で使い始める色がずれます。<strong>軌道周期</strong>は軌道が繰り返す周期ごとに色分けし、<strong>軌道周期（周期を表示）</strong>は推定した周期を数字でも表示します。</dd>
+      <dt>滑らかな配色・発散半径</dt><dd>滑らかな配色をオンにすると、色帯の境目が目立ちにくくなります。発散半径は、反復中の <code>|z|</code> がどこまで大きくなれば発散とみなすかの基準です。半径を変更すると滑らかな配色はオフになります。<code>converge(...)</code> の停止条件は式の中で指定します。</dd>
+      <dt>高DPI描画・スーパーサンプリング</dt><dd>高DPI描画はディスプレイの実際の解像度に合わせます。スーパーサンプリングは1画素の中で複数点を計算し、輪郭のギザギザを減らします。まず <strong>2x2</strong> を試してください。</dd>
+      <dt>GPUで描画</dt><dd>対応する環境・設定ではWebGPUで描画します。利用できない場合はCPUで描画します。ブッダブロには<strong>ブッダブロのGPU描画</strong>が別にあります。</dd>
+    </dl>
+  </section>
+
+  <section aria-labelledby="orbits">
+    <h2 id="orbits">軌道を表示する・軌道トラップで着色する</h2>
+    <p><strong>軌道を表示</strong>をオンにし、ポインターを画像に重ねると点の動きを確認できます。
+      クリックまたはタップで軌道を固定し、マーカーをもう一度選ぶと固定を解除できます。
+      <strong>反復順で色分け</strong>をオンにすると、軌道の点が黄色から赤へ変化します。<strong>中心点の詳細</strong>では反復結果を確認できます。</p>
+    <p>軌道トラップ（Orbit Trap）は、軌道と図形との距離を着色に使う方法です。
+      <strong>カラーパレット</strong>から<strong>軌道トラップ：カスタム</strong>を選び、形状を<strong>円周</strong>か<strong>十字</strong>、モードを<strong>最短距離</strong>にして大きさを変えてみてください。
+      <strong>画像ファイル</strong>では端末内の画像を使えます。リンクを共有した場合、受け取った人も画像ファイルを選び直す必要があります。</p>
+  </section>
+
+  <section aria-labelledby="buddhabrot">
+    <h2 id="buddhabrot">ブッダブロとアンチブッダブロを描く</h2>
+    <p>ブッダブロは、いくつもの軌道を重ねて、よく通る場所を明るく描く方法です。
+      標準のマンデルブロ集合の式では、ブッダブロは発散半径を超えた軌道を使い、
+      アンチブッダブロ（Anti-Buddhabrot）は反復回数の上限まで半径内にとどまった軌道を使います。</p>
+    <ol>
+      <li><strong>連続描画</strong>をオフにして、まずは<strong>サンプル数</strong>を少なめに設定します。</li>
+      <li><strong>ブッダブロを描画</strong>を押します。ジュリア集合の表示中は、そのジュリア集合の式でブッダブロを描きます。<strong>停止</strong>を押しても途中までの画像は残ります。</li>
+      <li><strong>描画モード</strong>を<strong>アンチブッダブロ</strong>に切り替えて違いを見ます。<strong>ブッダブロを表示</strong>で通常の画像と切り替えられます。</li>
+    </ol>
+    <dl class="guide-controls">
+      <dt>サンプル数・連続描画</dt><dd>サンプルを増やすと、画像のざらつきが減ります。連続描画では停止するまでサンプルを追加し、オフにすると指定していたサンプル数に戻ります。</dd>
+      <dt>サンプルの抽出範囲・サンプルを固定</dt><dd><strong>現在の表示範囲</strong>は、画面に見えている範囲から計算に使うサンプルを選びます。通常のマンデルブロ集合では <code>c</code> を、ジュリア集合では初期値 <code>z0</code> を抽出します。<strong>式・設定から自動</strong>では、反復式や設定から抽出範囲を決めます。連続描画をオフにして<strong>サンプルを固定</strong>すると、拡大・移動の前と同じ抽出範囲と乱数列を使います。</dd>
+      <dt>色分けの単位・明るさ・ガンマ</dt><dd><strong>軌道ごと</strong>では、軌道の長さで色帯を選びます。<strong>点ごと</strong>では、軌道上の点を反復順に色分けします。淡い軌道を見やすくするには、明るさを上げるかガンマを下げます。</dd>
+    </dl>
+    <p>移動・拡大や描画モードの切り替えでは描き直します。明るさとガンマは描画済みの画像にも反映できます。</p>
+    <p><a href="./examples.html#buddhabrot">ブッダブロとアンチブッダブロの作例を見比べる</a></p>
+  </section>
+
+  <section aria-labelledby="animation">
+    <h2 id="animation">ズームアニメーションを再生する</h2>
+    <ol>
+      <li>画像を移動・拡大するか、<strong>座標・拡大率を反映</strong>で目的地を指定します。</li>
+      <li><strong>アニメーション</strong>をオンにし、<strong>拡大の速さ</strong>と<strong>フレームレート</strong>を設定します。</li>
+      <li><strong>フレームを生成</strong>を押し、完了したら<strong>再生</strong>を押します。生成中も再生中も、<strong>停止</strong>で中断できます。</li>
+    </ol>
+    <p>通常のフラクタルのアニメーションにはWebGPUが必要です。メイン画像がブッダブロの場合は、連続描画をオフにしたときのサンプル数を使い、CPUで各フレームを描きます。
+      どちらもブラウザの一時保存機能（OPFSとWeb Locks）が必要です。ジュリア集合の表示中は利用できません。</p>
+    <p>通常描画では<strong>反復回数と色帯の密度を自動調整</strong>できます。目的地や画質、画面の大きさ、再生設定を変えたときは、フレームを生成し直してください。</p>
+  </section>
+
+  <section aria-labelledby="save-and-share">
+    <h2 id="save-and-share">画像を保存する・設定を共有する</h2>
+    <p><strong>画像を保存</strong>を押すとPNG画像を保存できます。ジュリア集合を表示している場合、メイン画像とジュリア集合は別々のPNGになります。固定した軌道も、対応する画像に含まれます。</p>
+    <p>反復式や座標を共有するには、表示が更新されてからアドレスバーのURLをコピーします。連続描画や計算量の大きい設定では、リンクを開いたあとに<strong>ブッダブロを描画</strong>を押して描画を始めてください。</p>
+  </section>
+
+  <section aria-labelledby="troubleshooting">
+    <h2 id="troubleshooting">描画が遅い・画像が暗いとき</h2>
+    <ul>
+      <li><strong>描画が遅い：</strong>スーパーサンプリングや高DPI描画をオフにし、最大反復回数を下げます。ブッダブロではサンプル数を減らすか、<strong>減速量（CPU）</strong>を0にします。</li>
+      <li><strong>反復式を変えたら一色になった：</strong>式の書き方を確認し、初期値 <strong>z0</strong> や最大反復回数を変えて様子を見ます。</li>
+      <li><strong>ブッダブロが暗い：</strong>明るさを上げるかガンマを下げます。淡い軌道が少ないときは、サンプルの抽出範囲やサンプル数を変えてみてください。</li>
+    </ul>
+  </section>
+
+  <p><a href="./" data-explorer-launch="guide">Mandelbrot Formula Explorer を開く</a> · <a href="./examples.html">フラクタルの作例を見る</a></p>
+</main>

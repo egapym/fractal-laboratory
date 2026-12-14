@@ -22,6 +22,7 @@ import {
 import { compileIterationFunction, getIterationHistoryRequirements, getParsedIteration, getQuadraticOrbitVariant, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
+import { translate as t } from './site-i18n.mjs'
 import * as favorites from './favorites.js'
 import { functionPresets } from './functionPresets.mjs'
 import * as fxp from './fxp.mjs'
@@ -2536,8 +2537,9 @@ function initMenu() {
     const hidden = menu.classList.toggle('hidden')
     menuToggle.classList.toggle('hidden', hidden)
     menuToggle.setAttribute('aria-expanded', String(!hidden))
-    menuToggle.setAttribute('aria-label', hidden ? 'Show settings' : 'Hide settings')
-    menuToggle.setAttribute('title', hidden ? 'Show settings' : 'Hide settings')
+    const description = t(hidden ? 'Show settings' : 'Hide settings')
+    menuToggle.setAttribute('aria-label', description)
+    menuToggle.setAttribute('title', description)
   })
 }
 
@@ -2556,7 +2558,7 @@ try {
       // ラベルがあれば使い、なければ式を表示する
       const preset = functionPresets[i]
       const label = preset?.label ? preset.label : preset?.expr ? preset.expr : String(preset)
-      opt.textContent = label
+      opt.textContent = t(label)
       DOM.fractalTypeSelect.appendChild(opt)
       // プリセット数が非常に多い場合は遅延追加も検討余地あり
     }
@@ -2648,7 +2650,7 @@ function createPaletteColorEditor(containerId, defaults, labels, applyColors, on
     input.className = 'form-control form-control-color form-control-sm w-100 p-1'
     input.value = value
     label.htmlFor = input.id
-    label.textContent = labels[index]
+    label.textContent = t(labels[index])
     field.append(label, input)
     container.appendChild(field)
     return input
@@ -2731,9 +2733,9 @@ class PaletteComponent {
         if (paletteSelect) {
           const opt = document.createElement('option')
           opt.value = p.id
-          opt.textContent = p.name
+          opt.textContent = t(p.name)
           if (p.colorsOrbitPeriod) {
-            opt.title = 'Color bounded orbits by detected period'
+            opt.title = t('Color bounded orbits by detected period')
           }
           if (p.id === this.palette.id) opt.selected = true
           paletteSelect.appendChild(opt)
@@ -3136,11 +3138,11 @@ class PaletteComponent {
     const sizeInput = sizeGroup?.querySelector('input')
     if (sizeLabel && sizeInput) {
       if (shape === 'line') {
-        sizeLabel.textContent = 'Half‑length'
-        sizeInput.title = '線分の半長さ (全長は2×この値)'
+        sizeLabel.textContent = t('Half‑length')
+        sizeInput.title = t('Half the length of the line segment')
       } else {
-        sizeLabel.textContent = 'Size'
-        sizeInput.title = '形状のサイズ (半径 / 辺長など)'
+        sizeLabel.textContent = t('Size')
+        sizeInput.title = t('Size of the shape (radius or side length)')
       }
     }
 
@@ -3302,7 +3304,7 @@ function populateBuddhaPaletteSelect() {
   BUDDHA_PALETTES.forEach((p) => {
     const opt = document.createElement('option')
     opt.value = p.id
-    opt.textContent = p.name
+    opt.textContent = t(p.name)
     sel.appendChild(opt)
   })
   sel.addEventListener('change', syncBuddhaPalettePanel)
@@ -4053,8 +4055,8 @@ function syncBuddhaContinuousModeUi() {
     buddhaFiniteSampleValue = null
   }
   input.readOnly = enabled
-  input.title = enabled ? 'Total computed samples in this continuous render (updated periodically)'
-    : 'Total number of orbit samples for Buddhabrot rendering. More samples = higher quality but longer render time'
+  input.title = t(enabled ? 'Total computed samples in this continuous render (updated periodically)'
+    : 'Total number of orbit samples for Buddhabrot rendering. More samples = higher quality but longer render time')
   syncBuddhaPointBatchSize()
 }
 
@@ -5142,11 +5144,11 @@ function isBuddhabrotAnimation() {
 }
 
 function animationUnavailableReason() {
-  if (!isBuddhabrotAnimation() && !animationGpuAvailable) return 'WebGPU is unavailable in this browser.'
-  if (!AnimationStore.supported()) return 'Animation requires temporary storage (OPFS and Web Locks).'
-  if (!isBuddhabrotAnimation() && !fractal.useGpu) return 'Enable GPU to prepare an animation.'
-  if (juliaState.active) return 'Animation is unavailable in Julia mode.'
-  if (!isBuddhabrotAnimation() && !selectAnimationGpu(fractal)) return 'The current formula, palette or zoom cannot be rendered with WebGPU.'
+  if (!isBuddhabrotAnimation() && !animationGpuAvailable) return t('WebGPU is unavailable in this browser.')
+  if (!AnimationStore.supported()) return t('Animation requires temporary storage (OPFS and Web Locks).')
+  if (!isBuddhabrotAnimation() && !fractal.useGpu) return t('Enable GPU to prepare an animation.')
+  if (juliaState.active) return t('Animation is unavailable in Julia mode.')
+  if (!isBuddhabrotAnimation() && !selectAnimationGpu(fractal)) return t('The current formula, palette or zoom cannot be rendered with WebGPU.')
   return ''
 }
 
@@ -5177,7 +5179,7 @@ function animationAdjustmentError() {
       if (input.validity.badInput) throw new Error('Invalid minimum')
       resolveAnimationMinimum(input.value, fractal.max_iter)
     } catch {
-      message = 'Minimum iterations must be a positive safe integer.'
+      message = t('Minimum iterations must be a positive safe integer.')
     }
   }
   input.setCustomValidity(message)
@@ -5190,10 +5192,15 @@ function updateAnimationUi() {
   const enabled = toggle.checked
   const busy = preparedAnimation.busy || animationUiPending || !!animationInvalidation
   const available = animationGpuAvailable || isBuddhabrotAnimation()
-  toggle.disabled = !available
-  toggle.title = available
+  const gpu = DOM.gpuToggle
+  if (preparedAnimation.state === 'playing' && !animationLockedControls.has(gpu)) {
+    animationLockedControls.set(gpu, gpu.disabled)
+    gpu.disabled = true
+  }
+  toggle.disabled = !available || (busy && animationLockedControls.has(gpu))
+  toggle.title = t(available
     ? 'Prepare an animation to the applied coordinates'
-    : 'WebGPU is unavailable in this browser'
+    : 'WebGPU is unavailable in this browser')
   document.getElementById('animation-panel').classList.toggle('d-none', !enabled)
   const exceptions = new Set(['anim-enable', 'anim-play', 'gpu'])
   if (busy && !animationControlsLocked) {
@@ -5220,7 +5227,7 @@ function updateAnimationUi() {
     busy || !enabled || !!reason || !!adjustmentError || preparedAnimation.state === 'ready'
   const playButton = document.getElementById('anim-play')
   const canStop = preparedAnimation.busy || animationUiPending
-  playButton.textContent = canStop ? 'Stop' : 'Play'
+  playButton.textContent = t(canStop ? 'Stop' : 'Play')
   playButton.classList.toggle('btn-success', !canStop)
   playButton.classList.toggle('btn-outline-danger', canStop)
   playButton.disabled = (!canStop && (busy || !enabled || !!reason || preparedAnimation.state !== 'ready')) ||
@@ -5232,15 +5239,15 @@ function updateAnimationUi() {
     `${preparedAnimation.progress === 100 ? 100 : Math.floor(preparedAnimation.progress)}%`
   document.getElementById('anim-progress-row').classList.toggle('d-none', preparedAnimation.state !== 'preparing')
   document.getElementById('anim-status').textContent =
-    preparedAnimation.error ||
+    (preparedAnimation.error && t(preparedAnimation.error)) ||
     reason ||
     adjustmentError ||
-    {
-      idle: 'Apply coordinates, then prepare.',
+    t({
+      idle: 'The current view is the destination.',
       preparing: preparedAnimation.phase === 'analysis' ? 'Analyzing zoom depths…' : 'Preparing frames…',
-      ready: 'Ready to play from the beginning.',
+      ready: 'Select Play to start the animation from the beginning.',
       playing: 'Playing…',
-    }[preparedAnimation.state]
+    }[preparedAnimation.state])
 }
 
 function invalidateAnimation() {
@@ -5445,7 +5452,7 @@ function initAnimationControls() {
       invalidateAnimation()
       updateAnimationUi()
     })
-  // 準備・再生中はキャンバスや設定の操作を先に遮断する。Stop と GPU/OFF は操作できる。
+  // 準備中は Stop と2つのトグルで中断できる。再生中に操作できるのは Stop のみ。
   for (const type of [
     'pointerdown',
     'pointermove',
@@ -5463,7 +5470,8 @@ function initAnimationControls() {
       type,
       (event) => {
         const target = event.target
-        const allowed = target.closest?.('#anim-play, #anim-enable, #gpu')
+        const allowed = target.closest?.('#anim-play') ||
+          (!animationLockedControls.has(DOM.gpuToggle) && target.closest?.('#anim-enable, #gpu'))
         if (
           (preparedAnimation.busy || animationUiPending) &&
           !allowed &&
@@ -6972,7 +6980,7 @@ function applyCoordinates() {
     const zoomStr = document.getElementById('coordZoom').value.trim()
 
     if (!xStr || !yStr || !zoomStr) {
-      alert('Please fill in all coordinate fields (X, Y, and Zoom)')
+      alert(t('Please fill in all coordinate fields (X, Y, and Zoom)'))
       return
     }
 
@@ -6985,13 +6993,13 @@ function applyCoordinates() {
     const zoom = parseDecimalString(zoomStr, currentScale)
 
     if (!x || !y || !zoom) {
-      alert('Invalid coordinate values. Please enter valid numbers.')
+      alert(t('Invalid coordinate values. Please enter valid numbers.'))
       return
     }
 
     // zoom は正でなければならない
     if (zoom.bigInt <= 0n) {
-      alert('Zoom must be greater than 0')
+      alert(t('Zoom must be greater than 0'))
       return
     }
 
@@ -7046,7 +7054,7 @@ function applyCoordinates() {
     }, 0)
   } catch (error) {
     console.error('Error applying coordinates:', error)
-    alert(`Error applying coordinates: ${error.message}`)
+    alert(t('Error applying coordinates: {detail}', { detail: error.message }))
   }
 }
 
@@ -8123,7 +8131,7 @@ function formatDetailInfo(info) {
     zStr = joinReIm(zr, zi)
   }
 
-  return `iter: ${info.iter}\nz: ${zStr}`
+  return `${t('iter: {iterations}', { iterations: info.iter })}\nz: ${zStr}`
 }
 
 function showDetailPopup(text, isJulia = false) {
@@ -9643,7 +9651,7 @@ function initListeners() {
     // 入力欄の目的が分かるようタイトルだけ更新する
     const container = elr?.parentElement?.parentElement
     if (container) {
-      container.setAttribute('title', 'Initial z0 for iteration')
+      container.setAttribute('title', t('Initial z0 for iteration'))
     }
   }
 
@@ -10154,7 +10162,10 @@ function initListeners() {
       favs.forEach((f, idx) => {
         const opt = document.createElement('option')
         opt.value = String(idx)
-        opt.textContent = f.label || `Favorite ${idx + 1}`
+        const location = /^location-(\d+)$/.exec(f.label)
+        opt.textContent = location
+          ? t('location-{number}', { number: location[1] })
+          : f.label || t('Favorite {number}', { number: idx + 1 })
         jumpSel.appendChild(opt)
       })
 
@@ -10556,6 +10567,25 @@ let lastPermalinkHref = ''
 let lastPermalinkUpdateAt = 0
 let permalinkBackoffUntil = 0
 
+const languageLinks = Array.from(document.querySelectorAll('a[data-language-link]'))
+function updateLanguageLinks(sourceHref) {
+  if (!languageLinks.length) return
+  const params = new URL(sourceHref, window.location.href).searchParams.get('params')
+  for (const link of languageLinks) {
+    const target = new URL(link.href)
+    if (params) target.searchParams.set('params', params)
+    else target.searchParams.delete('params')
+    if (link.href !== target.href) link.href = target.href
+  }
+}
+
+updateLanguageLinks(window.location.href)
+for (const link of languageLinks) {
+  for (const type of ['click', 'auxclick', 'contextmenu']) {
+    link.addEventListener(type, () => updateLanguageLinks(pendingPermalinkHref ?? window.location.href))
+  }
+}
+
 function _schedulePendingPermalinkUpdate(delay) {
   if (pendingPermalinkTimer != null) {
     clearTimeout(pendingPermalinkTimer)
@@ -10591,6 +10621,7 @@ function _flushPendingPermalinkUpdate() {
     window.history.replaceState({}, '', href)
     lastPermalinkHref = href
     lastPermalinkUpdateAt = Date.now()
+    updateLanguageLinks(href)
     if (pendingPermalinkHref === href) {
       pendingPermalinkHref = null
     }
@@ -10694,7 +10725,7 @@ function initUI() {
       if (typeof navigator === 'undefined' || !('gpu' in navigator)) {
         bgpu.checked = false
         bgpu.disabled = true
-        bgpu.parentElement?.setAttribute('title', 'WebGPU not supported')
+        bgpu.parentElement?.setAttribute('title', t('WebGPU not supported'))
       } else {
         // WebGPU 対応ブラウザなら、既存の GPU 挙動に合わせて既定でオンにする
         bgpu.checked = true
@@ -11007,7 +11038,7 @@ async function init() {
     if (eli) eli.disabled = false
     const container = elr?.parentElement?.parentElement
     if (container) {
-      container.setAttribute('title', 'Initial z0 for iteration')
+      container.setAttribute('title', t('Initial z0 for iteration'))
     }
   }
   applyingSettings = false
@@ -11093,7 +11124,7 @@ function initFromParams(params) {
     if (eli) eli.disabled = false
     const container = elr?.parentElement?.parentElement
     if (container) {
-      container.setAttribute('title', 'Initial z0 for iteration')
+      container.setAttribute('title', t('Initial z0 for iteration'))
     }
     // custom 以外の params を復元したときは反復式エラー表示を消す
     try {
@@ -11159,4 +11190,5 @@ function initFromParams(params) {
 export { JuliaRenderer, Mandelbrot }
 
 initSupport()
-window.onload = init
+if (document.readyState === 'complete') init()
+else window.addEventListener('load', init, { once: true })
