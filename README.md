@@ -2,6 +2,8 @@
 
 A browser-based Mandelbrot and custom fractal formula explorer focused on deep zoom rendering, interactive experimentation, and algorithm research.
 
+[Open Mandelbrot Formula Explorer](https://mandelbrot-formula-explorer.com/)
+
 This project extends the original work by Bert Baron with advanced rendering modes, custom iteration formulas, Buddhabrot support, and optional WebGPU acceleration.
 
 ## Highlights
@@ -25,7 +27,7 @@ This project extends the original work by Bert Baron with advanced rendering mod
 
 ## Quick Start
 
-For the hosted explorer, see the [Quick Start](https://mandelbrot-formula-explorer.com/quick-start.html)
+For the hosted explorer, see the [User Guide](https://mandelbrot-formula-explorer.com/user-guide.html)
 and [rendered examples](https://mandelbrot-formula-explorer.com/examples.html).
 
 1. Clone this repository.
@@ -43,7 +45,9 @@ http://localhost:3030
 
 ## Search and donation reporting
 
-After publishing the site, submit `https://mandelbrot-formula-explorer.com/sitemap.xml` in Search Console and inspect the home page, Quick Start, and Examples. Compare search impressions and clicks by page and query. GA4 also shows visits from other search engines.
+After publishing the site, submit `https://mandelbrot-formula-explorer.com/sitemap.xml` in Search Console and inspect the home page, User Guide, and Examples. Compare search impressions and clicks by page and query. GA4 also shows visits from other search engines.
+
+Use the GA4 `explorer_open_click` event to count clicks from the User Guide and Examples. The `source_page` parameter distinguishes those pages.
 
 Use GA4 sessions for the donation funnel. On the production host, the app records these events:
 

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' blob: https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mandelbrot Formula Explorer | Fractal Explorer User Guide</title>
+    <meta name="description"
+      content="Learn to zoom into the Mandelbrot set, edit fractal formulas, explore Julia sets, render Buddhabrot, and save or share your work." />
+    <link rel="canonical" href="https://mandelbrot-formula-explorer.com/user-guide.html" />
+    <link rel="icon" href="./favicon.ico" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Mandelbrot Formula Explorer" />
+    <meta property="og:title" content="Mandelbrot Formula Explorer | Fractal Explorer User Guide" />
+    <meta property="og:description"
+      content="Learn to zoom into the Mandelbrot set, edit fractal formulas, explore Julia sets, render Buddhabrot, and save or share your work." />
+    <meta property="og:url" content="https://mandelbrot-formula-explorer.com/user-guide.html" />
+    <meta property="og:image" content="https://mandelbrot-formula-explorer.com/images/mandelbrot-set.webp" />
+    <meta property="og:image:alt" content="The Mandelbrot set rendered with colored bands along the boundary" />
+    <link rel="stylesheet" href="./learn.css" />
+    <script type="module" src="./site-analytics.mjs"></script>
+  </head>
+  <body>
+    <header class="learn-header">
+      <a class="learn-brand" href="./">Mandelbrot Formula Explorer</a>
+      <nav aria-label="Explore and learn">
+        <a href="./user-guide.html" aria-current="page">User Guide</a>
+        <a href="./examples.html">Examples</a>
+      </nav>
+    </header>
+    <main class="learn-main">
+      <h1>Mandelbrot Formula Explorer User Guide</h1>
+      <p class="learn-lead">Explore the Mandelbrot and Julia sets in your browser. This guide shows how to zoom,
+        write a custom fractal formula, trace an orbit, and save or share the result.</p>
+      <p><a class="learn-action" href="./" data-explorer-launch="guide">Open Mandelbrot Formula Explorer</a></p>
+
+      <nav aria-labelledby="contents">
+        <h2 id="contents">On this page</h2>
+        <ul class="guide-contents">
+          <li><a href="#getting-started">Start exploring the Mandelbrot set</a></li>
+          <li><a href="#coordinates">Enter coordinates and zoom</a></li>
+          <li><a href="#julia-sets">Explore Julia sets</a></li>
+          <li><a href="#custom-formulas">Edit fractal formulas and try Newton fractals</a></li>
+          <li><a href="#rendering">Adjust colors and image quality</a></li>
+          <li><a href="#orbits">Trace orbits and use Orbit Trap coloring</a></li>
+          <li><a href="#buddhabrot">Render Buddhabrot and Anti-Buddhabrot</a></li>
+          <li><a href="#animation">Play a zoom animation</a></li>
+          <li><a href="#save-and-share">Save an image or share a view</a></li>
+          <li><a href="#troubleshooting">Troubleshoot slow or dark renders</a></li>
+        </ul>
+      </nav>
+
+      <section aria-labelledby="getting-started">
+        <h2 id="getting-started">Start exploring the Mandelbrot set</h2>
+        <p>The Mandelbrot set comes from repeating <code>z*z + c</code> from <code>z = 0</code>.
+          Each pixel supplies a different complex coordinate <code>c</code>. The viewer follows the
+          resulting sequence of values, called an <em>orbit</em>, until it escapes or reaches the
+          iteration limit. With the default palette, points that have not escaped by the limit
+          appear dark.</p>
+        <figure class="guide-figure">
+          <img src="./images/mandelbrot-set.webp" width="800" height="600" loading="lazy"
+            alt="Mandelbrot set with a heart-shaped central region and a round bulb to its left" />
+          <figcaption>Look just above the join between the central region and the left bulb for spirals.</figcaption>
+        </figure>
+        <ol>
+          <li>Under <strong>Fractal Type</strong>, select <strong>Mandelbrot</strong>. Use
+            <strong>Show settings</strong> if the panel is hidden.</li>
+          <li>Point just above the join and scroll to zoom, or pinch out with two fingers on a touchscreen.
+            Drag the image to follow a spiral.</li>
+          <li>Change <strong>Palette</strong> to see a different coloring. If the boundary looks
+            coarse, raise <strong>Max iterations</strong> a little.</li>
+        </ol>
+        <p><strong>Reset Coordinates</strong> restores the selected preset’s initial view.
+          <strong>Reset All Settings</strong> keeps the selected fractal type and resets its settings,
+          including any uploaded Orbit Trap image. <strong>Fullscreen</strong> expands the canvas.</p>
+      </section>
+
+      <section aria-labelledby="coordinates">
+        <h2 id="coordinates">Enter coordinates and zoom</h2>
+        <p>Use <strong>X (Real)</strong> and <strong>Y (Imaginary)</strong> to position the center of
+          the image. Positive imaginary values are above the real axis. Enter a magnification in
+          <strong>Zoom</strong>, such as <code>4.70e3</code>, and select <strong>Apply Coordinates</strong>.
+          Enable <strong>Grid</strong> to see the axes and tick marks.</p>
+      </section>
+
+      <section aria-labelledby="julia-sets">
+        <h2 id="julia-sets">Explore Julia sets</h2>
+        <p>Turn on <strong>Julia Set</strong>. The center of the main fractal supplies a fixed
+          <code>c</code>, while each pixel of the Julia image supplies a different starting
+          <code>z</code>. Move the center of the main fractal across the Mandelbrot boundary to see
+          how the Julia image changes. On small screens or in fullscreen mode, look for the
+          <strong>Fractal View</strong> preview in the settings.</p>
+        <p>You can pan and zoom the Julia canvas independently. The reset button next to
+          <strong>Julia Set</strong> restores its position and zoom. Turn off
+          <strong>Julia Set</strong> to close it.</p>
+      </section>
+
+      <section aria-labelledby="custom-formulas">
+        <h2 id="custom-formulas">Edit fractal formulas and try Newton fractals</h2>
+        <p>Enter a formula in <strong>Iteration Function</strong> and leave the field to apply it.
+          Try <code>z*z*z + c</code> to see how cubing changes the outline, or <code>sin(z) + c</code>
+          for a different pattern. The <strong>Burning Ship</strong> preset folds the real and
+          imaginary parts of <code>z</code> before squaring.</p>
+        <ul>
+          <li><code>z</code> is the current value, <code>c</code> is the coordinate or fixed Julia
+            parameter, <code>i</code> is the imaginary unit, and <code>n</code> is the iteration number.</li>
+          <li><strong>z0</strong> sets the starting value for the main fractal. Standard Mandelbrot
+            uses real and imaginary parts of zero. A preset may choose a different starting value.</li>
+          <li>The in-app <strong>How to use the iteration function</strong> help lists operators,
+            functions, and orbit-history expressions such as <code>zAt(k)</code> and <code>zDelay(k)</code>.
+            On WebGPU, these expressions need a constant nonnegative integer for <code>k</code>.</li>
+        </ul>
+        <h3>Newton’s method and convergence</h3>
+        <p>Choose <strong>Newton · Cube Roots of Unity</strong> to see which root of
+          <code>z^3 = 1</code> each starting point approaches. The preset uses this formula:</p>
+        <pre><code>converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)</code></pre>
+        <p><code>converge(initial, update, residual, tolerance)</code> evaluates the initial value
+          once and iterates until the residual magnitude reaches the tolerance, the iteration
+          limit is reached, or calculation becomes invalid. The <strong>Convergence Basins</strong>
+          palette colors the result using the final value’s angle and the iteration count.
+          Compare the cube-root preset with <strong>Newton · Fifth Roots of Unity</strong> or
+          <strong>Newton · Sine Basins</strong> to see different arrangements of roots.</p>
+        <p><a href="./examples.html#fractal-formulas">See illustrated fractal formula examples</a>.</p>
+      </section>
+
+      <section aria-labelledby="rendering">
+        <h2 id="rendering">Adjust colors and image quality</h2>
+        <dl class="guide-controls">
+          <dt>Max iterations</dt>
+          <dd>Sets the calculation limit for each pixel. Try 300 to 1,000 for a quick preview.
+            Deep zooms can reveal more detail at 2,000 or above, at the cost of more rendering time.</dd>
+          <dt>Palette, Palette density, and Palette rotation</dt>
+          <dd>Choose the coloring, spacing of color bands, and starting point of the palette.
+            Some palettes have their own coloring rules. <strong>Orbit Period</strong> estimates
+            repeating orbits, and <strong>Orbit Period (Labels)</strong> adds the estimated periods.</dd>
+          <dt>Smooth and Escape R</dt>
+          <dd><strong>Smooth</strong> softens color bands. <strong>Escape R</strong> sets the escape
+            threshold for escape-time formulas. Changing it turns smoothing off until you re-enable it.
+            A formula wrapped in <code>converge(...)</code> uses its own stopping condition.</dd>
+          <dt>Hi DPI and Supersampling</dt>
+          <dd>Hi DPI uses more pixels on high-density displays. Supersampling calculates extra
+            samples within each pixel to reduce jagged edges. Try <strong>2x2</strong> and increase
+            it only if the extra render time is worthwhile.</dd>
+          <dt>Fractal GPU</dt>
+          <dd>Enables WebGPU rendering for supported settings. The explorer can fall back to its
+            CPU renderer when WebGPU or the current configuration is unavailable. Buddhabrot has
+            a separate GPU switch.</dd>
+        </dl>
+      </section>
+
+      <section aria-labelledby="orbits">
+        <h2 id="orbits">Trace orbits and use Orbit Trap coloring</h2>
+        <p>Enable <strong>Orbit</strong> and move the pointer over the image to see the path followed
+          by the iteration. Click or tap a point to pin its path, and click or tap the marker to
+          unpin it. Choose lines, dots, or both. <strong>Gradient</strong> helps you follow the
+          sequence of steps. <strong>Details</strong> shows information about the center of the view.</p>
+        <p>To color the fractal by how close each orbit comes to a shape, choose
+          <strong>Orbit Trap</strong> in the normal <strong>Palette</strong>. Start with
+          <strong>Circle (Ring)</strong> or <strong>Cross</strong>, choose
+          <strong>Distance Closest</strong>, and adjust <strong>Size</strong>. Choose
+          <strong>Bitmap Image</strong> to use a local image. A shared link carries the settings
+          and the recipient can select the image file on their device.</p>
+      </section>
+
+      <section aria-labelledby="buddhabrot">
+        <h2 id="buddhabrot">Render Buddhabrot and Anti-Buddhabrot</h2>
+        <p>Buddhabrot plots the paths traced by many sample orbits. Areas traversed by more paths
+          become brighter. With the standard Mandelbrot formula, <strong>Buddhabrot</strong> plots
+          escaping orbits and <strong>Anti-Buddhabrot</strong> plots orbits that reach the
+          iteration limit without escaping.</p>
+        <ol>
+          <li>Leave <strong>Continuous</strong> off and lower <strong>Samples</strong> for an
+            initial preview.</li>
+          <li>Select <strong>Render Buddhabrot</strong>. With Julia enabled, this renders the Julia
+            Buddhabrot. Use <strong>Stop</strong> to keep the current image and end the render.</li>
+          <li>Switch to <strong>Anti-Buddhabrot</strong> under <strong>Buddhabrot Mode</strong>
+            for comparison. Use <strong>View</strong> to switch between the rendered density image
+            and the regular fractal.</li>
+        </ol>
+        <dl class="guide-controls">
+          <dt>Samples and Continuous</dt>
+          <dd>More samples can reduce noise. Continuous keeps adding new samples until you stop it.
+            Switching it off restores the previous sample count for finite rendering.</dd>
+          <dt>Sampling Range and Fixed Samples</dt>
+          <dd><strong>Current View</strong> samples starting coordinates from the area you are
+            viewing. <strong>Initial View</strong> uses a region derived from the formula and
+            settings. With finite rendering, <strong>Fixed Samples</strong> preserves the
+            sampling region and random sequence while you explore.</dd>
+          <dt>Palette, Band Mode, Brightness, and Gamma</dt>
+          <dd>Buddhabrot has its own palette. <code>perTrajectory</code> assigns each path a color
+            band based on its length, and <code>perPoint</code> uses the iteration step of each
+            point. Raise brightness or lower gamma to bring out faint paths.</dd>
+        </dl>
+        <p>Panning or zooming redraws the view. Changing the mode or sampling range starts a new
+          render, while brightness and gamma can adjust the accumulated image. For faster previews,
+          lower the finite sample count or try <strong>Buddhabrot GPU</strong> on a supported device.</p>
+        <p><a href="./examples.html#buddhabrot">See Buddhabrot and Anti-Buddhabrot side by side</a>.</p>
+      </section>
+
+      <section aria-labelledby="animation">
+        <h2 id="animation">Play a zoom animation</h2>
+        <ol>
+          <li>Move to the destination, or enter its coordinates and select <strong>Apply Coordinates</strong>.</li>
+          <li>Enable <strong>Animation</strong> and choose the zoom speed and frame rate.</li>
+          <li>Select <strong>Prepare</strong>. After the frames are ready, select <strong>Play</strong>.
+            Use <strong>Stop</strong> to stop preparation or playback.</li>
+        </ol>
+        <p>Regular fractal animations require a supported WebGPU configuration. With Buddhabrot in
+          the main view, the explorer prepares Buddhabrot frames using CPU workers and the finite
+          sample count. Both modes require browser support for temporary storage (OPFS and Web Locks).
+          Animation is unavailable while Julia mode is open.</p>
+        <p>For regular fractals, <strong>Auto adjust iterations &amp; density</strong> can vary
+          detail and coloring along the path. Prepare the frames again after changing the
+          destination, render settings, canvas size, or playback settings. Animations play inside
+          the explorer.</p>
+      </section>
+
+      <section aria-labelledby="save-and-share">
+        <h2 id="save-and-share">Save an image or share a view</h2>
+        <p>Use <strong>Save Image</strong> to export a PNG. If Julia is visible, the explorer saves
+          the main fractal and the Julia image separately. A pinned orbit is included in the
+          corresponding image.</p>
+        <p>To share the view, wait for the address bar to update, then copy or bookmark the URL.
+          The link restores the formula, position, zoom, and rendering settings. Large or continuous
+          Buddhabrot renders may need to be started again with <strong>Render Buddhabrot</strong>.</p>
+      </section>
+
+      <section aria-labelledby="troubleshooting">
+        <h2 id="troubleshooting">Troubleshoot slow or dark renders</h2>
+        <ul>
+          <li><strong>Slow rendering.</strong> Turn off supersampling and Hi DPI, lower the
+            iteration limit, or compare rendering with the relevant GPU switch on and off.
+            For Buddhabrot, reduce Samples or set <strong>Render Slowdown (CPU)</strong> to zero.</li>
+          <li><strong>A custom formula produces a flat image.</strong> Check the formula help, try a
+            different <strong>z0</strong>, change the iteration limit, or compare with a preset.
+            Many points can take nearly identical trajectories from a given initial value.</li>
+          <li><strong>Buddhabrot is too dark.</strong> Increase brightness, lower gamma, or try
+            another palette. If few orbits cross the view, change the sampling range or
+            collect more samples.</li>
+        </ul>
+      </section>
+
+      <p><a href="./" data-explorer-launch="guide">Return to Mandelbrot Formula Explorer</a>
+        or <a href="./examples.html">browse the fractal gallery</a>.</p>
+    </main>
+  </body>
+</html>

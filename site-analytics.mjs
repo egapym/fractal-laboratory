@@ -21,6 +21,15 @@ if (pageLocation.hostname === 'mandelbrot-formula-explorer.com') {
   }
   window.gtag('config', measurementId, config)
 
+  document.querySelectorAll('a[data-explorer-launch]').forEach((link) => {
+    const trackOpen = (event) => {
+      if (event.defaultPrevented || (event.type === 'auxclick' && event.button !== 1)) return
+      trackSiteEvent('explorer_open_click', { source_page: link.dataset.explorerLaunch })
+    }
+    link.addEventListener('click', trackOpen)
+    link.addEventListener('auxclick', trackOpen)
+  })
+
   const script = document.createElement('script')
   script.async = true
   script.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`
