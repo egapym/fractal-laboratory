@@ -19,7 +19,7 @@ import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
 } from './buddhaPalettes.mjs'
-import { compileIterationFunction, getIterationHistoryRequirements, getParsedIteration, getQuadraticOrbitVariant, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
+import { compileIterationFunction, getIterationHistoryRequirements, getQuadraticOrbitVariant, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
@@ -63,8 +63,19 @@ function _trapSpecKey(trapSpec) {
   return JSON.stringify(rest)
 }
 
+let lastDirectGpuFormula
 function supportsGpuIterationFunction(iterationFunction) {
-  return getIterationHistoryRequirements(iterationFunction).supportedOnGpu
+  if (lastDirectGpuFormula && lastDirectGpuFormula.expression === iterationFunction) return lastDirectGpuFormula.supported
+  let supported = getIterationHistoryRequirements(iterationFunction).supportedOnGpu
+  if (supported) {
+    try {
+      compileIterationToWGSL(iterationFunction ?? 'z*z + c')
+    } catch {
+      supported = false
+    }
+  }
+  lastDirectGpuFormula = { expression: iterationFunction, supported }
+  return supported
 }
 
 function getCpuTileSize(view, supersampling) {
@@ -827,7 +838,6 @@ class Mandelbrot {
     this.interactiveGpuRedraw = false
     this.currentInteractionGpuRedraw = false
     this._lastOrbitTrapGpuRenderKey = null
-    this._skipOrbitTrapGpuOnce = false
   }
 
   restartWorkers() {
@@ -917,13 +927,15 @@ class Mandelbrot {
 
   _willUseGpuForCurrentRender() {
     if (this._canUseOrbitPeriodGpu()) return true
-    return (
-      this.useGpu && supportsGpuIterationFunction(this.iterationFunction) &&
-      (this._canUseOrbitTrapGpu?.() ||
-        (!this.paletteComponent?.palette?.requiresCpu &&
-          ((this.fractalType === 'mandelbrot' && this.mandelbrotGpu?.available) ||
-            (this.fractalType === 'custom' && this.mandelbrotCustomGpu?.available))))
-    )
+    return this._canUseOrbitTrapGpu() || this._canUseCustomGpu() ||
+      (this.useGpu && !this.paletteComponent?.palette?.requiresCpu &&
+        this.fractalType === 'mandelbrot' && this.mandelbrotGpu?.available)
+  }
+
+  _canUseCustomGpu() {
+    return this.useGpu && this.fractalType === 'custom' && !this.paletteComponent?.palette?.requiresCpu &&
+      this._customGpuFallbackJob !== this.jobId && this.mandelbrotCustomGpu?.available &&
+      supportsGpuIterationFunction(this.iterationFunction)
   }
 
   applyZoomLimitForRenderMode(renderingWithGpu) {
@@ -1052,11 +1064,8 @@ class Mandelbrot {
       this.mandelbrotCustomGpu?.available
   }
 
-  _canUseOrbitTrapGpu(options = {}) {
-    if (this._skipOrbitTrapGpuOnce) {
-      if (options.consumeSkip) this._skipOrbitTrapGpuOnce = false
-      return false
-    }
+  _canUseOrbitTrapGpu() {
+    if (this._orbitTrapGpuFallbackJob === this.jobId) return false
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
@@ -1088,7 +1097,7 @@ class Mandelbrot {
       }
     }
 
-    if (this._canUseOrbitTrapGpu({ consumeSkip: true })) {
+    if (this._canUseOrbitTrapGpu()) {
       this.startNextOrbitTrapGpuJob(resetCaches)
       return
     }
@@ -1108,7 +1117,7 @@ class Mandelbrot {
       this.offscreens &&
       this.offscreens.length > 0
     ) {
-      if (shouldUseDirectMandelbrotGpu(this)) {
+      if (this._customGpuFallbackJob !== this.jobId && shouldUseDirectMandelbrotGpu(this)) {
         this.startNextCustomGpuJob(resetCaches)
         return
       }
@@ -1119,15 +1128,7 @@ class Mandelbrot {
     }
     // カスタムフラクタルの GPU 経路
     // Orbit trap パレット (requiresCpu=true) はCPU計算が必要なため GPU パスをスキップする。
-    if (
-      this.useGpu &&
-      !this.paletteComponent?.palette?.requiresCpu &&
-      this.fractalType === 'custom' &&
-      supportsGpuIterationFunction(this.iterationFunction) &&
-      this.mandelbrotCustomGpu?.available &&
-      this.offscreens &&
-      this.offscreens.length > 0
-    ) {
+    if (this.offscreens?.length && this._canUseCustomGpu()) {
       this.startNextCustomGpuJob(resetCaches)
       return
     }
@@ -1255,13 +1256,7 @@ class Mandelbrot {
       return
     }
     // カスタムフラクタルでも GPU 有効時は GPU 結果処理へ回す
-    if (
-      this.useGpu &&
-      !this.paletteComponent?.palette?.requiresCpu &&
-      this.fractalType === 'custom' &&
-      supportsGpuIterationFunction(this.iterationFunction) &&
-      this.mandelbrotCustomGpu?.available
-    ) {
+    if (this._canUseCustomGpu()) {
       this.onGpuResult(answer)
       return
     }
@@ -1551,16 +1546,22 @@ class Mandelbrot {
       return
     }
 
-    // GPU 描画エラーを確認する
+    if (answer.customGpuError) {
+      console.warn('Direct WebGPU rendering failed:', answer.customGpuError)
+      this._customGpuFallbackJob = this.jobId
+      this.startNextJob(true)
+      return
+    }
+
+    if (answer.fallbackToCpu) {
+      this._orbitTrapGpuFallbackJob = this.jobId
+      this.startNextJob(true)
+      return
+    }
+
     if (answer.error) {
       console.error('GPU rendering error:', answer.error)
-      // 入力不正に気づけるようラベルへエラー表示を付ける
-      setIterationFunctionLabelError(true)
       this.progress.finish()
-      if (answer.fallbackToCpu && this.orbitTrapGpu) {
-        this._skipOrbitTrapGpuOnce = true
-        this.render(true)
-      }
       return
     }
 
@@ -1633,12 +1634,12 @@ class Mandelbrot {
       invalidateAnimation()
       queueMicrotask(updateAnimationUi)
     }
+    this.jobId++
     const zoomClamped = this.applyZoomLimitForRenderMode(this._willUseGpuForCurrentRender())
     if (zoomClamped && this === fractal) {
       updateCoordinateInputs()
     }
     this.taskqueue.length = 0
-    this.jobId++
     this.jobLevel = -1
     this.jobStartTime = Date.now()
     this.permalinkUpdated = false
@@ -1727,8 +1728,6 @@ class JuliaRenderer {
     // フラクタル種別と反復関数もメイン側に合わせる
     this.fractalType = 'julia'
     this.iterationFunction = 'z*z + c'
-    this._skipGpuOnce = false
-    this._skipOrbitTrapGpuOnce = false
     this._lastOrbitTrapGpuRenderKey = null
 
     // 固定ビュー: center (0,0), zoom 1
@@ -1904,13 +1903,10 @@ class JuliaRenderer {
     this.jobToken = URL.createObjectURL(new Blob())
   }
 
-  _canUseGpu(options = {}) {
-    if (this._skipGpuOnce) {
-      if (options.consumeSkip) this._skipGpuOnce = false
-      return false
-    }
+  _canUseGpu() {
     return (
       this.useGpu &&
+      this._customGpuFallbackJob !== this.jobId &&
       ((!this.paletteComponent?.palette?.requiresCpu && supportsGpuIterationFunction(this.iterationFunction)) ||
         (this.paletteComponent.palette.colorsOrbitPeriod &&
           this._periodGpuFallbackJob !== this.jobId &&
@@ -1919,11 +1915,8 @@ class JuliaRenderer {
     )
   }
 
-  _canUseOrbitTrapGpu(options = {}) {
-    if (this._skipOrbitTrapGpuOnce) {
-      if (options.consumeSkip) this._skipOrbitTrapGpuOnce = false
-      return false
-    }
+  _canUseOrbitTrapGpu() {
+    if (this._orbitTrapGpuFallbackJob === this.jobId) return false
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
@@ -1939,11 +1932,11 @@ class JuliaRenderer {
   }
 
   startNextJob() {
-    if (this._canUseOrbitTrapGpu({ consumeSkip: true })) {
+    if (this._canUseOrbitTrapGpu()) {
       this.startNextOrbitTrapGpuJob()
       return
     }
-    if (this._canUseGpu({ consumeSkip: true })) {
+    if (this._canUseGpu()) {
       this.startNextGpuJob()
       return
     }
@@ -2193,13 +2186,18 @@ class JuliaRenderer {
       return
     }
 
-    if (answer.error) {
-      console.error('Julia GPU rendering error:', answer.error)
-      setIterationFunctionLabelError(true)
-      if (this.progress) this.progress.finish()
-      if (answer.fallbackToCpu) this._skipOrbitTrapGpuOnce = true
-      else this._skipGpuOnce = true
-      this.render()
+    if (answer.customGpuError) {
+      console.warn('Julia WebGPU rendering failed:', answer.customGpuError)
+      this._customGpuFallbackJob = this.jobId
+      this.jobLevel = -1
+      this.startNextJob()
+      return
+    }
+
+    if (answer.fallbackToCpu) {
+      this._orbitTrapGpuFallbackJob = this.jobId
+      this.jobLevel = -1
+      this.startNextJob()
       return
     }
 
@@ -2235,11 +2233,11 @@ class JuliaRenderer {
   async render() {
     if (!this.canvas.width || !this.canvas.height) return
     if (!this.offscreens || this.offscreens.length === 0) this.initOffscreens()
+    this.jobId++
     this.applyZoomLimitForRenderMode(this._willUseGpuForCurrentRender())
     // 実行中ジョブがあれば中断する
     this._revokeJobToken()
     this.taskqueue.length = 0
-    this.jobId++
     this.jobLevel = -1
     this._convergenceSupersampling = palette.getConvergenceSupersampling(
       this.paletteComponent, this.iterationFunction, this.supersampling,
@@ -9623,7 +9621,7 @@ function initListeners() {
       const currVal = DOM.iterationFunctionInput ? DOM.iterationFunctionInput.value : ''
       let validationError = null
       try {
-        compileIterationToWGSL(currVal, { orbitHistory: !!paletteComponent.palette.colorsOrbitPeriod })
+        compileIterationFunction(currVal)
       } catch (err) {
         validationError = err
       }
@@ -9676,7 +9674,7 @@ function initListeners() {
     // クライアント側で式を検証する。
     let validationError = null
     try {
-      compileIterationToWGSL(value, { orbitHistory: !!paletteComponent.palette.colorsOrbitPeriod })
+      compileIterationFunction(value)
     } catch (e) {
       validationError = e
     }
@@ -11093,7 +11091,7 @@ function initFromParams(params) {
   try {
     const p = decodePermalinkSettings(params)
     const normalizedFractalParams = normalizeFractalTypeParams(p)
-    getParsedIteration(normalizedFractalParams.iterationFunction)
+    compileIterationFunction(normalizedFractalParams.iterationFunction)
     applyingSettings = true
     fractal.setZoom(applyEmbeddedInitialZoomCorrection(fxp.fromJSON(p.zoom)))
     fractal.setCenter(p.center.map(fxp.fromJSON))
@@ -11126,12 +11124,9 @@ function initFromParams(params) {
     if (container) {
       container.setAttribute('title', t('Initial z0 for iteration'))
     }
-    // custom 以外の params を復元したときは反復式エラー表示を消す
-    try {
-      if (normalizedFractalParams.fractalType !== 'custom') setIterationFunctionLabelError(false)
-    } catch (e) {
-      console.warn('Error clearing iteration function label during params init:', e)
-    }
+    // 復元する式は検証済みなので、前の入力に対するエラーを消す。
+    setIterationFunctionLabelError(false)
+    fractal.shownErrors.clear()
 
     for (const [id, editor] of Object.entries(customPaletteEditors)) editor.set(p.customColors?.[id])
     palette.CUSTOM_ORBIT_TRAP_PALETTE.restorePatternSettings(p.orbitTrap?.patternSettings)

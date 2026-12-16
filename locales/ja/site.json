@@ -293,7 +293,7 @@
     "function-intro": "反復ごとに次の <code>z</code> を求める式を入力します。標準のマンデルブロ集合の式は <code>z*z + c</code> です。",
     "history-at": "反復 <code>k</code> 回目の <code>z</code> です。その回に達するまでは <code>0</code> です。",
     "history-delay": "<code>k</code> 回前の <code>z</code> です。履歴が足りない間は <code>0</code> です。",
-    "history-webgpu": "WebGPUを使う場合、<code>k</code> は0以上の整数を定数で指定します。それ以外の有効な履歴参照はCPUで計算します。",
+    "history-webgpu": "WebGPUで直接描画する場合、<code>k</code> は0以上の整数定数で、<code>zDelay(k)</code> の上限は1024です。GPUで扱えない有効な履歴参照はCPUで描画します。",
     "atan-root": "半角を求めるのに <code>atan(Im(x)/Re(x))</code> を使う平方根です。",
     "rotate-meaning": "点 <code>x</code> を原点のまわりに回転します。<code>a</code> が実数の場合はラジアンで角度を指定します。正の角度は反時計回り、負の角度は時計回りです。たとえば <code>rotate(1, pi/2)</code> は <code>1</code> を反時計回りに90度回してほぼ <code>i</code> に移します。<code>a</code> が複素数の場合、実部が回転角になり、虚部に応じて原点からの距離が <code>exp(-Im(a))</code> 倍になります。",
     "newton-intro": "<code>converge(seed, step, residual, tolerance)</code> 全体を反復式欄に入力します。次は、ニュートン法で <code>z^3 = 1</code> を解く例です。",

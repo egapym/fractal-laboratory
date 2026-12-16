@@ -79,6 +79,7 @@ export class BuddhabrotWebGPU {
   // 実装は実用寄りの簡略版で、u32 atomic add を使って密度を積み上げる。
 
   async _startGpu(params, deviceParam) {
+    const request = this._abortPromise
     let device = deviceParam
     const fractalType = params.fractalType || params.type || 'mandelbrot'
     const projection = getBuddhabrotProjection(params.iterationFunction, fractalType)
@@ -859,8 +860,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!params.reusePipelines || !matches) {
       sampling?.destroy()
       this._animationSampling = null
-      sampling = createGpuSamplingPipelines(device, wgsl,
-        samplingBuffers.slice(0, 6), len, compactSamples, highBuffers, colorCount)
+      device.pushErrorScope('validation')
+      let validationError
+      try {
+        sampling = createGpuSamplingPipelines(device, wgsl,
+          samplingBuffers.slice(0, 6), len, compactSamples, highBuffers, colorCount)
+      } finally {
+        validationError = await device.popErrorScope()
+      }
+      if (validationError) {
+        sampling.destroy()
+        throw new Error(validationError.message)
+      }
+      if (!this.running || this._abortPromise !== request) {
+        sampling.destroy()
+        return
+      }
       if (params.reusePipelines) {
         Object.assign(sampling, { device, code: wgsl, compact: compactSamples, capacity: len, buffers: samplingBuffers })
         this._animationSampling = sampling
@@ -963,16 +978,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
       }
       await readDensity()
-    } catch (e) {
-      console.error('buddhabrotWebGPU: dispatchWorkgroups threw', e?.message ? e.message : e)
-      this.running = false
-      this.onComplete({
-        densityMap: null,
-        width: this.width,
-        height: this.height,
-        error: 'dispatchWorkgroups failed',
-      })
-      return
     } finally {
       // 停止・読み戻しのエラーも対象。取り消した描画や次世代の描画に GPU のキュー ID を引き継がない。
       if (!params.reusePipelines) sampling.destroy()
@@ -1014,99 +1019,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (typeof params.brightness === 'number') this.brightness = params.brightness
     if (typeof params.gamma === 'number') this.gamma = params.gamma
 
-    let device = await this.devicePromise
-    if (!device) {
-      console.warn('buddhabrotWebGPU.start: no device available, attempting CPU fallback')
-      // GPU が使えなくても実際の Buddhabrot を見られるよう CPU に戻す
-      try {
-        const mod = await import('./buddhabrot.mjs')
-        const CPU = mod?.BuddhabrotRunner ? mod.BuddhabrotRunner : null
-        if (CPU) {
-          const total = Math.max(0, this.width * this.height)
-          this.densityR = new Float32Array(total)
-          this.densityG = new Float32Array(total)
-          this.densityB = new Float32Array(total)
-          const cpu = new CPU({
-            workerCount: Math.max(1, navigator.hardwareConcurrency || 4),
-            width: this.width,
-            height: this.height,
-            maxIter: this.maxIter,
-            samples: params.samples || this.samples,
-            onProgress: (d) => this.onProgress(d),
-            onChunk: (chunk) => {
-              try {
-                if (chunk.indices && chunk.indices.length > 0) {
-                  const inds = chunk.indices
-                  const r = chunk.r
-                  const g = chunk.g
-                  const b = chunk.b
-                  for (let i = 0; i < inds.length; i++) {
-                    const srcIdx = inds[i]
-                    const dstIdx = chunk.y * this.width + chunk.x + srcIdx
-                    if (r) this.densityR[dstIdx] += r[i]
-                    if (g) this.densityG[dstIdx] += g[i]
-                    if (b) this.densityB[dstIdx] += b[i]
-                  }
-                } else {
-                  const r = chunk.r || []
-                  const g = chunk.g || []
-                  const b = chunk.b || []
-                  const dstW = this.width
-                  for (let row = 0; row < chunk.h; row++) {
-                    const dstRowBase = (chunk.y + row) * dstW + chunk.x
-                    const srcRowBase = row * chunk.w
-                    for (let col = 0; col < chunk.w; col++) {
-                      const dstIdx = dstRowBase + col
-                      const srcIdx = srcRowBase + col
-                      if (r?.length) this.densityR[dstIdx] += r[srcIdx]
-                      if (g?.length) this.densityG[dstIdx] += g[srcIdx]
-                      if (b?.length) this.densityB[dstIdx] += b[srcIdx]
-                    }
-                  }
-                }
-              } catch (e) {
-                console.warn('buddhabrotWebGPU: error merging CPU chunk:', e)
-              }
-              this.onChunk?.(chunk)
-            },
-            onComplete: (result) => {
-              this.onProgress({
-                delta: result.width * result.height,
-                total: result.width * result.height,
-              })
-              this.onComplete?.({
-                densityMap: null,
-                width: result.width,
-                height: result.height,
-              })
-            },
-          })
-          this._cpuRunner = cpu
-          this.running = true
-          await cpu.start(params)
-          this.running = false
-          return
-        }
-      } catch (e) {
-        console.warn('buddhabrotWebGPU: CPU fallback failed during no-device path:', e?.message ? e.message : e)
-      }
-      // フォールバック時は 0 進捗を送ってから終了し、UI の 100% ジャンプを防ぐ
-      this.onProgress({ delta: 0, total: this.samples })
-      // 空結果を返して UI 側で描画だけは継続できるようにする
-      this.running = false
-      this.onComplete({
-        densityMap: null,
-        width: this.width,
-        height: this.height,
-      })
-      return
-    }
-
-    // GPU Buddhabrot が要求されたら、反復式を WGSL 化できる限り fractalType に関係なく試す。
-    const fractalType = params.fractalType || params.type || 'mandelbrot'
-
-    if (params.gpu) {
-      try {
+    const request = this._abortPromise
+    const isCurrent = () => this.running && this._abortPromise === request
+    try {
+      let device = params.gpu ? await this.devicePromise : null
+      if (!isCurrent()) return
+      if (device) {
         // 必要な storage buffer をこの device が束縛できるか確認する
         const bufSize = this.width * this.height * 4 // チャンネル当たりのバイト数
         const curMax = device.limits?.maxStorageBufferBindingSize || 0
@@ -1137,237 +1055,67 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           }
         }
 
-        // UI がいきなり 100% を示さないよう、開始時に 0 を送る
-        this.onProgress({ delta: 0, total: params.samples || this.samples })
-        await this._startGpu(params, device)
-        // _startGpu 側で進捗は通知されるので、戻ったら完了処理だけ行う
-        this.running = false
-        this.onComplete({
-          densityMap: null,
-          width: this.width,
-          height: this.height,
-        })
-        return
-      } catch (e) {
-        console.warn('buddhabrotWebGPU GPU path failed, falling back to test pattern:', e?.message ? e.message : e)
-        // まず CPU フォールバックを試し、実際の Buddhabrot を優先する
+        if (!isCurrent()) return
+        this.onProgress({ delta: 0, total: this.samples })
         try {
-          const mod = await import('./buddhabrot.mjs')
-          const CPU = mod?.BuddhabrotRunner ? mod.BuddhabrotRunner : null
-          if (CPU) {
-            // 内部バッファのサイズを合わせる
-            const total = Math.max(0, this.width * this.height)
-            this.densityR = new Float32Array(total)
-            this.densityG = new Float32Array(total)
-            this.densityB = new Float32Array(total)
-            const cpu = new CPU({
-              workerCount: Math.max(1, navigator.hardwareConcurrency || 4),
-              width: this.width,
-              height: this.height,
-              maxIter: this.maxIter,
-              samples: params.samples || this.samples,
-              onProgress: (d) => this.onProgress(d),
-              onChunk: (chunk) => {
-                try {
-                  // 受け取ったチャンクを自前の密度バッファへ加算する
-                  if (chunk.indices && chunk.indices.length > 0) {
-                    const inds = chunk.indices
-                    const r = chunk.r
-                    const g = chunk.g
-                    const b = chunk.b
-                    for (let i = 0; i < inds.length; i++) {
-                      const srcIdx = inds[i]
-                      const dstIdx = chunk.y * this.width + chunk.x + srcIdx
-                      if (r) this.densityR[dstIdx] += r[i]
-                      if (g) this.densityG[dstIdx] += g[i]
-                      if (b) this.densityB[dstIdx] += b[i]
-                    }
-                  } else {
-                    const r = chunk.r || []
-                    const g = chunk.g || []
-                    const b = chunk.b || []
-                    const dstW = this.width
-                    for (let row = 0; row < chunk.h; row++) {
-                      const dstRowBase = (chunk.y + row) * dstW + chunk.x
-                      const srcRowBase = row * chunk.w
-                      for (let col = 0; col < chunk.w; col++) {
-                        const dstIdx = dstRowBase + col
-                        const srcIdx = srcRowBase + col
-                        if (r?.length) this.densityR[dstIdx] += r[srcIdx]
-                        if (g?.length) this.densityG[dstIdx] += g[srcIdx]
-                        if (b?.length) this.densityB[dstIdx] += b[srcIdx]
-                      }
-                    }
-                  }
-                } catch (e) {
-                  console.warn('buddhabrotWebGPU: error merging CPU chunk:', e)
-                }
-                this.onChunk?.(chunk)
-              },
-              onComplete: (result) => {
-                this.onProgress({
-                  delta: result.width * result.height,
-                  total: result.width * result.height,
-                })
-                this.onComplete?.({
-                  densityMap: null,
-                  width: result.width,
-                  height: result.height,
-                })
-              },
-            })
-            this._cpuRunner = cpu
-            this.running = true
-            await cpu.start(params)
+          await this._startGpu(params, device)
+          if (isCurrent()) {
             this.running = false
-            return
+            this.onComplete({ densityMap: null, width: this.width, height: this.height })
           }
-        } catch (e2) {
-          console.warn('buddhabrotWebGPU: CPU fallback also failed:', e2?.message ? e2.message : e2)
-        }
-        // CPU でも失敗した場合だけ、下の簡易テストパターンへ進む
-      }
-    }
-
-    // 結果を書き込む GPU バッファを作り、後で CPU 側へ読み戻す
-    try {
-      const resultBufferSize = this.width * this.height * 4 * 3 // float32 の3チャンネル
-      const gpuBuffer = device.createBuffer({
-        size: resultBufferSize,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE,
-      })
-
-      // ピクセル座標から簡単な RGB パターンを書く WGSL シェーダー。
-      // WebGPU 経路の確認用であり、最終的な Buddhabrot 実装ではない。
-      const shaderCode = `
-        @group(0) @binding(0) var<storage, read_write> outBuf: array<f32>;
-        @compute @workgroup_size(64)
-        fn main(@builtin(global_invocation_id) gid : vec3u) {
-          let pid = gid.x; // ピクセル index
-          if (pid >= ${this.width * this.height}u) { return; }
-          let x = f32(pid % ${this.width}u);
-          let y = f32(pid / ${this.width}u);
-          let fx = x / f32(${this.width});
-          let fy = y / f32(${this.height});
-          // sin 波と放射グラデーションによる簡単な模様
-          let r = 0.5 + 0.5 * sin(6.2831853 * fx + fy * 3.14159);
-          let g = 0.5 + 0.5 * sin(6.2831853 * fy + fx * 3.14159);
-          let dx = fx - 0.5;
-          let dy = fy - 0.5;
-          let dist = sqrt(dx*dx + dy*dy);
-          let b = 1.0 - clamp(dist*1.5, 0.0, 1.0);
-          let base = pid * 3u;
-          outBuf[base + 0u] = r;
-          outBuf[base + 1u] = g;
-          outBuf[base + 2u] = b;
-        }
-      `
-
-      const module = device.createShaderModule({ code: shaderCode })
-      // 取得できる環境ではシェーダーコンパイルメッセージを出す
-      try {
-        if (module && typeof module.compilationInfo === 'function') {
-          module.compilationInfo().then((info) => {
-            for (const msg of info.messages) {
-              const prefix = `buddhabrotWebGPU shader ${msg.type}:`
-              if (msg.type === 'error') console.error(prefix, msg.message)
-              else console.warn(prefix, msg.message)
-            }
-          })
-        }
-      } catch (e) {
-        console.warn('buddhabrotWebGPU: compilationInfo not available or failed', e)
-      }
-      const pipeline = device.createComputePipeline({
-        layout: 'auto',
-        compute: { module, entryPoint: 'main' },
-      })
-
-      const bindGroupLayout = pipeline.getBindGroupLayout(0)
-      const bindGroup = device.createBindGroup({
-        layout: bindGroupLayout,
-        entries: [{ binding: 0, resource: { buffer: gpuBuffer } }],
-      })
-
-      const encoder = device.createCommandEncoder()
-      const pass = encoder.beginComputePass()
-      pass.setPipeline(pipeline)
-      pass.setBindGroup(0, bindGroup)
-      const workgroups = Math.ceil((this.width * this.height) / 64)
-      pass.dispatchWorkgroups(workgroups)
-      pass.end()
-
-      // 読み取り可能な buffer へコピーする
-      const readBuffer = device.createBuffer({
-        size: resultBufferSize,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      })
-      encoder.copyBufferToBuffer(gpuBuffer, 0, readBuffer, 0, resultBufferSize)
-      const commandBuffer = encoder.finish()
-      device.queue.submit([commandBuffer])
-
-      await readBuffer.mapAsync(GPUMapMode.READ)
-      const arrayBuf = readBuffer.getMappedRange()
-      const f32 = new Float32Array(arrayBuf.slice(0))
-
-      // GPU 出力が空でないかをざっくり確認する
-      let nonZero = 0
-      for (let i = 0; i < f32.length; i++) {
-        if (f32[i] !== 0) {
-          nonZero++
-          // いくつか非ゼロが見えたら十分なので早めに抜ける
-          if (nonZero > 8) break
+          return
+        } catch (error) {
+          console.warn('Buddhabrot WebGPU failed; retrying on the CPU:', error)
         }
       }
-      if (nonZero === 0) {
-        // 全部 0 の場合は見かけだけのテスト画像を出さず、
-        // エラーとして扱って UI 側に判断を委ねる。
-        console.error('buddhabrotWebGPU: GPU output all zeros — aborting render and reporting error')
-        this.running = false
-        this.onComplete({
-          densityMap: null,
-          width: this.width,
-          height: this.height,
-          error: 'GPU output all zeros',
-        })
-        readBuffer.unmap()
-        return
-      } else {
-        // 値を密度チャンネルへコピーする
-        const len = this.width * this.height
-        for (let i = 0; i < len; i++) {
-          this.densityR[i] = f32[i * 3]
-          this.densityG[i] = f32[i * 3 + 1]
-          this.densityB[i] = f32[i * 3 + 2]
-        }
-      }
-      readBuffer.unmap()
 
-      // 簡易テストパターン経路でも進捗と完了は通知する
-      this.onProgress({ delta: this.samples, total: this.samples })
-      this.running = false
-      this.onComplete({
-        densityMap: null,
+      const { BuddhabrotRunner } = await import('./buddhabrot.mjs')
+      if (!isCurrent()) return
+      const syncDensity = () => {
+        this.densityR = cpu.densityR
+        this.densityG = cpu.densityG
+        this.densityB = cpu.densityB
+      }
+      const cpu = new BuddhabrotRunner({
+        workerCount: Math.max(1, navigator.hardwareConcurrency || 4),
         width: this.width,
         height: this.height,
+        maxIter: this.maxIter,
+        samples: this.samples,
+        onProgress: (progress) => {
+          if (isCurrent()) this.onProgress(progress)
+        },
+        onChunk: (chunk, chunks) => {
+          if (!isCurrent()) return
+          syncDensity()
+          this.onChunk?.(chunk, chunks)
+        },
+        onComplete: (result) => {
+          if (!isCurrent()) return
+          syncDensity()
+          cpu.terminate()
+          this._cpuRunner = null
+          this.running = false
+          this.onComplete({ ...result, densityMap: null })
+        },
       })
-    } catch (e) {
-      console.warn('buddhabrotWebGPU error during compute:', e?.message ? e.message : e)
-      this.running = false
-      this.onComplete({
-        densityMap: null,
-        width: this.width,
-        height: this.height,
-        error: e?.message ? e.message : String(e),
-      })
+      this._cpuRunner = cpu
+      // CPU ランナーは表示に使う密度をすでに合算している。
+      const started = cpu.start(params)
+      syncDensity()
+      await started
+    } catch (error) {
+      if (!isCurrent()) return
+      this.stop()
+      const message = error?.message ?? String(error)
+      console.warn('Buddhabrot rendering failed:', message)
+      this.onComplete({ densityMap: null, width: this.width, height: this.height, error: message })
     }
   }
 
   // アニメーション専用の描画処理。start() と読み戻しが終わってから呼ぶ。
   dispose() {
     this.stop()
-    this._cpuRunner?.terminate?.()
-    this._cpuRunner = null
     this._animationSampling?.destroy()
     this._animationSampling = null
     this._animationReadback?.buffer.destroy()
@@ -1382,6 +1130,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   stop() {
     // running=false にし、待機中バッチがすぐ中断できるよう abort を解決する
     this.running = false
+    this._cpuRunner?.terminate()
+    this._cpuRunner = null
     try {
       if (this._abortResolve) {
         this._abortResolve('abort')

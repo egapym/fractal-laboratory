@@ -208,6 +208,9 @@ async function run() {
       '4+Im(c)',
       '4+Im(z)',
       '4+Im(z)+Re(zAt(0))+Re(zDelay(1))',
+      '4+Re(c)+Re(ZAT (00))+Re(zDelay(02))',
+      '3+ABS (Z)+||c|-1|+1e-3',
+      'z^1e+0+1e-3+i',
       'z+i',
       'c*i',
       'c+i',
@@ -387,6 +390,7 @@ async function run() {
     await density({ iterationFunction: convergingOrbit, mode: 'antibuddha', escapeRadius: 0.1 }, [])
     const vertical = [8, 10, 12, 14].map((y) => y * 32 + 16)
     await density({ mode: 'buddha' }, vertical)
+    await density({ iterationFunction: 'Z+I+1e-3*Re(zDelay (02))', mode: 'buddha' }, vertical)
     await density({ mode: 'antibuddha' }, [])
     await density({ maxIter: 4, mode: 'buddha' }, [])
     await density({ maxIter: 4, mode: 'antibuddha' }, vertical)
@@ -396,6 +400,30 @@ async function run() {
     }
     await density({ iterationFunction: '0', z0Imag: 5, mode: 'buddha' }, [])
     await density({ iterationFunction: '0', z0Imag: 5, mode: 'antibuddha' }, [])
+    // f32 で表せない係数を持つ式は、CPU の密度で完了する。
+    const fallbackParams = {
+      ...base,
+      iterationFunction: 'z+i+1e40*mod(n,2)',
+      mode: 'buddha',
+      sampleSeed: 42,
+    }
+    const fallback = new TestBuddhabrot({ width: 32, height: 32 })
+    try {
+      const runFallback = (gpu) => new Promise((resolve, reject) => {
+        fallback.onComplete = (result) => {
+          if (result.error) reject(result.error)
+          else resolve(fallback.densityR.slice())
+        }
+        fallback.start({ ...fallbackParams, gpu }).catch(reject)
+      })
+      const gpuRequested = await runFallback(true)
+      const cpuRequested = await runFallback(false)
+      assert(cpuRequested.some((value) => value > 0), 'CPU fallback did not draw any orbit')
+      assert(gpuRequested.every((value, i) => value === cpuRequested[i]), 'CPU fallback drew a different Buddhabrot orbit')
+      checks++
+    } finally {
+      fallback.dispose()
+    }
     // 大きな半径の二乗は f32 であふれる。成分ごとの上限判定で番兵値を除き、対角方向の有限な点を保持することを確認する。
     for (const mode of ['buddha', 'antibuddha']) {
       await density(

@@ -110,6 +110,11 @@ fn complexZeta(s: vec2<f32>) -> vec2<f32> {
  * @private
  */
 function safeNumberLiteral(n) {
+  const value = Number(n)
+  const rounded = Math.fround(value)
+  if (!Number.isFinite(rounded) || (rounded === 0 && value !== 0)) {
+    throw new Error(`WebGPU cannot represent the number ${n} as f32`)
+  }
   // 整数は X.0 にし、すでに小数点があるものはそのまま使う
   if (/^-?\d+$/.test(n)) {
     return n + '.0'
@@ -502,7 +507,7 @@ function astToWGSL(node, tokensTable) {
         return vec2Args[0].trim()
       }
       // 末尾の ' + 0.0' や先頭の '0.0 + ' を消す
-      s = s.replace(/\+\s*0(?:\.0+)?\s*$/, '')
+      s = s.replace(/(?<![eE])\+\s*0(?:\.0+)?\s*$/, '')
       s = s.replace(/^0(?:\.0+)?\s*\+\s*/, '')
       // '0.0 - (X)' や '0 - (X)' を '-(X)' に直す
       const m = s.match(/^0(?:\.0+)?\s*-\s*\((.*)\)$/)
@@ -667,18 +672,15 @@ function astToWGSL(node, tokensTable) {
           { expr: `-(${comp(a, 'y')})`, kind: 'scalar' },
         )
       }
-      case 'complexZAt': {
-        const step = String(scalarFromNode(argNodes[0])).replace(/\.0$/, '')
-        return { expr: `historyZAt_${step}`, kind: 'vec2', x: `historyZAt_${step}.x`, y: `historyZAt_${step}.y` }
-      }
+      case 'complexZAt':
       case 'complexZDelay': {
-        const step = String(scalarFromNode(argNodes[0])).replace(/\.0$/, '')
-        return {
-          expr: `historyZDelay_${step}`,
-          kind: 'vec2',
-          x: `historyZDelay_${step}.x`,
-          y: `historyZDelay_${step}.y`,
+        const { value: step } = tryNumericValue(scalarFromNode(argNodes[0]))
+        if (!Number.isInteger(step) || step < 0) {
+          throw new Error('Direct WebGPU rendering requires a static non-negative integer history index')
         }
+        // 添字の表記を変数宣言と同じ整数にそろえる。
+        const history = `${name === 'complexZAt' ? 'historyZAt' : 'historyZDelay'}_${step}`
+        return { expr: history, kind: 'vec2', x: `${history}.x`, y: `${history}.y` }
       }
       case 'orbitHistoryAt':
       case 'orbitHistoryDelay': {

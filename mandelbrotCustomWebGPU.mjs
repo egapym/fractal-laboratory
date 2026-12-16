@@ -65,14 +65,6 @@ const ErrorHelpers = {
     console.warn(`[${context}]`, this.format(error))
   },
 
-  /**
-   * 親オブジェクトへエラーを通知する
-   */
-  notifyParent(parent, error) {
-    if (parent && typeof parent.handleWorkerError === 'function') {
-      parent.handleWorkerError(this.format(error))
-    }
-  },
 }
 
 // ============================================================================
@@ -269,20 +261,12 @@ export class MandelbrotCustomWebGPU {
         readEscapeZ: task.readEscapeZ,
         convergenceSupersampling: task.convergenceSupersampling,
       })
+      if (result.error) throw new Error(result.error)
     } catch (error) {
       const message = ErrorHelpers.format(error)
-      ErrorHelpers.logError('GPU Rendering', error)
-      this.p.onGpuUpdate({
-        jobToken: task.jobToken,
-        values: new Int32Array(w * h).fill(SHADER_CONSTANTS.IN_SET_INDEX),
-        smooth: task.smooth ? new Uint8ClampedArray(w * h) : null,
-        signs: new Int8Array(w * h),
-        zreal: new Float32Array(w * h),
-        zimag: new Float32Array(w * h),
-        renderedPixels: w * h,
-        isFinished: true,
-        error: message,
-      })
+      if (!this.shouldStop()) {
+        this.p.onGpuUpdate({ jobToken: task.jobToken, isFinished: true, customGpuError: message })
+      }
       return { error: message }
     }
 
@@ -297,26 +281,6 @@ export class MandelbrotCustomWebGPU {
     const signs = result.signs
     const zreal = result.zreal || null
     const zimag = result.zimag || null
-
-    // パイプラインや描画でエラーが出たら、前段へ渡して UI に反映させる
-    if (result?.error) {
-      try {
-        this.p.onGpuUpdate({
-          jobToken: task.jobToken,
-          values,
-          smooth,
-          signs,
-          zreal,
-          zimag,
-          renderedPixels: values ? values.length : 0,
-          isFinished: true,
-          error: result.error,
-        })
-      } catch (e) {
-        console.warn('Error forwarding GPU pipeline error to frontend:', e)
-      }
-      return { values, smooth, signs, zreal, zimag, error: result.error }
-    }
 
     if (this.shouldStop()) {
       this.p.onGpuUpdate({
@@ -366,11 +330,7 @@ export class MandelbrotCustomWebGPU {
     if (!pipeline) {
       const errorMsg = this.pipeline.lastError || 'Invalid iteration function - cannot compile to GPU shader'
       ErrorHelpers.logError('Pipeline Creation', errorMsg)
-      return {
-        values: new Int32Array(params.w * params.h).fill(SHADER_CONSTANTS.IN_SET_INDEX),
-        smooth: params.doSmooth ? new Uint8ClampedArray(params.w * params.h) : null,
-        error: errorMsg,
-      }
+      return { error: errorMsg }
     }
 
     // 行方向の座標を描画開始時に変換し、シェーダーでは複素平面のまま反復する。
@@ -414,30 +374,13 @@ class CustomFractalPipeline {
       return this.pipeline
     }
 
-    this.pipelineKey = key
     const historyRequirements = getIterationHistoryRequirements(iterationFunction)
     if (!historyRequirements.supportedOnGpu) {
       throw new Error('GPU supports zAt()/zDelay() only with static non-negative integer arguments')
     }
 
     // カスタム反復関数を WGSL へ変換する
-    let iteration
-    try {
-      iteration = compileIterationToWGSL(iterationFunction)
-    } catch (e) {
-      ErrorHelpers.logError('WGSL Compilation', e)
-      if (e.stack) console.error('Stack:', e.stack)
-      // 失敗時は標準 Mandelbrot の式に戻す
-      iteration = { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
-      ErrorHelpers.logWarn('WGSL Fallback', 'Using standard Mandelbrot iteration')
-      // コンパイル失敗を親へ通知する
-      try {
-        const parent = this.ctx?.p ? this.ctx.p : null
-        ErrorHelpers.notifyParent(parent, e)
-      } catch (notifyErr) {
-        ErrorHelpers.logWarn('Error Notification Failed', notifyErr)
-      }
-    }
+    const iteration = compileIterationToWGSL(iterationFunction)
 
     const shaderCode = this.generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples,
       isAutonomousIteration(iterationFunction), isQuadraticIteration(iterationFunction))
@@ -516,15 +459,13 @@ class CustomFractalPipeline {
       })
 
       this.bindGroupLayout = bindGroupLayout
+      this.pipelineKey = key
       this.pipelineCache.set(key, { pipeline: this.pipeline, bindGroupLayout })
       if (this.pipelineCache.size > 4) this.pipelineCache.delete(this.pipelineCache.keys().next().value)
       return this.pipeline
     } catch (e) {
       ErrorHelpers.logError('Pipeline Creation Failed', e)
       console.error('Iteration function:', iterationFunction)
-      console.error('WGSL expression:', wgslIterationExpr)
-      console.error('Full shader code:')
-      console.error(shaderCode)
 
       // 異なる式で再試行できるよう、パイプラインのキーをリセットする。
       this.pipelineKey = null
@@ -533,13 +474,6 @@ class CustomFractalPipeline {
       // 利用者への通知用にエラーメッセージを保存する。
       this.lastError = ErrorHelpers.format(e)
 
-      // 親にエラーを通知する。
-      try {
-        const parent = this.ctx?.p ? this.ctx.p : null
-        ErrorHelpers.notifyParent(parent, this.lastError)
-      } catch (notifyErr) {
-        ErrorHelpers.logWarn('Error Notification Failed', notifyErr)
-      }
       // 例外を投げず呼び出し元にエラーを返す。
       return null
     }

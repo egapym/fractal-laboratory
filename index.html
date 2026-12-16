@@ -1108,8 +1108,9 @@
 	                      <td><code>z*z + c + 0.2*zDelay(5)</code></td>
 	                    </tr>
 	                    <tr>
-                        <td colspan="3" class="small text-muted" data-copy="history-webgpu">WebGPU supports static non-negative integer values
-                          for <code>k</code>. Other valid history expressions use CPU rendering.</td>
+                        <td colspan="3" class="small text-muted" data-copy="history-webgpu">Direct WebGPU rendering supports constant non-negative
+                          integers for <code>k</code>, up to 1024 for <code>zDelay(k)</code>. When the GPU path cannot evaluate a valid history expression,
+                          rendering uses the CPU.</td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>i</code></td>
@@ -1132,7 +1133,7 @@
 	                      <td><code>z! + c</code>, <code>(-0.5)!</code>, <code>(1+i)!</code></td>
 	                    </tr>
 	                    <tr>
-	                      <td><code>|x|</code></td>
+	                      <td><code>|x|</code>, <code>abs(x)</code></td>
 	                      <td>Complex magnitude returned as a real value.</td>
 	                      <td><code>z*z + c/(1+|z|)</code></td>
 	                    </tr>

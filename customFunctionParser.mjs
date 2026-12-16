@@ -325,7 +325,7 @@ function normalizeFormulaInput(input) {
     }
   }
   if (depth !== 0) throw new Error('Unbalanced parentheses')
-  return expr
+  return expr.toLowerCase().replace(/\b([a-z][a-z0-9]*)\s+(?=\()/g, '$1')
 }
 
 const formulaOperations = new Map(
@@ -516,7 +516,7 @@ export const functionCache = new Map()
 
 /**
  * 軌道履歴を必要とする式か判定する。履歴はピクセルごとに保持する必要があるため、
- * 現時点では正確な CPU 経路だけで評価する。
+ * GPU の直接描画では添字が固定のときに履歴を事前確保する。
  */
 export function usesIterationHistory(functionStr) {
   return /\b(?:zAt|zDelay|delayZ)\s*\(/i.test(functionStr || '')
@@ -529,13 +529,13 @@ export function getIterationHistoryRequirements(functionStr) {
   let match
   while ((match = callPattern.exec(functionStr || ''))) {
     const indexText = match[2].trim()
-    if (!/^\d+$/.test(indexText)) {
+    if (!NUMBER_LITERAL_PATTERN.test(indexText)) {
       requirements.supportedOnGpu = false
       continue
     }
     const index = Number(indexText)
     const isDelay = match[1].toLowerCase() !== 'zat'
-    if (!Number.isSafeInteger(index) || (isDelay && index > MAX_GPU_HISTORY_DELAY)) {
+    if (!Number.isInteger(index) || index < 0 || index > (isDelay ? MAX_GPU_HISTORY_DELAY : 0x7fffffff)) {
       requirements.supportedOnGpu = false
       continue
     }
@@ -547,7 +547,7 @@ export function getIterationHistoryRequirements(functionStr) {
   return requirements
 }
 
-function splitTopLevelArgs(s, keepEmpty = false) {
+function splitTopLevelArgs(s) {
   const args = []
   let depth = 0
   let start = 0
@@ -560,8 +560,8 @@ function splitTopLevelArgs(s, keepEmpty = false) {
       start = i + 1
     }
   }
-  if (keepEmpty || start < s.length) args.push(s.substring(start).trim())
-  return keepEmpty ? args : args.filter((arg) => arg.length > 0)
+  args.push(s.substring(start).trim())
+  return args
 }
 
 function buildScalarFunctionCall(functionName, converted) {
@@ -629,14 +629,21 @@ export function isAutonomousIteration(expr) {
 }
 
 export function isConvergenceIteration(expr) {
-  return /^\s*converge\s*\(/i.test(expr ?? '')
+  return getConvergenceExpression(expr) !== null
+}
+
+function getConvergenceExpression(expr) {
+  if (!/^\s*(?:\(\s*)*converge\s*\(/i.test(expr ?? '')) return null
+  const unwrapped = stripOuterParentheses(expr)
+  return /^converge\s*\(/i.test(unwrapped) ? unwrapped : null
 }
 
 // 収束は軌道全体の設定なので、式の最外部でのみ指定できる。
 function parseConvergence(expr) {
-  if (!isConvergenceIteration(expr)) return null
+  expr = getConvergenceExpression(expr)
+  if (expr === null) return null
   if (!expr.endsWith(')')) throw new Error('converge must wrap the entire iteration function')
-  const args = splitTopLevelArgs(expr.slice(expr.indexOf('(') + 1, -1), true)
+  const args = splitTopLevelArgs(expr.slice(expr.indexOf('(') + 1, -1))
   if (args.length !== 4 || args.some((arg) => !arg)) {
     throw new Error('Expected converge(seed, step, residual, tolerance)')
   }
@@ -770,6 +777,28 @@ function rewritePostfixFactorials(expr) {
   return parts.join('')
 }
 
+// 絶対値の縦棒を、入れ子も扱える関数呼び出しにそろえる。
+function rewriteMagnitudeBars(expr) {
+  const groups = []
+  let expectsOperand = true
+  const rewritten = expr.replace(/(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|[a-z][a-z0-9]*|[^\s]/g, (token) => {
+    if (token === '|') {
+      if (expectsOperand) {
+        groups.push('|')
+        return 'abs('
+      }
+      if (groups.pop() !== '|') throw new Error('Unexpected absolute value delimiter')
+      return ')'
+    }
+    if (token === '(') groups.push('(')
+    if (token === ')' && groups.pop() !== '(') throw new Error('Unbalanced absolute value delimiters')
+    expectsOperand = /^[,(+*/^-]$/.test(token)
+    return token
+  })
+  if (groups.length) throw new Error('Unbalanced absolute value delimiters')
+  return rewritten
+}
+
 /**
  * 式をパースして JavaScript コードに変換する
  */
@@ -782,7 +811,8 @@ function parseExpression(expr) {
 
   // 数学関数と演算子を置換する
   // 虚数リテラルを一つの項にする。指数表記の符号も係数の一部として扱う。
-  let code = expr.replace(/(?<![\w.])((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*i\b/g, '([0, $1])')
+  let code = expr.includes('|') ? rewriteMagnitudeBars(expr) : expr
+  code = code.replace(/(?<![\w.])((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*i\b/g, '([0, $1])')
   code = code.includes('!') ? rewritePostfixFactorials(code) : code
   // 先に pi, e を処理して分割時の誤判定を避ける
   code = code.replace(/\bpi\b/g, '[Math.PI, 0]')
@@ -801,11 +831,11 @@ function parseExpression(expr) {
   // これにより正規表現だけでは対応できないケースを避ける
 
   // 複素関数を扱う（ネストした括弧をサポート）
-  const replaceNamedFunction = (str, name, replacer, caseInsensitive = false) => {
+  const replaceNamedFunction = (str, name, replacer, arity = 1) => {
     let i = 0
-    const lname = caseInsensitive ? name.toLowerCase() : name
+    const lname = name.toLowerCase()
     while (i < str.length) {
-      const searchIn = caseInsensitive ? str.toLowerCase() : str
+      const searchIn = str.toLowerCase()
       const idx = searchIn.indexOf(lname + '(', i)
       if (idx === -1) break
       // 文字列の一部ではなく完全な識別子か確認する（例: 'complexSin' を誤検出しない）
@@ -836,8 +866,10 @@ function parseExpression(expr) {
       }
       const inner = str.substring(start, end).trim()
       const args = splitTopLevelArgs(inner)
-      const convertedArgs = args.map((arg) => convertGenericExpression(arg))
-      const replacement = replacer(convertedArgs[0] ?? convertGenericExpression(inner), convertedArgs, args)
+      if (args.length !== arity || args.some((arg) => !arg)) {
+        throw new Error(`Expected ${arity} argument(s) for ${name}`)
+      }
+      const replacement = replacer(...args.map(convertGenericExpression))
       str = str.substring(0, idx) + replacement + str.substring(end + 1)
       i = idx + replacement.length
     }
@@ -850,6 +882,7 @@ function parseExpression(expr) {
   // Re/Im は実数スカラーとして扱う。
   // 例: Re(z) + i*Im(z) が元の z と同じ向きになるようにする。
   const fnReplacers = [
+    ['abs', (converted) => buildScalarFunctionCall('complexAbs', converted)],
     ['Re', (converted) => buildScalarFunctionCall('complexRe', converted)],
     ['Im', (converted) => buildScalarFunctionCall('complexIm', converted)],
     ['arg', (converted) => buildScalarFunctionCall('complexArg', converted)],
@@ -864,24 +897,15 @@ function parseExpression(expr) {
     ['tanh', (converted) => `complexTanh(${converted})`],
     ['sqrt', (converted) => `complexSqrt(${converted})`],
     ['atanSqrt', (converted) => `complexAtanSqrt(${converted})`],
-    ['zAt', (_converted, convertedArgs) => `complexZAt(${convertedArgs[0] ?? '[0, 0]'})`],
-    ['zDelay', (_converted, convertedArgs) => `complexZDelay(${convertedArgs[0] ?? '[0, 0]'})`],
+    ['zAt', (converted) => `complexZAt(${converted})`],
+    ['zDelay', (converted) => `complexZDelay(${converted})`],
     // 初期提案時の表記を保存 URL でも壊さないための互換別名。
-    ['delayZ', (_converted, convertedArgs) => `complexZDelay(${convertedArgs[0] ?? '[0, 0]'})`],
+    ['delayZ', (converted) => `complexZDelay(${converted})`],
     ['zeta', (converted) => `complexZeta(${converted})`],
     ['fract', (converted) => `complexFract(${converted})`],
-    [
-      'mod',
-      (_converted, convertedArgs) => `complexMod(${convertedArgs[0] ?? '[0, 0]'}, ${convertedArgs[1] ?? '[1, 0]'})`,
-    ],
-    [
-      'rotate',
-      (_converted, convertedArgs) => `complexRotate(${convertedArgs[0] ?? '[0, 0]'}, ${convertedArgs[1] ?? '[0, 0]'})`,
-    ],
-    [
-      'boxFold',
-      (_converted, convertedArgs) => `complexBoxFold(${convertedArgs[0] ?? '[0, 0]'}, ${convertedArgs[1] ?? '[1, 0]'})`,
-    ],
+    ['mod', (value, divisor) => `complexMod(${value}, ${divisor})`, 2],
+    ['rotate', (value, angle) => `complexRotate(${value}, ${angle})`, 2],
+    ['boxFold', (value, radius) => `complexBoxFold(${value}, ${radius})`, 2],
     ['fold', (converted) => `complexFold(${converted})`],
     ['log', (converted) => `complexLog10(${converted})`],
     ['ln', (converted) => `complexLog(${converted})`],
@@ -891,32 +915,17 @@ function parseExpression(expr) {
   let iter = 0
   do {
     prevCode = code
-    for (const [name, replacer] of fnReplacers) {
-      code = replaceNamedFunction(code, name, replacer, true)
+    for (const [name, replacer, arity] of fnReplacers) {
+      code = replaceNamedFunction(code, name, replacer, arity)
     }
     iter++
     if (iter > 20) break
   } while (code !== prevCode)
   // 三角関数 / 指数関数の置換が完了した
 
-  // |expr| の一般的な絶対値は、名前付き関数の置換後に処理する。
-  // こうすることで |...| 内の関数が先に複素数ヘルパーへ変換される。
-  // 内部式は convertGenericExpression を通し、
-  // まず complexMultiply 等に変換してから complexAbs を適用する。
-  // これをしないと |c*c| が JS では配列同士の乗算になり NaN になる。
-  code = code.replace(/\|([^|]+)\|/g, (_, inner) => `[complexAbs(${convertGenericExpression(inner)}), 0]`)
-
-  // |...| が一つのオペランドになった後で階乗の引数を変換する。
+  // 名前付き関数の変換後に後置階乗の引数を変換する。
   for (let i = 0; i < 20; i++) {
-    const updated = replaceNamedFunction(
-      code,
-      'factorial',
-      (converted, args) => {
-        if (args.length !== 1) throw new Error('Factorial (!) requires a single operand')
-        return `complexFactorial(${converted})`
-      },
-      true,
-    )
+    const updated = replaceNamedFunction(code, 'factorial', (converted) => `complexFactorial(${converted})`)
     if (updated === code) break
     code = updated
   }
@@ -932,11 +941,12 @@ function parseExpression(expr) {
   return code
 }
 
-/**
- * 再帰的パースで汎用式を変換するコンバータ
- */
-function convertGenericExpression(expr) {
-  // 外側の空白を削除
+function isExponentSign(expr, at) {
+  return /[eE]/.test(expr[at - 1] ?? '') && /\d/.test(expr[at + 1] ?? '') &&
+    /(?:^|[^\w.])(?:\d+\.?\d*|\.\d+)[eE]$/.test(expr.slice(0, at))
+}
+
+function stripOuterParentheses(expr) {
   expr = expr.trim()
 
   // 式全体を包んでいる外側の括弧を削除
@@ -959,6 +969,14 @@ function convertGenericExpression(expr) {
     }
   }
 
+  return expr
+}
+
+/**
+ * 再帰的パースで汎用式を変換するコンバータ
+ */
+function convertGenericExpression(expr) {
+  expr = stripOuterParentheses(expr)
   if (NUMBER_LITERAL_PATTERN.test(expr)) {
     return `[${expr}, 0]`
   }
@@ -1084,7 +1102,7 @@ function convertGenericExpression(expr) {
               }
               // トップレベルの区切り文字で終了する
               // 先頭の符号の後に別の + や - が現れたら外側の演算子とみなす
-              if (/\s|\+|-|\*|\/|\)|\]|,/.test(ch)) break
+              if (/\s|\+|-|\*|\/|\)|\]|,/.test(ch) && !isExponentSign(s, k)) break
               k++
             }
             expEnd = k
@@ -1129,24 +1147,10 @@ function convertGenericExpression(expr) {
     } else if (char === '(' || char === '[') {
       depth--
     } else if (depth === 0 && (char === '+' || char === '-')) {
-      // これが単項マイナスかどうかを確認
-      if (char === '-') {
-        if (i === 0) {
-          continue // 式の先頭の単項マイナス
-        }
-        // 直前の非空白文字を調べる
-        let j = i - 1
-        while (j >= 0 && /\s/.test(expr[j])) {
-          j--
-        }
-        if (j < 0) {
-          continue // 式の先頭の単項マイナス
-        }
-        const prevChar = expr[j]
-        if ('+-*/(['.includes(prevChar)) {
-          continue // 単項マイナスなのでスキップ
-        }
-      }
+      if (isExponentSign(expr, i)) continue
+      let j = i - 1
+      while (j >= 0 && /\s/.test(expr[j])) j--
+      if (j < 0 || '+-*/(['.includes(expr[j])) continue
       mainOpIndex = i
       mainOp = char
       break
@@ -1196,7 +1200,8 @@ function convertGenericExpression(expr) {
     }
   }
 
-  // 単項マイナスを処理
+  // 単項の正負記号を処理
+  if (expr.startsWith('+')) return convertGenericExpression(expr.substring(1))
   if (expr.startsWith('-')) {
     const inner = expr.substring(1).trim()
     return `complexMultiply([-1, 0], ${convertGenericExpression(inner)})`

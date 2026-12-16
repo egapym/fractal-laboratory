@@ -309,6 +309,55 @@ function testGpuRotationSpecialization() {
   assert.doesNotMatch(realAngle, /exp\(/)
 }
 
+function testEquivalentFormulaNotation() {
+  const equivalent = [
+    ['ABS (Z)+C', '|z|+c'],
+    ['||z|-1|+c', 'abs(abs(z)-1)+c'],
+    ['|z+|c||', 'abs(z+abs(c))'],
+    ['sqrt (Z)+C', 'sqrt(z)+c'],
+    ['Z^3+I*C+N', 'z^3+i*c+n'],
+    ['z+1e-3', 'z+0.001'],
+    ['1e-3*z-1e+3', '0.001*z-1000'],
+    ['z^1e-3+c', 'z^0.001+c'],
+    ['+z^+2+c', 'z^2+c'],
+  ]
+  for (const [input, canonical] of equivalent) {
+    const args = [0.37, 0.19, -0.22, 0.1, 4]
+    const actual = compileIterationFunction(input)(...args)
+    const expected = compileIterationFunction(canonical)(...args)
+    assert.ok(Math.hypot(actual[0] - expected[0], actual[1] - expected[1]) < 1e-12, input)
+    assert.match(compileIterationToWGSL(input).step, /^(?:vec2<f32>|select)\(/)
+  }
+
+  for (const formula of ['sin(z,c)+c', 'sin(z,)+c', 'mod(z)', 'rotate(z,,1)', 'zDelay()', 'zAt(1,2)']) {
+    assert.throws(() => compileIterationFunction(formula), /Expected .* argument/)
+    assert.throws(() => compileIterationToWGSL(formula), /Expected .* argument/)
+  }
+  const convergence = 'converge(c,z-(z^3-1)/(3*z^2),z^3-1,1e-5)'
+  const wrapped = `( ( ${convergence} ) )`
+  assert.deepEqual(compileIterationFunction(wrapped)(1, 0, 0, 0, 1), [1, 0, true])
+  assert.deepEqual(compileIterationToWGSL(wrapped), compileIterationToWGSL(convergence))
+  assert.throws(() => compileIterationFunction(`(${convergence})+c`))
+  assert.throws(() => compileIterationToWGSL(`(${convergence})+c`))
+
+  for (const alias of ['02', '2.0', '2e+0']) {
+    const formula = `ZAT (${alias})+zDelay(${alias})`
+    assert.deepEqual(getIterationHistoryRequirements(formula), { zAt: [2], zDelay: [2], supportedOnGpu: true })
+    assert.deepEqual(compileIterationToWGSL(formula), compileIterationToWGSL('zAt(2)+zDelay(2)'))
+  }
+  assert.equal(getIterationHistoryRequirements('zDelay(1025)').supportedOnGpu, false)
+  assert.equal(getIterationHistoryRequirements('zAt(2147483648)').supportedOnGpu, false)
+  const dynamic = 'z^2+c+zAt(n-1)'
+  assert.doesNotThrow(() => compileIterationFunction(dynamic))
+  assert.equal(getIterationHistoryRequirements(dynamic).supportedOnGpu, false)
+  assert.match(compileIterationToWGSL(dynamic, { orbitHistory: true }).step, /orbitHistoryAt/)
+  for (const literal of ['1e40', '1e-50']) {
+    const formula = `z+${literal}*c`
+    assert.doesNotThrow(() => compileIterationFunction(formula))
+    assert.throws(() => compileIterationToWGSL(formula), /cannot represent.*f32/)
+  }
+}
+
 async function main() {
   checkComplexRotateCpu()
   testGpuRotationSpecialization()
@@ -320,6 +369,7 @@ async function main() {
   testGpuModuloSelfIdentity()
   testNestedComplexAdditionAndSubtractionGrouping()
   testImplicitComplexMultiplication()
+  testEquivalentFormulaNotation()
   const results = []
   // 以前 GPU の不具合を引き起こした式も含める。
   results.push(testRenderability('sin(Re(z)) + i*cos(Im(z)) + c'))
