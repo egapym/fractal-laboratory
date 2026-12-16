@@ -5,6 +5,19 @@
  */
 
 import { complexFactorial } from './complexFactorial.mjs'
+import { complexZeta } from './complexZeta.mjs'
+import {
+  FORMULA_FORMS,
+  FORMULA_FORM_PATTERN,
+  FORMULA_INDEX_LIMIT,
+  FORMULA_LOOP_LIMIT,
+  FORMULA_WORK_LIMIT,
+  LOWERED_FORM_PATTERN,
+  lowerFormulaForms,
+  makeFormulaForm,
+  makeFormulaPolynomial,
+  parseFormulaDeclarations,
+} from './formulaForms.mjs'
 
 // ============================================================================
 // 定数
@@ -49,6 +62,7 @@ export const ITERATION_FUNCTION_GENERATION_CATALOG = {
 
 const SAFE_EPS = 1e-12
 const MAX_FORMULA_LENGTH = 2048
+const MAX_FORMULA_PROGRAM_LENGTH = 4096
 const MAX_FORMULA_DEPTH = 64
 const MAX_GPU_HISTORY_DELAY = 1024
 
@@ -70,6 +84,11 @@ const convergenceDivide = (a, b) => {
   const ax = a[0] / scale / denominator
   const ay = a[1] / scale / denominator
   return [ax * bx + ay * by, ay * bx - ax * by]
+}
+
+const divideInFormulaForm = (a, b) => {
+  if (b[1] === 0) return b[0] === 0 ? [1e20, 0] : [a[0] / b[0], a[1] / b[0]]
+  return convergenceDivide(a, b)
 }
 
 const complexPower = (a, n) => {
@@ -145,6 +164,22 @@ const complexPower = (a, n) => {
   const loga = complexLog(a)
   const mul = complexMultiply(b, loga)
   return complexExp(mul)
+}
+
+// 汎用式の整数べきは符号を保ち、負べきは先に底を反転して桁あふれを抑える。
+function powerInFormulaForm(base, exponent) {
+  const power = typeof exponent === 'number' ? exponent : exponent[1] === 0 ? exponent[0] : NaN
+  if (!Number.isInteger(power) || Math.abs(power) > FORMULA_INDEX_LIMIT) return complexPower(base, exponent)
+  if (power < 0 && base[0] === 0 && base[1] === 0) return [1e20, 0]
+  let factor = power < 0 ? divideInFormulaForm([1, 0], base) : base
+  let remaining = Math.abs(power)
+  let value = [1, 0]
+  while (remaining > 0) {
+    if (remaining % 2 === 1) value = complexMultiply(value, factor)
+    remaining = Math.floor(remaining / 2)
+    if (remaining > 0) factor = complexMultiply(factor, factor)
+  }
+  return value
 }
 
 const complexPowerOptimized = (a, n) => {
@@ -258,48 +293,11 @@ const complexBoxFold = (a, radius) => {
   return [foldValue(a[0]), foldValue(a[1])]
 }
 
-const complexZeta = (s) => {
-  // ベルヌーイ数による補正を使い、オイラー・マクローリン公式で解析接続する。
-  if (Math.hypot(s[0] - 1, s[1]) < 1e-12) return [1e20, 0]
-  const terms = 12
-  const coefficients = [1 / 12, -1 / 720, 1 / 30240, -1 / 1209600, 1 / 47900160, -691 / 1307674368000]
-  const powPositiveBase = (base, exponent) => {
-    const logBase = Math.log(base)
-    const magnitude = Math.exp(exponent[0] * logBase)
-    const angle = exponent[1] * logBase
-    return [magnitude * Math.cos(angle), magnitude * Math.sin(angle)]
-  }
-
-  let result = [0, 0]
-  for (let k = 1; k < terms; k++) {
-    const term = powPositiveBase(k, [-s[0], -s[1]])
-    result[0] += term[0]
-    result[1] += term[1]
-  }
-
-  const tail = complexDivide(powPositiveBase(terms, [1 - s[0], -s[1]]), [s[0] - 1, s[1]])
-  const halfTerm = powPositiveBase(terms, [-s[0], -s[1]])
-  result[0] += tail[0] + 0.5 * halfTerm[0]
-  result[1] += tail[1] + 0.5 * halfTerm[1]
-
-  let rising = [s[0], s[1]]
-  for (let r = 1; r <= coefficients.length; r++) {
-    if (r > 1) {
-      rising = complexMultiply(rising, [s[0] + 2 * r - 3, s[1]])
-      rising = complexMultiply(rising, [s[0] + 2 * r - 2, s[1]])
-    }
-    const power = powPositiveBase(terms, [-s[0] - 2 * r + 1, -s[1]])
-    const correction = complexMultiply(rising, power)
-    result[0] += coefficients[r - 1] * correction[0]
-    result[1] += coefficients[r - 1] * correction[1]
-  }
-  return result
-}
-
 const formulaNames = new Set([
   ...Object.values(ITERATION_FUNCTION_GENERATION_CATALOG)
     .flat()
-    .map((entry) => (entry.id ?? '').toLowerCase()),
+    .map((entry) => (entry.id ?? '').toLowerCase())
+    .filter((name) => name !== 'abs'),
   'delayz',
   'floor',
   'min',
@@ -310,22 +308,29 @@ const formulaNames = new Set([
 ])
 
 function normalizeFormulaInput(input) {
-  if (typeof input !== 'string' || input.length > MAX_FORMULA_LENGTH || !input.trim()) {
+  if (typeof input !== 'string' || input.length > MAX_FORMULA_PROGRAM_LENGTH || !input.trim()) {
     throw new Error('Invalid iteration function length')
   }
-  const expr = input.trim()
+  const source = input.trim()
+  const program = parseFormulaDeclarations(source)
+  const expr = program
+    ? program.definitions.reduceRight((body, [name, parameter, value]) => `def(${name},${parameter},${value},${body})`, program.result)
+    : source
+  const usesForms = FORMULA_FORM_PATTERN.test(expr)
+  if (!usesForms && input.length > MAX_FORMULA_LENGTH) throw new Error('Invalid iteration function length')
   let depth = 0
   for (const [token] of expr.matchAll(/\s+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[a-z][a-z0-9]*|[^\s]/gi)) {
     if (token === '(' && ++depth > MAX_FORMULA_DEPTH) throw new Error('Iteration function is nested too deeply')
     if (token === ')' && --depth < 0) throw new Error('Unbalanced parentheses')
     if (/^[a-z]/i.test(token)) {
-      if (!formulaNames.has(token.toLowerCase())) throw new Error(`Unsupported function or variable: ${token}`)
+      if (!usesForms && !formulaNames.has(token.toLowerCase())) throw new Error(`Unsupported function or variable: ${token}`)
     } else if (!/^(?:[\s()+*/^,!|\-]+|\d|\.\d)/.test(token)) {
       throw new Error('Unsupported character in iteration function')
     }
   }
   if (depth !== 0) throw new Error('Unbalanced parentheses')
-  return expr.toLowerCase().replace(/\b([a-z][a-z0-9]*)\s+(?=\()/g, '$1')
+  const normalized = expr.toLowerCase().replace(/\b([a-z][a-z0-9]*)\s+(?=\()/g, '$1')
+  return usesForms ? lowerFormulaForms(normalized, formulaNames, splitTopLevelArgs) : normalized
 }
 
 const formulaOperations = new Map(
@@ -372,10 +377,11 @@ const formulaValues = new Map([
 ])
 
 // CPU と WGSL で共有する変換済みの式を、数値・ペア・許可関数だけの文法で検証する。
-function parseFormulaEvaluation(code, optimized = false) {
+function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
   if (code.length > 16 * MAX_FORMULA_LENGTH) throw new Error('Iteration function is too complex')
   const tokens = code.matchAll(/\s+|Math\.(?:PI|E)\b|-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[a-z][a-z0-9]*|[^\s]/gi)
   const constantPairs = new WeakSet()
+  const usesForms = allowLocals || LOWERED_FORM_PATTERN.test(code)
   function constant(value) {
     if (Array.isArray(value)) constantPairs.add(value)
     return Object.assign(() => value, { constant: value })
@@ -411,6 +417,39 @@ function parseFormulaEvaluation(code, optimized = false) {
       if (imaginary.constant === 0) pair.real = real
       return pair
     }
+    if (usesForms && name.startsWith('form')) {
+      if (name.startsWith('formlocal')) {
+        const slot = Number(name.slice(9))
+        return (frame) => frame.locals[slot]
+      }
+      const form = name.slice(4)
+      expect('(')
+      if (form === 'poly') {
+        const count = read(depth + 1).constant[0]
+        expect(',')
+        const argument = read(depth + 1)
+        const coefficients = Array.from({ length: count }, () => {
+          expect(',')
+          return read(depth + 1)
+        })
+        expect(')')
+        return makeFormulaPolynomial(argument, coefficients)
+      }
+      const [bindingCount, valueCount] = FORMULA_FORMS[form]
+      const slots = Array.from({ length: bindingCount }, () => {
+        const slot = read(depth + 1).constant[0]
+        expect(',')
+        return slot
+      })
+      const args = Array.from({ length: valueCount }, () => {
+        const value = read(depth + 1)
+        expect(',')
+        return value
+      })
+      const body = read(depth + 1)
+      expect(')')
+      return makeFormulaForm(form, slots, args, body, complexMultiply)
+    }
     const variable = formulaValues.get(name)
     if (variable) return variable
     if (name === 'complexZAt' || name === 'complexZDelay') {
@@ -422,7 +461,13 @@ function parseFormulaEvaluation(code, optimized = false) {
         return frame.history?.[name === 'complexZAt' ? step : frame.index - step] || [0, 0]
       }
     }
-    const operation = name === 'complexPower' && optimized ? complexPowerOptimized : formulaOperations.get(name)
+    const operation = usesForms && name === 'complexPower'
+      ? powerInFormulaForm
+      : usesForms && name === 'complexDivide'
+        ? divideInFormulaForm
+        : name === 'complexPower' && optimized
+          ? complexPowerOptimized
+          : formulaOperations.get(name)
     if (!operation) throw new Error(`Unsupported term in iteration function: ${name}`)
     expect('(')
     const left = read(depth + 1)
@@ -466,13 +511,24 @@ function parseFormulaEvaluation(code, optimized = false) {
 }
 
 function compileFormulaEvaluation(code, optimized, usesHistory, convergence = null) {
-  const { evaluate, constantPairs } = parseFormulaEvaluation(code, optimized)
+  const { evaluate, constantPairs } = parseFormulaEvaluation(code, optimized, convergence?.binding !== undefined)
   const seed = convergence && parseFormulaEvaluation(convergence.seed, optimized).evaluate
   const residual = convergence && parseFormulaEvaluation(convergence.residual, optimized).evaluate
   const tolerance = convergence && parseFormulaEvaluation(convergence.tolerance, optimized).evaluate
   const constantLimit = Array.isArray(tolerance?.constant) ? Math.hypot(...tolerance.constant) : undefined
-  const evaluateStep = convergence
+  const evaluateStep = convergence?.binding !== undefined
     ? (frame) => {
+        if (frame.index === 0) {
+          const value = seed(frame)
+          return [value[0], value[1]]
+        }
+        const value = residual(frame)
+        frame.locals[convergence.binding] = value
+        const limit = constantLimit ?? Math.hypot(...tolerance(frame))
+        return Number.isFinite(limit) && Math.hypot(...value) <= limit ? [...frame.z, true] : evaluate(frame)
+      }
+    : convergence
+      ? (frame) => {
         if (frame.index === 0) {
           const value = seed(frame)
           return [value[0], value[1]]
@@ -504,11 +560,23 @@ function compileFormulaEvaluation(code, optimized, usesHistory, convergence = nu
     }
     return result
   }
-  const result = compiled(0, 0, 0, 0)
+  const usesForms = convergence?.binding !== undefined || [code, convergence?.seed, convergence?.residual, convergence?.tolerance]
+    .some((expression) => LOWERED_FORM_PATTERN.test(expression ?? ''))
+  // 既存の反復式は内側の評価ループをそのまま使う。
+  if (usesForms) frame.locals = []
+  const evaluateOrbitStep = usesForms
+    ? (...args) => {
+        frame.formulaBudget = FORMULA_WORK_LIMIT
+        frame.formulaFailed = false
+        const value = compiled(...args)
+        return frame.formulaBudget < 0 || frame.formulaFailed ? [1e20, 0] : value
+      }
+    : compiled
+  const result = evaluateOrbitStep(0, 0, 0, 0)
   if (!Array.isArray(result) || result.length !== 2 || result.some((value) => typeof value !== 'number')) {
     throw new Error('Iteration function must return two numbers')
   }
-  return compiled
+  return evaluateOrbitStep
 }
 
 // 再コンパイルを避けるためのキャッシュ
@@ -547,7 +615,7 @@ export function getIterationHistoryRequirements(functionStr) {
   return requirements
 }
 
-function splitTopLevelArgs(s) {
+export function splitTopLevelArgs(s) {
   const args = []
   let depth = 0
   let start = 0
@@ -629,7 +697,22 @@ export function isAutonomousIteration(expr) {
 }
 
 export function isConvergenceIteration(expr) {
-  return getConvergenceExpression(expr) !== null
+  if (typeof expr === 'string' && expr.includes(';')) {
+    try {
+      expr = parseFormulaDeclarations(expr)?.result ?? expr
+    } catch {
+      return false
+    }
+  }
+  if (getConvergenceExpression(expr) !== null) return true
+  if (!/^\s*(?:\(\s*)*def\s*\(/i.test(expr ?? '')) return false
+  let source = stripOuterParentheses(expr)
+  while (/^def\s*\(/i.test(source) && source.endsWith(')')) {
+    const args = splitTopLevelArgs(source.slice(source.indexOf('(') + 1, -1))
+    if (args.length !== 4) return false
+    source = stripOuterParentheses(args[3])
+  }
+  return getConvergenceExpression(source) !== null
 }
 
 function getConvergenceExpression(expr) {
@@ -644,10 +727,12 @@ function parseConvergence(expr) {
   if (expr === null) return null
   if (!expr.endsWith(')')) throw new Error('converge must wrap the entire iteration function')
   const args = splitTopLevelArgs(expr.slice(expr.indexOf('(') + 1, -1))
-  if (args.length !== 4 || args.some((arg) => !arg)) {
-    throw new Error('Expected converge(seed, step, residual, tolerance)')
+  if (args.some((arg) => !arg) || (args.length !== 4 && args.length !== 5)) {
+    throw new Error('Expected converge(seed, step, residual, tolerance) or converge(seed, name, residual, step, tolerance)')
   }
-  const [seed, step, residual, tolerance] = args.map((arg, index) => {
+  const binding = args.length === 5 ? Number(args[1].slice('formlocal'.length)) : undefined
+  const ordered = binding === undefined ? args : [args[0], args[3], args[2], args[4]]
+  const [seed, step, residual, tolerance] = ordered.map((arg, index) => {
     // 収束式の z^2・z^3 は積に展開し、係数を含めて積を左から評価する。
     const code = parseExpression(arg)
       .replace(/\bcomplexMultiply\((\[[-+.\deE]+, 0\]), complexPower\(z, 2\)\)/g, (_, coefficient) =>
@@ -667,10 +752,10 @@ function parseConvergence(expr) {
       })
     // 更新式の除算では、小さい導関数でもニュートン写像を変形しない。
     const result = index === 1 ? code.replace(/\bcomplexDivide\(/g, 'convergenceDivide(') : code
-    parseFormulaEvaluation(result)
+    parseFormulaEvaluation(result, false, index === 1 && binding !== undefined)
     return result
   })
-  return { seed, step, residual, tolerance }
+  return binding === undefined ? { seed, step, residual, tolerance } : { seed, step, residual, tolerance, binding }
 }
 
 export function getParsedIteration(functionStr) {
@@ -799,9 +884,13 @@ function rewriteMagnitudeBars(expr) {
   return rewritten
 }
 
-/**
- * 式をパースして JavaScript コードに変換する
- */
+const formulaFormReplacers = Object.entries(FORMULA_FORMS).map(([name, [bindings, values]]) => [
+  `form${name}`,
+  (...args) => `form${name}(${args.join(', ')})`,
+  values === -1 ? -1 : bindings + values + 1,
+])
+
+/** 式をパースして JavaScript コードに変換する。 */
 function parseExpression(expr) {
   const removedFunctionMatch = expr.match(/\b(?:floor|min|max|clamp|factorial)\s*\(/i)
   if (removedFunctionMatch) {
@@ -866,10 +955,13 @@ function parseExpression(expr) {
       }
       const inner = str.substring(start, end).trim()
       const args = splitTopLevelArgs(inner)
-      if (args.length !== arity || args.some((arg) => !arg)) {
+      if ((arity >= 0 && args.length !== arity) || args.some((arg) => !arg)) {
         throw new Error(`Expected ${arity} argument(s) for ${name}`)
       }
-      const replacement = replacer(...args.map(convertGenericExpression))
+      const converted = args.map((arg) =>
+        convertGenericExpression(lname.startsWith('form') ? replaceNamedFunction(arg, name, replacer, arity) : arg),
+      )
+      const replacement = replacer(...converted)
       str = str.substring(0, idx) + replacement + str.substring(end + 1)
       i = idx + replacement.length
     }
@@ -902,6 +994,7 @@ function parseExpression(expr) {
     // 初期提案時の表記を保存 URL でも壊さないための互換別名。
     ['delayZ', (converted) => `complexZDelay(${converted})`],
     ['zeta', (converted) => `complexZeta(${converted})`],
+    ...(LOWERED_FORM_PATTERN.test(expr) ? formulaFormReplacers : []),
     ['fract', (converted) => `complexFract(${converted})`],
     ['mod', (value, divisor) => `complexMod(${value}, ${divisor})`, 2],
     ['rotate', (value, angle) => `complexRotate(${value}, ${angle})`, 2],
@@ -938,7 +1031,59 @@ function parseExpression(expr) {
   // 演算子は汎用式パーサーで扱う
   code = convertGenericExpression(code)
 
-  return code
+  return specializeFormulaSeries(code)
+}
+
+// 添字だけで比が決まる級数は、多項式に変換して係数の計算を反復の外へ出す。
+function specializeFormulaSeries(code) {
+  return code.includes('formseries(') ? visitSeries(code) : code
+}
+
+function visitSeries(code) {
+  const calls = /\bformseries\(/g
+  let cursor = 0
+  let result = ''
+  for (let match = calls.exec(code); match; match = calls.exec(code)) {
+    const start = calls.lastIndex
+    let end = start
+    let depth = 1
+    for (; end < code.length; end++) {
+      if (code[end] === '(') depth++
+      if (code[end] === ')' && --depth === 0) break
+    }
+    if (depth !== 0) break
+    const args = splitTopLevelArgs(code.slice(start, end)).map(visitSeries)
+    const [slot, argument, count, ratio] = args
+    const coefficients = args.length === 4 ? staticSeriesCoefficients(slot, count, ratio) : null
+    result += code.slice(cursor, match.index)
+    result += coefficients
+      ? `formpoly([${coefficients.length}, 0], ${argument}, ${coefficients.map(([a, b]) => `[${a}, ${b}]`).join(', ')})`
+      : `formseries(${args.join(', ')})`
+    calls.lastIndex = cursor = end + 1
+  }
+  return result + code.slice(cursor)
+}
+
+function staticSeriesCoefficients(slot, count, ratio) {
+  const index = /^\[(\d+),\s*0\]$/.exec(slot)
+  if (!index || /\b(?:z|c|[zc](?:Real|Imag)|iterIndex|complexZ(?:At|Delay))\b/.test(ratio) ||
+      LOWERED_FORM_PATTERN.test(ratio) || [...ratio.matchAll(/\bformlocal(\d+)\b/g)].some((match) => match[1] !== index[1])) {
+    return null
+  }
+  const limit = parseFormulaEvaluation(count, true, true).evaluate.constant
+  if (!limit || limit[1] !== 0 || !Number.isInteger(limit[0]) || limit[0] < 0 || limit[0] > FORMULA_LOOP_LIMIT) return null
+  const evaluate = parseFormulaEvaluation(ratio, true, true).evaluate
+  const frame = { locals: [] }
+  const coefficients = [[1, 0]]
+  for (let k = 1; k <= limit[0]; k++) {
+    frame.locals[Number(index[1])] = [k, 0]
+    const factor = evaluate(frame)
+    const value = complexMultiply(coefficients.at(-1), factor)
+    if (factor[0] === 1e20 || value.some((component) => !Number.isFinite(component) ||
+        (component !== 0 && Math.fround(component) === 0))) return null
+    coefficients.push(value)
+  }
+  return coefficients
 }
 
 function isExponentSign(expr, at) {

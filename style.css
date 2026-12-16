@@ -311,6 +311,11 @@ html.embedded-mode #mandelbrot-canvas {
   min-height: 0;
 }
 
+#settings .iteration-formula-field {
+  font-family: monospace;
+  resize: vertical;
+}
+
 #settings .iteration-z0-field {
   width: calc(4ch + 1.75rem);
 }

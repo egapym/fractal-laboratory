@@ -9,7 +9,7 @@ import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGH
 import { MAIN_BULBS_WGSL } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
-import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
+import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { getBuddhabrotProjection, getBuddhabrotProjectionWGSL } from './buddhabrotProjection.mjs'
 
 let preparedDevice
@@ -449,7 +449,7 @@ fn sampleColor(step: u32) -> vec4<u32> {
   return colorAtStep(step);
 }` : 'fn sampleColor(step: u32) -> vec4<u32> { return colorAtStep(step); }'}
 
-${CUSTOM_FUNCTION_WGSL_HELPERS}
+${getCustomFunctionWgslHelpers(customWGSLIteration)}
 ${customWGSLIteration.seed ? CONVERGENCE_WGSL : ''}
 
 fn mixSampleWord(input: u32) -> u32 {

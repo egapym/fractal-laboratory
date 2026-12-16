@@ -165,15 +165,13 @@
                   title="Iteration function (z: current value, c: constant)"
                   >Iteration Function</label
                 >
-                <input
+                <textarea
                   id="iterationFunction"
-                  type="text"
-                  class="form-control form-control-sm py-0"
+                  rows="2"
+                  class="form-control form-control-sm py-0 iteration-formula-field"
                   placeholder="e.g., z*z + c"
-	                  value="z*z + c"
-	                  style="font-family: monospace"
-	                  title="Custom iteration function. Click the help button below for available symbols, meanings, and examples. Changes apply when you leave the field."
-	                />
+                  title="Custom iteration function. Click the help button below for available symbols, meanings, and examples. Changes apply when you leave the field."
+                >z*z + c</textarea>
 	              </div>
               <div class="flex-shrink-0 ms-2">
                 <label
@@ -1133,7 +1131,7 @@
 	                      <td><code>z! + c</code>, <code>(-0.5)!</code>, <code>(1+i)!</code></td>
 	                    </tr>
 	                    <tr>
-	                      <td><code>|x|</code>, <code>abs(x)</code></td>
+	                      <td><code>|x|</code></td>
 	                      <td>Complex magnitude returned as a real value.</td>
 	                      <td><code>z*z + c/(1+|z|)</code></td>
 	                    </tr>
@@ -1255,10 +1253,11 @@
 	                  </tbody>
 	                </table>
 	              </div>
-<h6>Newton fractals and custom convergence</h6>
+<h6><strong>Newton fractals and custom convergence</strong></h6>
 <p data-copy="newton-intro">Use <code>converge(seed, step, residual, tolerance)</code> as the entire
   iteration function. This Newton example solves <code>z^3 = 1</code>:</p>
 <p class="text-break"><code>converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)</code></p>
+<p data-copy="formula-converge-binding">With <code>converge(seed, r, residual, step, tolerance)</code>, the residual is computed once and is available in step under the local name r.</p>
 <ol>
   <li data-copy="newton-seed"><strong>Starting value (<code>seed</code>).</strong> The first <code>z</code>, calculated once.</li>
   <li data-copy="newton-step"><strong>Update rule (<code>step</code>).</strong> The expression that calculates the next <code>z</code>.</li>
@@ -1268,6 +1267,29 @@
 <p data-copy="newton-stop">Before each update, <code>|residual| ≤ |tolerance|</code> means the current
   <code>z</code> has converged. The iteration limit and invalid calculations can also stop the orbit.
   The escape radius is ignored.</p>
+<h6><strong>Building functions from expressions</strong></h6>
+<p data-copy="formula-forms-intro">Define what <code>f(x)</code> does on the first line, then use <code>f(z)</code> on the last line. This example squares <code>z</code> and adds <code>c</code>.</p>
+<pre class="text-break"><code>f(x) = x*x;
+f(z) + c</code></pre>
+<p data-copy="formula-declarations">End each definition with a semicolon. Use names that start with a letter and contain only letters or digits. Built-in names such as <code>z</code>, <code>c</code> and <code>n</code> are reserved.</p>
+<div class="table-responsive">
+  <table class="table table-sm">
+    <tbody>
+      <tr><td><code>let(x, value, body)</code></td><td data-copy="formula-form-let">Give a calculation a name. In <code>let(zarg, 2*z, zarg^2+c)</code>, <code>zarg</code> stands for <code>2*z</code>. Each value is calculated once. Extra name–value pairs run from left to right.</td></tr>
+      <tr><td><code>def(f, x, body, result)</code></td><td data-copy="formula-form-def">Define <code>f(x)</code> inside an expression and call it in <code>result</code>.</td></tr>
+      <tr><td><code>poly(x, c0, c1, ...)</code></td><td data-copy="formula-form-poly">Evaluate a polynomial with coefficients in ascending order, starting at the constant term.</td></tr>
+      <tr><td><code>series(k, x, count, ratio)</code></td><td data-copy="formula-form-series">Sum successive terms. Start with 1, then multiply by x times ratio at each k from 1 to count.</td></tr>
+      <tr><td><code>seriesSlope(k, count, term, slope, ratio, ratioSlope)</code></td><td data-copy="formula-form-series-slope">Sum the derivatives of successive terms. Supply the first term and its derivative, then the ratio and its derivative for k starting at 1.</td></tr>
+      <tr><td><code>sum(k, first, last, term)</code></td><td data-copy="formula-form-sum">Add each term from first to last. For example, <code>sum(k,1,3,k^2)</code> adds 1², 2² and 3². An empty sum is zero.</td></tr>
+      <tr><td><code>prod(k, first, last, term)</code></td><td data-copy="formula-form-prod">Multiply the terms, including both endpoints. An empty product is one.</td></tr>
+      <tr><td><code>iterate(k, x, count, seed, step)</code></td><td data-copy="formula-form-iterate">Start x at seed and update it count times. The first k is zero.</td></tr>
+      <tr><td><code>iterateUntil(k, x, count, seed, tolerance, step)</code></td><td data-copy="formula-form-iterate-until">Stop early when the change in x is at most the tolerance multiplied by <code>1+|new value|</code>. Otherwise use up to count updates.</td></tr>
+      <tr><td><code>integral(t, from, to, panels, body)</code></td><td data-copy="formula-form-integral">Approximate the integral along the straight segment between the endpoints. The default is four points per panel. Insert 24 before body for 24 points.</td></tr>
+      <tr><td><code>iflt(a, b, yes, no)</code></td><td data-copy="formula-form-iflt">Compare the real parts of a and b. If a is smaller, evaluate yes. Otherwise evaluate no.</td></tr>
+    </tbody>
+  </table>
+</div>
+<p data-copy="formula-forms-limits">Bounds and counts are real integers. A bound can range from −16,777,216 to 16,777,216. Each loop can run up to 256 iterations or integration panels, with up to 4,096 loop iterations and integration samples per outer step. Invalid bounds or an exceeded limit terminate the orbit.</p>
 	            </div>
 	          </div>
 	        </div>

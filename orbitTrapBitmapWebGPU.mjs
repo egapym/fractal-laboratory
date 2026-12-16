@@ -9,7 +9,7 @@ import {
   COLOR_PATTERN, DEFAULT_ORBIT_TRAP_CYCLES, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, rgbToHsl,
 } from './palette.js'
 import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
-import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
+import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 
 const WORKGROUP_SIZE_X = 16
 const WORKGROUP_SIZE_Y = 8
@@ -504,7 +504,7 @@ struct Spec {
 @group(0) @binding(1) var<storage, read_write> outPixels: array<u32>;
 @group(0) @binding(2) var<storage, read> bitmapPixels: array<u32>;
 
-${CUSTOM_FUNCTION_WGSL_HELPERS}
+${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 
 fn packRgba(r: u32, g: u32, b: u32, a: u32) -> u32 {

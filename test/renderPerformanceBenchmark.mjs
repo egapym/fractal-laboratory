@@ -53,7 +53,7 @@ function parseOptions() {
   if (values.backend !== 'all' && !backends.includes(values.backend)) throw new Error('Unknown backend: ' + values.backend)
   const cases = values.cases
     ? [...new Set(values.cases.split(',').map((name) => name.trim()))]
-    : Object.keys(renderCases)
+    : Object.keys(renderCases).filter((name) => !renderCases[name].optIn)
   for (const name of cases) {
     if (!Object.hasOwn(renderCases, name)) throw new Error('Unknown case: ' + name + ' (see --list)')
   }

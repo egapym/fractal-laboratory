@@ -3,7 +3,7 @@ import { ORBIT_PERIOD_CPU_PIXEL, REPEATS, sampleAxis, TOLERANCE_SQUARED } from '
 import {
   compileIterationToWGSL,
   CONVERGENCE_WGSL,
-  CUSTOM_FUNCTION_WGSL_HELPERS,
+  getCustomFunctionWgslHelpers,
   wgslIterationStep,
 } from './wgslCompiler.mjs'
 import { createWorkerFrom } from './workerLoader.mjs'
@@ -150,7 +150,7 @@ function customIteration(formula, isJulia) {
     ? wgslIterationStep({ ...iteration, tolerance: `(${iteration.tolerance}) * 0.125` }, 'z_next')
     : wgslIterationStep(iteration, 'z_next')
   return /* wgsl */ `
-${CUSTOM_FUNCTION_WGSL_HELPERS}
+${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 ${
   history

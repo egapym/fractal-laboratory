@@ -5,7 +5,10 @@
  */
 
 import { COMPLEX_FACTORIAL_WGSL } from './complexFactorial.mjs'
+import { COMPLEX_ZETA_WGSL } from './complexZeta.mjs'
 import { getParsedIteration } from './customFunctionParser.mjs'
+import { FORMULA_WORK_LIMIT, LOWERED_FORM_PATTERN } from './formulaForms.mjs'
+import { createFormulaFormsEmitter, FORMULA_FORMS_WGSL } from './formulaFormsWgsl.mjs'
 
 // ============================================================================
 // 定数
@@ -46,62 +49,14 @@ fn rotateByDirection(value: vec2<f32>, direction: vec2<f32>) -> vec2<f32> {
 }
 
 ${COMPLEX_FACTORIAL_WGSL}
-fn zetaComplexMul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
-  return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
-}
-
-fn zetaComplexDiv(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
-  let denominator = max(dot(b, b), 1e-12);
-  return vec2<f32>(
-    (a.x * b.x + a.y * b.y) / denominator,
-    (a.y * b.x - a.x * b.y) / denominator
-  );
-}
-
-fn zetaPowPositiveBase(base: f32, exponent: vec2<f32>) -> vec2<f32> {
-  let logBase = log(base);
-  let magnitude = exp(exponent.x * logBase);
-  let angle = exponent.y * logBase;
-  return vec2<f32>(magnitude * cos(angle), magnitude * sin(angle));
-}
-
-fn complexZeta(s: vec2<f32>) -> vec2<f32> {
-  if (length(s - vec2<f32>(1.0, 0.0)) < 1e-6) {
-    return vec2<f32>(1e20, 0.0);
-  }
-
-  let coefficients = array<f32, 6>(
-    0.08333333333333333,
-    -0.001388888888888889,
-    0.00003306878306878307,
-    -0.0000008267195767195767,
-    0.00000002087675698757735,
-    -0.0000000005291242424242424
-  );
-  var result = vec2<f32>(0.0, 0.0);
-  for (var k: u32 = 1u; k < 12u; k = k + 1u) {
-    result = result + zetaPowPositiveBase(f32(k), -s);
-  }
-
-  let terms = 12.0;
-  result = result + zetaComplexDiv(
-    zetaPowPositiveBase(terms, vec2<f32>(1.0 - s.x, -s.y)),
-    s - vec2<f32>(1.0, 0.0)
-  );
-  result = result + 0.5 * zetaPowPositiveBase(terms, -s);
-
-  var rising = s;
-  for (var r: u32 = 1u; r <= 6u; r = r + 1u) {
-    if (r > 1u) {
-      rising = zetaComplexMul(rising, s + vec2<f32>(2.0 * f32(r) - 3.0, 0.0));
-      rising = zetaComplexMul(rising, s + vec2<f32>(2.0 * f32(r) - 2.0, 0.0));
-    }
-    let power = zetaPowPositiveBase(terms, vec2<f32>(-s.x - 2.0 * f32(r) + 1.0, -s.y));
-    result = result + coefficients[r - 1u] * zetaComplexMul(rising, power);
-  }
-  return result;
-}
+${COMPLEX_ZETA_WGSL}
 `
+
+export function getCustomFunctionWgslHelpers(iteration) {
+  return iteration.helpers
+    ? CUSTOM_FUNCTION_WGSL_HELPERS + FORMULA_FORMS_WGSL + iteration.helpers
+    : CUSTOM_FUNCTION_WGSL_HELPERS
+}
 
 /**
  * WGSL 互換のため、数値リテラルに必要なら小数点を付ける
@@ -2198,14 +2153,21 @@ export function jsExprToWGSL_safe(expr) {
 }
 
 export function compileIterationToWGSL(formula, { orbitHistory = false } = {}) {
-  const iteration = getParsedIteration(formula)
-  return Object.fromEntries(Object.entries(iteration).map(([key, expression]) => [
-    key,
-    jsExprToWGSL_safe(orbitHistory ? expression.replace(/\bcomplexZ(At|Delay)\(/g, 'orbitHistory$1(') : expression)
+  const { binding, ...iteration } = getParsedIteration(formula)
+  const usesForms = binding !== undefined || Object.values(iteration).some((expression) => LOWERED_FORM_PATTERN.test(expression))
+  const emitter = usesForms ? createFormulaFormsEmitter(safeNumberLiteral, orbitHistory) : null
+  const compiled = Object.fromEntries(Object.entries(iteration).map(([key, expression]) => {
+    if (emitter && (LOWERED_FORM_PATTERN.test(expression) || (binding !== undefined && key === 'step'))) {
+      return [key, emitter.emit(parseExprFromString(expression))]
+    }
+    return [key, jsExprToWGSL_safe(orbitHistory ? expression.replace(/\bcomplexZ(At|Delay)\(/g, 'orbitHistory$1(') : expression)
       .replace(/\b__([A-Za-z0-9_]+)/g, '_$1')
       .replace(/\+\s*-/g, '-')
-      .replace(/-\s*-/g, '+'),
-  ]))
+      .replace(/-\s*-/g, '+')]
+  }))
+  if (usesForms) compiled.helpers = '\n' + emitter.helpers.join('\n')
+  if (binding !== undefined) compiled.binding = binding
+  return compiled
 }
 
 // スケーリングしてからノルムを比較し、二乗時の桁あふれやアンダーフローを避ける。
@@ -2238,21 +2200,32 @@ fn withinTolerance(residual: vec2<f32>, tolerance: vec2<f32>) -> bool {
 `
 
 export function wgslIterationStep(iteration, name) {
-  if (!iteration.seed) return `let ${name} = ${iteration.step};`
-  const hasDivision = iteration.step.includes('convergenceDivide(')
+  const reset = iteration.helpers ? `formulaBudget = ${FORMULA_WORK_LIMIT}; formulaFailed = false;` : ''
+  const failed = iteration.helpers ? 'formulaFailed || formulaBudget < 0' : ''
+  if (!iteration.seed) {
+    if (!reset) return `let ${name} = ${iteration.step};`
+    return `${reset}
+      var ${name} = ${iteration.step};
+      if (${failed}) { ${name} = formulaPole; }`
+  }
+  const hasDivision = iteration.step.includes('convergenceDivide(') || iteration.helpers?.includes('convergenceDivide(')
+  const binding = iteration.binding === undefined ? null : `formlocal${iteration.binding}`
   return `
+    ${reset}
     var ${name} = z;
     var converged = false;
     if (n == 0.0) {
       ${name} = ${iteration.seed};
     } else {
-      converged = withinTolerance(${iteration.residual}, ${iteration.tolerance});
-      if (!converged) {
+      ${binding ? `let ${binding} = ${iteration.residual};` : ''}
+      converged = withinTolerance(${binding ?? iteration.residual}, ${iteration.tolerance});
+      if (!converged${failed ? ` && !(${failed})` : ''}) {
         ${hasDivision ? 'invalidConvergenceDivision = false;' : ''}
         ${name} = ${iteration.step};
         ${hasDivision ? `if (invalidConvergenceDivision) { ${name} = vec2<f32>(1e20, 0.0); }` : ''}
       }
     }
+    ${failed ? `if (${failed}) { ${name} = formulaPole; converged = false; }` : ''}
   `
 }
 

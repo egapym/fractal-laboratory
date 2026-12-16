@@ -2593,19 +2593,27 @@ function normalizeFractalTypeParams(params = {}) {
   const rawFractalType = typeof params.fractalType === 'string' ? params.fractalType : ''
   const rawPresetValue = typeof params.fractalDataPresetIndex === 'string' ? params.fractalDataPresetIndex : ''
   const presetMatch = rawPresetValue.match(/^preset:(-?\d+)$/)
-  const presetIndex = presetMatch ? Number.parseInt(presetMatch[1], 10) : NaN
+  let presetIndex = presetMatch ? Number.parseInt(presetMatch[1], 10) : NaN
+  const savedFormula = typeof params.iterationFunction === 'string' ? params.iterationFunction : ''
+  // 保存時とプリセットの並びが異なる場合は、保存された式で選び直す。
+  if (rawFractalType === 'custom' && presetIndex >= 0 && savedFormula &&
+    functionPresets[presetIndex]?.expr !== savedFormula) {
+    presetIndex = functionPresets.findIndex((entry) =>
+      (entry.fractalType || 'custom') === rawFractalType && entry.expr === savedFormula)
+  }
   const preset = presetIndex >= 0 ? functionPresets[presetIndex] : null
+  const presetValue = `preset:${presetIndex}`
   const hasKnownFractalType = rawFractalType === DEFAULT_FRACTAL_TYPE || rawFractalType === 'custom'
 
   if (rawFractalType && !hasKnownFractalType) return fallback
 
-  if (preset && hasFractalTypeOption(rawPresetValue)) {
+  if (preset && hasFractalTypeOption(presetValue)) {
     const fractalType = preset.fractalType || 'custom'
     if (rawFractalType && rawFractalType !== fractalType) return fallback
     return {
       fractalType,
       iterationFunction: preset.expr || params.iterationFunction || fallback.iterationFunction,
-      fractalDataPresetIndex: rawPresetValue,
+      fractalDataPresetIndex: presetValue,
     }
   }
 

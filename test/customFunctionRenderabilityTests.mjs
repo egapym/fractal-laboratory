@@ -9,6 +9,7 @@
 
 import assert from 'node:assert/strict'
 import { checkComplexRotateCpu } from './complexRotateTests.mjs'
+import { checkFormulaFormsCpu } from './formulaFormsCases.mjs'
 import { compileIterationFunction, getIterationHistoryRequirements, getParsedExpression } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { compileIterationToWGSL, CUSTOM_FUNCTION_WGSL_HELPERS, jsExprToWGSL_safe } from '../wgslCompiler.mjs'
@@ -40,7 +41,7 @@ function hasBalancedDelimiters(expr) {
 function hasVec2ResultShape(expr) {
   if (!hasBalancedDelimiters(expr)) return false
   const trimmed = expr.trim()
-  return /^(?:vec2<f32>|select|convergenceDivide)\s*\(/.test(trimmed)
+  return /^(?:vec2<f32>|select|complexZeta|complexFactorial|convergenceDivide)\s*\(/.test(trimmed)
 }
 
 function testRenderability(expr, opts = {}) {
@@ -107,11 +108,12 @@ function testRenderability(expr, opts = {}) {
   let wgslValid = true
   let wgslError = null
   try {
-    for (const wgsl of Object.values(compileIterationToWGSL(normalizedExpr))) {
+    const { helpers, binding: _binding, ...iteration } = compileIterationToWGSL(normalizedExpr)
+    for (const wgsl of Object.values(iteration)) {
       if (/\)\s+\(/.test(wgsl)) {
         wgslValid = false
         wgslError = 'missing operator between subexpressions'
-      } else if (!hasVec2ResultShape(wgsl)) {
+      } else if (helpers ? !hasBalancedDelimiters(wgsl) : !hasVec2ResultShape(wgsl)) {
         wgslValid = false
         wgslError = 'malformed vec2 expression'
       }
@@ -311,9 +313,9 @@ function testGpuRotationSpecialization() {
 
 function testEquivalentFormulaNotation() {
   const equivalent = [
-    ['ABS (Z)+C', '|z|+c'],
-    ['||z|-1|+c', 'abs(abs(z)-1)+c'],
-    ['|z+|c||', 'abs(z+abs(c))'],
+    ['|Z|+C', '|z|+c'],
+    ['||z|-1|+c', '|(|z|-1)|+c'],
+    ['|z+|c||', '|(z+(|c|))|'],
     ['sqrt (Z)+C', 'sqrt(z)+c'],
     ['Z^3+I*C+N', 'z^3+i*c+n'],
     ['z+1e-3', 'z+0.001'],
@@ -360,6 +362,15 @@ function testEquivalentFormulaNotation() {
 
 async function main() {
   checkComplexRotateCpu()
+  checkFormulaFormsCpu()
+  for (const expression of [
+    'abs(z)', 'ABS (Z)', 'let(x,z,abs(x))', 'erf(z)', 'jacobiSn(z,0.5)', 'hurwitzZeta(z,1)', 'besselJ0(z)', 'zetaPrime(z)', 'let(x,1,x)+x',
+    'let(z,1,z)', 'sum(k,k,10,k)', 'sum(k,0,10)', 'sum(k,0,10,unknown(k))', 'iterate(k,k,2,0,k)',
+    'formsum(0,0,1,formlocal0)', 'iflt(0,1,0,formlocal0)',
+  ]) {
+    assert.throws(() => compileIterationFunction(expression))
+    assert.throws(() => compileIterationToWGSL(expression))
+  }
   testGpuRotationSpecialization()
   testRiemannZetaKnownValues()
   testFactorialKnownValues()

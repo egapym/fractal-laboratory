@@ -91,7 +91,7 @@ At very high resolutions, switching can happen at different zoom levels to reduc
 
 - Fractal Type selector (including presets)
 - Julia Set toggle with dedicated reset button
-- Custom Iteration Function input with parser-supported math functions
+- Custom Iteration Function input with local variables, reusable definitions such as `f(x) = x*x;`, finite sums and products, nested iteration, numerical integration, and lazy conditions. Editable presets approximate special functions with the same formula syntax. Use `|x|` for absolute value. The in-app formula help lists signatures and limits.
 - Editable Newton fractal presets, custom convergence criteria, and a Convergence Basins palette
 - Orbit Period palettes color bounded orbits by their detected period. Both support WebGPU for Mandelbrot, Julia, and custom formulas. Quadratic formulas use fixed-point GPU arithmetic. Other formulas use WebGPU to classify clear early escapes or convergence, and CPU Workers to check the remaining pixels at the original precision. Orbit Period (Labels) overlays numbers with Canvas 2D. While zooming or dragging the main view, the previous frame follows the gesture. WebGPU renders the new view with the selected settings when the gesture ends. Deep zooms and unsupported settings use the CPU renderer.
 - z0 real and imaginary inputs for initial value control
@@ -402,15 +402,16 @@ pairs. Percentages are the median of the paired time ratios. GPU compute time
 is reported when the adapter supports timestamps. CPU Buddhabrot uses one
 browser Worker. Completion timings cover renderer output, and exclude canvas
 compositing. Use `--json` for raw samples, first-render timings, case settings,
-and browser information.
+and browser information. Use `--list` to find the opt-in `formula-*` cases for
+the special-function presets.
 
 CPU rendering regressions: `node --test test/cpuRenderingTests.mjs`.
 Initial View domain and Fixed Samples regressions: `node test/buddhabrotSamplingTests.mjs`.
 Open `test/buddhabrotAdaptiveSamplingBrowserTests.html` to verify on CPU Workers and
 WebGPU that the derived disk recovers trajectories missed by the old fixed disk.
 Complex formula and escape-rule regressions: `node --test test/complexIterationTests.mjs`.
-Open `test/complexIterationBrowserTests.html` for actual CPU/WebGPU escape
-classification, Orbit Trap and Buddhabrot orbit-location checks. Custom formulas
+Open `test/complexIterationBrowserTests.html` for CPU/WebGPU formula forms,
+special-function approximations, escape classification, Orbit Trap and Buddhabrot checks. Custom formulas
 use the selected escape radius with Smooth both OFF and ON; smoothing never
 changes an escaped point into an interior point. Non-finite results and
 components with magnitude at least `1e20` terminate the orbit as escaped.

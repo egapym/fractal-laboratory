@@ -65,6 +65,8 @@ export default {
   'Newton · Mandelbrot Copy': 'ニュートン法：ミニマンデルブロ集合',
   'Newton · Cube Roots of Unity': 'ニュートン法：1の立方根',
   'Newton · Square Weave': 'ニュートン法：正方格子',
+  'Newton · Bessel Zeros': 'ニュートン法：ベッセル関数の零点',
+  'Newton · Zeta Zeros': 'ニュートン法：ゼータ関数の零点',
   'Newton · Cosine Lanterns': 'ニュートン法：余弦の灯籠',
   'Nebula Dragon(Buddhabrot)': '星雲のドラゴン（ブッダブロ）',
   'Blue & Gold': '青と金',

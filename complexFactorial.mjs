@@ -14,7 +14,7 @@ const LOG_SQRT_TWO_PI = 0.9189385332046727
 const DIVERGED = 1e20
 
 // x >= -0.5 で log(Gamma(x + i*y + 1)) を計算する。
-function logFactorial(x, y) {
+export function logFactorial(x, y) {
   let sumReal = LANCZOS_COEFFICIENTS[0]
   let sumImag = 0
   for (let k = 1; k < LANCZOS_COEFFICIENTS.length; k++) {

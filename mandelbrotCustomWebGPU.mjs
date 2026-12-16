@@ -6,7 +6,7 @@
 
 
 import { getIterationHistoryRequirements, isAutonomousIteration, isConvergenceIteration, isQuadraticIteration } from './customFunctionParser.mjs'
-import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
+import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { CONVERGED_FLAG, MAIN_BULBS_WGSL } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
@@ -537,7 +537,7 @@ ${doSmooth ? '@group(0) @binding(2) var<storage, read_write> smoothValues: array
 @group(0) @binding(4) var<storage, read_write> zrealBuffer: array<f32>;
 @group(0) @binding(5) var<storage, read_write> zimagBuffer: array<f32>;
 
-${CUSTOM_FUNCTION_WGSL_HELPERS}
+${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 ${quadratic ? MAIN_BULBS_WGSL : ''}
 

@@ -4,6 +4,8 @@
  * Licensed under GPL-3.0.
  */
 
+import { bessel, formatProgram, zetaNewton } from './formulaPresets.mjs'
+
 /**
  * 定義済みのフラクタル反復式一覧。
  *
@@ -81,9 +83,19 @@ export const functionPresets = [
     palette: 'convergence',
   },
   {
-    expr: 'converge(z+c, z - (cos(z)-1.6)/(-sin(z)), cos(z)-1.6, 1e-5)',
-    label: 'Newton · Cosine Lanterns',
+    expr: formatProgram(bessel('j', 0, bessel('h', 1, 'converge(z+c,res,j(z),z+res/h(z),1e-5)'))),
+    label: 'Newton · Bessel Zeros',
     palette: 'convergence',
+    coordX: 2.4,
+    zoom: 0.5,
+  },
+  {
+    expr: formatProgram(zetaNewton),
+    label: 'Newton · Zeta Zeros',
+    palette: 'convergence',
+    coordX: 0.5,
+    coordY: 17.5,
+    zoom: 0.45,
   },
   {
     expr: '(Re(z) - i*|Im(z)|)^2 + c',

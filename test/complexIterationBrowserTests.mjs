@@ -1,9 +1,11 @@
 import { checkComplexRotateCpu, checkComplexRotateGpu } from './complexRotateTests.mjs'
+import { checkFormulaFormsCpu, checkFormulaFormsGpu, formulaCases } from './formulaFormsCases.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
+import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
 import { OrbitTrapWebGPU } from '../orbitTrapBitmapWebGPU.mjs'
 import { convergenceRgb } from '../palette.js'
 import { CONVERGED_FLAG } from '../sharedCalculations.mjs'
@@ -20,6 +22,8 @@ async function run() {
   assert(device, 'WebGPU device unavailable')
   checkComplexRotateCpu()
   await checkComplexRotateGpu(device)
+  checkFormulaFormsCpu()
+  await checkFormulaFormsGpu(device)
   const gpu = new MandelbrotCustomWebGPU(
     { onGpuUpdate() {} },
     new WorkerContext(),
@@ -86,6 +90,20 @@ async function run() {
       checks++
     }
 
+    // カスタム式を埋め込む周期パレットのシェーダーでも、特殊関数で脱出した画素を分類する。
+    const periodTask = {
+      ...shipTask, w: 1, h: 1, frameWidth: 1, frameHeight: 1,
+      frameTopLeft: [fxp.fromNumber(5), fxp.fromNumber(0)],
+      frameBottomRight: [fxp.fromNumber(5), fxp.fromNumber(0)],
+      iterationFunction: 'let(q,-z*z/4,sum(k,0,16,q^k/(k!)^2))+c',
+      periodRotation: 0,
+      showPeriodLabels: true,
+    }
+    const periodCpu = await new MandelbrotCustom(context).process(periodTask)
+    const periodGpu = await renderOrbitPeriodWebGPU(device, periodTask)
+    assert(periodGpu?.rgba?.every((component, i) => component === periodCpu.rgba[i]), 'Special function Orbit Period colors differ')
+    checks++
+
     const roots = [[1, 0], [-0.5, Math.sqrt(3) / 2], [-0.5, -Math.sqrt(3) / 2]]
     const newton = functionPresets.find((preset) => preset.label === 'Newton · Cube Roots of Unity').expr
     for (const [real, imag] of roots) {
@@ -123,6 +141,8 @@ async function run() {
       [fifthRoots, 0.3, 0.8, 0, fifthRoot],
       [sineBasins, -3, 1.2, null, [-Math.PI, 1]],
       [sineBasins, 3, 0.8, 0, [Math.PI, 1]],
+      [functionPresets.find(({ label }) => label === 'Newton · Bessel Zeros').expr, 2.2, 0.15, null, [2.4048255577, 0]],
+      [functionPresets.find(({ label }) => label === 'Newton · Zeta Zeros').expr, 0.45, 14, null, [0.5, 14.1347251417]],
       [copy.expr, 1.01, 0, null, roots[0]],
       [copy.expr, 1, 0, null, null],
       [copy.expr, 1e-7, 0, 1, roots[0]],
@@ -209,7 +229,7 @@ async function run() {
       '4+Im(z)',
       '4+Im(z)+Re(zAt(0))+Re(zDelay(1))',
       '4+Re(c)+Re(ZAT (00))+Re(zDelay(02))',
-      '3+ABS (Z)+||c|-1|+1e-3',
+      '3+|Z|+||c|-1|+1e-3',
       'z^1e+0+1e-3+i',
       'z+i',
       'c*i',
@@ -388,6 +408,8 @@ async function run() {
     const convergingOrbit = 'converge(1, z/2, z, 0.25)'
     await density({ iterationFunction: convergingOrbit, mode: 'buddha', escapeRadius: 0.1 }, [16 * 32 + 16, 16 * 32 + 17, 16 * 32 + 18])
     await density({ iterationFunction: convergingOrbit, mode: 'antibuddha', escapeRadius: 0.1 }, [])
+    // 1 → erf(1)/2 → erf(erf(1)/2)/2。最後の2点は同じセルに入る。
+    await density({ iterationFunction: 'converge(1, integral(t,0,z,8,exp(-t*t))/sqrt(pi), z, 0.25)', mode: 'buddha' }, [16 * 32 + 16, 16 * 32 + 18])
     const vertical = [8, 10, 12, 14].map((y) => y * 32 + 16)
     await density({ mode: 'buddha' }, vertical)
     await density({ iterationFunction: 'Z+I+1e-3*Re(zDelay (02))', mode: 'buddha' }, vertical)
@@ -419,7 +441,11 @@ async function run() {
       const gpuRequested = await runFallback(true)
       const cpuRequested = await runFallback(false)
       assert(cpuRequested.some((value) => value > 0), 'CPU fallback did not draw any orbit')
-      assert(gpuRequested.every((value, i) => value === cpuRequested[i]), 'CPU fallback drew a different Buddhabrot orbit')
+      // Worker の完了順で Float32 の加算順が変わる。描画セルは一致させ、密度の丸めだけを許容する。
+      assert(gpuRequested.every((value, i) => {
+        const expected = cpuRequested[i]
+        return Math.abs(value - expected) <= Math.max(Math.abs(value), Math.abs(expected)) * 4 * 2 ** -23
+      }), 'CPU fallback drew a different Buddhabrot orbit')
       checks++
     } finally {
       fallback.dispose()
@@ -576,7 +602,7 @@ async function run() {
     document.querySelector('#buddha').getContext('2d').putImageData(densityImage, 0, 0)
     const error = await device.popErrorScope()
     assert(!error, error?.message)
-    document.querySelector('#result').textContent = `PASS: complex-angle rotation (CPU/WebGPU) and ${checks} CPU/WebGPU escape and Buddhabrot orbit checks`
+    document.querySelector('#result').textContent = `PASS: complex-angle rotation, ${formulaCases.length} formula values, and ${checks} escape and Buddhabrot orbit checks (CPU/WebGPU)`
   } finally {
     gpu.pipeline.dispose()
     buddha.stop()
