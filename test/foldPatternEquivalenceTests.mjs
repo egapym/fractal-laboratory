@@ -2,7 +2,7 @@
  * 折り畳みパターンの等価性テスト
  *
  * Bert Baron による bertbaron/mandelbrot を基に作成。
- * Mandelbrot Formula Explorer プロジェクトの一部。
+ * Fractal Laboratory プロジェクトの一部。
  * GPL-3.0 に基づき提供。詳細は LICENSE を参照。
  *
  */

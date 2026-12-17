@@ -1,5 +1,5 @@
 /**
- * This file is part of the Mandelbrot Formula Explorer project.
+ * Fractal Laboratory プロジェクトの一部。
  * Licensed under GPL-3.0.
  */
 

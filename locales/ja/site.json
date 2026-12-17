@@ -1,26 +1,26 @@
 {
   "pages": {
     "index.html": {
-      "title": "Mandelbrot Formula Explorer | マンデルブロ集合ビューア",
+      "title": "Fractal Laboratory | マンデルブロ集合ビューア",
       "description": "ブラウザでマンデルブロ集合を拡大・描画できるフラクタルビューアです。独自の反復式やジュリア集合、ブッダブロ（Buddhabrot）を試せます。PNG保存と設定の共有にも対応。",
       "imageAlt": "青と金色の縞に囲まれたマンデルブロ集合"
     },
     "user-guide.html": {
-      "title": "Mandelbrot Formula Explorer | マンデルブロ集合ビューアの使い方",
+      "title": "Fractal Laboratory | マンデルブロ集合ビューアの使い方",
       "description": "ブラウザでマンデルブロ集合を拡大する方法を日本語で解説。反復式の入力、ジュリア集合やブッダブロの描画、PNG保存、設定を共有する手順も紹介します。",
       "imageAlt": "境界が色付きの縞で描かれたマンデルブロ集合",
       "body": "user-guide.html"
     },
     "examples.html": {
-      "title": "Mandelbrot Formula Explorer | フラクタルの作例・数式・ブッダブロ",
+      "title": "Fractal Laboratory | フラクタルの作例・数式・ブッダブロ",
       "description": "マンデルブロ集合、バーニングシップ、ブッダブロ、軌道トラップを画像と数式で解説。各作例をブラウザで開き、同じ設定から拡大したり反復式を変えたりできます。",
       "imageAlt": "オレンジ色と青緑色に輝くブッダブロ"
     }
   },
   "messages": {
-    "Please use Mandelbrot Formula Explorer on the official website.": "Mandelbrot Formula Explorer は公式サイトからご利用ください。",
+    "Please use Fractal Laboratory on the official website.": "Fractal Laboratory は公式サイトからご利用ください。",
     "Open the official website": "公式サイトで開く",
-    "Support Mandelbrot Formula Explorer": "このツールを応援する",
+    "Support Fractal Laboratory": "このツールを応援する",
     "SUPPORT": "応援する",
     "Explore and learn": "使い方と作例",
     "User Guide": "使い方",
@@ -292,7 +292,7 @@
     "trap-intro": "軌道トラップ（Orbit Trap）は、反復中の点が指定した図形にどれくらい近づいたかを色に反映する手法です。2つの作例は <code>z*z + c</code> と十字を使い、距離の測り方と表示位置を変えています。",
     "trap-cross": "「最短距離」では、軌道が十字に最も近づいた点の距離を着色に使います。渦巻きの周囲では、最短距離が似ている軌道が同じような色帯に見えます。",
     "trap-average": "「平均距離」では、軌道上で測った距離を平均して着色します。暗い丸い部分を囲む帯に注目し、座標を変えずに「最短距離」に切り替えて模様を比べてください。",
-    "example-links": "<a href=\"./\" data-explorer-launch=\"examples\">Mandelbrot Formula Explorer を開く</a> · <a href=\"./user-guide.html\">使い方を読む</a>",
+    "example-links": "<a href=\"./\" data-explorer-launch=\"examples\">Fractal Laboratory を開く</a> · <a href=\"./user-guide.html\">使い方を読む</a>",
     "function-intro": "反復ごとに次の <code>z</code> を求める式を入力します。標準のマンデルブロ集合の式は <code>z*z + c</code> です。",
     "history-at": "反復 <code>k</code> 回目の <code>z</code> です。その回に達するまでは <code>0</code> です。",
     "history-delay": "<code>k</code> 回前の <code>z</code> です。履歴が足りない間は <code>0</code> です。",

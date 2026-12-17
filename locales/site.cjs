@@ -84,7 +84,7 @@ function renderPage(language, file, sourceRoot = root, { published = false } = {
   </head>`)
       .replace('<body id="app">', `<body id="app">
     <main id="official-site-notice" class="container py-4">
-      <p>Please use Mandelbrot Formula Explorer on the official website.</p>
+      <p>Please use Fractal Laboratory on the official website.</p>
       <a href="${origin + pathname}">Open the official website</a>
     </main>`)
       .replace('src="./index.js"', 'src="./published-app.mjs"')

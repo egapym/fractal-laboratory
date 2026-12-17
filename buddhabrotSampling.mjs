@@ -1,4 +1,4 @@
-/** This file is part of Mandelbrot Formula Explorer. Licensed under GPL-3.0. */
+/** Fractal Laboratory プロジェクトの一部。ライセンスは GPL-3.0。 */
 import { getBuddhabrotParameterCoefficient } from './buddhabrotProjection.mjs'
 import { compileIterationFunction } from './customFunctionParser.mjs'
 

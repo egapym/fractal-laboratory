@@ -1,8 +1,8 @@
-# Mandelbrot Formula Explorer
+# Fractal Laboratory
 
 A browser-based Mandelbrot and custom fractal formula explorer focused on deep zoom rendering, interactive experimentation, and algorithm research.
 
-[Open Mandelbrot Formula Explorer](https://fractal-laboratory.com/)
+[Open Fractal Laboratory](https://fractal-laboratory.com/)
 
 This project extends the original work by Bert Baron with advanced rendering modes, custom iteration formulas, Buddhabrot support, and optional WebGPU acceleration.
 

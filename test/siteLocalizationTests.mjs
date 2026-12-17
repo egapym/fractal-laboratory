@@ -21,6 +21,10 @@ test('言語別ページの正規URL、対応する言語のリンク、サイ�
     assert.ok(html.includes(`<link rel="canonical" href="${site + path}"`))
     assert.ok(html.includes(`<meta property="og:url" content="${site + path}"`))
     const head = html.slice(0, html.indexOf('</head>'))
+    const title = head.match(/<title>([^<]+)<\/title>/)?.[1]
+    assert.match(title, /^Fractal Laboratory \| /)
+    assert.ok(head.includes(`<meta property="og:title" content="${title}"`))
+    assert.ok(head.includes('<meta property="og:site_name" content="Fractal Laboratory"'))
     const alternates = new Map([...head.matchAll(/hreflang="([^"]+)" href="([^"]+)"/g)].map(([, lang, href]) => [lang, href]))
     assert.equal(alternates.size, Object.keys(languages).length + 1)
     for (const [alternatePath, alternate] of routes.filter(([, route]) => route.file === file)) {
@@ -38,7 +42,7 @@ test('言語別ページの正規URL、対応する言語のリンク、サイ�
 
 test('日本語版もアプリの入力値と作例の再現設定を保つ', () => {
   const app = renderPage('ja', 'index.html')
-  assert.match(app, /<title>Mandelbrot Formula Explorer \| マンデルブロ集合ビューア<\/title>/)
+  assert.match(app, /<title>Fractal Laboratory \| マンデルブロ集合ビューア<\/title>/)
   assert.match(app, /src="\/index\.js"/)
   assert.match(app, /src="\/embedded-mode\.js"/)
   assert.match(app, /href="\/style\.css"/)
@@ -88,6 +92,9 @@ test('公開版のアプリにだけ言語別の公式サイト案内と起動�
     assert.match(app, /id="official-site-notice"/)
     assert.match(app, /@layer official-site-guard/)
     assert.ok(app.includes(`<a href="${url}">`))
+    assert.ok(app.includes(language === 'ja'
+      ? 'Fractal Laboratory は公式サイトからご利用ください。'
+      : 'Please use Fractal Laboratory on the official website.'))
     assert.ok(app.includes(language === 'ja' ? '公式サイトで開く' : 'Open the official website'))
     assert.match(app, /src="(?:\.\/|\/)published-app\.mjs"/)
     assert.doesNotMatch(app, /src="(?:\.\/|\/)index\.js"/)

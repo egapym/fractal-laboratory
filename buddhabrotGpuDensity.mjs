@@ -1,4 +1,4 @@
-/** This file is part of Mandelbrot Formula Explorer. Licensed under GPL-3.0. */
+/** Fractal Laboratory プロジェクトの一部。ライセンスは GPL-3.0。 */
 // 2ワードの整数ヒストグラムを GPU で変換し、表示に使う Float32 の3チャンネルだけを読み戻す。
 export function createGpuDensityReadback(device, lowBuffers, highBuffers, size, scale) {
   if (

@@ -1,4 +1,4 @@
-/** This file is part of Mandelbrot Formula Explorer. Licensed under GPL-3.0. */
+/** Fractal Laboratory プロジェクトの一部。ライセンスは GPL-3.0。 */
 // 高速・低速キューには元のサンプル ID を入れ、乱数座標を再生成しない。
 // 再計算は n、zAt、zDelay の履歴を含む元の状態から始める。
 export function createGpuSamplingPipelines(device, code, buffers, capacity, compact, highBuffers = [], colorCount = 0) {
