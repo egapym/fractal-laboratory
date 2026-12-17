@@ -68,7 +68,7 @@ export default {
   'Newton · Bessel Zeros': 'ニュートン法：ベッセル関数の零点',
   'Newton · Zeta Zeros': 'ニュートン法：ゼータ関数の零点',
   'Newton · Cosine Lanterns': 'ニュートン法：余弦の灯籠',
-  'Nebula Dragon(Buddhabrot)': '星雲のドラゴン（ブッダブロ）',
+  'Nebula Dragon': '星雲のドラゴン',
   'Blue & Gold': '青と金',
   'Lava': '溶岩',
   'Fall': '紅葉',

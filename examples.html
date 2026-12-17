@@ -4,16 +4,16 @@
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' blob: https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Fractal Laboratory | Fractal, Buddhabrot and Orbit Trap Examples</title>
+    <title>Fractal Laboratory | Fractal, Newton, Buddhabrot and Orbit Examples</title>
     <meta name="description"
-      content="See how the Mandelbrot set, Burning Ship fractal, Buddhabrot, and Orbit Trap patterns are made. Open each example to zoom in or try changing the formula." />
+      content="Explore the Mandelbrot set, Riemann zeta function, Newton fractals, Buddhabrot, and orbit coloring. Open each example to zoom in or change its settings." />
     <link rel="canonical" href="https://fractal-laboratory.com/examples.html" />
     <link rel="icon" href="./favicon.ico" />
     <meta property="og:type" content="article" />
     <meta property="og:site_name" content="Fractal Laboratory" />
-    <meta property="og:title" content="Fractal Laboratory | Fractal, Buddhabrot and Orbit Trap Examples" />
+    <meta property="og:title" content="Fractal Laboratory | Fractal, Newton, Buddhabrot and Orbit Examples" />
     <meta property="og:description"
-      content="See how the Mandelbrot set, Burning Ship fractal, Buddhabrot, and Orbit Trap patterns are made. Open each example to zoom in or try changing the formula." />
+      content="Explore the Mandelbrot set, Riemann zeta function, Newton fractals, Buddhabrot, and orbit coloring. Open each example to zoom in or change its settings." />
     <meta property="og:url" content="https://fractal-laboratory.com/examples.html" />
     <meta property="og:image" content="https://fractal-laboratory.com/images/buddhabrot.webp" />
     <meta property="og:image:alt" content="Upright Buddhabrot in glowing orange and teal on a dark background" />
@@ -31,16 +31,15 @@
       </nav>
     </header>
     <main class="learn-main">
-      <h1>Fractal, Buddhabrot, and Orbit Trap examples</h1>
-      <p data-copy="intro" class="learn-lead">How does a simple formula draw a fractal? Start with the Mandelbrot set, see how a small
-        change creates the Burning Ship, then discover the patterns hidden in the paths each formula traces.
-        Open any example to zoom in and experiment.</p>
+      <h1>Fractal formulas, Newton fractals, and orbit coloring</h1>
+      <p data-copy="intro" class="learn-lead">Start with the Mandelbrot set, compare two ways to visualize the zeta function, and see how
+        different ways of coloring an orbit reveal different patterns. Open any example to experiment with its settings.</p>
 
       <section id="fractal-formulas">
         <h2>Fractal formulas</h2>
         <p data-copy="formula-intro">Each point on the image supplies a complex number <code>c</code>. Start with a value <code>z</code>,
           feed it into the formula, and use the result as the next <code>z</code>. This sequence is called an orbit.
-          In these four images, the colors show how quickly the orbit leaves a circle around the origin.</p>
+          In the examples below, the colors show how quickly the orbit leaves a circle around the origin.</p>
         <div class="example-grid">
           <article>
             <h3>Mandelbrot set</h3>
@@ -91,6 +90,44 @@
               reaches one on the first step, and now stays there. See how that tiny edit changes the image.</p>
             <a class="learn-action" data-explorer-launch="examples" href="./?params=eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjAiLCJzY2FsZSI6NjR9LHsiYmlnSW50IjoiMCIsInNjYWxlIjo2NH1dLCJ6b29tIjp7ImJpZ0ludCI6IjI1ODI1NDQxNzAzMTkzMzcyMjYyIiwic2NhbGUiOjY0fSwibWF4X2l0ZXIiOjEwMDAsInNtb290aCI6dHJ1ZSwiZnJhY3RhbFR5cGUiOiJjdXN0b20iLCJmcmFjdGFsTGFiZWwiOiJleHAoKHpeMi0xLjAwMDAxKnopL2NeMykiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjM3IiwiaXRlcmF0aW9uRnVuY3Rpb24iOiJleHAoKHpeMi0xLjAwMDAxKnopL2NeMykiLCJ6MCI6WzAsMF0sInBhbGV0dGUiOnsiaWQiOiJtYW5kZWxicm90IiwiZGVuc2l0eSI6IjEiLCJyb3RhdGUiOiIwIn0sImVzY2FwZVJhZGl1cyI6NCwiY29udHJvbHMiOnsiZ3B1Ijp0cnVlLCJmdWxscmVzIjpmYWxzZSwic3VwZXJzYW1wbGluZyI6IjAiLCJvcmJpdC10b2dnbGUiOmZhbHNlLCJvcmJpdC1tb2RlIjoibGluZXMrZG90cyIsIm9yYml0LWdyYWRpZW50LXRvZ2dsZSI6ZmFsc2UsImNvb3JkaW5hdGUtZ3JpZC10b2dnbGUiOmZhbHNlLCJkZXRhaWwtdG9nZ2xlIjpmYWxzZSwianVsaWEtdG9nZ2xlIjpmYWxzZSwiYnVkZGhhLWdwdSI6dHJ1ZSwiYnVkZGhhLWl0ZXJhdGlvbnMiOiIzMDAwMDAwIiwiYnVkZGhhLXBhbGV0dGUiOiJQcmVzZXQtMDEiLCJidWRkaGFNb2RlIjoiYnVkZGhhIiwiYnVkZGhhLWJhbmRtb2RlIjoicGVyVHJhamVjdG9yeSIsImJ1ZGRoYS1zYW1wbGluZy1yYW5nZSI6ImN1cnJlbnQiLCJidWRkaGEtYnJpZ2h0bmVzcyI6IjEiLCJidWRkaGEtZ2FtbWEiOiIxLjUiLCJidWRkaGEtZHJhdy1zcGVlZCI6IjAiLCJidWRkaGEtcG9pbnQtYmF0Y2gtc2l6ZSI6IjY0IiwiYnVkZGhhLWNvbnRpbnVvdXMiOmZhbHNlLCJidWRkaGEtZml4ZWQtc2FtcGxlcyI6ZmFsc2UsImFuaW0tc3BlZWQiOiIwLjE1IiwiYW5pbS1mcHMiOiIzMCIsImFuaW0tYXV0by1hZGp1c3QiOmZhbHNlLCJhbmltLW1pbi1pdGVyYXRpb25zIjoiIiwiYW5pbS1lbmFibGUiOmZhbHNlfSwianVsaWFWaWV3Ijp7ImNlbnRlciI6W3siYmlnSW50IjoiMCIsInNjYWxlIjo2NH0seyJiaWdJbnQiOiIwIiwic2NhbGUiOjY0fV0sInpvb20iOnsiYmlnSW50IjoiMTg0NDY3NDQwNzM3MDk1NTE2MTYiLCJzY2FsZSI6NjR9fSwiYnVkZGhhVmlldyI6ZmFsc2UsImN1c3RvbUNvbG9ycyI6eyJtYW5kZWxicm90IjpbIiMwMDA3NjQiLCIjMjA2YmNiIiwiI2VkZmZmZiIsIiNmZmFhMDAiLCIjMDAwMjAwIiwiIzAwMDAwMCJdLCJvcmJpdFRyYXAiOnsiY29zaW5lX3JnYiI6WyIjMDAyNTgwIiwiI2ZmZGE4MCJdLCJoc2xfY2FwdHVyZSI6WyIjZmYwMDAwIl0sInRpYV90cmlhbmdsZSI6WyIjMDAwMDAwIiwiIzMzY2MzMyIsIiNmZmZmZmYiXSwiaW5zaWRlIjpbIiMwMDAwMDAiXX0sImJ1ZGRoYSI6WyIjMDA0MzcwIiwiIzAwYjNhNyIsIiNjY2M1MDAiLCIjZTYzYTBmIl19LCJvcmJpdFRyYXAiOnsidHJhcFNwZWMiOnsibW9kZSI6ImRpc3RhbmNlX2Nsb3Nlc3QiLCJzaGFwZSI6InJpbmciLCJ0eCI6MCwidHkiOjAsInNpemUiOjAuNSwiYW5nbGUiOjAsImJpdG1hcEJhY2tncm91bmRDb2xvciI6IiMwMDI1ODAiLCJ0aHJlc2hvbGQiOjAuNSwic3RhcnRJdGVyIjowLCJjYXB0dXJlU3RlcCI6MX0sImNvbG9yUGF0dGVybiI6ImNvc2luZV9yZ2IiLCJwYXR0ZXJuU2V0dGluZ3MiOnsiY29zaW5lX3JnYiI6eyJjeWNsZXMiOjN9LCJ0aWFfdHJpYW5nbGUiOnsiY3ljbGVzIjo0fX19fQ%3D%3D">Open exponential fractal in Explorer</a>
           </article>
+          <article id="riemann-zeta">
+            <h3>Riemann zeta function</h3>
+            <img src="./images/riemann-zeta.webp" width="800" height="600" loading="lazy"
+              alt="A coordinate grid over bright rings around a zeta zero on a blue background" />
+            <p data-copy="riemann-zeta">The dark spot at the center of the bright rings marks the first nontrivial zero of the Riemann zeta function
+              in the upper half-plane, at approximately <code>c = 0.5 + 14.134725i</code>. A zero is a point where
+              <code>ζ(c) = 0</code>. This example starts from <code>z = 0</code> and adds <code>ζ(c)</code> at each step.
+              At the zero, <code>z</code> stays at zero; nearby, it takes more steps to cross the escape radius.
+              That difference produces the rings.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjM5ODkxMjYwMzIzNTM1Mjc2MzMiLCJzY2FsZSI6NjR9LHsiYmlnSW50IjoiLTI2MDMxMDIwMzU0NDcwNDAxNTgzOCIsInNjYWxlIjo2NH1dLCJ6b29tIjp7ImJpZ0ludCI6IjI4MzE5MDEyODExODQ1NTg2NjgxIiwic2NhbGUiOjY0fSwibWF4X2l0ZXIiOjEwMDAsInNtb290aCI6dHJ1ZSwiZnJhY3RhbFR5cGUiOiJjdXN0b20iLCJmcmFjdGFsTGFiZWwiOiJSaWVtYW5uIHpldGEiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjIyIiwiaXRlcmF0aW9uRnVuY3Rpb24iOiJ6ZXRhKGMpICsgeiIsInowIjpbMCwwXSwicGFsZXR0ZSI6eyJpZCI6Im1hbmRlbGJyb3QiLCJkZW5zaXR5IjoiMSIsInJvdGF0ZSI6IjAifSwiZXNjYXBlUmFkaXVzIjo0LCJjb250cm9scyI6eyJncHUiOnRydWUsImZ1bGxyZXMiOmZhbHNlLCJzdXBlcnNhbXBsaW5nIjoiMCIsIm9yYml0LXRvZ2dsZSI6ZmFsc2UsIm9yYml0LW1vZGUiOiJsaW5lcytkb3RzIiwib3JiaXQtZ3JhZGllbnQtdG9nZ2xlIjpmYWxzZSwiY29vcmRpbmF0ZS1ncmlkLXRvZ2dsZSI6dHJ1ZSwiZGV0YWlsLXRvZ2dsZSI6ZmFsc2UsImp1bGlhLXRvZ2dsZSI6ZmFsc2UsImJ1ZGRoYS1ncHUiOnRydWUsImJ1ZGRoYS1pdGVyYXRpb25zIjoiMzAwMDAwMCIsImJ1ZGRoYS1wYWxldHRlIjoiUHJlc2V0LTAxIiwiYnVkZGhhTW9kZSI6ImJ1ZGRoYSIsImJ1ZGRoYS1iYW5kbW9kZSI6InBlclRyYWplY3RvcnkiLCJidWRkaGEtc2FtcGxpbmctcmFuZ2UiOiJjdXJyZW50IiwiYnVkZGhhLWJyaWdodG5lc3MiOiIxIiwiYnVkZGhhLWdhbW1hIjoiMS41IiwiYnVkZGhhLWRyYXctc3BlZWQiOiIwIiwiYnVkZGhhLXBvaW50LWJhdGNoLXNpemUiOiI2NCIsImJ1ZGRoYS1jb250aW51b3VzIjpmYWxzZSwiYnVkZGhhLWZpeGVkLXNhbXBsZXMiOmZhbHNlLCJhbmltLXNwZWVkIjoiMC4xNSIsImFuaW0tZnBzIjoiMzAiLCJhbmltLWF1dG8tYWRqdXN0IjpmYWxzZSwiYW5pbS1taW4taXRlcmF0aW9ucyI6IiIsImFuaW0tZW5hYmxlIjpmYWxzZX0sImp1bGlhVmlldyI6eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjAiLCJzY2FsZSI6NjR9LHsiYmlnSW50IjoiMCIsInNjYWxlIjo2NH1dLCJ6b29tIjp7ImJpZ0ludCI6IjE4NDQ2NzQ0MDczNzA5NTUxNjE2Iiwic2NhbGUiOjY0fX0sImJ1ZGRoYVZpZXciOmZhbHNlLCJjdXN0b21Db2xvcnMiOnsibWFuZGVsYnJvdCI6WyIjMDAwNzY0IiwiIzIwNmJjYiIsIiNlZGZmZmYiLCIjZmZhYTAwIiwiIzAwMDIwMCIsIiMwMDAwMDAiXSwib3JiaXRUcmFwIjp7ImNvc2luZV9yZ2IiOlsiIzAwMjU4MCIsIiNmZmRhODAiXSwiaHNsX2NhcHR1cmUiOlsiI2ZmMDAwMCJdLCJ0aWFfdHJpYW5nbGUiOlsiIzAwMDAwMCIsIiMzM2NjMzMiLCIjZmZmZmZmIl0sImluc2lkZSI6WyIjMDAwMDAwIl19LCJidWRkaGEiOlsiIzAwNDM3MCIsIiMwMGIzYTciLCIjY2NjNTAwIiwiI2U2M2EwZiJdfSwib3JiaXRUcmFwIjp7InRyYXBTcGVjIjp7Im1vZGUiOiJkaXN0YW5jZV9jbG9zZXN0Iiwic2hhcGUiOiJyaW5nIiwidHgiOjAsInR5IjowLCJzaXplIjowLjUsImFuZ2xlIjowLCJiaXRtYXBCYWNrZ3JvdW5kQ29sb3IiOiIjMDAyNTgwIiwidGhyZXNob2xkIjowLjUsInN0YXJ0SXRlciI6MCwiY2FwdHVyZVN0ZXAiOjF9LCJjb2xvclBhdHRlcm4iOiJjb3NpbmVfcmdiIiwicGF0dGVyblNldHRpbmdzIjp7ImNvc2luZV9yZ2IiOnsiY3ljbGVzIjozfSwidGlhX3RyaWFuZ2xlIjp7ImN5Y2xlcyI6NH19fX0%3D">Open the Riemann zeta example</a>
+          </article>
+        </div>
+      </section>
+
+      <section id="newton-fractals">
+        <h2>Newton fractals</h2>
+        <p data-copy="newton-examples-intro">Newton’s method uses the slope of a function to approach a root. The Convergence Basins palette
+          distinguishes where starting points converge and varies the brightness with the number of iterations.</p>
+        <div class="example-grid">
+          <article id="newton-zeta-zeros">
+            <h3>Newton: zeros of the zeta function</h3>
+            <img src="./images/newton-zeta-zeros.webp" width="800" height="600" loading="lazy"
+              alt="Interlocking dark lobes bordered by green, cyan and violet bands" />
+            <p data-copy="newton-zeta-zeros">Each point in the image is a starting value. Newton’s method updates it step by step to look for a zero,
+              a point where the zeta function equals zero. When the calculation converges, the color shows which zero
+              it approaches. Even neighboring starting points can lead to different zeros.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjkyMjMzNzIwMzY4NTQ3NzU4MDgiLCJzY2FsZSI6NjR9LHsiYmlnSW50IjoiLTMyMjgxODAyMTI4OTkxNzE1MzI4MCIsInNjYWxlIjo2NH1dLCJ6b29tIjp7ImJpZ0ludCI6IjgzMDEwMzQ4MzMxNjkyOTg0MzIiLCJzY2FsZSI6NjR9LCJtYXhfaXRlciI6NDgsInNtb290aCI6ZmFsc2UsImZyYWN0YWxUeXBlIjoiY3VzdG9tIiwiZnJhY3RhbExhYmVsIjoiTmV3dG9uIMK3IFpldGEgWmVyb3MiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjI3IiwiaXRlcmF0aW9uRnVuY3Rpb24iOiJzbG9wZShzKSA9ICh6ZXRhKHMrMC4wMDIpLXpldGEocy0wLjAwMikpLzAuMDA0O1xuY29udmVyZ2UoeitjLHJlcyx6ZXRhKHopLHotcmVzL3Nsb3BlKHopLDJlLTUpIiwiejAiOlswLDBdLCJwYWxldHRlIjp7ImlkIjoiY29udmVyZ2VuY2UiLCJkZW5zaXR5IjoiMCIsInJvdGF0ZSI6IjAifSwiZXNjYXBlUmFkaXVzIjo0LCJjb250cm9scyI6eyJncHUiOmZhbHNlLCJmdWxscmVzIjpmYWxzZSwic3VwZXJzYW1wbGluZyI6IjAiLCJvcmJpdC10b2dnbGUiOmZhbHNlLCJjb29yZGluYXRlLWdyaWQtdG9nZ2xlIjpmYWxzZSwiZGV0YWlsLXRvZ2dsZSI6ZmFsc2UsImp1bGlhLXRvZ2dsZSI6ZmFsc2V9LCJidWRkaGFWaWV3IjpmYWxzZX0%3D">Open the Newton zeta zeros example</a>
+          </article>
+          <article id="newton-mandelbrot-copy">
+            <h3>Newton: mini Mandelbrot set</h3>
+            <img src="./images/newton-mandelbrot-copy.webp" width="800" height="600" loading="lazy"
+              alt="A dark Mandelbrot-like shape surrounded by green and blue regions with small red islands" />
+            <p data-copy="newton-mandelbrot-copy">This preset uses Newton’s method to solve <code>z^3 + (c-1)*z - c = 0</code> from <code>z = 0</code>, changing the polynomial with each pixel’s <code>c</code>. The close-up reveals a miniature Mandelbrot-like silhouette among the regions colored by convergence, even though the iteration is not <code>z*z + c</code>.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjY2NDA4Mjc4NjY1MzU0MzgzMzYiLCJzY2FsZSI6NjR9LHsiYmlnSW50IjoiMCIsInNjYWxlIjo2NH1dLCJ6b29tIjp7ImJpZ0ludCI6IjM1MDQ4ODEzNzQwMDQ4MTQ4MDcwNDAiLCJzY2FsZSI6NjR9LCJtYXhfaXRlciI6MTkyLCJzbW9vdGgiOmZhbHNlLCJmcmFjdGFsVHlwZSI6ImN1c3RvbSIsImZyYWN0YWxMYWJlbCI6Ik5ld3RvbiDCtyBNYW5kZWxicm90IENvcHkiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjIzIiwiaXRlcmF0aW9uRnVuY3Rpb24iOiJjb252ZXJnZSh6LCAoMi8zKSp6ICsgKGMgLSAoMi8zKSooYy0xKSp6KS8oMyp6XjIrKGMtMSkpLCB6XjMrKGMtMSkqei1jLCAxZS01KSIsInowIjpbMCwwXSwicGFsZXR0ZSI6eyJpZCI6ImNvbnZlcmdlbmNlIiwiZGVuc2l0eSI6IjAiLCJyb3RhdGUiOiIwIn0sImVzY2FwZVJhZGl1cyI6NCwiY29udHJvbHMiOnsiZ3B1Ijp0cnVlLCJmdWxscmVzIjpmYWxzZSwic3VwZXJzYW1wbGluZyI6IjAiLCJvcmJpdC10b2dnbGUiOmZhbHNlLCJjb29yZGluYXRlLWdyaWQtdG9nZ2xlIjpmYWxzZSwiZGV0YWlsLXRvZ2dsZSI6ZmFsc2UsImp1bGlhLXRvZ2dsZSI6ZmFsc2V9LCJidWRkaGFWaWV3IjpmYWxzZX0%3D">Open the Newton mini Mandelbrot example</a>
+          </article>
         </div>
       </section>
 
@@ -121,8 +158,39 @@
               filled with strands and bright knots that show where the orbits gather.</p>
             <a class="learn-action" data-explorer-launch="examples" href="./?params=eyJjZW50ZXIiOlt7ImJpZ0ludCI6Ii05MjIzMzcyMDM2ODU0Nzc1ODA4Iiwic2NhbGUiOjY0fSx7ImJpZ0ludCI6IjAiLCJzY2FsZSI6NjR9XSwiem9vbSI6eyJiaWdJbnQiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNjYWxlIjo2NH0sIm1heF9pdGVyIjoxMDAwLCJzbW9vdGgiOnRydWUsImZyYWN0YWxUeXBlIjoibWFuZGVsYnJvdCIsImZyYWN0YWxMYWJlbCI6Ik1hbmRlbGJyb3QiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjAiLCJpdGVyYXRpb25GdW5jdGlvbiI6InoqeiArIGMiLCJ6MCI6WzAsMF0sInBhbGV0dGUiOnsiaWQiOiJtYW5kZWxicm90IiwiZGVuc2l0eSI6IjEiLCJyb3RhdGUiOiIwIn0sImVzY2FwZVJhZGl1cyI6NCwiY29udHJvbHMiOnsiZ3B1Ijp0cnVlLCJmdWxscmVzIjpmYWxzZSwic3VwZXJzYW1wbGluZyI6IjAiLCJvcmJpdC10b2dnbGUiOmZhbHNlLCJvcmJpdC1tb2RlIjoibGluZXMrZG90cyIsIm9yYml0LWdyYWRpZW50LXRvZ2dsZSI6ZmFsc2UsImNvb3JkaW5hdGUtZ3JpZC10b2dnbGUiOmZhbHNlLCJkZXRhaWwtdG9nZ2xlIjpmYWxzZSwianVsaWEtdG9nZ2xlIjpmYWxzZSwiYnVkZGhhLWdwdSI6dHJ1ZSwiYnVkZGhhLWl0ZXJhdGlvbnMiOiIzMDAwMDAwIiwiYnVkZGhhLXBhbGV0dGUiOiJQcmVzZXQtMDEiLCJidWRkaGFNb2RlIjoiYW50aWJ1ZGRoYSIsImJ1ZGRoYS1iYW5kbW9kZSI6InBlclRyYWplY3RvcnkiLCJidWRkaGEtc2FtcGxpbmctcmFuZ2UiOiJjdXJyZW50IiwiYnVkZGhhLWJyaWdodG5lc3MiOiIzIiwiYnVkZGhhLWdhbW1hIjoiMC43NSIsImJ1ZGRoYS1kcmF3LXNwZWVkIjoiMCIsImJ1ZGRoYS1wb2ludC1iYXRjaC1zaXplIjoiNjQiLCJidWRkaGEtY29udGludW91cyI6ZmFsc2UsImJ1ZGRoYS1maXhlZC1zYW1wbGVzIjpmYWxzZSwiYW5pbS1zcGVlZCI6IjAuMTUiLCJhbmltLWZwcyI6IjMwIiwiYW5pbS1hdXRvLWFkanVzdCI6ZmFsc2UsImFuaW0tbWluLWl0ZXJhdGlvbnMiOiIiLCJhbmltLWVuYWJsZSI6ZmFsc2V9LCJqdWxpYVZpZXciOnsiY2VudGVyIjpbeyJiaWdJbnQiOiIwIiwic2NhbGUiOjY0fSx7ImJpZ0ludCI6IjAiLCJzY2FsZSI6NjR9XSwiem9vbSI6eyJiaWdJbnQiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNjYWxlIjo2NH19LCJidWRkaGFWaWV3Ijp0cnVlLCJjdXN0b21Db2xvcnMiOnsibWFuZGVsYnJvdCI6WyIjMDAwNzY0IiwiIzIwNmJjYiIsIiNlZGZmZmYiLCIjZmZhYTAwIiwiIzAwMDIwMCIsIiMwMDAwMDAiXSwib3JiaXRUcmFwIjp7ImNvc2luZV9yZ2IiOlsiIzAwMjU4MCIsIiNmZmRhODAiXSwiaHNsX2NhcHR1cmUiOlsiI2ZmMDAwMCJdLCJ0aWFfdHJpYW5nbGUiOlsiIzAwMDAwMCIsIiMzM2NjMzMiLCIjZmZmZmZmIl0sImluc2lkZSI6WyIjMDAwMDAwIl19LCJidWRkaGEiOlsiIzAwNDM3MCIsIiMwMGIzYTciLCIjY2NjNTAwIiwiI2U2M2EwZiJdfSwib3JiaXRUcmFwIjp7InRyYXBTcGVjIjp7Im1vZGUiOiJkaXN0YW5jZV9jbG9zZXN0Iiwic2hhcGUiOiJyaW5nIiwidHgiOjAsInR5IjowLCJzaXplIjowLjUsImFuZ2xlIjowLCJiaXRtYXBCYWNrZ3JvdW5kQ29sb3IiOiIjMDAyNTgwIiwidGhyZXNob2xkIjowLjUsInN0YXJ0SXRlciI6MCwiY2FwdHVyZVN0ZXAiOjF9LCJjb2xvclBhdHRlcm4iOiJjb3NpbmVfcmdiIiwicGF0dGVyblNldHRpbmdzIjp7ImNvc2luZV9yZ2IiOnsiY3ljbGVzIjozfSwidGlhX3RyaWFuZ2xlIjp7ImN5Y2xlcyI6NH19fX0%3D">Open Anti-Buddhabrot in Explorer</a>
           </article>
+          <article id="nebula-dragon-buddhabrot">
+            <h3>Nebula Dragon (Buddhabrot)</h3>
+            <img src="./images/nebula-dragon-buddhabrot.webp" width="800" height="600" loading="lazy"
+              alt="Bright orange swirls and scattered points form a nebula on a black background" />
+            <p data-copy="nebula-dragon-buddhabrot">The rule <code>rotate(c,-n)*(z+1/z)</code> turns <code>c</code> clockwise by <code>n</code> radians before multiplying it by the sum of <code>z</code> and its reciprocal. The orbit starts at one. In Buddhabrot view, overlapping escape paths build up the bright knots and wisps. Open the example to start a finite render.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjAiLCJzY2FsZSI6NjR9LHsiYmlnSW50IjoiMCIsInNjYWxlIjo2NH1dLCJ6b29tIjp7ImJpZ0ludCI6IjEyNTQzNzg1OTcwMTIyNDk2MDAwIiwic2NhbGUiOjY0fSwibWF4X2l0ZXIiOjI1Niwic21vb3RoIjp0cnVlLCJmcmFjdGFsVHlwZSI6ImN1c3RvbSIsImZyYWN0YWxMYWJlbCI6Ik5lYnVsYSBEcmFnb24oQnVkZGhhYnJvdCkiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjQ5IiwiaXRlcmF0aW9uRnVuY3Rpb24iOiJyb3RhdGUoYywtbikqKHorMS96KSIsInowIjpbMSwwXSwicGFsZXR0ZSI6eyJpZCI6Im1hbmRlbGJyb3QiLCJkZW5zaXR5IjoiMSIsInJvdGF0ZSI6IjAifSwiZXNjYXBlUmFkaXVzIjo0LCJjb250cm9scyI6eyJncHUiOnRydWUsImZ1bGxyZXMiOmZhbHNlLCJzdXBlcnNhbXBsaW5nIjoiMCIsIm9yYml0LXRvZ2dsZSI6ZmFsc2UsImNvb3JkaW5hdGUtZ3JpZC10b2dnbGUiOmZhbHNlLCJkZXRhaWwtdG9nZ2xlIjpmYWxzZSwianVsaWEtdG9nZ2xlIjpmYWxzZSwiYnVkZGhhLWdwdSI6dHJ1ZSwiYnVkZGhhLWl0ZXJhdGlvbnMiOiIyMjUwMDAwIiwiYnVkZGhhLXBhbGV0dGUiOiJQcmVzZXQtMDEiLCJidWRkaGFNb2RlIjoiYnVkZGhhIiwiYnVkZGhhLWJhbmRtb2RlIjoicGVyVHJhamVjdG9yeSIsImJ1ZGRoYS1zYW1wbGluZy1yYW5nZSI6ImN1cnJlbnQiLCJidWRkaGEtYnJpZ2h0bmVzcyI6IjEiLCJidWRkaGEtZ2FtbWEiOiIxLjUiLCJidWRkaGEtY29udGludW91cyI6ZmFsc2UsImJ1ZGRoYS1maXhlZC1zYW1wbGVzIjpmYWxzZX0sImJ1ZGRoYVZpZXciOnRydWV9">Open Nebula Dragon in Explorer</a>
+          </article>
         </div>
       </section>
+
+      <section id="orbit-period">
+        <h2>Orbit period coloring</h2>
+        <div class="example-grid">
+          <article id="orbit-period-labels">
+            <h3>Mandelbrot Set</h3>
+            <img src="./images/orbit-period-labels.webp" width="800" height="600" loading="lazy"
+              alt="Mandelbrot regions labeled 1, 2 and 3, in teal, yellow and purple" />
+            <p data-copy="orbit-period-labels">The <strong>Orbit Period (Labels)</strong> palette colors orbits of <code>z*z + c</code> by the period they approach. A period of <code>2</code> means the orbit approaches a cycle that repeats every two steps. Find the label <code>1</code> in the main cardioid, <code>2</code> in the round bulb on the left, and <code>3</code> in the smaller bulbs above and below.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=eyJjZW50ZXIiOlt7ImJpZ0ludCI6Ii0xNDQxMTUxODgwNzU4NTU4NzIiLCJzY2FsZSI6NTh9LHsiYmlnSW50IjoiMCIsInNjYWxlIjo1OH1dLCJ6b29tIjp7ImJpZ0ludCI6IjI4ODIzMDM3NjE1MTcxMTc0NCIsInNjYWxlIjo1OH0sIm1heF9pdGVyIjoxMDAwLCJzbW9vdGgiOnRydWUsImZyYWN0YWxUeXBlIjoibWFuZGVsYnJvdCIsImZyYWN0YWxMYWJlbCI6Ik1hbmRlbGJyb3QiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjAiLCJpdGVyYXRpb25GdW5jdGlvbiI6InoqeiArIGMiLCJ6MCI6WzAsMF0sInBhbGV0dGUiOnsiaWQiOiJvcmJpdF9wZXJpb2RfbGFiZWxzIiwiZGVuc2l0eSI6IjEiLCJyb3RhdGUiOiIwIn0sImVzY2FwZVJhZGl1cyI6NCwiY29udHJvbHMiOnsiZ3B1Ijp0cnVlLCJmdWxscmVzIjpmYWxzZSwic3VwZXJzYW1wbGluZyI6IjAiLCJvcmJpdC10b2dnbGUiOmZhbHNlLCJvcmJpdC1tb2RlIjoibGluZXMrZG90cyIsIm9yYml0LWdyYWRpZW50LXRvZ2dsZSI6ZmFsc2UsImNvb3JkaW5hdGUtZ3JpZC10b2dnbGUiOmZhbHNlLCJkZXRhaWwtdG9nZ2xlIjpmYWxzZSwianVsaWEtdG9nZ2xlIjpmYWxzZSwiYnVkZGhhLWdwdSI6dHJ1ZSwiYnVkZGhhLWl0ZXJhdGlvbnMiOiIzMDAwMDAwIiwiYnVkZGhhLXBhbGV0dGUiOiJQcmVzZXQtMDEiLCJidWRkaGFNb2RlIjoiYnVkZGhhIiwiYnVkZGhhLWJhbmRtb2RlIjoicGVyVHJhamVjdG9yeSIsImJ1ZGRoYS1zYW1wbGluZy1yYW5nZSI6ImN1cnJlbnQiLCJidWRkaGEtYnJpZ2h0bmVzcyI6IjEiLCJidWRkaGEtZ2FtbWEiOiIxLjUiLCJidWRkaGEtZHJhdy1zcGVlZCI6IjAiLCJidWRkaGEtcG9pbnQtYmF0Y2gtc2l6ZSI6IjY0IiwiYnVkZGhhLWNvbnRpbnVvdXMiOmZhbHNlLCJidWRkaGEtZml4ZWQtc2FtcGxlcyI6ZmFsc2UsImFuaW0tc3BlZWQiOiIwLjE1IiwiYW5pbS1mcHMiOiIzMCIsImFuaW0tYXV0by1hZGp1c3QiOmZhbHNlLCJhbmltLW1pbi1pdGVyYXRpb25zIjoiIiwiYW5pbS1lbmFibGUiOmZhbHNlfSwianVsaWFWaWV3Ijp7ImNlbnRlciI6W3siYmlnSW50IjoiMCIsInNjYWxlIjo2NH0seyJiaWdJbnQiOiIwIiwic2NhbGUiOjY0fV0sInpvb20iOnsiYmlnSW50IjoiMTg0NDY3NDQwNzM3MDk1NTE2MTYiLCJzY2FsZSI6NjR9fSwiYnVkZGhhVmlldyI6ZmFsc2UsImN1c3RvbUNvbG9ycyI6eyJtYW5kZWxicm90IjpbIiMwMDA3NjQiLCIjMjA2YmNiIiwiI2VkZmZmZiIsIiNmZmFhMDAiLCIjMDAwMjAwIiwiIzAwMDAwMCJdLCJvcmJpdFRyYXAiOnsiY29zaW5lX3JnYiI6WyIjMDAyNTgwIiwiI2ZmZGE4MCJdLCJoc2xfY2FwdHVyZSI6WyIjZmYwMDAwIl0sInRpYV90cmlhbmdsZSI6WyIjMDAwMDAwIiwiIzMzY2MzMyIsIiNmZmZmZmYiXSwiaW5zaWRlIjpbIiMwMDAwMDAiXX0sImJ1ZGRoYSI6WyIjMDA0MzcwIiwiIzAwYjNhNyIsIiNjY2M1MDAiLCIjZTYzYTBmIl19LCJvcmJpdFRyYXAiOnsidHJhcFNwZWMiOnsibW9kZSI6ImRpc3RhbmNlX2Nsb3Nlc3QiLCJzaGFwZSI6InJpbmciLCJ0eCI6MCwidHkiOjAsInNpemUiOjAuNSwiYW5nbGUiOjAsImJpdG1hcEJhY2tncm91bmRDb2xvciI6IiMwMDI1ODAiLCJ0aHJlc2hvbGQiOjAuNSwic3RhcnRJdGVyIjowLCJjYXB0dXJlU3RlcCI6MX0sImNvbG9yUGF0dGVybiI6ImNvc2luZV9yZ2IiLCJwYXR0ZXJuU2V0dGluZ3MiOnsiY29zaW5lX3JnYiI6eyJjeWNsZXMiOjN9LCJ0aWFfdHJpYW5nbGUiOnsiY3ljbGVzIjo0fX19fQ%3D%3D">Open the orbit period example</a>
+          </article>
+          <article id="burning-ship-orbit-period">
+            <h3>Burning Ship fractal</h3>
+            <img src="./images/burning-ship-orbit-period.webp" width="800" height="600" loading="lazy"
+              alt="Purple, blue and green orbit-period regions along an enlarged Burning Ship boundary" />
+            <p data-copy="burning-ship-orbit-period">Zoom in on the Burning Ship boundary with the <strong>Orbit Period</strong> palette. Each color distinguishes orbits that approach a cycle of a different length. Look for the smaller blue and green regions along the edge of the large purple region, and compare these bands with the escape-time colors of the earlier Burning Ship example.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=eyJjZW50ZXIiOlt7ImJpZ0ludCI6Ii01MDcwODM3MDA3NjM3MDY0NzEiLCJzY2FsZSI6NTh9LHsiYmlnSW50IjoiLTQ1MDc5MjMwODMwMTI3NzEiLCJzY2FsZSI6NTh9XSwiem9vbSI6eyJiaWdJbnQiOiIxOTAyMzIwNDgyNjAxMjk3NTEwNCIsInNjYWxlIjo1OH0sIm1heF9pdGVyIjoxMDAwLCJzbW9vdGgiOnRydWUsImZyYWN0YWxUeXBlIjoiY3VzdG9tIiwiZnJhY3RhbExhYmVsIjoiQnVybmluZyBTaGlwIiwiZnJhY3RhbERhdGFQcmVzZXRJbmRleCI6InByZXNldDoxIiwiaXRlcmF0aW9uRnVuY3Rpb24iOiIofFJlKHopfCAtIGkqfEltKHopfCleMiArIGMiLCJ6MCI6WzAsMF0sInBhbGV0dGUiOnsiaWQiOiJvcmJpdF9wZXJpb2QiLCJkZW5zaXR5IjoiMSIsInJvdGF0ZSI6IjAifSwiZXNjYXBlUmFkaXVzIjo0LCJjb250cm9scyI6eyJncHUiOnRydWUsImZ1bGxyZXMiOmZhbHNlLCJzdXBlcnNhbXBsaW5nIjoiMCIsIm9yYml0LXRvZ2dsZSI6ZmFsc2UsIm9yYml0LW1vZGUiOiJsaW5lcytkb3RzIiwib3JiaXQtZ3JhZGllbnQtdG9nZ2xlIjpmYWxzZSwiY29vcmRpbmF0ZS1ncmlkLXRvZ2dsZSI6ZmFsc2UsImRldGFpbC10b2dnbGUiOmZhbHNlLCJqdWxpYS10b2dnbGUiOmZhbHNlLCJidWRkaGEtZ3B1Ijp0cnVlLCJidWRkaGEtaXRlcmF0aW9ucyI6IjMwMDAwMDAiLCJidWRkaGEtcGFsZXR0ZSI6IlByZXNldC0wMSIsImJ1ZGRoYU1vZGUiOiJidWRkaGEiLCJidWRkaGEtYmFuZG1vZGUiOiJwZXJUcmFqZWN0b3J5IiwiYnVkZGhhLXNhbXBsaW5nLXJhbmdlIjoiY3VycmVudCIsImJ1ZGRoYS1icmlnaHRuZXNzIjoiMSIsImJ1ZGRoYS1nYW1tYSI6IjEuNSIsImJ1ZGRoYS1kcmF3LXNwZWVkIjoiMCIsImJ1ZGRoYS1wb2ludC1iYXRjaC1zaXplIjoiNjQiLCJidWRkaGEtY29udGludW91cyI6ZmFsc2UsImJ1ZGRoYS1maXhlZC1zYW1wbGVzIjpmYWxzZSwiYW5pbS1zcGVlZCI6IjAuMTUiLCJhbmltLWZwcyI6IjMwIiwiYW5pbS1hdXRvLWFkanVzdCI6ZmFsc2UsImFuaW0tbWluLWl0ZXJhdGlvbnMiOiIiLCJhbmltLWVuYWJsZSI6ZmFsc2V9LCJqdWxpYVZpZXciOnsiY2VudGVyIjpbeyJiaWdJbnQiOiIwIiwic2NhbGUiOjY0fSx7ImJpZ0ludCI6IjAiLCJzY2FsZSI6NjR9XSwiem9vbSI6eyJiaWdJbnQiOiIxODQ0Njc0NDA3MzcwOTU1MTYxNiIsInNjYWxlIjo2NH19LCJidWRkaGFWaWV3IjpmYWxzZSwiY3VzdG9tQ29sb3JzIjp7Im1hbmRlbGJyb3QiOlsiIzAwMDc2NCIsIiMyMDZiY2IiLCIjZWRmZmZmIiwiI2ZmYWEwMCIsIiMwMDAyMDAiLCIjMDAwMDAwIl0sIm9yYml0VHJhcCI6eyJjb3NpbmVfcmdiIjpbIiMwMDI1ODAiLCIjZmZkYTgwIl0sImhzbF9jYXB0dXJlIjpbIiNmZjAwMDAiXSwidGlhX3RyaWFuZ2xlIjpbIiMwMDAwMDAiLCIjMzNjYzMzIiwiI2ZmZmZmZiJdLCJpbnNpZGUiOlsiIzAwMDAwMCJdfSwiYnVkZGhhIjpbIiMwMDQzNzAiLCIjMDBiM2E3IiwiI2NjYzUwMCIsIiNlNjNhMGYiXX0sIm9yYml0VHJhcCI6eyJ0cmFwU3BlYyI6eyJtb2RlIjoiZGlzdGFuY2VfY2xvc2VzdCIsInNoYXBlIjoicmluZyIsInR4IjowLCJ0eSI6MCwic2l6ZSI6MC41LCJhbmdsZSI6MCwiYml0bWFwQmFja2dyb3VuZENvbG9yIjoiIzAwMjU4MCIsInRocmVzaG9sZCI6MC41LCJzdGFydEl0ZXIiOjAsImNhcHR1cmVTdGVwIjoxfSwiY29sb3JQYXR0ZXJuIjoiY29zaW5lX3JnYiIsInBhdHRlcm5TZXR0aW5ncyI6eyJjb3NpbmVfcmdiIjp7ImN5Y2xlcyI6M30sInRpYV90cmlhbmdsZSI6eyJjeWNsZXMiOjR9fX19">Open the Burning Ship orbit period example</a>
+          </article>
+        </div>
+      </section>
+
       <section>
         <h2>Orbit Trap coloring</h2>
         <p data-copy="trap-intro">Imagine placing a cross in the plane and measuring how far each step of an orbit lands from it.

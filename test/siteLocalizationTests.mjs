@@ -3,7 +3,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { functionPresets } from '../functionPresets.mjs'
 import localization from '../locales/site.cjs'
+import { decodePermalinkSettings } from '../settingsState.mjs'
 
 const { languages, pageRoutes, renderPage, renderSitemap } = localization
 const site = 'https://fractal-laboratory.com'
@@ -61,8 +64,67 @@ test('日本語版もアプリの入力値と作例の再現設定を保つ', ()
   const payloads = (html) => Array.from(html.matchAll(/href="\.\/\?params=([^"]+)"/g), (match) => match[1])
   const examples = renderPage('ja', 'examples.html')
   assert.match(examples, /<h1>フラクタルの作例と数式<\/h1>/)
-  assert.equal(payloads(examples).length, 8)
+  assert.equal(payloads(examples).length, 14)
   assert.deepEqual(payloads(examples), payloads(renderPage('en', 'examples.html')))
+})
+
+test('追加作例は全言語で同じプリセット・描画設定と対応する画像を使う', () => {
+  const expected = [
+    ['riemann-zeta', 'Riemann zeta', 'mandelbrot'],
+    ['newton-zeta-zeros', 'Newton · Zeta Zeros', 'convergence'],
+    ['newton-mandelbrot-copy', 'Newton · Mandelbrot Copy', 'convergence'],
+    ['nebula-dragon-buddhabrot', 'Nebula Dragon(Buddhabrot)', 'mandelbrot'],
+    ['orbit-period-labels', 'Mandelbrot', 'orbit_period_labels'],
+    ['burning-ship-orbit-period', 'Burning Ship', 'orbit_period'],
+  ]
+  const requestedViews = {
+    'riemann-zeta': { title: { en: 'Riemann zeta function', ja: 'リーマンゼータ関数' }, grid: true, center: ['3989126032353527633', '-260310203544704015838'], zoom: '28319012811845586681', scale: 64 },
+    'orbit-period-labels': { title: { en: 'Mandelbrot Set', ja: 'マンデルブロ集合' }, grid: false, center: ['-144115188075855872', '0'], zoom: '288230376151711744', scale: 58 },
+    'burning-ship-orbit-period': { title: { en: 'Burning Ship fractal', ja: 'バーニングシップ・フラクタル' }, grid: false, center: ['-507083700763706471', '-4507923083012771'], zoom: '19023204826012975104', scale: 58 },
+  }
+  for (const [path, { language }] of routes.filter(([, route]) => route.file === 'examples.html')) {
+    const html = renderPage(language, 'examples.html')
+    for (const [id, presetLabel, paletteId] of expected) {
+      const article = html.split(`<article id="${id}">`)[1]?.split('</article>')[0]
+      assert.ok(article, `${language}/${id}`)
+      const image = article.match(/src="([^"]+)" width="800" height="600" loading="lazy"\s+alt="([^"]+)"/)
+      assert.ok(image, `${language}/${id}: preview`)
+      assert.equal(new URL(image[1], site + path).pathname, `/images/${id}.webp`)
+      const file = readFileSync(new URL(`../images/${id}.webp`, import.meta.url))
+      assert.equal(file.toString('ascii', 8, 12), 'WEBP')
+      if (language === 'ja') {
+        assert.match(image[2], /[一-龯ぁ-んァ-ン]/)
+        assert.match(article.match(/<h3>([^<]+)<\/h3>/)?.[1], /[一-龯ぁ-んァ-ン]/)
+      }
+      const href = article.match(/href="([^"]*\?params=[^"]+)"/)?.[1]
+      const link = new URL(href, site + path)
+      assert.equal(link.pathname, languages[language].prefix + '/')
+      const settings = decodePermalinkSettings(link.searchParams.get('params'))
+      const presetIndex = functionPresets.findIndex(({ label }) => label === presetLabel)
+      assert.ok(presetIndex >= 0)
+      const preset = functionPresets[presetIndex]
+      assert.equal(settings.fractalType, preset.fractalType ?? 'custom')
+      assert.equal(settings.fractalDataPresetIndex, `preset:${presetIndex}`)
+      assert.equal(settings.iterationFunction, preset.expr)
+      assert.doesNotThrow(() => compileIterationFunction(settings.iterationFunction))
+      assert.deepEqual(settings.z0, [preset.z0Real ?? 0, preset.z0Imag ?? 0])
+      assert.equal(settings.palette.id, paletteId)
+      const view = requestedViews[id]
+      if (view) {
+        assert.ok(article.includes('<h3>' + view.title[language] + '</h3>'))
+        assert.deepEqual(settings.center, view.center.map((bigInt) => ({ bigInt, scale: view.scale })))
+        assert.deepEqual(settings.zoom, { bigInt: view.zoom, scale: view.scale })
+        assert.equal(settings.controls['coordinate-grid-toggle'], view.grid)
+        assert.equal(settings.controls.gpu, true)
+        assert.equal(settings.max_iter, 1000)
+      }
+      assert.equal(settings.buddhaView, id === 'nebula-dragon-buddhabrot')
+      if (settings.buddhaView) {
+        assert.equal(settings.controls.buddhaMode, 'buddha')
+        assert.equal(settings.controls['buddha-continuous'], false)
+      }
+    }
+  }
 })
 
 test('言語別ページでも共通のスタイルシートとスクリプトを参照する', (testContext) => {
