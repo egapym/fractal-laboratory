@@ -1,5 +1,5 @@
 // 開発環境での操作を公開サイトの計測に含めない。
-const measurementId = 'G-JECXMJTF47'
+const measurementId = 'G-PQWYK3WXEK'
 const pageLocation = new URL(window.location.href)
 const siteLanguage = document.documentElement.lang
 pageLocation.search = ''
