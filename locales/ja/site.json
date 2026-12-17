@@ -44,7 +44,7 @@
     "Iteration function (z: current value, c: constant)": "繰り返し計算する式（z：現在の値、c：定数）",
     "Iteration Function": "反復式",
     "e.g., z*z + c": "例: z*z + c",
-    "Custom iteration function. Click the help button below for available symbols, meanings, and examples. Changes apply when you leave the field.": "式を入力して欄の外を選ぶと、描画に反映されます。使用できる記号や関数は「反復式の書き方」で確認できます。",
+    "Custom iteration function. Ctrl+↑/↓ on a number adjusts its last written digit and applies the formula immediately. Other edits apply when you leave the field. See the help button below for symbols and examples.": "数値にカーソルを置いて Ctrl+↑/↓ を押すと、末尾の桁を1ずつ増減してすぐに描画に反映します。通常の編集は欄の外を選ぶと反映されます。記号や例は「反復式の書き方」で確認できます。",
     "Initial z0 for iteration": "反復の初期値 z0",
     "Real part of the initial z0 value for iteration (default: 0)": "初期値 z0 の実部（既定値: 0）",
     "Imaginary part of the initial z0 value for iteration (default: 0)": "初期値 z0 の虚部（既定値: 0）",

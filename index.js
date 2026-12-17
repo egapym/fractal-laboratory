@@ -19,7 +19,7 @@ import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
 } from './buddhaPalettes.mjs'
-import { compileIterationFunction, getIterationHistoryRequirements, getQuadraticOrbitVariant, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
+import { compileIterationFunction, getIterationHistoryRequirements, getQuadraticOrbitVariant, isConvergenceIteration, stepIterationNumber, usesIterationHistory } from './customFunctionParser.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
@@ -9715,6 +9715,23 @@ function initListeners() {
     // 次回の focus/blur/change で変化判定できるよう、適用済み値を記録する
     lastIterationFunctionValue = value
   }
+  DOM.iterationFunctionInput.addEventListener('keydown', (event) => {
+    if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing ||
+        (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+    const field = event.currentTarget
+    const { selectionStart, selectionEnd, selectionDirection } = field
+    const edit = stepIterationNumber(field.value, selectionStart, selectionEnd, event.key === 'ArrowUp' ? 1 : -1)
+    if (!edit) return
+
+    event.preventDefault()
+    field.setRangeText(edit.text, edit.start, edit.end)
+    // 桁上がりや符号の変化後も同じ数値でキーを連打できるようにする。
+    const offset = (pos) => pos === edit.start ? pos : Math.max(edit.start, pos + edit.text.length - (edit.end - edit.start))
+    field.setSelectionRange(offset(selectionStart), offset(selectionEnd), selectionDirection)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    applyIterationFunction(field.value)
+  })
+
   DOM.iterationFunctionInput.addEventListener('change', (event) => {
     const newVal = event.target.value
     if (newVal !== lastIterationFunctionValue) {

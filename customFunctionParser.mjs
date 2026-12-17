@@ -307,6 +307,46 @@ const formulaNames = new Set([
   'converge',
 ])
 
+// 指数部を固定し、仮数の末尾を整数として増減すると、丸め誤差も末尾のゼロの消失も起きない。
+function stepMagnitude(literal, negative, direction) {
+  const [mantissa, exponent = ''] = literal.split(/(?=[eE])/)
+  const [whole, fraction] = mantissa.split('.')
+  const decimals = fraction?.length ?? 0
+  const units = BigInt(whole + (fraction ?? '')) * (negative ? -1n : 1n) + BigInt(direction)
+  const digits = (units < 0n ? -units : units).toString().padStart(decimals + 1, '0')
+  let integer = digits.slice(0, digits.length - decimals)
+  if (!whole && integer === '0') integer = ''
+  const decimalPart = fraction == null ? '' : '.' + digits.slice(digits.length - decimals)
+  return (units < 0n ? '-' : '') + integer + decimalPart + exponent
+}
+
+// 数字を含む識別子・指数表記は分割しない。単項マイナスと二項の減算を区別する。
+export function stepIterationNumber(source, selectionStart, selectionEnd, direction) {
+  let expectsOperand = true
+  let minus = -1
+  for (const match of source.matchAll(/[a-z_]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\S/gi)) {
+    const [token] = match
+    const at = match.index
+    if (/^[\d.]/.test(token) && token !== '.') {
+      const start = minus >= 0 ? minus : at
+      const end = at + token.length
+      // 単項符号と数字の間の空白には反応しない。
+      if (selectionStart >= start && selectionEnd <= end &&
+          !(selectionStart > start && selectionStart < at && selectionEnd < at)) {
+        const stepped = stepMagnitude(token, minus >= 0, direction)
+        // 負号が残る場合、負号と数字の間に書かれていた空白も保つ。
+        const text = minus >= 0 && stepped.startsWith('-')
+          ? '-' + source.slice(start + 1, at) + stepped.slice(1) : stepped
+        return { start, end, text }
+      }
+    }
+    if (at > selectionEnd) break
+    minus = token === '-' && expectsOperand ? at : -1
+    if (token !== '|') expectsOperand = /^[,(+*/^=;:-]$/.test(token)
+  }
+  return null
+}
+
 function normalizeFormulaInput(input) {
   if (typeof input !== 'string' || input.length > MAX_FORMULA_PROGRAM_LENGTH || !input.trim()) {
     throw new Error('Invalid iteration function length')

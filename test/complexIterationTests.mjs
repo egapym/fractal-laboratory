@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
-import { compileIterationFunction, isConvergenceIteration } from '../customFunctionParser.mjs'
+import { compileIterationFunction, isConvergenceIteration, stepIterationNumber } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
@@ -283,4 +283,40 @@ test('convergence preserves the terminal point and composes with history and the
   for (const invalid of ['converge(z,z,z)', 'converge(z,,z,z,1)', 'converge(z,z,z,1)+z', 'z+converge(z,z,z,1)']) {
     assert.throws(() => compileIterationFunction(invalid), invalid)
   }
+})
+
+function step(marked, direction = 1) {
+  const start = marked.indexOf('▏')
+  assert.notEqual(start, -1)
+  const source = marked.replace('▏', '')
+  const edit = stepIterationNumber(source, start, start, direction)
+  return edit ? source.slice(0, edit.start) + edit.text + source.slice(edit.end) : null
+}
+
+test('整数と小数を最小の表記桁で増減する', () => {
+  assert.equal(step('z^3▏ + 0.4*c'), 'z^4 + 0.4*c')
+  assert.equal(step('z^3 + ▏0.4*c', -1), 'z^3 + 0.3*c')
+  assert.equal(step('0.▏40'), '0.41')
+  assert.equal(step('0.▏99'), '1.00')
+  assert.equal(step('1.▏00', -1), '0.99')
+  assert.equal(step('9007199254740992▏'), '9007199254740993')
+})
+
+test('負号、減算、科学表記を区別する', () => {
+  assert.equal(step('(-0.▏1)'), '(0.0)')
+  assert.equal(step('0.▏0', -1), '-0.1')
+  assert.equal(step('z - 0.▏4'), 'z - 0.5')
+  assert.equal(step('z * - 0.4▏'), 'z * - 0.3')
+  assert.equal(step('z^(-.▏9)', -1), 'z^(-1.0)')
+  assert.equal(step('|-0.▏4|'), '|-0.3|')
+  assert.equal(step('z + 1.20E-▏3'), 'z + 1.21E-3')
+  assert.equal(step('2▏i + c'), '3i + c')
+})
+
+test('識別子内の数字・式全体にまたがる選択・空白は変更しない', () => {
+  assert.equal(step('abs▏2(z)'), null)
+  assert.equal(step('3 + ▏  c'), null)
+  assert.equal(step('z +\n▏  c'), null)
+  assert.equal(stepIterationNumber('3 + 0.4', 0, 7, 1), null)
+  assert.deepEqual(stepIterationNumber('3 + 0.4', 4, 7, -1), { start: 4, end: 7, text: '0.3' })
 })
