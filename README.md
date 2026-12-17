@@ -44,6 +44,26 @@ node server.js
 http://localhost:3030
 ```
 
+## Deploying to Cloudflare Pages
+
+Use the existing Git-integrated Pages project with these build settings.
+
+| Setting | Value |
+| --- | --- |
+| Production branch | `main` |
+| Framework preset | None |
+| Root directory | Repository root (leave blank) |
+| Build command | `bash .github/pages-build/build.sh` |
+| Build output directory | `dist` |
+| Environment variable | `NODE_VERSION=24` |
+
+Run the same build command locally with Node.js 24 from the repository root.
+It installs the locked build tools, recreates `dist/` with the tracked public assets,
+generates the localized pages and sitemap, and minifies HTML, CSS, and JavaScript.
+For Direct Upload projects, build locally and upload the contents of `dist/`.
+The built explorer runs on `https://fractal-laboratory.com`. Use `node server.js`
+when testing the explorer on localhost.
+
 ## Adding a language
 
 The English HTML files at the repository root are the page templates. Register a new language in

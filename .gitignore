@@ -3,6 +3,7 @@
 *.wasm
 local
 node_modules
+/dist/
 buddhabrotWorker.js
 .vscode
 AGENTS.md
