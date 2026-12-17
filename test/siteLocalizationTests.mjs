@@ -80,3 +80,21 @@ test('言語別ページでも共通のスタイルシートとスクリプト�
   writeFileSync(join(templates, 'index.html'), source.replaceAll('"./bootstrap.', '"bootstrap.'))
   assert.deepEqual(assets(renderPage('ja', 'index.html', templates), '/ja/'), english)
 })
+
+test('公開版のアプリにだけ言語別の公式サイト案内と起動ガードを含める', () => {
+  const published = { published: true }
+  for (const [language, url] of [['en', site + '/'], ['ja', site + '/ja/']]) {
+    const app = renderPage(language, 'index.html', undefined, published)
+    assert.match(app, /id="official-site-notice"/)
+    assert.match(app, /@layer official-site-guard/)
+    assert.ok(app.includes(`<a href="${url}">`))
+    assert.ok(app.includes(language === 'ja' ? '公式サイトで開く' : 'Open the official website'))
+    assert.match(app, /src="(?:\.\/|\/)published-app\.mjs"/)
+    assert.doesNotMatch(app, /src="(?:\.\/|\/)index\.js"/)
+
+    const local = renderPage(language, 'index.html')
+    assert.doesNotMatch(local, /official-site-notice|published-app\.mjs/)
+    assert.match(local, /src="(?:\.\/|\/)index\.js"/)
+    assert.doesNotMatch(renderPage(language, 'user-guide.html', undefined, published), /official-site-notice/)
+  }
+})

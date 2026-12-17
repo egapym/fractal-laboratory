@@ -18,6 +18,8 @@
     }
   },
   "messages": {
+    "Please use Mandelbrot Formula Explorer on the official website.": "Mandelbrot Formula Explorer は公式サイトからご利用ください。",
+    "Open the official website": "公式サイトで開く",
     "Support Mandelbrot Formula Explorer": "このツールを応援する",
     "SUPPORT": "応援する",
     "Explore and learn": "使い方と作例",

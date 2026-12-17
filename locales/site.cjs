@@ -61,7 +61,7 @@ function localizeTemplate(source, locale, currentPath) {
   })
 }
 
-function renderPage(language, file, sourceRoot = root) {
+function renderPage(language, file, sourceRoot = root, { published = false } = {}) {
   const locale = languages[language]
   const pathname = pagePath(language, file)
   let source = readTemplate(sourceRoot, file)
@@ -72,6 +72,22 @@ function renderPage(language, file, sourceRoot = root) {
   if (page?.body) {
     const body = readTemplate(join(__dirname, language), page.body).trim()
     source = source.replace(/<main\b[^>]*>[\s\S]*?<\/main>/, () => body)
+  }
+  if (published && file === 'index.html') {
+    // 保存時にスクリプトが欠けても、案内と公式サイトへのリンクを表示する。
+    source = source
+      .replace('</head>', `  <style>
+      @layer official-site-guard {
+        .site-header, #main { display: none !important }
+      }
+    </style>
+  </head>`)
+      .replace('<body id="app">', `<body id="app">
+    <main id="official-site-notice" class="container py-4">
+      <p>Please use Mandelbrot Formula Explorer on the official website.</p>
+      <a href="${origin + pathname}">Open the official website</a>
+    </main>`)
+      .replace('src="./index.js"', 'src="./published-app.mjs"')
   }
   source = source.replace(/(<(p|td|li)\b[^>]* data-copy="([^"]+)"[^>]*>)[^]*?(<\/\2>)/g,
     (match, start, _tag, id, end) => {
@@ -125,7 +141,7 @@ function renderSitemap() {
 function buildSite(destination) {
   // 既定言語の出力でテンプレートを上書きする前に、全言語を生成しておく。
   const pages = Object.entries(languages).flatMap(([language, locale]) =>
-    filenames.map((file) => [locale.prefix, file, renderPage(language, file, destination)]),
+    filenames.map((file) => [locale.prefix, file, renderPage(language, file, destination, { published: true })]),
   )
   for (const [prefix, file, html] of pages) {
     mkdirSync(join(destination, prefix), { recursive: true })
