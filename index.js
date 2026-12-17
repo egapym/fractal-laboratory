@@ -36,7 +36,7 @@ import * as palette from './palette.js'
 import { BAILOUT_SMOOTH, mandelbrot_high_precision } from './sharedCalculations.mjs'
 import { compileIterationToWGSL } from './wgslCompiler.mjs'
 import { WorkerContext } from './workerContext.mjs'
-import { createWorkerFrom } from './workerLoader.mjs'
+import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
 
 let preparedAnimation = null
 let preparedBuddhabrotParams = null
@@ -680,7 +680,7 @@ class MyWorker {
     this.workerReady = false
     this._pendingMessages = []
     this.worker = null
-    createWorkerFrom('worker.js', { type: 'module' })
+    createWorkerFrom(mandelbrotWorkerScript, { type: 'module' })
       .then((w) => {
         this.worker = w
         this.worker.onmessage = (msg) => {

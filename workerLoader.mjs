@@ -40,6 +40,12 @@ const ErrorHelpers = {
 
 const _blobUrlCache = new Map() // absoluteUrl -> Promise<string>
 
+// 公開ビルドでは生成した Worker ファイル名を埋め込む。
+export const mandelbrotWorkerScript = typeof FRACTAL_MANDELBROT_WORKER_URL === 'string'
+  ? FRACTAL_MANDELBROT_WORKER_URL : './worker.js'
+export const buddhabrotWorkerScript = typeof FRACTAL_BUDDHABROT_WORKER_URL === 'string'
+  ? FRACTAL_BUDDHABROT_WORKER_URL : './buddhabrotWorker.mjs'
+
 // テストページからも、このモジュールと同じ場所を基準に Worker のエントリーポイントを解決する。
 function _resolveAbsolute(scriptPath) {
   try {

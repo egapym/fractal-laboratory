@@ -6,7 +6,7 @@ import {
   getCustomFunctionWgslHelpers,
   wgslIterationStep,
 } from './wgslCompiler.mjs'
-import { createWorkerFrom } from './workerLoader.mjs'
+import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
 import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
 
 const WORKGROUP_X = 8
@@ -576,7 +576,7 @@ async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, s
   try {
     const jobs = Array.from({ length: Math.min(workerCount, bounds.length - 1) }, async () => {
       const lease = borrowWorker()
-      const worker = lease?.worker ?? (await createWorkerFrom('./worker.js'))
+      const worker = lease?.worker ?? (await createWorkerFrom(mandelbrotWorkerScript))
       if (!lease) {
         if (stopped) {
           worker.terminate()

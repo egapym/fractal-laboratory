@@ -10,7 +10,7 @@ mkdir -p dist
 # 追跡済みの公開用ファイルだけを成果物に含める。
 git ls-files -z -- ':(top,glob)*.html' ':(top,glob)*.css' \
   ':(top,glob)images/*.webp' bootstrap.bundle.min.js embedded-mode.js \
-  published-app.mjs site-analytics.mjs LICENSE favicon.ico robots.txt |
+  site-analytics.mjs LICENSE favicon.ico robots.txt |
   while IFS= read -r -d '' file; do
     mkdir -p "dist/$(dirname "$file")"
     cp "$file" "dist/$file"
@@ -20,12 +20,7 @@ build_tools=.github/pages-build/node_modules/.bin
 
 node locales/site.cjs dist
 
-# アプリと Worker の共通コードを共有し、遅延読み込み用チャンクも公開ディレクトリの直下に置く。
-"$build_tools/esbuild" index.js worker.js buddhabrotWorker.mjs \
-  --bundle --format=esm --splitting --outdir=dist
-
-# 出力の既定拡張子から、既存の Worker 起動 URL に合わせる。
-mv dist/buddhabrotWorker.js dist/buddhabrotWorker.mjs
+node .github/pages-build/bundle-assets.cjs
 
 find dist -type f \( -name '*.js' -o -name '*.mjs' \) ! -name '*.min.js' -print0 | while IFS= read -r -d '' file; do
   "$build_tools/terser" "$file" \

@@ -62,6 +62,9 @@ It installs the locked build tools, recreates `dist/` with the tracked public as
 and generates the localized pages and sitemap. It bundles the explorer and each
 Worker, keeps runtime translations and Buddhabrot WebGPU code available on demand,
 and minifies HTML, CSS, and JavaScript.
+Each build assigns new opaque names to JavaScript and CSS, including Worker
+entry points and dynamically loaded chunks. The build omits source maps and
+preserves the license notices in the vendored Bootstrap assets.
 The `functions/` directory at the repository root applies the CSP to HTML responses
 with a fresh nonce for Cloudflare JavaScript Detections. The build generates
 `dist/_routes.json` so scripts, images, and other assets use static delivery.

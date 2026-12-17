@@ -7,7 +7,7 @@
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import { getBuddhabrotSampleSeed } from './buddhabrotSampling.mjs'
-import { createWorkerFrom } from './workerLoader.mjs'
+import { buddhabrotWorkerScript, createWorkerFrom } from './workerLoader.mjs'
 
 // CPU 描画をやり直すときも待機中の Worker は再利用し、Render のたびにモジュールと依存先を取得するのを防ぐ。ページが所有し、停止・終了後に解放する。
 const idleWorkers = []
@@ -18,7 +18,7 @@ async function acquireWorker() {
 }
 
 async function createBuddhabrotWorker() {
-  const worker = await createWorkerFrom('buddhabrotWorker.mjs', { type: 'module' })
+  const worker = await createWorkerFrom(buddhabrotWorkerScript, { type: 'module' })
   worker.onerror = () => {
     const index = idleWorkers.indexOf(worker)
     if (index >= 0) idleWorkers.splice(index, 1)
