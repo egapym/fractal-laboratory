@@ -90,7 +90,7 @@ test('公開版のアプリにだけ言語別の公式サイト案内と起動�
   for (const [language, url] of [['en', site + '/'], ['ja', site + '/ja/']]) {
     const app = renderPage(language, 'index.html', undefined, published)
     assert.match(app, /id="official-site-notice"/)
-    assert.match(app, /@layer official-site-guard/)
+    assert.match(app, /<style id="official-site-guard">\s*@layer official-site-guard\s*\{\s*\.site-header, #main \{ display: none !important \}/)
     assert.ok(app.includes(`<a href="${url}">`))
     assert.ok(app.includes(language === 'ja'
       ? 'Fractal Laboratory は公式サイトからご利用ください。'

@@ -76,7 +76,7 @@ function renderPage(language, file, sourceRoot = root, { published = false } = {
   if (published && file === 'index.html') {
     // 保存時にスクリプトが欠けても、案内と公式サイトへのリンクを表示する。
     source = source
-      .replace('</head>', `  <style>
+      .replace('</head>', `  <style id="official-site-guard">
       @layer official-site-guard {
         .site-header, #main { display: none !important }
       }

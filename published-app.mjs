@@ -2,14 +2,10 @@ const notice = document.getElementById('official-site-notice')
 const officialSite = notice.querySelector('a')
 
 if (new URL(window.location.href).origin === officialSite.origin) {
-  // 保存したHTMLに案内が残るよう、公開サイトでの表示切り替えはCSSOMで行う。
+  // 保存したページには非表示ルールが残るよう、style 要素を変更せず CSSOM で適用を止める。
+  document.getElementById('official-site-guard').sheet.media.mediaText = 'not all'
   const runningStyle = new CSSStyleSheet()
-  runningStyle.replaceSync(`
-    @layer official-site-guard {
-      #app .site-header, #app #main { display: revert-layer !important }
-    }
-    #official-site-notice { display: none }
-  `)
+  runningStyle.replaceSync('#official-site-notice { display: none }')
   document.adoptedStyleSheets.push(runningStyle)
   await import('./index.js')
 }
