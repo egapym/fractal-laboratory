@@ -59,7 +59,9 @@ Use the existing Git-integrated Pages project with these build settings.
 
 Run the same build command locally with Node.js 24 from the repository root.
 It installs the locked build tools, recreates `dist/` with the tracked public assets,
-generates the localized pages and sitemap, and minifies HTML, CSS, and JavaScript.
+and generates the localized pages and sitemap. It bundles the explorer and each
+Worker, keeps runtime translations and Buddhabrot WebGPU code available on demand,
+and minifies HTML, CSS, and JavaScript.
 For Direct Upload projects, build locally and upload the contents of `dist/`.
 The built explorer runs on `https://fractal-laboratory.com`. Use `node server.js`
 when testing the explorer on localhost.
