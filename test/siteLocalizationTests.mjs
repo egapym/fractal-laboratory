@@ -6,7 +6,7 @@ import test from 'node:test'
 import localization from '../locales/site.cjs'
 
 const { languages, pageRoutes, renderPage, renderSitemap } = localization
-const site = 'https://mandelbrot-formula-explorer.com'
+const site = 'https://fractal-laboratory.com'
 const routes = [...pageRoutes.entries()].filter(([path]) => !path.endsWith('/index.html'))
 
 test('言語別ページの正規URL、対応する言語のリンク、サイトマップが一致する', () => {

@@ -5,7 +5,7 @@ const siteLanguage = document.documentElement.lang
 pageLocation.search = ''
 pageLocation.hash = ''
 
-if (pageLocation.hostname === 'mandelbrot-formula-explorer.com') {
+if (pageLocation.hostname === 'fractal-laboratory.com') {
   window.dataLayer = window.dataLayer || []
   window.gtag = function () {
     window.dataLayer.push(arguments)

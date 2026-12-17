@@ -2,7 +2,7 @@
 
 A browser-based Mandelbrot and custom fractal formula explorer focused on deep zoom rendering, interactive experimentation, and algorithm research.
 
-[Open Mandelbrot Formula Explorer](https://mandelbrot-formula-explorer.com/)
+[Open Mandelbrot Formula Explorer](https://fractal-laboratory.com/)
 
 This project extends the original work by Bert Baron with advanced rendering modes, custom iteration formulas, Buddhabrot support, and optional WebGPU acceleration.
 
@@ -27,9 +27,9 @@ This project extends the original work by Bert Baron with advanced rendering mod
 
 ## Quick Start
 
-For the hosted explorer, see the [User Guide](https://mandelbrot-formula-explorer.com/user-guide.html)
-and [rendered examples](https://mandelbrot-formula-explorer.com/examples.html).
-The [Japanese explorer](https://mandelbrot-formula-explorer.com/ja/) includes its own guide and gallery.
+For the hosted explorer, see the [User Guide](https://fractal-laboratory.com/user-guide.html)
+and [rendered examples](https://fractal-laboratory.com/examples.html).
+The [Japanese explorer](https://fractal-laboratory.com/ja/) includes its own guide and gallery.
 
 1. Clone this repository.
 2. Start the local server:
@@ -60,7 +60,7 @@ test/siteLocalizationTests.mjs` to check the generated metadata, navigation, and
 
 ## Search and donation reporting
 
-After publishing the site, submit `https://mandelbrot-formula-explorer.com/sitemap.xml` in Search Console and inspect the home page, User Guide, and Examples. Compare search impressions and clicks by page and query. GA4 also shows visits from other search engines.
+After publishing the site, submit `https://fractal-laboratory.com/sitemap.xml` in Search Console and inspect the home page, User Guide, and Examples. Compare search impressions and clicks by page and query. GA4 also shows visits from other search engines.
 
 Use the GA4 `explorer_open_click` event to count clicks from the User Guide and Examples. The `source_page` parameter distinguishes those pages, and `site_language` distinguishes the localized site versions.
 
