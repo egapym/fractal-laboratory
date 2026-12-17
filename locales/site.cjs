@@ -148,6 +148,19 @@ function buildSite(destination) {
     writeFileSync(join(destination, prefix, file), html)
   }
   writeFileSync(join(destination, 'sitemap.xml'), renderSitemap())
+
+  // HTML の公開 URL と短縮 URL にだけ CSP の Pages Function を適用する。
+  const routes = new Set(pageRoutes.keys())
+  for (const path of pageRoutes.keys()) {
+    const cleanPath = path.replace(/\/index\.html$/, '').replace(/\.html$/, '')
+    routes.add(cleanPath || '/')
+    if (cleanPath && !cleanPath.endsWith('/')) routes.add(cleanPath + '/')
+  }
+  writeFileSync(join(destination, '_routes.json'), JSON.stringify({
+    version: 1,
+    include: [...routes],
+    exclude: [],
+  }, null, 2) + '\n')
 }
 
 module.exports = { languages, pageRoutes, renderPage, renderSitemap }

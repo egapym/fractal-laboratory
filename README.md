@@ -62,7 +62,12 @@ It installs the locked build tools, recreates `dist/` with the tracked public as
 and generates the localized pages and sitemap. It bundles the explorer and each
 Worker, keeps runtime translations and Buddhabrot WebGPU code available on demand,
 and minifies HTML, CSS, and JavaScript.
-For Direct Upload projects, build locally and upload the contents of `dist/`.
+The `functions/` directory at the repository root applies the CSP to HTML responses
+with a fresh nonce for Cloudflare JavaScript Detections. The build generates
+`dist/_routes.json` so scripts, images, and other assets use static delivery.
+Use `npx wrangler pages dev dist` from the repository root to check the response
+headers locally. For Direct Upload projects, deploy with Wrangler from the same
+directory so it includes the Pages Function.
 The built explorer runs on `https://fractal-laboratory.com`. Use `node server.js`
 when testing the explorer on localhost.
 
