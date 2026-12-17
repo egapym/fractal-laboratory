@@ -51,6 +51,14 @@ try {
     control.value = value
     change(control)
   }])
+  // 数値ボタンの長押し中と同じく、change を発火させず input だけを連続して送る。
+  const z0Steps = [['z0-real', '0.3'], ['z0-real', '0.4'], ['z0-imag', '-0.1'], ['z0-imag', '-0.2']]
+  const z0Actions = z0Steps.map(([id, value]) => [id + ' input ' + value, () => {
+    const control = doc.getElementById(id)
+    control.value = value
+    control.dispatchEvent(new win.Event('input', { bubbles: true }))
+  }])
+  actions.unshift(...z0Actions)
   actions.push(
     ['Apply Coordinates', () => {
       doc.getElementById('coordX').value = '-0.7'

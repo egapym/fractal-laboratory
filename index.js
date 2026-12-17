@@ -10129,17 +10129,21 @@ function initListeners() {
   try {
     const z0RealEl = document.getElementById('z0-real')
     const z0ImagEl = document.getElementById('z0-imag')
-    const onZ0Change = () => {
+    const onZ0Change = (event) => {
+      // 入力途中の空欄や符号だけの状態は描画せず、空欄の確定時は従来どおり 0 を使う。
+      if (event.type === 'input' && !Number.isFinite(event.currentTarget.valueAsNumber)) return
       const r = parseFloat(z0RealEl ? z0RealEl.value : '0') || 0
       const i = parseFloat(z0ImagEl ? z0ImagEl.value : '0') || 0
-      // Mandelbrot 選択中に既定値以外へ変えたら、先に custom へ切り替える
-      if (fractal.fractalType === 'mandelbrot' && (r !== 0 || i !== 0)) {
+      const switchToCustom = fractal.fractalType === 'mandelbrot' && (r !== 0 || i !== 0)
+      // input で反映済みなら、長押しを終えて change が発火しても描画し直さない。
+      if (!switchToCustom && r === fractal.z0Real && i === fractal.z0Imag) return
+      if (switchToCustom) {
         fractal.fractalType = 'custom'
         DOM.fractalTypeSelect.value = 'preset:-1'
         fractal.dataPresetIndex = 'preset:-1'
         fractal.restartWorkers()
         _clearPinnedOrbits()
-      } else if (r !== fractal.z0Real || i !== fractal.z0Imag) {
+      } else {
         // Julia の初期値は Julia キャンバス上で選ぶため、メインの固定だけ解除する。
         _clearPinnedMainOrbit()
       }
@@ -10147,8 +10151,10 @@ function initListeners() {
       fractal.z0Imag = i
       redraw(true)
     }
-    if (z0RealEl) z0RealEl.addEventListener('change', onZ0Change)
-    if (z0ImagEl) z0ImagEl.addEventListener('change', onZ0Change)
+    for (const input of [z0RealEl, z0ImagEl]) {
+      input?.addEventListener('input', onZ0Change)
+      input?.addEventListener('change', onZ0Change)
+    }
   } catch (e) {
     console.warn('Error wiring z0 inputs:', e)
   }
