@@ -1347,8 +1347,14 @@ class Mandelbrot {
 
     this.tasksLeft--
     if (this.tasksLeft === 0) {
-      if (answer.rgba) offscreen.renderRgba(undefined, !!answer.orbitPeriods)
-      else offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
+      // CPU は前段の画素を再利用するため、Julia 解除時は全段を最後にまとめて重ねる。
+      if (!this.finalFrameOnly || offscreen.last) {
+        const screens = this.finalFrameOnly ? this.offscreens : [offscreen]
+        for (const screen of screens) {
+          if (answer.rgba) screen.renderRgba(undefined, !!answer.orbitPeriods && screen.last)
+          else screen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
+        }
+      }
       // この段階の CPU 描画が成功したら、必要に応じてエラー表示を消す
       // ただしワーカー側でエラーが出ている間は勝手に消さない
       if (!iterationFunctionHasError) setIterationFunctionLabelError(false)
@@ -1578,6 +1584,10 @@ class Mandelbrot {
     if (!iterationFunctionHasError) setIterationFunctionLabelError(false)
 
     const screen = this.activeGpuScreen || this.offscreens[this.offscreens.length - 1]
+    if (this.finalFrameOnly && !answer.isFinished) {
+      this.progress.update(Math.round((this.progress.tasks - this.progress.done) / 2))
+      return
+    }
     if (answer.rgba) {
       if (answer.isFinished) {
         this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
@@ -1634,7 +1644,7 @@ class Mandelbrot {
     }
   }
 
-  async render(resetCaches) {
+  async render(resetCaches, { finalFrameOnly = false } = {}) {
     if (this === fractal && preparedAnimation) {
       if (preparedAnimation.busy || animationUiPending) {
         if (animationInvalidation) animationRedrawAfterStop = true
@@ -1644,6 +1654,7 @@ class Mandelbrot {
       queueMicrotask(updateAnimationUi)
     }
     this.jobId++
+    this.finalFrameOnly = finalFrameOnly
     const zoomClamped = this.applyZoomLimitForRenderMode(this._willUseGpuForCurrentRender())
     if (zoomClamped && this === fractal) {
       updateCoordinateInputs()
@@ -2583,16 +2594,49 @@ function initSettingsNavigation() {
   const scroll = document.querySelector('.settings-scroll')
   const body = document.querySelector('.settings-body')
   const pinned = document.querySelector('.settings-pinned')
-  for (const button of document.querySelectorAll('.settings-jumps button')) {
+  const navigation = document.querySelector('.settings-jumps')
+  const jumps = [...navigation.querySelectorAll('button')]
+  const sections = jumps.map((button) => document.getElementById(button.getAttribute('aria-controls')))
+  let selected = 0
+
+  function scrollTarget() {
+    return getComputedStyle(body).overflowY === 'auto' ? body : scroll
+  }
+
+  function updateCurrentSection() {
+    const target = scrollTarget()
+    const top = navigation.getBoundingClientRect().bottom + 1
+    // 末尾では見出しを上端まで移動できないため、表示中の移動先を優先する。
+    const atEnd = target.scrollHeight - target.scrollTop <= target.clientHeight + 1
+    if (!atEnd || sections[selected].getBoundingClientRect().top < top - 2) {
+      selected = 0
+      for (const [index, section] of sections.entries()) {
+        if (section.getBoundingClientRect().top <= top) selected = index
+      }
+    }
+    for (const [index, button] of jumps.entries()) {
+      if (index === selected) button.setAttribute('aria-current', 'location')
+      else button.removeAttribute('aria-current')
+    }
+  }
+
+  body.addEventListener('scroll', updateCurrentSection)
+  scroll.addEventListener('scroll', updateCurrentSection)
+  const observer = new ResizeObserver(updateCurrentSection)
+  observer.observe(body)
+  for (const section of sections) observer.observe(section)
+  for (const [index, button] of jumps.entries()) {
     button.addEventListener('click', () => {
-      const section = document.getElementById(button.getAttribute('aria-controls'))
-      // ページを動かさず、固定欄の直下に見出しを合わせる。狭い画面では探索で数式まで戻る。
-      const compact = getComputedStyle(body).overflowY === 'auto'
-      const target = compact ? body : scroll
-      const top = target.getBoundingClientRect().top + (compact ? pinned.offsetHeight : 0)
+      const section = sections[index]
+      // 高さが小さい画面ではナビゲーションだけが固定される。
+      const target = scrollTarget()
+      const offset = target === body ? pinned.offsetHeight || navigation.offsetHeight : 0
+      const top = target.getBoundingClientRect().top + offset
       if (section.id === 'panel-explore') target.scrollTop = 0
       else target.scrollTop += section.getBoundingClientRect().top - top
       section.focus({ preventScroll: true })
+      selected = index
+      updateCurrentSection()
     })
   }
 }
@@ -5977,8 +6021,9 @@ function refreshCoordinateGrid() {
  * @async
  * @param {boolean} resetCaches - アルゴリズムのキャッシュを初期化するか
  * @param {number} cooldown - 再描画前に待つ任意のミリ秒
+ * @param {{finalFrameOnly?: boolean}} options - 完成画像だけを反映する場合に指定する
  */
-async function redraw(resetCaches, cooldown) {
+async function redraw(resetCaches, cooldown, options) {
   if (resetCaches) stopBuddhaForFractalRedraw()
   showZoomFactor()
   if (redrawTimeout) {
@@ -5995,7 +6040,7 @@ async function redraw(resetCaches, cooldown) {
 
   if (cooldown) {
     redrawTimeout = setTimeout(() => {
-      fractal.render(resetCaches)
+      fractal.render(resetCaches, options)
       redrawTimeout = null
       // Julia が有効なら待機後にそちらも再描画する
       if (juliaState.active) redrawJulia()
@@ -6005,7 +6050,7 @@ async function redraw(resetCaches, cooldown) {
     // メイン描画と並行して Julia Buddhabrot を開始する。メイン描画の完了を待つと更新が遅れ、ドラッグ中は更新できなくなることもある。
     const juliaBuddhabrotVisible = isBuddhabrotViewShownOnJulia()
     if (juliaBuddhabrotVisible) redrawJulia()
-    await fractal.render(resetCaches)
+    await fractal.render(resetCaches, options)
     // 通常の Julia は従来どおり再描画する。
     if (juliaState.active && !juliaBuddhabrotVisible) redrawJulia()
     if (detailEnabled) _renderDetailIndicator()
@@ -6355,7 +6400,7 @@ function stopRenderingForJuliaToggleDuringBuddhabrot() {
   cancelActiveJuliaRender()
 
   if (shouldClearBuddhabrot) {
-    stopAndClearBuddha()
+    stopAndClearBuddha(false, { preserveCanvas: true })
   } else {
     finishBuddhabrotProgress(BuddhabrotState.targetKind, { showRenderTime: false })
     hideInactiveBuddhabrotProgress(BuddhabrotState.targetKind)
@@ -8584,7 +8629,7 @@ function setStyleIfChanged(element, property, value) {
 function setCanvasBufferSizeIfChanged(canvas, width, height, preservePixels = false) {
   if (!canvas) return false
   if (canvas.width === width && canvas.height === height) return false
-  // バッファのサイズ変更で画面が消えるため、CPU/GPU が新しい Hi DPI 画像を描く間は元の画像を表示する。
+  // バッファのサイズ変更で画面が消えるため、再描画が届くまで元の画像を表示する。
   let previousFrame = null
   if (preservePixels && canvas.width > 0 && canvas.height > 0) {
     previousFrame = document.createElement('canvas')
@@ -8621,15 +8666,6 @@ function scheduleResize(entries) {
 function onResize(entries) {
   if (shouldIgnoreScrollOnlyResize(entries)) return false
 
-  // 端末回転などで上下配置と左右配置が切り替わったらプレビューの置き場所も合わせる。
-  if (juliaState.active && !isFullscreenActive()) {
-    const inPreview = !document.getElementById('julia-mb-preview-wrap').hidden
-    if (usesMobileSettingsDrawerLayout() !== inPreview) {
-      if (inPreview) exitJuliaFullscreen()
-      else enterJuliaFullscreen()
-    }
-  }
-
   devicePixelBoxSize = null
   if (entries && entries.length > 0) {
     const entry = entries[0]
@@ -8648,57 +8684,37 @@ function refreshDevicePixelBoxSize() {
   updateFullResToggleAvailability()
 }
 
-function resizeToCanvasSize({ preservePixels = false } = {}) {
+function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, leavingJulia = false } = {}) {
   // バッファ寸法を変えたら必ず再描画する。Buddhabrot 停止直後に Julia を連続で切り替える場合も同様。
   invalidateAnimation()
   // Julia モード
   if (juliaState?.active) {
     // ── Julia プレビュー表示: Julia はメイン表示、MB は設定内のプレビューサイズ ──
-    if (usesJuliaPreviewLayout()) {
-      const vw = window.innerWidth
-      // 設定欄の操作スペースを残し、通常表示の高さを CSS とそろえる。
-      const vh = isFullscreenActive() ? window.innerHeight : Math.round(Math.min(vw * 0.75, window.innerHeight * 0.42))
-
-      // Julia キャンバスはビューポート全体を埋める
+    if (!EMBEDDED_MODE) {
       const juliaWrap = document.querySelector('.julia-canvas-wrap')
-      if (juliaWrap) {
-        setStyleIfChanged(juliaWrap, 'width', `${vw}px`)
-        setStyleIfChanged(juliaWrap, 'height', `${vh}px`)
-        setStyleIfChanged(juliaWrap, 'flex', '0 0 auto')
-      }
-      // Hi DPI: CSS表示サイズ(vw/vh)は変えず、バッファを物理ピクセルに拡大する
-      const [juliaBufferWidth, juliaBufferHeight] = getCanvasBufferSizeForDisplaySize(vw, vh)
+      const [juliaBufferWidth, juliaBufferHeight] = getCanvasBufferSizeForDisplaySize(
+        juliaWrap.clientWidth,
+        juliaWrap.clientHeight,
+      )
       const jCanvas = document.getElementById('julia-canvas')
       let juliaCanvasChanged = false
       if (jCanvas && juliaState.renderer) {
         juliaCanvasChanged = setCanvasBufferSizeIfChanged(jCanvas, juliaBufferWidth, juliaBufferHeight, preservePixels)
         if (juliaCanvasChanged) juliaState.renderer.resized()
+        // 初回の Julia 画像が届くまで、縮小前の元画像を表示する。
+        if (enteringJulia) {
+          jCanvas.getContext('2d').drawImage(canvasElement, 0, 0, juliaBufferWidth, juliaBufferHeight)
+        }
       }
 
-      // MB キャンバスは設定パネル内のプレビューなので、プレビュー枠の表示サイズを使う。
-      // 移動直後の wrap は fullscreen 時の矩形を1フレーム返すことがあるため、
-      // 移動先 column から CSS の 50% / 4:3 を再計算する。
+      // 設定欄の余白を除いたプレビューの実寸に合わせる。
       const mbWrap = document.getElementById('mandelbrot-canvas-wrap')
-      const previewCol = document.getElementById('julia-mb-preview-col')
-      const isMandelbrotPreview = mbWrap?.parentElement === previewCol
-      const previewRect = previewCol?.getBoundingClientRect?.()
-      const previewStyle = isMandelbrotPreview ? getComputedStyle(previewCol) : null
-      const previewContentWidth =
-        previewRect?.width > 0
-          ? previewRect.width -
-            (parseFloat(previewStyle?.paddingLeft) || 0) -
-            (parseFloat(previewStyle?.paddingRight) || 0)
-          : 0
-      const mbRect = mbWrap?.getBoundingClientRect?.()
-      const mbDisplayWidth =
-        isMandelbrotPreview && previewContentWidth > 0
-          ? previewContentWidth * 0.5
-          : mbRect?.width || canvasElement.offsetWidth || 1
-      const mbDisplayHeight =
-        isMandelbrotPreview && previewContentWidth > 0 ? mbDisplayWidth * 0.75 : mbRect?.height || canvasElement.offsetHeight || 1
-      const mbW = Math.max(1, Math.round(mbDisplayWidth))
-      const mbH = Math.max(1, Math.round(mbDisplayHeight))
+      const [mbW, mbH] = getCanvasBufferSizeForDisplaySize(mbWrap.clientWidth, mbWrap.clientHeight)
       const mainCanvasChanged = setCanvasBufferSizeIfChanged(canvasElement, mbW, mbH, preservePixels)
+      if (enteringJulia && mainCanvasChanged) {
+        // Julia 側に残した画像を縮小して、設定欄のプレビューにも使う。
+        canvasElement.getContext('2d').drawImage(jCanvas, 0, 0, mbW, mbH)
+      }
       const mainRendererSizeChanged = fractal.width !== canvasElement.width || fractal.height !== canvasElement.height
       if (mainCanvasChanged || mainRendererSizeChanged) {
         resizeTmpCanvas()
@@ -8713,28 +8729,9 @@ function resizeToCanvasSize({ preservePixels = false } = {}) {
       return canvasSizeChanged
     }
 
-    // ── 非フルスクリーン Julia: 2 枚のキャンバスを縦積みで収める ──
-    const mandelbrotDiv = document.getElementById('mandelbrot')
-    const titleEl = document.querySelector('.site-title')
-    const titleH = EMBEDDED_MODE ? 0 : titleEl ? titleEl.offsetHeight + 8 : 50
-
-    // 横並びでは #mandelbrot.julia-mode は CSS で高さ管理されるため、
-    // offsetHeight が使える。埋め込みではビューポートを使う。
-    const isWideLayout = !EMBEDDED_MODE && !usesMobileSettingsDrawerLayout()
-    const availViewH =
-      EMBEDDED_MODE
-        ? window.innerHeight
-        : isWideLayout && mandelbrotDiv && mandelbrotDiv.offsetHeight > 150
-        ? mandelbrotDiv.offsetHeight
-        : window.innerHeight - titleH - 40
-
-    // 幅も同様に、広いレイアウトでは offsetWidth、それ以外は viewport 幅を使う。
-    const availW =
-      EMBEDDED_MODE
-        ? window.innerWidth
-        : isWideLayout && mandelbrotDiv && mandelbrotDiv.offsetWidth > 100
-        ? mandelbrotDiv.offsetWidth
-        : Math.min(window.innerWidth, 800)
+    // 設定欄のない埋め込み表示は従来どおり上下に並べる。
+    const availViewH = window.innerHeight
+    const availW = window.innerWidth
     const canvasGap = 8 // 2 枚のキャンバスの間隔
     const naturalW = 800
     const naturalH = 600
@@ -8859,7 +8856,7 @@ function resizeToCanvasSize({ preservePixels = false } = {}) {
   if (sizeEl) sizeEl.innerText = `${width}x${height}`
 
   const sizeKey = `${width}x${height}|julia:${juliaState?.active ? 1 : 0}|fs:${isFullscreenActive() ? 1 : 0}|hidpi:${fullResUsesPhysicalPixels() ? 1 : 0}`
-  if (lastAppliedCanvasSizeKey === sizeKey && canvasElement.width === width && canvasElement.height === height) {
+  if (!leavingJulia && lastAppliedCanvasSizeKey === sizeKey && canvasElement.width === width && canvasElement.height === height) {
     showZoomFactor()
     return false
   }
@@ -8904,7 +8901,13 @@ function resizeToCanvasSize({ preservePixels = false } = {}) {
 
   if (mainCanvasChanged) fractal.resized()
   showZoomFactor()
-  if (mainCanvasChanged) redraw()
+  if (leavingJulia) {
+    // 設定欄のプレビューを引き伸ばさず、通常表示の完成まで直前の Julia 画像を保つ。
+    canvasElement.getContext('2d').drawImage(juliaCanvasElement, 0, 0, width, height)
+    redraw(fractal.supersampling > 0, 0, { finalFrameOnly: true })
+  } else if (mainCanvasChanged) {
+    redraw()
+  }
   return mainCanvasChanged
 }
 
@@ -8943,10 +8946,6 @@ function usesMobileSettingsDrawerLayout() {
   return getComputedStyle(document.getElementById('main')).flexDirection === 'column'
 }
 
-function usesJuliaPreviewLayout() {
-  return isFullscreenActive() || usesMobileSettingsDrawerLayout()
-}
-
 function applyFullscreenState() {
   // Canvas のバッファサイズ変更は内容を消去する。Buddhabrot を表示・計算中の
   // fullscreen 切替では、サイズ確定後に新しい解像度で描き直す。
@@ -8958,16 +8957,12 @@ function applyFullscreenState() {
   for (const element of ELEMENTS_WITH_FS_CLASS) {
     document.getElementById(element)?.classList.toggle('fullscreen', active)
   }
-  document.documentElement.setAttribute('data-bs-theme', active ? 'dark' : 'light')
 
-  if (active) {
-    if (juliaState?.active) enterJuliaFullscreen()
-  } else if (juliaState?.active) {
-    // モバイル通常時は fullscreen を抜けても設定内プレビューを維持する。
-    if (!usesMobileSettingsDrawerLayout()) exitJuliaFullscreen()
+  if (juliaState?.active) {
     requestAnimationFrame(() => {
       resizeToCanvasSize()
       redrawJulia()
+      _refreshActiveOrbitOverlays()
     })
   }
 
@@ -10277,9 +10272,7 @@ function initListeners() {
               if (jtCrosshair) jtCrosshair.setAttribute('hidden', '')
               const jtResetBtn = document.getElementById('julia-reset')
               if (jtResetBtn) jtResetBtn.setAttribute('hidden', '')
-              if (usesJuliaPreviewLayout()) {
-                exitJuliaFullscreen()
-              }
+              if (!EMBEDDED_MODE) hideJuliaPreview()
               const jtMbWrap = document.getElementById('mandelbrot-canvas-wrap')
               if (jtMbWrap) {
                 jtMbWrap.style.width = ''
@@ -10396,26 +10389,12 @@ function initListeners() {
           // ↺ ボタンが高さを作るので、toggle wrapper の py-1 は外す
           juliaToggleEl.closest('.d-flex.align-items-center')?.classList.remove('py-1')
 
-          if (usesJuliaPreviewLayout()) {
-            enterJuliaFullscreen({ redraw: !stoppedBuddhabrotRendering })
-            if (stoppedBuddhabrotRendering) {
-              requestAnimationFrame(() => {
-                restoreOrRedrawFractalDisplayAfterClearingBuddha('main')
-                redrawJulia()
-              })
-            }
-          } else {
-            requestAnimationFrame(() => {
-              resizeToCanvasSize()
-              if (stoppedBuddhabrotRendering) {
-                restoreOrRedrawFractalDisplayAfterClearingBuddha('main')
-                redrawJulia()
-              } else {
-                redrawJulia()
-              }
-              _refreshActiveOrbitOverlays()
-            })
-          }
+          if (!EMBEDDED_MODE) showJuliaPreview()
+          // 空のキャンバスが表示される前に両方の表示領域を更新する。
+          resizeToCanvasSize({ enteringJulia: true })
+          if (stoppedBuddhabrotRendering) restoreOrRedrawFractalDisplayAfterClearingBuddha('main')
+          redrawJulia()
+          _refreshActiveOrbitOverlays()
         } else {
           // Julia モードを解除する
           mandelbrotDiv?.classList.remove('julia-mode')
@@ -10431,9 +10410,7 @@ function initListeners() {
           // ↺ ボタンがないので、toggle wrapper の py-1 を戻す
           juliaToggleEl.closest('.d-flex.align-items-center')?.classList.add('py-1')
 
-          if (usesJuliaPreviewLayout()) {
-            exitJuliaFullscreen()
-          }
+          if (!EMBEDDED_MODE) hideJuliaPreview()
           // 明示的な inline size を消し、CSS 管理へ戻す
           if (mandelbrotDiv) {
             mandelbrotDiv.style.width = ''
@@ -10452,15 +10429,10 @@ function initListeners() {
             juliaWrap.style.height = ''
             juliaWrap.style.flex = ''
           }
-          requestAnimationFrame(() => {
-            resizeToCanvasSize()
-            // Julia の切り替えでは寸法が同じでもメインの品質が変わる。サンプル数の異なる元画像を復元せず、再計算する。
-            if (fractal.supersampling > 0) redraw(true)
-            else if (stoppedBuddhabrotRendering) restoreOrRedrawFractalDisplayAfterClearingBuddha('main')
-            // ミニマップ上で固定した通常軌道を、通常サイズの overlay バッファへ
-            // 再描画する。小さいバッファを CSS 拡大した表示を残さない。
-            _refreshActiveOrbitOverlays()
-          })
+          // プレビューの物理解像度を破棄し、次の画面更新より前に通常サイズへ戻す。
+          devicePixelBoxSize = null
+          resizeToCanvasSize({ leavingJulia: !EMBEDDED_MODE, preservePixels: EMBEDDED_MODE })
+          _refreshActiveOrbitOverlays()
         }
         if (detailEnabled) _renderDetailIndicator()
       })
@@ -10811,16 +10783,13 @@ function initUI() {
   }
 }
 
-// 現在のキャンバスを PNG で保存し、ダウンロードを開始する
-
-// ── Julia 全画面: 実際の #mandelbrot-canvas-wrap を設定プレビューへ移す ──
-
-/**
- * #mandelbrot-canvas-wrap を設定プレビューへ移し、
- * Julia キャンバスをビューポート全体へ広げる。
- * Julia モードで全画面へ入るとき、または全画面中に Julia を有効化したときに使う。
- */
-function enterJuliaFullscreen({ redraw = true } = {}) {
+// 元画像の操作と重ね合わせを保つため、キャンバスを枠ごと設定欄へ移す。
+function showJuliaPreview() {
+  // 通常描画で指定した全画面・モバイル用の寸法を解除する。
+  const view = document.getElementById('mandelbrot')
+  view.style.width = ''
+  view.style.height = ''
+  view.style.flex = ''
   const mbWrap = document.getElementById('mandelbrot-canvas-wrap')
   const previewCol = document.getElementById('julia-mb-preview-col')
   const previewWrap = document.getElementById('julia-mb-preview-wrap')
@@ -10833,17 +10802,9 @@ function enterJuliaFullscreen({ redraw = true } = {}) {
     previewCol.appendChild(mbWrap)
   }
   if (previewWrap) previewWrap.removeAttribute('hidden')
-  requestAnimationFrame(() => {
-    resizeToCanvasSize()
-    if (redraw) redrawJulia()
-  })
 }
 
-/**
- * #mandelbrot-canvas-wrap を #mandelbrot へ戻し、設定プレビューを隠す。
- * Julia モードで全画面を抜けるとき、または全画面中に Julia を無効化したときに使う。
- */
-function exitJuliaFullscreen() {
+function hideJuliaPreview() {
   const mbWrap = document.getElementById('mandelbrot-canvas-wrap')
   const mandelbrotDiv = document.getElementById('mandelbrot')
   const juliaSection = document.getElementById('julia-section')

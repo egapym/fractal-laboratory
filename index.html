@@ -3,7 +3,7 @@
   Original work by Bert Baron
   Licensed under GPL-3.0
 -->
-<html lang="en" data-bs-theme="light">
+<html lang="en" data-bs-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' blob: https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'" />
@@ -47,7 +47,7 @@
       <h1 class="site-title">Fractal Laboratory</h1>
       <button type="button" class="support-button" data-bs-toggle="modal" data-bs-target="#support-modal"
         data-donation-placement="header" aria-label="Support Fractal Laboratory">
-        SUPPORT
+        <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21 4 13C-3 6 7 0 12 7 17 0 27 6 20 13Z"/></svg>Support
       </button>
       <nav class="site-nav" aria-label="Explore and learn">
         <a href="./user-guide">User Guide</a>
@@ -72,7 +72,14 @@
           <div id="detail-popup" hidden></div>
         </div>
         <!-- 設定プレビューへ #mandelbrot-canvas-wrap を移してもボタンが動かないよう、menu-toggle は #mandelbrot の直下に置く。 -->
-        <button id="menu-toggle" type="button" aria-label="Hide settings" aria-expanded="true" title="Hide settings"></button>
+        <button id="menu-toggle" type="button" aria-controls="settings"
+          aria-label="Hide settings" aria-expanded="true" title="Hide settings">
+          <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24">
+            <rect x="2" y="3" width="20" height="18" rx="3" />
+            <path d="M16 3v18" />
+            <path class="panel-arrow" d="m8 9 3 3-3 3" />
+          </svg>
+        </button>
         <!-- Julia モードで表示するキャンバス -->
         <div id="julia-section" hidden>
           <div class="canvas-wrap julia-canvas-wrap">
@@ -106,7 +113,7 @@
             <option value="preset:-1" data-preset-index="-1" disabled>custom</option>
           </select>
           <button class="btn btn-outline-secondary btn-sm" id="fullscreen" title="Toggle fullscreen mode.">
-            Fullscreen
+            <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>Fullscreen
           </button>
           <button
             class="btn btn-primary btn-sm"
@@ -114,7 +121,7 @@
             type="button"
             title="Save current image as PNG"
           >
-            Save Image
+            <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Save Image
           </button>
         </div>
         <div id="image-save-support" class="image-save-support" hidden>
@@ -126,52 +133,21 @@
         </div>
         <div class="settings-body">
         <div id="quick-formula">
-          <div class="d-flex align-items-start">
-            <div style="flex: 1">
-              <label
-                for="iterationFunction"
-                class="col-form-label py-0 text-nowrap"
-                data-bs-toggle="tooltip"
-                data-bs-placement="left"
-                title="Iteration function (z: current value, c: constant)"
-                >Iteration Function</label
-              >
-              <textarea
-                id="iterationFunction"
-                rows="2"
-                class="form-control form-control-sm py-0 iteration-formula-field"
-                placeholder="e.g., z*z + c"
-                title="Custom iteration function. Ctrl+↑/↓ on a number adjusts its last written digit and applies the formula immediately. Other edits apply when you leave the field. See the help button below for symbols and examples."
-              >z*z + c</textarea>
-              </div>
-            <div class="flex-shrink-0 ms-2">
-              <label
-                class="col-form-label py-0"
-                data-bs-toggle="tooltip"
-                data-bs-placement="left"
-                title="Initial z0 for iteration"
-                >z0</label
-              >
-              <div class="d-flex">
-                <input
-                  id="z0-real"
-                  type="number"
-                  class="form-control form-control-sm iteration-z0-field py-0 px-1"
-                  value="0"
-                  step="0.1"
-                  title="Real part of the initial z0 value for iteration (default: 0)"
-                />
-                <input
-                  id="z0-imag"
-                  type="number"
-                  class="form-control form-control-sm iteration-z0-field py-0 px-1 ms-2"
-                  value="0"
-                  step="0.1"
-                  title="Imaginary part of the initial z0 value for iteration (default: 0)"
-                />
-              </div>
-            </div>
-          </div>
+          <label
+            for="iterationFunction"
+            class="col-form-label py-0 text-nowrap"
+            data-bs-toggle="tooltip"
+            data-bs-placement="left"
+            title="Iteration function (z: current value, c: constant)"
+            >Iteration Function</label
+          >
+          <textarea
+            id="iterationFunction"
+            rows="2"
+            class="form-control form-control-sm py-0 iteration-formula-field"
+            placeholder="e.g., z*z + c"
+            title="Custom iteration function. Ctrl+↑/↓ on a number adjusts its last written digit and applies the formula immediately. Other edits apply when you leave the field. See the help button below for symbols and examples."
+          >z*z + c</textarea>
           <button
             type="button"
             class="btn btn-outline-secondary btn-sm py-0"
@@ -193,6 +169,33 @@
               step="1000"
               title="Maximum number of iterations per pixel. Higher values reveal more detail but are slower."
             />
+          </div>
+          <div>
+            <label
+              class="col-form-label py-0"
+              data-bs-toggle="tooltip"
+              data-bs-placement="left"
+              title="Initial z0 for iteration"
+              >z0</label
+            >
+            <div class="d-flex gap-1">
+              <input
+                id="z0-real"
+                type="number"
+                class="form-control form-control-sm iteration-z0-field py-0 px-1"
+                value="0"
+                step="0.1"
+                title="Real part of the initial z0 value for iteration (default: 0)"
+              />
+              <input
+                id="z0-imag"
+                type="number"
+                class="form-control form-control-sm iteration-z0-field py-0 px-1"
+                value="0"
+                step="0.1"
+                title="Imaginary part of the initial z0 value for iteration (default: 0)"
+              />
+            </div>
           </div>
           <div>
             <label
@@ -224,20 +227,20 @@
             </div>
           </div>
           <button id="resetPosition" type="button" class="btn btn-outline-secondary btn-sm w-100"
-            title="Reset coordinates and zoom to initial values">Reset Coordinates</button>
+            title="Reset coordinates and zoom to initial values"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/></svg>Reset Coordinates</button>
         </div>
         <nav class="settings-jumps" aria-label="Explorer settings">
-          <button type="button" aria-controls="panel-explore">Explore</button>
-          <button type="button" aria-controls="panel-colors">Coloring</button>
-          <button type="button" aria-controls="panel-navigate">Navigate</button>
-          <button type="button" aria-controls="animation-panel">Animation</button>
-          <button type="button" aria-controls="panel-buddha">Buddhabrot</button>
-          <button type="button" aria-controls="panel-trap">Orbit Trap</button>
+          <button type="button" aria-controls="panel-explore"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>Explore</button>
+          <button type="button" aria-controls="panel-colors"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c3 0 0-4 3-5s6 1 6-4a9 9 0 0 0-9-9ZM7 12h.5M9 8h.5M14 7.5h.5M17 11h.5"/></svg>Coloring</button>
+          <button type="button" aria-controls="panel-navigate"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 2v5m0 10v5M2 12h5m10 0h5M12 12h.1"/></svg>Navigate</button>
+          <button type="button" aria-controls="animation-panel"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg>Animation</button>
+          <button type="button" aria-controls="panel-buddha"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 17h.1M9 20h.1M15 20h.1M19 17h.1M3 12h.1M21 12h.1M5 7h.1M19 7h.1M9 4h.1M15 4h.1M7 13h.1M17 13h.1M9 9h.1M15 9h.1M12 16h.1M12 12h.1"/></svg>Buddhabrot</button>
+          <button type="button" aria-controls="panel-trap"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19C-3 11 11-3 19 5S13 27 5 19ZM4 20C0 16 16 0 20 4S8 24 4 20ZM13 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0"/></svg>Orbit Trap</button>
         </nav>
         </div>
         <div class="settings-scroll" tabindex="0">
           <section id="panel-explore" tabindex="-1">
-            <!-- 全画面の Julia モードで設定内に表示する Mandelbrot のプレビュー -->
+            <!-- Julia モードで設定内に表示する Mandelbrot のプレビュー -->
             <div id="julia-mb-preview-wrap" class="mb-2 row" hidden>
               <div class="col col-sm-12" id="julia-mb-preview-col">
                 <label class="col-form-label py-0" style="font-size: 0.82em; opacity: 0.7">Fractal View</label>

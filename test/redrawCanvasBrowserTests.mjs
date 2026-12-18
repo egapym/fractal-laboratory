@@ -82,6 +82,36 @@ try {
 
   const passed = []
   const replacedEarly = []
+  // Julia の初回表示と解除の両方で、再描画が届く前のフレームを検査する。
+  const hasColor = (target) => {
+    const row = target.getContext('2d').getImageData(0, 0, target.width, 1).data
+    return row.some((value, index) => index % 4 !== 3 && value > 0)
+  }
+  const original = canvas.toDataURL()
+  const originalWidth = canvas.width
+  const juliaToggle = doc.getElementById('julia-toggle')
+  const julia = doc.getElementById('julia-canvas')
+  juliaToggle.click()
+  await new Promise((resolve) => win.requestAnimationFrame(resolve))
+  if (!hasColor(canvas) || !hasColor(julia)) throw new Error('Julia ON: blank preview or main view')
+  await waitFor(() => canvas.width < originalWidth && rendered(), 'Julia preview did not finish')
+  await waitFor(() => hasColor(julia) && julia.toDataURL() !== original, 'Julia image did not replace the preview')
+  passed.push(`PASS: Julia ON (${gpu ? 'WebGPU' : 'CPU'})`)
+  // 縦横比の異なるプレビューの拡大や低解像度の途中画像が挟まらないことを確認する。
+  const juliaImage = julia.toDataURL()
+  juliaToggle.click()
+  const deadline = performance.now() + 15000
+  while (true) {
+    const image = canvas.toDataURL()
+    if (canvas.width !== originalWidth || (image !== juliaImage && image !== original)) {
+      throw new Error('Julia OFF: unexpected intermediate image')
+    }
+    if (rendered() && image === original) break
+    if (performance.now() > deadline) throw new Error('Julia OFF: original image not restored')
+    await new Promise((resolve) => win.requestAnimationFrame(resolve))
+  }
+  passed.push(`PASS: Julia OFF (${gpu ? 'WebGPU' : 'CPU'})`)
+
   for (const [label, apply] of actions) {
     const previous = canvas.toDataURL()
     const submissionsBefore = gpuSubmissions

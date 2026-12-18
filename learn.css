@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
   font: 100%/1.6 system-ui, sans-serif;
-  color: #e8f0ed;
-  background: #101916;
+  color: #f0f1f3;
+  background: #15171a;
 }
 
 body {
@@ -10,12 +10,12 @@ body {
 }
 
 a {
-  color: #baf29d;
+  color: var(--accent);
   text-underline-offset: 0.18em;
 }
 
 a:focus-visible {
-  outline: 2px solid #baf29d;
+  outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
 
@@ -32,7 +32,7 @@ a:focus-visible {
   flex-wrap: wrap;
   gap: 0.5rem 1.5rem;
   padding-block: 1rem;
-  border-bottom: 1px solid #40524a;
+  border-bottom: 1px solid #383c43;
 }
 
 .learn-header nav {
@@ -56,7 +56,7 @@ a:focus-visible {
 }
 
 .learn-lead {
-  color: #c9dbd2;
+  color: #c6cad1;
   font-size: 1.15rem;
 }
 
@@ -70,14 +70,14 @@ a:focus-visible {
 
 .learn-action {
   display: inline-block;
-  border: 1px solid #779d7c;
+  border: 1px solid #555b65;
   border-radius: 0.35rem;
   padding: 0.35rem 0.65rem;
   text-decoration: none;
 }
 
 .learn-action:hover {
-  background: #223c2b;
+  background: #292c31;
 }
 
 .example-grid {
@@ -89,9 +89,9 @@ a:focus-visible {
 .example-grid article {
   min-width: 0;
   padding: 0.85rem;
-  border: 1px solid #40524a;
+  border: 1px solid #383c43;
   border-radius: 0.5rem;
-  background: #17241f;
+  background: #1c1e22;
 }
 
 .example-grid article h3 {
@@ -102,7 +102,7 @@ a:focus-visible {
   display: block;
   width: 100%;
   height: auto;
-  background: #080d0a;
+  background: #0f1012;
   border-radius: 0.25rem;
 }
 
@@ -127,7 +127,7 @@ a:focus-visible {
 
 .guide-figure figcaption {
   margin-top: 0.5rem;
-  color: #c9dbd2;
+  color: #c6cad1;
 }
 
 .guide-controls {
@@ -145,5 +145,5 @@ a:focus-visible {
 .learn-main pre {
   overflow-x: auto;
   padding: 0.75rem;
-  background: #17241f;
+  background: #1c1e22;
 }

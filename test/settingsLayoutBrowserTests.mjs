@@ -31,7 +31,7 @@ async function checkSettings(width, height, url) {
     const canvas = get('mandelbrot-canvas')
     const image = canvas.toDataURL()
     const rect = (id) => get(id).getBoundingClientRect()
-    const common = ['fractalType', 'max-iterations', 'julia-toggle', 'resetPosition', 'save-image']
+    const common = ['fractalType', 'max-iterations', 'z0-real', 'z0-imag', 'julia-toggle', 'resetPosition', 'save-image']
     const pinned = doc.querySelector('.settings-pinned')
     const header = doc.querySelector('.settings-toolbar')
     assert(rect('iterationFunction').top >= rect('fractalType').bottom &&
@@ -71,15 +71,24 @@ async function checkSettings(width, height, url) {
     assert(jumps.length === 6 && jumps.every((button, index) =>
       button.getAttribute('aria-controls') === scroll.children[index].id), 'Shortcut order differs from sections')
     assert(get('panel-buddha').nextElementSibling === get('panel-trap'), 'Trap must follow Buddhabrot')
+    const iterations = rect('max-iterations')
+    const real = rect('z0-real')
+    const imaginary = rect('z0-imag')
+    const juliaToggle = rect('julia-toggle')
+    assert(iterations.right <= real.left && real.right <= imaginary.left && imaginary.right <= juliaToggle.left &&
+      Math.abs(iterations.top - real.top) < 1 && Math.abs(real.top - imaginary.top) < 1,
+      'Max iterations and z0 must share a row before Julia Set')
     const reset = rect('resetPosition')
     assert(reset.top >= Math.max(rect('max-iterations').bottom, rect('julia-toggle').bottom) &&
       reset.bottom <= doc.querySelector('.settings-jumps').getBoundingClientRect().top &&
       Math.abs(reset.left - rect('max-iterations').left) < 1 &&
       Math.abs(reset.right - get('julia-toggle').closest('.settings-common > div').getBoundingClientRect().right) < 1,
-      'Coordinate reset should span both columns')
+      'Coordinate reset should span all columns')
     for (const jump of jumps) {
       jump.click()
       const panel = get(jump.getAttribute('aria-controls'))
+      assert(jumps.filter((item) => item.hasAttribute('aria-current')).length === 1 &&
+        jump.getAttribute('aria-current') === 'location', 'Wrong active shortcut: ' + panel.id)
       const offset = panel.getBoundingClientRect().top - pinned.getBoundingClientRect().bottom
       const end = doc.querySelector('.settings-status').getBoundingClientRect().top
       assert(doc.activeElement === panel && offset >= -1 && (offset <= 1 || panel.getBoundingClientRect().bottom <= end + 1),
@@ -210,13 +219,17 @@ async function checkSettings(width, height, url) {
     get('buddha-reset').click()
     await waitFor(() => get('buddha-stop').hidden && !get('buddha-toggle').checked && canvas.toDataURL() === image,
       'Reset during continuous rendering failed')
-    if (width >= 960) {
-      buddhaSection.click()
-      get('julia-toggle').click()
-      await waitFor(() => rect('julia-canvas').height > 0, 'Missing Julia canvas')
-      assert(get('buddhabrot-section').hidden, 'Julia toggle expanded Buddhabrot')
-      assert(Math.abs(rect('mandelbrot-canvas').top - rect('mandelbrot').top) < 1, 'Canvas not top aligned')
-    }
+    buddhaSection.click()
+    get('julia-toggle').click()
+    await waitFor(() => rect('julia-canvas').height > 0, 'Missing Julia canvas')
+    assert(get('buddhabrot-section').hidden, 'Julia toggle expanded Buddhabrot')
+    const source = rect('mandelbrot-canvas')
+    const julia = rect('julia-canvas')
+    const area = rect('mandelbrot')
+    assert(get('julia-mb-preview-col').contains(canvas) && Math.abs(source.width - rect('panel-explore').width) < 1 &&
+      Math.abs(source.height - source.width * 0.75) < 1, 'Fractal View must fill the settings width at 4:3')
+    assert(Math.abs(julia.width - area.width) < 1 && Math.abs(julia.height - area.height) < 1,
+      'Julia must fill the main view')
   } finally {
     frame.remove()
   }
