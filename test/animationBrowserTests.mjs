@@ -36,7 +36,7 @@ async function storageChecks() {
   await rejects(() => store.root.getDirectoryHandle(store.name), 'Disposed session was not deleted')
 }
 
-function fixture(device, kind, { maxIter = 64 } = {}) {
+function fixture(device, kind, { maxIter = 64, z0Components } = {}) {
   const palette = kind === 'orbit' ? Object.assign(Object.create(getPalette('blue_gold')), {
     trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 },
   }) : getPalette('blue_gold')
@@ -73,6 +73,7 @@ function fixture(device, kind, { maxIter = 64 } = {}) {
       [name, { devicePromise: Promise.resolve(device), available: true }])),
     select: (_view, { analysis = false } = {}) => analysis && kind === 'orbit' ? 'direct' : kind,
     z0: [0, 0],
+    z0Components,
     colorPatternId: 'cosine_rgb',
     createScreen() {
       created = true
@@ -223,6 +224,18 @@ async function gpuChecks() {
       } finally {
         test.session.dispose()
       }
+    }
+    for (const kind of ['direct', 'orbit']) {
+      const hashes = new Set()
+      for (const z0Components of ['both', 'real', 'imag', 'none']) {
+        const { session } = fixture(device, kind, { z0Components })
+        try {
+          hashes.add(await imageHash(await session.render(frame, new AbortController().signal)))
+        } finally {
+          session.dispose()
+        }
+      }
+      assert(hashes.size === 4, kind + ': animation lost z0 component selection')
     }
     const convergence = fixture(device, 'direct')
     try {

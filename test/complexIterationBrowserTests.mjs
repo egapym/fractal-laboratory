@@ -104,6 +104,30 @@ async function run() {
     assert(periodGpu?.rgba?.every((component, i) => component === periodCpu.rgba[i]), 'Special function Orbit Period colors differ')
     checks++
 
+    // 画素の座標は 0.75 + 0.5i。各モードの初期値を直接指定した結果と比較する。
+    for (const [z0Components, z0Real, z0Imag] of [['real', -0.25, 0.5], ['imag', 0.75, -0.125], ['none', 0.75, 0.5]]) {
+      const point = [fxp.fromNumber(0.75), fxp.fromNumber(-0.5)]
+      const task = {
+        ...shipTask, h: 1, frameHeight: 1, frameTopLeft: point, frameBottomRight: point,
+        iterationFunction: 'z*z+c', z0: [-0.25, -0.125], z0Components,
+      }
+      gpu.iterationFunction = task.iterationFunction
+      const expected = await new MandelbrotCustom(context).process({ ...task, z0Components: 'both', z0Real, z0Imag })
+      const actual = await gpu.calculate(1, 1, task)
+      const trapped = await trap.render(task)
+      assert(actual.values[0] === expected.values[0] && trapped.rgba[0] === expected.values[0], 'z0 escape: ' + z0Components)
+      assert(actual.zreal[0] === expected.zreal[0] && actual.zimag[0] === expected.zimag[0], 'z0 endpoint: ' + z0Components)
+      const origin = [fxp.fromNumber(0), fxp.fromNumber(0)]
+      const period = {
+        ...task, frameTopLeft: origin, frameBottomRight: origin, periodRotation: 0,
+        z0Real: z0Components === 'real' ? 0 : 5, z0Imag: z0Components === 'imag' ? 0 : 5,
+      }
+      const cpu = await new MandelbrotCustom(context).process({ ...period, z0Components: 'both', z0Real: 0, z0Imag: 0 })
+      const result = await renderOrbitPeriodWebGPU(device, period)
+      assert(result?.rgba?.every((v, i) => v === cpu.rgba[i]), 'z0 period: ' + z0Components)
+      checks += 3
+    }
+
     // 未固定成分の参照値だけを脱出半径の外に置き、原点の軌道が動かないことを確認する。
     for (const juliaComponents of ['real', 'imag']) {
       const task = {
@@ -560,6 +584,13 @@ async function run() {
       await density({
         iterationFunction: 'z*z+c', fractalType: 'julia-custom', fixedSample: [0, 0],
         juliaComponents, juliaRe: juliaComponents === 'real' ? 0 : 5, juliaIm: juliaComponents === 'imag' ? 0 : 5,
+        mode: 'antibuddha',
+      }, [16 * 32 + 16], fixedBuddha)
+    }
+    for (const z0Components of ['real', 'imag', 'none']) {
+      await density({
+        iterationFunction: 'z*z+c', fixedSample: [0, 0], z0Components,
+        z0Real: z0Components === 'real' ? 0 : 5, z0Imag: z0Components === 'imag' ? 0 : 5,
         mode: 'antibuddha',
       }, [16 * 32 + 16], fixedBuddha)
     }

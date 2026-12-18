@@ -7,7 +7,7 @@
 
 import { getIterationHistoryRequirements, isAutonomousIteration, isConvergenceIteration, isQuadraticIteration } from './customFunctionParser.mjs'
 import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
-import { CONVERGED_FLAG, MAIN_BULBS_WGSL, juliaMask } from './sharedCalculations.mjs'
+import { CONVERGED_FLAG, MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 
@@ -254,6 +254,7 @@ export class MandelbrotCustomWebGPU {
         bailout,
         supersampling: task.supersampling,
         iterationFunction: this.iterationFunction,
+        z0Components: task.z0Components,
         z0: task.z0 || [0, 0],
         isJulia: task.fractalType === 'julia' || task.fractalType === 'julia-custom',
         juliaComponents: task.juliaComponents,
@@ -525,7 +526,7 @@ struct Spec {
   z0x: f32,
   z0y: f32,
   ssScale: u32,
-  juliaMask: u32,
+  coordinateMask: u32,
   juliaCr: f32,
   juliaCi: f32,
   ${colorSamples ? 'paletteDensity: f32, paletteRotation: f32,' : ''}
@@ -676,8 +677,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let cr = ${iteration.seed ? 'spec.refr + ((f32(gid.x) - spec.ddr0) + offset_x) * spec.ddr' : 'spec.refr + spec.ddr0 + (f32(gid.x) + offset_x) * spec.ddr'};
       let ci = ${iteration.seed ? 'spec.refi + ((f32(gid.y) - spec.ddi0) + offset_y) * spec.ddi' : 'spec.refi + spec.ddi0 + (f32(gid.y) + offset_y) * spec.ddi'};
 	      let pixel = vec2<f32>(cr, ci);
-	      let c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), (vec2u(spec.juliaMask) & vec2u(1u, 2u)) != vec2u(0u));
-	      let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, spec.juliaMask != 0u);
+	      let c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), (vec2u(spec.coordinateMask) & vec2u(1u, 2u)) != vec2u(0u));
+	      let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, (vec2u(spec.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
 
       let result = iterate(z0, c);
       ${colorSamples ? 'total_rgb += convergenceSampleColor(result);' : `
@@ -710,8 +711,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let cr = ${iteration.seed ? 'spec.refr + (f32(gid.x) - spec.ddr0) * spec.ddr' : 'spec.refr + spec.ddr0 + f32(gid.x) * spec.ddr'};
   let ci = ${iteration.seed ? 'spec.refi + (f32(gid.y) - spec.ddi0) * spec.ddi' : 'spec.refi + spec.ddi0 + f32(gid.y) * spec.ddi'};
 	  let pixel = vec2<f32>(cr, ci);
-	  let c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), (vec2u(spec.juliaMask) & vec2u(1u, 2u)) != vec2u(0u));
-	  let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, spec.juliaMask != 0u);
+	  let c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), (vec2u(spec.coordinateMask) & vec2u(1u, 2u)) != vec2u(0u));
+	  let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, (vec2u(spec.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
 
   let result = iterate(z0, c);
   values[idx] = i32(result.iterVal);
@@ -767,7 +768,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     offset += 4
     specView.setUint32(offset, params.supersampling || 1, true)
     offset += 4
-    specView.setUint32(offset, juliaMask(params.isJulia, params.juliaComponents), true)
+    specView.setUint32(offset, coordinateMask(params.isJulia, params), true)
     offset += 4
     specView.setFloat32(offset, params.juliaC?.[0] ?? 0.0, true)
     offset += 4

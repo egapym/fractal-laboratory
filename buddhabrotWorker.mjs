@@ -249,6 +249,8 @@ async function runSampling(opts) {
   const fixImag = isJulia && opts.juliaComponents !== 'real'
   const fixedJuliaRe = typeof opts.juliaRe === 'number' ? opts.juliaRe : 0
   const fixedJuliaIm = typeof opts.juliaIm === 'number' ? opts.juliaIm : 0
+  const sampleZr = isJulia || opts.z0Components === 'imag' || opts.z0Components === 'none'
+  const sampleZi = isJulia || opts.z0Components === 'real' || opts.z0Components === 'none'
   const initialRe = typeof opts.z0Real === 'number' ? opts.z0Real : 0
   const initialIm = typeof opts.z0Imag === 'number' ? opts.z0Imag : 0
 
@@ -298,7 +300,7 @@ async function runSampling(opts) {
   const cacheKey = cacheBudget && renderDelay === 0 && Number.isSafeInteger(samples) &&
     samples > 0 && samples <= cacheBudget / 2 && opts.sampleSeed !== undefined
     ? JSON.stringify([cacheBudget, samples, maxIter, sampleLeft, sampleTop, sampleWidth, sampleHeight,
-      opts.sampleSeed, samplingRadius, mode, fractalType, opts.iterationFunction, opts.z0Real, opts.z0Imag,
+      opts.sampleSeed, samplingRadius, mode, fractalType, opts.iterationFunction, opts.z0Real, opts.z0Imag, opts.z0Components,
       opts.escapeRadius, fixedJuliaRe, fixedJuliaIm, opts.juliaComponents]) : null
   if (!cacheKey || preparedOrbitCache?.key !== cacheKey) {
     preparedOrbitCache = cacheKey ? { key: cacheKey, flags: new Uint8Array(samples),
@@ -479,7 +481,7 @@ async function runSampling(opts) {
         ? gradientColor(bi, frac, channel) : bandColors[bi * 3 + channel] * 1.2
     }
   }
-  const rejectMainBulbs = !compiledIter && !isJulia && initialRe === 0 && initialIm === 0 &&
+  const rejectMainBulbs = !compiledIter && !sampleZr && !sampleZi && initialRe === 0 && initialIm === 0 &&
     mode === 'buddha' && escapeRadiusSq >= 4
 
   function traceOrbit(zx, zy, cr, ci) {
@@ -585,7 +587,7 @@ async function runSampling(opts) {
     const cachedPoints = orbitCache?.points.get(sampleIndex)
     let trajLen = cachedPoints ? cachedPoints.length / 2 : 0
     if (!cachedPoints) {
-      trajLen = traceOrbit(isJulia ? sampleRe : initialRe, isJulia ? sampleIm : initialIm, cr, ci)
+      trajLen = traceOrbit(sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm, cr, ci)
       if (trajLen === 0) { rememberOrbit(sampleIndex, null); return }
       if (orbitCache && !orbitCache.flags[sampleIndex])
         rememberOrbit(sampleIndex, trajBuf.subarray(0, trajLen * 2))

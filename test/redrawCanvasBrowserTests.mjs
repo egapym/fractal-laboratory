@@ -59,6 +59,17 @@ try {
     control.dispatchEvent(new win.Event('input', { bubbles: true }))
   }])
   actions.unshift(...z0Actions)
+  for (const value of ['both', 'none', 'imag', 'real']) {
+    actions.unshift(['z0 ' + value, () => {
+      const select = doc.getElementById('z0-components')
+      select.value = value
+      change(select)
+      if (doc.getElementById('z0-real').disabled !== ['imag', 'none'].includes(value) ||
+        doc.getElementById('z0-imag').disabled !== ['real', 'none'].includes(value)) {
+        throw new Error('Unexpected z0 input state: ' + value)
+      }
+    }])
+  }
   actions.push(
     ['Apply Coordinates', () => {
       doc.getElementById('coordX').value = '-0.7'

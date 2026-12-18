@@ -8,7 +8,7 @@ import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import {
   COLOR_PATTERN, DEFAULT_ORBIT_TRAP_CYCLES, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, rgbToHsl,
 } from './palette.js'
-import { BAILOUT_SMOOTH, juliaMask } from './sharedCalculations.mjs'
+import { BAILOUT_SMOOTH, coordinateMask } from './sharedCalculations.mjs'
 import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 
 const WORKGROUP_SIZE_X = 16
@@ -300,7 +300,7 @@ export class OrbitTrapWebGPU {
 
     view.setUint32(offset, shapeId, true)
     view.setUint32(offset + 4, colorPatternId, true)
-    view.setUint32(offset + 8, juliaMask(isJulia, task.juliaComponents), true)
+    view.setUint32(offset + 8, coordinateMask(isJulia, task), true)
     view.setUint32(offset + 12, isCustom ? 1 : 0, true)
     offset += 16
 
@@ -1351,7 +1351,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (spec.extra.z != 0u) {
         if ((spec.extra.z & 1u) != 0u) { cDs.x = fixedDs.x; }
         if ((spec.extra.z & 2u) != 0u) { cDs.y = fixedDs.y; }
-        z0Ds = pixelDs;
+        if ((spec.extra.z & 4u) != 0u) { z0Ds.x = pixelDs.x; }
+        if ((spec.extra.z & 8u) != 0u) { z0Ds.y = pixelDs.y; }
       }
       let c = ds2ToVec2(cDs);
       let z0 = ds2ToVec2(z0Ds);

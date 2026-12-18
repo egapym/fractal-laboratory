@@ -1,4 +1,4 @@
-import { juliaMask } from './sharedCalculations.mjs'
+import { coordinateMask } from './sharedCalculations.mjs'
 import { getQuadraticOrbitVariant, usesIterationHistory } from './customFunctionParser.mjs'
 import { ORBIT_PERIOD_CPU_PIXEL, REPEATS, sampleAxis, TOLERANCE_SQUARED } from './orbitPeriod.mjs'
 import {
@@ -99,8 +99,8 @@ fn distance(a: vec2u, b: vec2u) -> f32 {
 }
 
 fn periodAt(re: vec2u, im: vec2u) -> u32 {
-  var zr = ${mask ? 're' : 'params.z0.xy'};
-  var zi = ${mask ? 'im' : 'params.z0.zw'};
+  var zr = ${mask & 4 ? 're' : 'params.z0.xy'};
+  var zi = ${mask & 8 ? 'im' : 'params.z0.zw'};
   let cr = ${mask & 1 ? 'params.z0.xy' : 're'};
   let ci = ${mask & 2 ? 'params.z0.zw' : 'im'};
   let length = min(params.maxIter + 1u, ${TAIL_LENGTH}u);
@@ -177,7 +177,7 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
   let point = bitcast<vec2f>(vec2u(re.x, im.x));
   let fixedPoint = bitcast<vec2f>(params.z0.xz);
   let c = vec2f(${mask & 1 ? 'fixedPoint.x' : 'point.x'}, ${mask & 2 ? 'fixedPoint.y' : 'point.y'});
-  var z = ${mask ? 'point' : 'fixedPoint'};
+  var z = vec2f(${mask & 4 ? 'point.x' : 'fixedPoint.x'}, ${mask & 8 ? 'point.y' : 'fixedPoint.y'});
   let bailout = bitcast<f32>(params.bailout.x);
   let limit = min(params.maxIter, ${EARLY_ITERATIONS}u);
   for (var iter = 0; iter <= i32(limit); iter++) {
@@ -310,11 +310,11 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   const writeAxis = variant ? writeFixed : writeFloat
   xs.forEach((value, i) => writeAxis(axes, 2 * i, value))
   ys.forEach((value, i) => writeAxis(axes, 2 * (xs.length + i), axis * value))
-  const mask = juliaMask(isJulia, task.juliaComponents)
+  const mask = coordinateMask(isJulia, task)
   const conjugate = (task.juliaIm ?? 0) === 0
   // 両成分を固定した場合だけ z と -z で同じ c を使い、1反復で一致する。周期判定の末尾に初期点が入る場合は共用できない。
   const rowPlan =
-    mask === 3 && variant === 'mandelbrot' && (conjugate || task.maxIter >= TAIL_LENGTH)
+    (mask & 3) === 3 && variant === 'mandelbrot' && (conjugate || task.maxIter >= TAIL_LENGTH)
       ? planJuliaRows(axes, w, h, samples, conjugate)
       : null
   const renderHeight = rowPlan?.rows.length ?? h

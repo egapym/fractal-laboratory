@@ -33,7 +33,7 @@ import { canRenderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
 import * as palette from './palette.js'
-import { BAILOUT_SMOOTH, juliaMask, mandelbrot_high_precision } from './sharedCalculations.mjs'
+import { BAILOUT_SMOOTH, coordinateMask, juliaMask, mandelbrot_high_precision } from './sharedCalculations.mjs'
 import { compileIterationToWGSL } from './wgslCompiler.mjs'
 import { WorkerContext } from './workerContext.mjs'
 import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
@@ -503,6 +503,7 @@ const DOM = {
   supersamplingToggle: document.getElementById('supersampling'),
   fractalTypeSelect: document.getElementById('fractalType'),
   iterationFunctionInput: document.getElementById('iterationFunction'),
+  z0Components: document.getElementById('z0-components'),
   z0Real: document.getElementById('z0-real'),
   z0Imag: document.getElementById('z0-imag'),
   escapeRadius: document.getElementById('escape-radius'),
@@ -1166,7 +1167,7 @@ class Mandelbrot {
       // z0 入力を先に読み、全 CPU タスクで使うハッシュへ反映する
       const z0Real = document.getElementById('z0-real') ? parseFloat(document.getElementById('z0-real').value) || 0 : 0
       const z0Imag = document.getElementById('z0-imag') ? parseFloat(document.getElementById('z0-imag').value) || 0 : 0
-      const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`
+      const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${this.z0Components}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`
 
       const frameTopLeft = this.canvas2complex(0, 0)
       // 幅や高さがピクセルサイズで割り切れない場合に備えて切り上げる
@@ -1218,6 +1219,7 @@ class Mandelbrot {
             fractalType: this.fractalType,
             iterationFunction: this.iterationFunction,
             // UI の初期 z0 があれば使う
+            z0Components: this.z0Components,
             z0Real: z0Real,
             z0Imag: z0Imag,
             escapeRadius: this.escapeRadius,
@@ -1368,7 +1370,7 @@ class Mandelbrot {
     const paletteObj = this.paletteComponent.palette
     const { trapSpec, patternColors, patternCycles, inSetColor } = paletteObj
     this._lastOrbitTrapGpuRenderKey = _orbitTrapGpuRenderKey(paletteObj)
-    const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${z0Real}-${z0Imag}-${this._lastOrbitTrapGpuRenderKey}`
+    const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${this.z0Components}-${z0Real}-${z0Imag}-${this._lastOrbitTrapGpuRenderKey}`
 
     const task = {
       type: 'task',
@@ -1395,6 +1397,7 @@ class Mandelbrot {
       requiredPrecision: this.requiredPrecision,
       fractalType: this.fractalType,
       iterationFunction: this.iterationFunction,
+      z0Components: this.z0Components,
       z0: [z0Real, z0Imag],
       z0Real,
       z0Imag,
@@ -1482,7 +1485,7 @@ class Mandelbrot {
     // z0 を UI から取得する
     const z0Real = document.getElementById('z0-real') ? parseFloat(document.getElementById('z0-real').value) || 0 : 0
     const z0Imag = document.getElementById('z0-imag') ? parseFloat(document.getElementById('z0-imag').value) || 0 : 0
-    const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`
+    const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${this.z0Components}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`
 
     const task = {
       type: 'task',
@@ -1509,6 +1512,7 @@ class Mandelbrot {
       requiredPrecision: this.requiredPrecision,
       fractalType: this.fractalType,
       iterationFunction: this.iterationFunction,
+      z0Components: this.z0Components,
       z0: [z0Real, z0Imag],
       z0Real,
       z0Imag,
@@ -3240,6 +3244,7 @@ function getBuddhaSamplingRange(renderer, kind) {
   const range = getInitialBuddhabrotSamplingRange({
     iterationFunction: renderer.iterationFunction || 'z*z + c',
     fractalType: kind === 'julia' ? 'julia-custom' : renderer.fractalType,
+    z0Components: renderer.z0Components,
     z0Real: Number(document.getElementById('z0-real')?.value || 0),
     z0Imag: Number(document.getElementById('z0-imag')?.value || 0),
     escapeRadius: renderer.escapeRadius ?? 4,
@@ -3569,7 +3574,7 @@ function syncJuliaRendererSettingsFromMain() {
   renderer.supersampling = fractal.supersampling
   renderer.escapeRadius = fractal.escapeRadius !== undefined ? fractal.escapeRadius : 4.0
   renderer.useGpu = fractal.useGpu
-  if (fractal.fractalType === 'custom') {
+  if (selectedFractalType() === 'custom') {
     renderer.fractalType = 'julia-custom'
     renderer.iterationFunction = fractal.iterationFunction
   } else {
@@ -4164,6 +4169,7 @@ function getBuddhaRenderParams(target, { samples, renderDelay, brightness, gamma
     gamma: gamma,
     iterationFunction: target.iterationFunction,
     // UI 側で指定された初期 z0 があれば含める
+    z0Components: fractal.z0Components,
     z0Real: document.getElementById('z0-real') ? parseFloat(document.getElementById('z0-real').value) : undefined,
     z0Imag: document.getElementById('z0-imag') ? parseFloat(document.getElementById('z0-imag').value) : undefined,
     escapeRadius: targetRenderer.escapeRadius !== undefined ? targetRenderer.escapeRadius : 4.0,
@@ -5364,6 +5370,7 @@ async function prepareAnimation() {
         orbit: fractal.orbitTrapGpu,
       },
       select: selectAnimationGpu,
+      z0Components: fractal.z0Components,
       z0: ['z0-real', 'z0-imag'].map((id) => Number(document.getElementById(id)?.value) || 0),
       colorPatternId: _orbitTrapColorPatternId(fractal.paletteComponent.palette),
       createScreen: () => {
@@ -5644,8 +5651,8 @@ const FractalStateHelpers = {
     const isJuliaTarget = targetKind === 'julia' && juliaState?.renderer
     const renderer = isJuliaTarget ? juliaState.renderer : fractal
     const juliaC = isJuliaTarget ? getCurrentJuliaCFromMain() : null
-    const juliaType = fractal.fractalType === 'custom' ? 'julia-custom' : 'julia'
-    const juliaIterationFunction = fractal.fractalType === 'custom' ? fractal.iterationFunction : 'z*z + c'
+    const juliaType = selectedFractalType() === 'custom' ? 'julia-custom' : 'julia'
+    const juliaIterationFunction = selectedFractalType() === 'custom' ? fractal.iterationFunction : 'z*z + c'
     const curCenterX = fxpToDecimalString(renderer.center[0], 30)
     const curCenterY = fxpToDecimalString(renderer.center[1], 30)
 
@@ -5661,6 +5668,7 @@ const FractalStateHelpers = {
       supersampling: isJuliaTarget ? fractal.supersampling : renderer.supersampling,
       fullres: DOM.app?.querySelector('#fullres')?.checked || false,
       escapeRadius: isJuliaTarget ? fractal.escapeRadius : renderer.escapeRadius,
+      z0Components: isJuliaTarget ? null : fractal.z0Components,
       juliaCStr: isJuliaTarget ? `${juliaC.components}|${juliaC.re}|${juliaC.im}` : null,
     }
   },
@@ -5681,6 +5689,7 @@ const FractalStateHelpers = {
       savedState.supersampling === currentState.supersampling &&
       savedState.fullres === currentState.fullres &&
       savedState.escapeRadius === currentState.escapeRadius &&
+      savedState.z0Components === currentState.z0Components &&
       savedState.juliaCStr === currentState.juliaCStr
     )
   },
@@ -7209,11 +7218,27 @@ function _getIterFn() {
   }
 }
 
-/** z0 入力欄の実部・虚部を返す。 */
-function _getZ0Inputs() {
+// 画素に依存する初期値は、原点から始まる摂動法を避けて通常のカスタム式と同じ精度で描く。
+// プリセットの選択や Julia 側の描画方式は変更しない。
+function selectedFractalType() {
+  return DOM.fractalTypeSelect.value === DEFAULT_FRACTAL_PRESET_VALUE ? 'mandelbrot' : fractal.fractalType
+}
+
+function syncZ0Controls() {
+  fractal.z0Components = DOM.z0Components.value
+  const mask = coordinateMask(false, fractal)
+  DOM.z0Real.disabled = !!(mask & 4)
+  DOM.z0Imag.disabled = !!(mask & 8)
+  if (selectedFractalType() === 'mandelbrot') {
+    fractal.fractalType = mask || Number(DOM.z0Real.value) || Number(DOM.z0Imag.value) ? 'custom' : 'mandelbrot'
+  }
+}
+
+function _getZ0Inputs(re, im) {
+  const mask = coordinateMask(false, fractal)
   return [
-    parseFloat(document.getElementById('z0-real')?.value) || 0,
-    parseFloat(document.getElementById('z0-imag')?.value) || 0,
+    mask & 4 ? re : (parseFloat(DOM.z0Real.value) || 0),
+    mask & 8 ? im : (parseFloat(DOM.z0Imag.value) || 0),
   ]
 }
 
@@ -7547,7 +7572,7 @@ function drawOrbitOnCanvasAtComplex(cReal, cImag, refPixX = null, refPixY = null
 
   // 標準 Mandelbrot かつ z0=[0,0] なら BigInt 経路で軌道を計算する。
   // これにより、どのズームでも正しい反復回数と脱出判定を得られる。
-  const [z0Real, z0Imag] = _getZ0Inputs()
+  const [z0Real, z0Imag] = _getZ0Inputs(cReal, cIm)
   let orbit, escaped
   const bailout = _getOrbitBailout(fractal)
   if (cReFxp !== null && cImFxp !== null && fractal.fractalType === 'mandelbrot' && z0Real === 0 && z0Imag === 0) {
@@ -8083,7 +8108,7 @@ function computeDetailInfoForCoordinate(reFxp, imFxp, isJulia) {
     const re = reFxp.toNumber ? reFxp.toNumber() : 0
     const im = imFxp.toNumber ? 0 - imFxp.toNumber() : 0
     // z0 入力は軌道描画と同じ方法で読む（ユーザーが編集可能な値）
-    const [z0Real, z0Imag] = _getZ0Inputs()
+    const [z0Real, z0Imag] = _getZ0Inputs(re, im)
     const cReal = re
     const cImag = im
     let orbit
@@ -9599,8 +9624,9 @@ function initListeners() {
       }
     }
 
+    syncZ0Controls()
     // GPU オプションの見え方も更新する
-    updateGpuVisibility(selectedType)
+    updateGpuVisibility(fractal.fractalType)
 
     // WebGPU が使えるなら、すべてのフラクタル種別で GPU トグルを有効にする
     try {
@@ -9631,8 +9657,6 @@ function initListeners() {
     } catch (e) {
       console.warn('Error locking buddha toggle on fractalType change:', e?.message ? e.message : e)
     }
-    // z0 入力は常に編集可能だが、整合性のためヘルパーは呼んでおく
-    setZ0Enabled(true)
     // custom 以外へ変わったら、以前の反復式エラー表示を消して UI を戻す
     if (selectedType !== 'custom') {
       setIterationFunctionLabelError(false)
@@ -9660,25 +9684,6 @@ function initListeners() {
     }
   })
 
-  // z0 入力欄の UI 状態を整えるヘルパー。
-  // 現在は常に編集可能なので enabled 引数は実質使わず、
-  // ツールチップ更新だけ整合性のため残している。
-  function setZ0Enabled(_enabled) {
-    const elr = document.getElementById('z0-real')
-    const eli = document.getElementById('z0-imag')
-    if (elr) elr.disabled = false
-    if (eli) eli.disabled = false
-    // 入力欄の目的が分かるようタイトルだけ更新する
-    const container = elr?.parentElement?.parentElement
-    if (container) {
-      container.setAttribute('title', t('Initial z0 for iteration'))
-    }
-  }
-
-  // 初期状態でも z0 は編集可能にしておく
-  const _current = DOM.fractalTypeSelect ? DOM.fractalTypeSelect.value : 'mandelbrot'
-  setZ0Enabled(true)
-
   const applyIterationFunction = async (value) => {
     // 前後の空白を除いて同じ値なら何もしない
     try {
@@ -9705,9 +9710,6 @@ function initListeners() {
     fractal.fractalType = 'custom'
     DOM.fractalTypeSelect.value = 'preset:-1'
     fractal.dataPresetIndex = 'preset:-1'
-
-    // custom 関数では z0 入力を使える状態にしておく
-    setZ0Enabled(true)
 
     // 反復式を変えたのでエラー履歴を消す
     fractal.shownErrors.clear()
@@ -10143,6 +10145,11 @@ function initListeners() {
   try {
     const z0RealEl = document.getElementById('z0-real')
     const z0ImagEl = document.getElementById('z0-imag')
+    DOM.z0Components.addEventListener('change', () => {
+      syncZ0Controls()
+      _clearPinnedMainOrbit()
+      redraw(true)
+    })
     const onZ0Change = (event) => {
       // 入力途中の空欄や符号だけの状態は描画せず、空欄の確定時は従来どおり 0 を使う。
       if (event.type === 'input' && !Number.isFinite(event.currentTarget.valueAsNumber)) return
@@ -10163,6 +10170,7 @@ function initListeners() {
       }
       fractal.z0Real = r
       fractal.z0Imag = i
+      syncZ0Controls()
       redraw(true)
     }
     for (const input of [z0RealEl, z0ImagEl]) {
@@ -10489,6 +10497,7 @@ function applySettingsControls(controls) {
     syncBuddhaContinuousModeUi()
   }
   const changed = writeSettingsControls(document, controls)
+  syncZ0Controls()
   syncBuddhaPalettePanel()
   fractal.useGpu = DOM.gpuToggle.checked
   fractal.supersampling = Number(DOM.supersamplingToggle.value)
@@ -10698,7 +10707,7 @@ function updatePermalink() {
     zoom: fractal.zoom,
     max_iter: fractal.max_iter,
     smooth: fractal.smooth,
-    fractalType: fractal.fractalType,
+    fractalType: selectedFractalType(),
     fractalLabel: fractal.label,
     fractalDataPresetIndex: fractal.dataPresetIndex,
     iterationFunction: fractal.iterationFunction,
@@ -11079,15 +11088,7 @@ async function init() {
     fractal.dataPresetIndex = normalizedFractalParams.fractalDataPresetIndex
     DOM.fractalTypeSelect.value = normalizedFractalParams.fractalDataPresetIndex
 
-    // パーマリンクがない場合も z0 入力は常に編集可能にしておく
-    const elr = document.getElementById('z0-real')
-    const eli = document.getElementById('z0-imag')
-    if (elr) elr.disabled = false
-    if (eli) eli.disabled = false
-    const container = elr?.parentElement?.parentElement
-    if (container) {
-      container.setAttribute('title', t('Initial z0 for iteration'))
-    }
+    syncZ0Controls()
   }
   applyingSettings = false
   DOM.iterations.value = fractal.max_iter
@@ -11167,13 +11168,6 @@ function initFromParams(params) {
     fractal.z0Real = zr
     fractal.z0Imag = zi
 
-    // fractalType に関係なく z0 入力は常に有効にしておく
-    if (elr) elr.disabled = false
-    if (eli) eli.disabled = false
-    const container = elr?.parentElement?.parentElement
-    if (container) {
-      container.setAttribute('title', t('Initial z0 for iteration'))
-    }
     // 復元する式は検証済みなので、前の入力に対するエラーを消す。
     setIterationFunctionLabelError(false)
     fractal.shownErrors.clear()
@@ -11216,8 +11210,12 @@ function initFromParams(params) {
       if (p.orbitTrap.colorPattern) custom.setColorPattern(p.orbitTrap.colorPattern)
       _applyOrbitTrapSpecToUI(custom.trapSpec, custom._colorPatternId)
     }
+    DOM.z0Components.value = 'both'
     if (p.controls) applySettingsControls({ 'julia-components': 'both', ...p.controls })
-    else document.getElementById('julia-components').value = 'both'
+    else {
+      document.getElementById('julia-components').value = 'both'
+      syncZ0Controls()
+    }
     if (p.juliaView && juliaState.renderer) {
       juliaState.renderer.setZoom(fxp.fromJSON(p.juliaView.zoom))
       juliaState.renderer.center = p.juliaView.center.map(fxp.fromJSON)

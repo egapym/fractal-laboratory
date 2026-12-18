@@ -66,6 +66,11 @@
     <ul>
       <li><code>z</code> は現在の値、<code>c</code> は画素の座標（ジュリア集合では固定の定数）、<code>i</code> は虚数単位、<code>n</code> は反復番号です。</li>
       <li><strong>z0</strong>はメイン画像で反復を始める値です。標準のマンデルブロ集合では実部・虚部ともに0です。</li>
+      <li><strong>z0 の固定成分</strong>で、初期値のどの成分に入力値を使うかを選べます。
+        画素の座標を <code>c = x + yi</code>、入力値を <code>a + bi</code> とすると、
+        <strong>実部と虚部</strong>では <code>a + bi</code>、<strong>実部のみ</strong>では <code>a + yi</code>、
+        <strong>虚部のみ</strong>では <code>x + bi</code>、<strong>固定しない</strong>では <code>c</code> から反復を始めます。
+        この設定が適用されるのは初期値だけです。無効になった欄の入力値は保持され、ジュリア集合の設定は変わりません。</li>
       <li>使用できる関数は<strong>反復式の書き方</strong>で確認できます。WebGPUで <code>zAt(k)</code> や <code>zDelay(k)</code> を使うには、<code>k</code> に0以上の整数を定数で指定します。</li>
     </ul>
     <h3><code>rotate(x, a)</code> で点を回転する</h3>

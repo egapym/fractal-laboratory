@@ -98,6 +98,9 @@ for (const kind of ['main', 'julia']) {
 samplingContext.DOM.fractalTypeSelect.value = 'preset:-1'
 samplingContext.getInitialFractalZoom = () => ({ toNumber: () => 1.5 })
 assert.equal(resolveRange(0.5).samplingRadius, 4, 'Custom presets and embedded zoom must not change the disk')
+assert.deepEqual(resolveRange(1, 'main', { z0Real: 1, z0Components: 'real' }), {
+  samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5, samplingRadius: 4,
+}, 'A variable z0 must not shift the sampling disk by a constant first iterate')
 const reportedFormula = '(|Re(z)| + i*|Im(z)|)^z - conj(z) + c'
 for (const zoom of [0.01, 1, 100]) {
   assert.deepEqual(resolveRange(zoom, 'main', { iterationFunction: reportedFormula }), {

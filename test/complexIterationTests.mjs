@@ -57,6 +57,20 @@ async function sample(expr, options = {}, oracle) {
   return orbits
 }
 
+test('Buddhabrot chooses z0 from the sampled c without changing c', async () => {
+  const options = { samples: 1, sampleSeed: 1234, z0Real: 0.25, z0Imag: -0.5 }
+  const [{ c: [re, im] }] = await sample('z*z+c', options)
+  for (const [z0Components, expected] of [['real', [0.25, im]], ['imag', [re, -0.5]], ['none', [re, im]]]) {
+    let first
+    const [orbit] = await sample('z+c', { ...options, z0Components }, (z, c) => {
+      first ??= z
+      return [z[0] + c[0], z[1] + c[1]]
+    })
+    assert.deepEqual(first, expected)
+    assert.deepEqual(orbit.c, [re, im])
+  }
+})
+
 test('Julia Buddhabrot takes unfixed components from the initial sample', async () => {
   const options = { samples: 1, sampleSeed: 1234 }
   const [{ c: [re, im] }] = await sample('z*z+c', options)

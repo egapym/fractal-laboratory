@@ -6,7 +6,7 @@
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGHTNESS, getDensityExposure } from './buddhabrotExposure.mjs'
 
-import { MAIN_BULBS_WGSL, juliaMask } from './sharedCalculations.mjs'
+import { MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
@@ -307,7 +307,7 @@ export class BuddhabrotWebGPU {
     const manySamples = (params.samples || this.samples) >= 32768
     const compactSamples = this.maxIter > 32 && manySamples &&
       len <= maxGroups * 64 && len * 8 <= (device.limits?.maxStorageBufferBindingSize || 134217728)
-    const testMainBulbs = quadratic && !cacheOrbitDensity && fractalType !== 'julia' && fractalType !== 'julia-custom' &&
+    const testMainBulbs = quadratic && !coordinateMask(false, params) && !cacheOrbitDensity && fractalType !== 'julia' && fractalType !== 'julia-custom' &&
       (params.z0Real ?? 0) === 0 && (params.z0Imag ?? 0) === 0 && Math.abs(params.escapeRadius ?? 4) >= 2
     // 色は軌道上のステップだけで決まる。多数のサンプルが共有する先頭部分を GPU 自身の丸めで求める。
     const colorCount = manySamples ? Math.min(1024, maxGroups * 64,
@@ -334,8 +334,8 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
 	  let ry = u.samplingCenterY - (rpy - halfH) * invDenom_local;
 	    let sample = vec2<f32>(rx, ry);`}
 
-	    let c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), (vec2u(u.juliaMask) & vec2u(1u, 2u)) != vec2u(0u));
-	    var z = select(vec2<f32>(u.z0x, u.z0y), sample, u.juliaMask != 0u);
+	    let c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), (vec2u(u.coordinateMask) & vec2u(1u, 2u)) != vec2u(0u));
+	    var z = select(vec2<f32>(u.z0x, u.z0y), sample, (vec2u(u.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
 	    // 初期点がすでに脱出していれば、どちらのモードでも密度に加算しない。
     if (${outsideOrbit('z')}) { continue; }
 `
@@ -377,7 +377,7 @@ struct Uniforms {
   centerX: f32, centerY: f32, zoom: f32,
   z0x: f32, z0y: f32,
   escapeRadius: f32,
-  juliaMask: u32,
+  coordinateMask: u32,
   juliaCr: f32,
   juliaCi: f32,
   samplingCenterX: f32, samplingCenterY: f32, samplingZoom: f32, samplingHeight: f32,
@@ -515,10 +515,10 @@ ${sampleCoordinates}
 ${escapePass('iterationLimit')}
 	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { continue; }
 	  // 採用した軌道を z0 からたどり直す。
-    z = select(vec2<f32>(u.z0x, u.z0y), sample, u.juliaMask != 0u);
+    z = select(vec2<f32>(u.z0x, u.z0y), sample, (vec2u(u.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
 ${historyReset}
     ${perTrajectory ? 'let trajectoryColor = sampleColor(iter);' : ''}
-    if (u.juliaMask != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
+    if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
       let pcoords0 = coordToIndex(sample.x, sample.y);
       let fx0 = pcoords0.x;
       let fy0 = pcoords0.y;
@@ -639,8 +639,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const erView = new Float32Array([params.escapeRadius !== undefined ? params.escapeRadius : 4.0])
     device.queue.writeBuffer(uniformBuf, 64, erView.buffer, 0, erView.byteLength)
     const isJulia = fractalType === 'julia' || fractalType === 'julia-custom'
-    const isJuliaView = new Uint32Array([juliaMask(isJulia, params.juliaComponents)])
-    device.queue.writeBuffer(uniformBuf, 68, isJuliaView.buffer, 0, isJuliaView.byteLength)
+    const coordinateMaskView = new Uint32Array([coordinateMask(isJulia, params)])
+    device.queue.writeBuffer(uniformBuf, 68, coordinateMaskView.buffer, 0, coordinateMaskView.byteLength)
     const juliaView = new Float32Array([params.juliaRe ?? 0, params.juliaIm ?? 0])
     device.queue.writeBuffer(uniformBuf, 72, juliaView.buffer, 0, juliaView.byteLength)
     // サンプル座標はオフセット44の表示変換とは独立している。

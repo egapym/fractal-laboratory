@@ -6,6 +6,7 @@ import { compileIterationFunction } from './customFunctionParser.mjs'
 export function getInitialBuddhabrotSamplingRange({
   iterationFunction = 'z*z + c',
   fractalType = 'custom',
+  z0Components = 'both',
   z0Real = 0,
   z0Imag = 0,
   escapeRadius = 4,
@@ -19,6 +20,8 @@ export function getInitialBuddhabrotSamplingRange({
   if (!(escapeRadius > 0) || !Number.isFinite(escapeRadius)) return fallback()
   // Julia では z0 をサンプリングし、半径 R の外にある初期点は計上しない。
   if (fractalType === 'julia' || fractalType === 'julia-custom') return disk(0, 0, escapeRadius)
+  // z0 が標本ごとに変わると、初回の反復を定数項が共通の一次式として扱えない。
+  if (z0Components !== 'both') return fallback()
   try {
     const a = getBuddhabrotParameterCoefficient(iterationFunction)
     if (!a || ![z0Real, z0Imag].every(Number.isFinite)) return fallback()

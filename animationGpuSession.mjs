@@ -7,8 +7,8 @@ import { WorkerContext } from './workerContext.mjs'
 
 // デバイスを共有し、バッファとコールバックは分ける。準備途中の画像の表示や CPU への切り替えをメインの描画処理に任せない。
 export class AnimationGpuSession {
-  constructor({ view, sources, select, createScreen, z0, colorPatternId }) {
-    Object.assign(this, { view, sources, select, createScreen, z0, colorPatternId })
+  constructor({ view, sources, select, createScreen, z0, z0Components, colorPatternId }) {
+    Object.assign(this, { view, sources, select, createScreen, z0, z0Components, colorPatternId })
     view.paletteComponent = { ...view.paletteComponent }
     this.targetMaxIter = view.max_iter
     this.targetDensity = Number(view.paletteComponent.density)
@@ -27,7 +27,7 @@ export class AnimationGpuSession {
     }
     const onGpuUpdate = (answer) => {
       if (answer.jobToken !== this.token) return
-      if (answer.error) this.error = new Error(answer.error)
+      if (answer.error || answer.customGpuError) onError(answer.error || answer.customGpuError)
       if (answer.isFinished) this.result = answer
     }
     const options = { devicePromise: Promise.resolve(device) }
@@ -140,6 +140,7 @@ export class AnimationGpuSession {
       fractalType: view.fractalType,
       iterationFunction: view.iterationFunction,
       escapeRadius: view.escapeRadius,
+      z0Components: this.z0Components,
       z0: this.z0,
       z0Real: this.z0[0],
       z0Imag: this.z0[1],

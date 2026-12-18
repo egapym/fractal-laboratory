@@ -11,6 +11,13 @@ export function juliaMask(isJulia, components) {
   return components === 'real' ? 1 : components === 'imag' ? 2 : 3
 }
 
+// CPU とシェーダーで共有する。下位2ビットは c の固定成分、上位2ビットは
+// z0 に画素座標を使う成分（4 が実部、8 が虚部）。Julia の z0 は常に画素座標。
+export function coordinateMask(isJulia, { juliaComponents, z0Components }) {
+  if (isJulia) return 12 | juliaMask(true, juliaComponents)
+  return z0Components === 'real' ? 8 : z0Components === 'imag' ? 4 : z0Components === 'none' ? 12 : 0
+}
+
 // signs の下位ビットは終点の象限を保持する。
 export const CONVERGED_FLAG = 4
 

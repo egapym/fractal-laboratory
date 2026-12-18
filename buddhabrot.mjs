@@ -407,6 +407,7 @@ export class BuddhabrotRunner {
         juliaRe: params.juliaRe,
         juliaIm: params.juliaIm,
         // 必要なら初期 z0 を上書きする
+        z0Components: params.z0Components,
         z0Real: params.z0Real,
         z0Imag: params.z0Imag,
         escapeRadius: params.escapeRadius !== undefined ? params.escapeRadius : 4.0,

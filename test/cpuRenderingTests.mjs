@@ -63,6 +63,26 @@ test('quadratic shortcuts preserve bounded and escaping orbits at high iteration
   }
 })
 
+test('Main view takes unfixed z0 components from the pixel only at initialization', async () => {
+  for (const [renderer, fractalType] of [[new MandelbrotFloat(context), 'mandelbrot'], [new MandelbrotCustom(context), 'custom']]) {
+    for (const [z0Components, z0Real, z0Imag] of [
+      ['real', -0.25, 0.5], ['imag', 0.75, -0.125], ['none', 0.75, 0.5], ['both', -0.25, -0.125],
+    ]) {
+      const task = {
+        ...periodTask(0.75, 0.5), fractalType, iterationFunction: 'z*z+c', z0Real: -0.25, z0Imag: -0.125,
+        trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 },
+      }
+      for (const settings of [{ periodRotation: 0 }, { periodRotation: null }, { periodRotation: null, supersampling: 2 }]) {
+        const expected = await renderer.process({ ...task, ...settings, z0Real, z0Imag })
+        const actual = await renderer.process({ ...task, ...settings, z0Components })
+        for (const key of ['values', 'zreal', 'zimag', 'otData', 'rgba']) {
+          assert.deepEqual(actual[key], expected[key], `${fractalType} ${z0Components} ${key}`)
+        }
+      }
+    }
+  }
+})
+
 test('Julia fixes only the selected component for each initial point, including traps and periods', async () => {
   for (const [renderer, fractalType] of [[new MandelbrotFloat(context), 'julia'], [new MandelbrotCustom(context), 'julia-custom']]) {
     for (const [juliaComponents, juliaRe, juliaIm] of [['real', -0.75, 0.5], ['imag', 0.25, -0.125], ['both', -0.75, -0.125]]) {

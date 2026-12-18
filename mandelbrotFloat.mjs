@@ -6,7 +6,7 @@
 import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { createOrbitTrapSupersampler } from './palette.js'
-import { BAILOUT_SMOOTH, insideMainBulbs, juliaMask } from './sharedCalculations.mjs'
+import { BAILOUT_SMOOTH, insideMainBulbs, coordinateMask } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // Mandelbrot 標準ステップ関数 (z = z² + c)
@@ -26,7 +26,9 @@ export class MandelbrotFloat {
    */
   constructor(ctx) {
     this.ctx = ctx
-    this.juliaMask = juliaMask(true)
+    this.z0Real = 0
+    this.z0Imag = 0
+    this.coordinateMask = 0
     this.fractalType = 'mandelbrot' // 既定のフラクタル種別
   }
 
@@ -40,19 +42,13 @@ export class MandelbrotFloat {
     this.max_iter = task.maxIter
     const w = task.w
     const h = task.h
-    // z0 が指定されていれば使う
-    if (task.z0Real !== undefined && task.z0Imag !== undefined) {
-      this.z0Real = task.z0Real
-      this.z0Imag = 0 - task.z0Imag
-    } else {
-      this.z0Real = undefined
-      this.z0Imag = undefined
-    }
     // 脱出半径を受け取る
     this.escapeRadius = task.escapeRadius !== undefined ? task.escapeRadius : 4.0
-    // Julia 集合用の固定 c を受け取る
-    this.juliaMask = juliaMask(task.fractalType === 'julia', task.juliaComponents)
-    if (this.juliaMask) {
+    this.coordinateMask = coordinateMask(task.fractalType === 'julia', task)
+    // 未固定成分だけを null にし、反復開始時に各サンプルの座標で補う。
+    this.z0Real = this.coordinateMask & 4 ? null : (task.z0Real ?? 0)
+    this.z0Imag = this.coordinateMask & 8 ? null : 0 - (task.z0Imag ?? 0)
+    if (this.coordinateMask & 3) {
       this.juliaRe = task.juliaRe !== undefined ? task.juliaRe : 0.0
       this.juliaIm = 0 - (task.juliaIm ?? 0)
     }
@@ -145,7 +141,7 @@ export class MandelbrotFloat {
     // supersampling=0 は OFF、1 以上なら samples×samples 個のサブサンプルを使う
     const samples = supersampling > 0 ? supersampling : 1
     const supersample = samples > 1 ? createOrbitTrapSupersampler(trapSpec, {
-      samples, dr, di, isJulia, juliaMask: this.juliaMask,
+      samples, dr, di, coordinateMask: this.coordinateMask,
       fixedRe: isJulia ? jRe : (this.z0Real ?? 0),
       fixedIm: isJulia ? jIm : (this.z0Imag ?? 0),
       iterate: MANDELBROT_STEP, maxIter: this.max_iter, escapeRadius, imaginaryAxis: 1,
@@ -159,10 +155,10 @@ export class MandelbrotFloat {
           otData[y * w + x] = supersample(re, im)
         } else {
           // Julia は z0 がピクセル座標、Mandelbrot は c がピクセル座標になる
-          const cr = this.juliaMask & 1 ? jRe : re
-          const ci = this.juliaMask & 2 ? jIm : im
-          const z0r = isJulia ? re : (this.z0Real ?? 0.0)
-          const z0i = isJulia ? im : (this.z0Imag ?? 0.0)
+          const cr = this.coordinateMask & 1 ? jRe : re
+          const ci = this.coordinateMask & 2 ? jIm : im
+          const z0r = this.z0Real ?? re
+          const z0i = this.z0Imag ?? im
           otData[y * w + x] = calculatePixelOrbitTrap(
             cr,
             ci,
@@ -232,8 +228,8 @@ export class MandelbrotFloat {
     const offset = y * w + x
     const re = rmin + dr * x
 
-    // Julia 集合ではピクセル座標を z0 とし、c の未固定成分も同じ座標から取る
-    if (this.fractalType === 'julia') {
+    // Julia と z0 が画素に依存する場合だけ、各サンプルで初期値と c を組み立てる。
+    if (this.coordinateMask) {
       if (supersampling > 0) {
         const samples = supersampling
         let totalIter = 0
@@ -245,7 +241,7 @@ export class MandelbrotFloat {
             const sampleRe = re + (dr * (sx + 0.5)) / samples
             const sampleIm = im + (di * (sy + 0.5)) / samples
             if (smooth) {
-              let [iter, zq, zrE, ziE] = this.juliaIterate(sampleRe, sampleIm, this.max_iter, BAILOUT_SMOOTH)
+              let [iter, zq, zrE, ziE] = this.iterateAtPixel(sampleRe, sampleIm, this.max_iter, BAILOUT_SMOOTH)
               let nu = 1
               if (iter > 3) {
                 const log_zn = Math.log(zq) / 2
@@ -257,7 +253,7 @@ export class MandelbrotFloat {
               totalNu += nu
               if (sy === 0 && sx === 0) capturedSign = iter >= 4 ? (zrE >= 0 === ziE >= 0 ? 1 : 2) : 0
             } else {
-              const [si, , sr, si2] = this.juliaIterate(
+              const [si, , sr, si2] = this.iterateAtPixel(
                 sampleRe,
                 sampleIm,
                 this.max_iter,
@@ -274,7 +270,7 @@ export class MandelbrotFloat {
         if (smooth) smooth[offset] = Math.round(255 - 255 * (totalNu / sampleCount))
       } else {
         if (smooth) {
-          let [iter, zq, zrE, ziE] = this.juliaIterate(re, im, this.max_iter, BAILOUT_SMOOTH)
+          let [iter, zq, zrE, ziE] = this.iterateAtPixel(re, im, this.max_iter, BAILOUT_SMOOTH)
           let nu = 1
           if (iter > 3) {
             const log_zn = Math.log(zq) / 2
@@ -288,7 +284,7 @@ export class MandelbrotFloat {
           zreal[offset] = zrE
           zimag[offset] = ziE
         } else {
-          const [rawIter, _zqE, zrE, ziE] = this.juliaIterate(
+          const [rawIter, _zqE, zrE, ziE] = this.iterateAtPixel(
             re,
             im,
             this.max_iter,
@@ -376,28 +372,17 @@ export class MandelbrotFloat {
     }
   }
 
-  /**
-   * @param {number} re
-   * @param {number} im
-   * @param {number} max_iter
-   * @param {number} bailout
-   * @returns {(number|number)[]|number[]}
-   */
-  /**
-   * Julia の初期値は (z0re, z0im)、c の指定成分だけを固定する。
-   * @param {number} z0re - 初期値の実部（画素位置）
-   * @param {number} z0im - 初期値の虚部（画素位置）
-   * @param {number} max_iter
-   * @param {number} bailout
-   * @returns {[number, number]}
-   */
-  juliaIterate(z0re, z0im, max_iter, bailout) {
-    return this.iterateQuadratic(z0re, z0im,
-      this.juliaMask & 1 ? this.juliaRe : z0re, this.juliaMask & 2 ? this.juliaIm : z0im, max_iter, bailout)
+  iterateAtPixel(re, im, maxIter, bailout) {
+    return this.iterateQuadratic(
+      this.z0Real ?? re, this.z0Imag ?? im,
+      this.coordinateMask & 1 ? this.juliaRe : re,
+      this.coordinateMask & 2 ? this.juliaIm : im,
+      maxIter, bailout,
+    )
   }
 
-  mandelbrot(re, im, max_iter, bailout) {
-    return this.iterateQuadratic(this.z0Real ?? 0, this.z0Imag ?? 0, re, im, max_iter, bailout)
+  mandelbrot(re, im, maxIter, bailout) {
+    return this.iterateQuadratic(this.z0Real, this.z0Imag, re, im, maxIter, bailout)
   }
 
   iterateQuadratic(zr, zi, re, im, max_iter, bailout) {

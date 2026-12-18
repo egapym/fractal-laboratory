@@ -131,6 +131,8 @@ try {
     await loaded
     const doc = frame.contentDocument
     await waitFor(() => doc.getElementById('renderTimeValue').textContent.includes('ms'), 'Initial render missing')
+    const z0Components = new URLSearchParams(location.search).get('z0Components')
+    if (z0Components) change(doc, 'z0-components', z0Components)
     change(doc, 'max-iterations', '64')
     change(doc, 'buddha-iterations', '4096')
     change(doc, 'buddha-gpu', gpu)

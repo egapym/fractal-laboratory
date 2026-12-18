@@ -1,4 +1,4 @@
-import { juliaMask } from './sharedCalculations.mjs'
+import { coordinateMask } from './sharedCalculations.mjs'
 import { fromNumber, toNumber } from './fxp.mjs'
 import { isConvergenceIteration } from './customFunctionParser.mjs'
 import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
@@ -28,7 +28,7 @@ function detectPeriod(real, imag, length) {
 function createQuadraticSampler(task, first, real, imag, customAxis) {
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
   const axis = customAxis ? -1 : 1
-  const mask = juliaMask(isJulia, task.juliaComponents)
+  const mask = coordinateMask(isJulia, task)
   const fixedRe = isJulia ? task.juliaRe ?? 0 : task.z0Real ?? 0
   const fixedIm = -axis * (isJulia ? task.juliaIm ?? 0 : task.z0Imag ?? 0)
   const bailout = Math.min((task.escapeRadius ?? 4) ** 2, Number.MAX_VALUE)
@@ -38,8 +38,8 @@ function createQuadraticSampler(task, first, real, imag, customAxis) {
     const im = axis * screenIm
     const cr = mask & 1 ? fixedRe : re
     const ci = mask & 2 ? fixedIm : im
-    let zr = isJulia ? re : fixedRe
-    let zi = isJulia ? im : fixedIm
+    let zr = mask & 4 ? re : fixedRe
+    let zi = mask & 8 ? im : fixedIm
 
     // 周期判定に使う末尾だけを書き出し、それ以前の反復では記録位置の分岐を省く。
     for (let n = 0; n < first; n++) {
@@ -67,7 +67,7 @@ function createQuadraticSampler(task, first, real, imag, customAxis) {
 
 function createBurningShipSampler(task, first, real, imag, imagFactor) {
   const isJulia = task.fractalType === 'julia-custom'
-  const mask = juliaMask(isJulia, task.juliaComponents)
+  const mask = coordinateMask(isJulia, task)
   const fixedRe = isJulia ? task.juliaRe ?? 0 : task.z0Real ?? 0
   const fixedIm = isJulia ? task.juliaIm ?? 0 : task.z0Imag ?? 0
   const bailout = (task.escapeRadius ?? 4) ** 2
@@ -77,8 +77,8 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
     const im = -screenIm
     const cr = mask & 1 ? fixedRe : re
     const ci = mask & 2 ? fixedIm : im
-    let zr = isJulia ? re : fixedRe
-    let zi = isJulia ? im : fixedIm
+    let zr = mask & 4 ? re : fixedRe
+    let zi = mask & 8 ? im : fixedIm
     for (let n = 0; n < first; n++) {
       const rr = zr * zr
       const ii = zi * zi
@@ -105,7 +105,7 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
 function createFloatSampler(task, iterate, sentinel, first, real, imag) {
   const isCustom = task.fractalType === 'custom' || task.fractalType === 'julia-custom'
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
-  const mask = juliaMask(isJulia, task.juliaComponents)
+  const mask = coordinateMask(isJulia, task)
   const fixedRe = isJulia ? (task.juliaRe ?? 0) : (task.z0Real ?? 0)
   const fixedIm = isJulia ? (task.juliaIm ?? 0) : (task.z0Imag ?? 0)
   const bailout = isCustom && isConvergenceIteration(task.iterationFunction) ? Infinity : (task.escapeRadius ?? 4) ** 2
@@ -126,8 +126,8 @@ function createFloatSampler(task, iterate, sentinel, first, real, imag) {
     const im = axis * screenIm
     const cr = mask & 1 ? fixedRe : re
     const ci = mask & 2 ? -axis * fixedIm : im
-    let zr = isJulia ? re : fixedRe
-    let zi = isJulia ? im : -axis * fixedIm
+    let zr = mask & 4 ? re : fixedRe
+    let zi = mask & 8 ? im : -axis * fixedIm
     const history = evaluate && !evaluate.autonomous ? { z: [] } : null
     let checkpointRe = zr
     let checkpointIm = zi
@@ -243,7 +243,7 @@ export function sampleAxis(start, end, offset, size, frameSize, samples, fixed) 
 
 export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity) {
   const { w, h, maxIter, periodRotation } = task
-  const fixed = task.fractalType === 'mandelbrot' && task.requiredPrecision > 58
+  const fixed = task.fractalType === 'mandelbrot' && task.requiredPrecision > 58 && !coordinateMask(false, task)
   const scale = task.frameTopLeft[0].scale
   const samples = Math.max(1, task.supersampling || 1)
   const xs = sampleAxis(task.frameTopLeft[0], task.frameBottomRight[0], task.xOffset, w, task.frameWidth, samples, fixed)

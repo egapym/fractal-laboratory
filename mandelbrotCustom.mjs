@@ -9,7 +9,7 @@ import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
 import { convergenceLight, convergenceRgb, createOrbitTrapSupersampler } from './palette.js'
-import { CONVERGED_FLAG, insideMainBulbs, juliaMask } from './sharedCalculations.mjs'
+import { CONVERGED_FLAG, insideMainBulbs, coordinateMask } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // ============================================================================
@@ -92,7 +92,9 @@ export class MandelbrotCustom {
    */
   constructor(ctx) {
     this.ctx = ctx
-    this.juliaMask = juliaMask(true)
+    this.z0Real = DEFAULT_Z0_COMPONENT
+    this.z0Imag = DEFAULT_Z0_COMPONENT
+    this.coordinateMask = 3
     this.compiledFunction = null
     this.currentFunctionStr = null
   }
@@ -106,18 +108,11 @@ export class MandelbrotCustom {
   async process(task) {
     this.max_iter = task.maxIter
     this.fractalType = task.fractalType || 'custom'
-    // タスクで z0 が指定されていれば使う
-    if (task.z0Real !== undefined && task.z0Imag !== undefined) {
-      this.z0Real = task.z0Real
-      this.z0Imag = task.z0Imag
-    } else {
-      // 前回の上書き値を消して既定動作へ戻す
-      this.z0Real = undefined
-      this.z0Imag = undefined
-    }
-    // 'julia-custom' 用の固定 c を受け取る
-    this.juliaMask = juliaMask(task.fractalType === 'julia-custom', task.juliaComponents)
-    if (this.juliaMask) {
+    this.coordinateMask = coordinateMask(task.fractalType === 'julia-custom', task)
+    // 未固定成分だけを null にし、反復開始時に各サンプルの座標で補う。
+    this.z0Real = this.coordinateMask & 4 ? null : (task.z0Real ?? DEFAULT_Z0_COMPONENT)
+    this.z0Imag = this.coordinateMask & 8 ? null : (task.z0Imag ?? DEFAULT_Z0_COMPONENT)
+    if (this.coordinateMask & 3) {
       this.juliaRe = task.juliaRe !== undefined ? task.juliaRe : DEFAULT_JULIA_PARAM
       this.juliaIm = task.juliaIm ?? DEFAULT_JULIA_PARAM
     }
@@ -294,7 +289,7 @@ export class MandelbrotCustom {
     // supersampling=0 は OFF、1 以上なら samples×samples 個のサブサンプルを使う
     const samples = supersampling > 0 ? supersampling : 1
     const supersample = samples > 1 ? createOrbitTrapSupersampler(trapSpec, {
-      samples, dr, di, isJulia, juliaMask: this.juliaMask,
+      samples, dr, di, coordinateMask: this.coordinateMask,
       fixedRe: isJulia ? jRe : (this.z0Real ?? 0),
       fixedIm: isJulia ? jIm : (this.z0Imag ?? 0),
       iterate: fn, maxIter: this.max_iter, escapeRadius, imaginaryAxis: -1,
@@ -308,10 +303,10 @@ export class MandelbrotCustom {
         if (supersample) {
           otData[y * w + x] = supersample(re, im)
         } else {
-          const cr = this.juliaMask & 1 ? jRe : re
-          const ci = this.juliaMask & 2 ? jIm : im
-          const z0r = isJulia ? re : (this.z0Real ?? 0.0)
-          const z0i = isJulia ? im : (this.z0Imag ?? 0.0)
+          const cr = this.coordinateMask & 1 ? jRe : re
+          const ci = this.coordinateMask & 2 ? jIm : im
+          const z0r = this.z0Real ?? re
+          const z0i = this.z0Imag ?? im
           otData[y * w + x] = calculatePixelOrbitTrap(cr, ci, z0r, z0i, fn, this.max_iter, trapSpec, escapeRadius, -1)
         }
       }
@@ -555,12 +550,11 @@ export class MandelbrotCustom {
     } finally {
       this.compiledFunction = fn
       if (replay) {
-        const isJulia = this.fractalType === 'julia-custom'
         this._trapData[offset] = calculatePixelOrbitTrap(
-          this.juliaMask & 1 ? this.juliaRe : re,
-          this.juliaMask & 2 ? this.juliaIm : im,
-          isJulia ? re : (this.z0Real ?? 0),
-          isJulia ? im : (this.z0Imag ?? 0),
+          this.coordinateMask & 1 ? this.juliaRe : re,
+          this.coordinateMask & 2 ? this.juliaIm : im,
+          this.z0Real ?? re,
+          this.z0Imag ?? im,
           replay.play,
           this.max_iter,
           this._trapSpec,
@@ -582,7 +576,7 @@ export class MandelbrotCustom {
    */
   juliaIterate(z0re, z0im, max_iter, bailout) {
     return this.iterateOrbit(z0re, z0im,
-      this.juliaMask & 1 ? this.juliaRe : z0re, this.juliaMask & 2 ? this.juliaIm : z0im, max_iter, bailout)
+      this.coordinateMask & 1 ? this.juliaRe : z0re, this.coordinateMask & 2 ? this.juliaIm : z0im, max_iter, bailout)
   }
 
   /**
@@ -594,8 +588,11 @@ export class MandelbrotCustom {
    * @returns {[number, number]} - [反復回数, |z|^2]
    */
   iterate(cReal, cImag, max_iter, bailout) {
-    return this.iterateOrbit(this.z0Real ?? DEFAULT_Z0_COMPONENT, this.z0Imag ?? DEFAULT_Z0_COMPONENT,
-      cReal, cImag, max_iter, bailout)
+    return this.iterateOrbit(
+      this.z0Real ?? cReal,
+      this.z0Imag ?? cImag,
+      cReal, cImag, max_iter, bailout,
+    )
   }
 
   iterateOrbit(zReal, zImag, cReal, cImag, max_iter, bailout) {

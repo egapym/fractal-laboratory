@@ -150,7 +150,7 @@
                 </select>
               </div>
               <div id="fractal-type-zoom-help" class="form-text">
-                Mandelbrot supports zoom beyond 10<sup>300</sup>×. Other types reach up to 10<sup>14</sup>× on CPU or
+                Mandelbrot with z0 fixed at zero supports zoom beyond 10<sup>300</sup>×. Other settings reach up to 10<sup>14</sup>× on CPU or
                 10<sup>5</sup>× on WebGPU.
               </div>
             </div>
@@ -208,6 +208,16 @@
                   />
                 </div>
               </div>
+            </div>
+            <div class="col-12 d-flex align-items-center mt-1">
+              <label for="z0-components" class="col-form-label text-nowrap py-0 me-2">Fixed Components of z0</label>
+              <select id="z0-components" class="form-select form-select-sm py-0"
+                title="Unfixed components use the pixel coordinates at the start of the iteration.">
+                <option value="both">Both</option>
+                <option value="real">Real Only</option>
+                <option value="imag">Imaginary Only</option>
+                <option value="none">None</option>
+              </select>
             </div>
           </div>
 	          <div class="mb-2 row">

@@ -112,6 +112,11 @@
             parameter, <code>i</code> is the imaginary unit, and <code>n</code> is the iteration number.</li>
           <li><strong>z0</strong> sets the starting value for the main fractal. Standard Mandelbrot
             uses real and imaginary parts of zero. A preset may choose a different starting value.</li>
+          <li>Use <strong>Fixed Components of z0</strong> to choose which inputs supply the starting value.
+            For a pixel <code>c = x + yi</code> and inputs <code>a</code> and <code>b</code>,
+            <strong>Both</strong> starts at <code>a + bi</code>, <strong>Real Only</strong> at <code>a + yi</code>,
+            <strong>Imaginary Only</strong> at <code>x + bi</code>, and <strong>None</strong> at <code>c</code>.
+            Only the starting value changes. Disabled inputs keep their values, and the Julia view has its own settings.</li>
           <li>The in-app <strong>How to use the iteration function</strong> help lists operators,
             functions, and orbit-history expressions such as <code>zAt(k)</code> and <code>zDelay(k)</code>.
             On WebGPU, these expressions need a constant nonnegative integer for <code>k</code>.</li>

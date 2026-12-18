@@ -130,7 +130,7 @@ At very high resolutions, switching can happen at different zoom levels to reduc
 - Custom Iteration Function input with local variables, reusable definitions such as `f(x) = x*x;`, finite sums and products, nested iteration, numerical integration, and lazy conditions. Editable presets approximate special functions with the same formula syntax. Use `|x|` for absolute value. The in-app formula help lists signatures and limits.
 - Editable Newton fractal presets, custom convergence criteria, and a Convergence Basins palette
 - Orbit Period palettes color bounded orbits by their detected period. Both support WebGPU for Mandelbrot, Julia, and custom formulas. Quadratic formulas use fixed-point GPU arithmetic. Other formulas use WebGPU to classify clear early escapes or convergence, and CPU Workers to check the remaining pixels at the original precision. Orbit Period (Labels) overlays numbers with Canvas 2D. While zooming or dragging the main view, the previous frame follows the gesture. WebGPU renders the new view with the selected settings when the gesture ends. Deep zooms and unsupported settings use the CPU renderer.
-- z0 real and imaginary inputs for initial value control
+- Fixed Components of z0 (Both, Real Only, Imaginary Only, None) chooses which initial components come from the inputs. The remaining components come from each pixel or Buddhabrot sample. Only Mandelbrot with both inputs fixed at zero uses perturbation for deep zoom. A variable z0 uses the custom formula zoom limits and the fallback sampling disk for Buddhabrot Initial View.
 - Max iterations control
 
 ### Rendering Quality and Display
