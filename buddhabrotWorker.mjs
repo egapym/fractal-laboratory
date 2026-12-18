@@ -245,6 +245,8 @@ async function runSampling(opts) {
   const { xx, xy, yx, yy, tx, ty } = projection
   // 成分ごとの上限確認は極端に大きい半径でだけ必要。通常は絶対値の二乗の比較で十分に大きい値も除ける。
   const checkComponentLimit = escapeRadiusSq >= 1e40
+  const fixReal = isJulia && opts.juliaComponents !== 'imag'
+  const fixImag = isJulia && opts.juliaComponents !== 'real'
   const fixedJuliaRe = typeof opts.juliaRe === 'number' ? opts.juliaRe : 0
   const fixedJuliaIm = typeof opts.juliaIm === 'number' ? opts.juliaIm : 0
   const initialRe = typeof opts.z0Real === 'number' ? opts.z0Real : 0
@@ -297,7 +299,7 @@ async function runSampling(opts) {
     samples > 0 && samples <= cacheBudget / 2 && opts.sampleSeed !== undefined
     ? JSON.stringify([cacheBudget, samples, maxIter, sampleLeft, sampleTop, sampleWidth, sampleHeight,
       opts.sampleSeed, samplingRadius, mode, fractalType, opts.iterationFunction, opts.z0Real, opts.z0Imag,
-      opts.escapeRadius, fixedJuliaRe, fixedJuliaIm]) : null
+      opts.escapeRadius, fixedJuliaRe, fixedJuliaIm, opts.juliaComponents]) : null
   if (!cacheKey || preparedOrbitCache?.key !== cacheKey) {
     preparedOrbitCache = cacheKey ? { key: cacheKey, flags: new Uint8Array(samples),
       points: new Map(), bytes: samples, flushes: new Set(), complete: false } : null
@@ -576,8 +578,8 @@ async function runSampling(opts) {
     const sampleRe = samplingRadius ? samplingCenter.x + radius * Math.cos(angle) : sampleLeft + randomX * sampleWidth
     // 上端から下端への標本順を維持しつつ、虚数軸で標本座標を生成する。
     const sampleIm = samplingRadius ? sampleCenterIm - radius * Math.sin(angle) : sampleTop + randomY * sampleHeight
-    const cr = isJulia ? fixedJuliaRe : sampleRe
-    const ci = isJulia ? fixedJuliaIm : sampleIm
+    const cr = fixReal ? fixedJuliaRe : sampleRe
+    const ci = fixImag ? fixedJuliaIm : sampleIm
 
     if (orbitCache?.flags[sampleIndex] === 1) return
     const cachedPoints = orbitCache?.points.get(sampleIndex)

@@ -1,3 +1,4 @@
+import { juliaMask } from './sharedCalculations.mjs'
 import { fromNumber, toNumber } from './fxp.mjs'
 import { isConvergenceIteration } from './customFunctionParser.mjs'
 import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
@@ -27,6 +28,7 @@ function detectPeriod(real, imag, length) {
 function createQuadraticSampler(task, first, real, imag, customAxis) {
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
   const axis = customAxis ? -1 : 1
+  const mask = juliaMask(isJulia, task.juliaComponents)
   const fixedRe = isJulia ? task.juliaRe ?? 0 : task.z0Real ?? 0
   const fixedIm = -axis * (isJulia ? task.juliaIm ?? 0 : task.z0Imag ?? 0)
   const bailout = Math.min((task.escapeRadius ?? 4) ** 2, Number.MAX_VALUE)
@@ -34,8 +36,8 @@ function createQuadraticSampler(task, first, real, imag, customAxis) {
 
   return (re, screenIm) => {
     const im = axis * screenIm
-    const cr = isJulia ? fixedRe : re
-    const ci = isJulia ? fixedIm : im
+    const cr = mask & 1 ? fixedRe : re
+    const ci = mask & 2 ? fixedIm : im
     let zr = isJulia ? re : fixedRe
     let zi = isJulia ? im : fixedIm
 
@@ -65,6 +67,7 @@ function createQuadraticSampler(task, first, real, imag, customAxis) {
 
 function createBurningShipSampler(task, first, real, imag, imagFactor) {
   const isJulia = task.fractalType === 'julia-custom'
+  const mask = juliaMask(isJulia, task.juliaComponents)
   const fixedRe = isJulia ? task.juliaRe ?? 0 : task.z0Real ?? 0
   const fixedIm = isJulia ? task.juliaIm ?? 0 : task.z0Imag ?? 0
   const bailout = (task.escapeRadius ?? 4) ** 2
@@ -72,8 +75,8 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
 
   return (re, screenIm) => {
     const im = -screenIm
-    const cr = isJulia ? fixedRe : re
-    const ci = isJulia ? fixedIm : im
+    const cr = mask & 1 ? fixedRe : re
+    const ci = mask & 2 ? fixedIm : im
     let zr = isJulia ? re : fixedRe
     let zi = isJulia ? im : fixedIm
     for (let n = 0; n < first; n++) {
@@ -102,6 +105,7 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
 function createFloatSampler(task, iterate, sentinel, first, real, imag) {
   const isCustom = task.fractalType === 'custom' || task.fractalType === 'julia-custom'
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
+  const mask = juliaMask(isJulia, task.juliaComponents)
   const fixedRe = isJulia ? (task.juliaRe ?? 0) : (task.z0Real ?? 0)
   const fixedIm = isJulia ? (task.juliaIm ?? 0) : (task.z0Imag ?? 0)
   const bailout = isCustom && isConvergenceIteration(task.iterationFunction) ? Infinity : (task.escapeRadius ?? 4) ** 2
@@ -120,8 +124,8 @@ function createFloatSampler(task, iterate, sentinel, first, real, imag) {
 
   return (re, screenIm) => {
     const im = axis * screenIm
-    const cr = isJulia ? fixedRe : re
-    const ci = isJulia ? -axis * fixedIm : im
+    const cr = mask & 1 ? fixedRe : re
+    const ci = mask & 2 ? -axis * fixedIm : im
     let zr = isJulia ? re : fixedRe
     let zi = isJulia ? im : -axis * fixedIm
     const history = evaluate && !evaluate.autonomous ? { z: [] } : null

@@ -57,6 +57,17 @@ async function sample(expr, options = {}, oracle) {
   return orbits
 }
 
+test('Julia Buddhabrot takes unfixed components from the initial sample', async () => {
+  const options = { samples: 1, sampleSeed: 1234 }
+  const [{ c: [re, im] }] = await sample('z*z+c', options)
+  for (const [juliaComponents, expected] of [['real', [-0.75, im]], ['imag', [re, 0.5]]]) {
+    const [orbit] = await sample('z*z+c', {
+      ...options, fractalType: 'julia-custom', juliaRe: -0.75, juliaIm: 0.5, juliaComponents,
+    })
+    assert.deepEqual(orbit.c, expected)
+  }
+})
+
 const add = (a, b) => [a[0] + b[0], a[1] + b[1]]
 const mul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 const cases = [

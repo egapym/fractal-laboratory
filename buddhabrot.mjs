@@ -403,6 +403,7 @@ export class BuddhabrotRunner {
         trajectorySlots: this._trajectorySlots[i],
         waitForPresentation: true,
         fractalType: params.fractalType || null,
+        juliaComponents: params.juliaComponents,
         juliaRe: params.juliaRe,
         juliaIm: params.juliaIm,
         // 必要なら初期 z0 を上書きする

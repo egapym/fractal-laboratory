@@ -33,7 +33,7 @@ import { canRenderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
 import * as palette from './palette.js'
-import { BAILOUT_SMOOTH, mandelbrot_high_precision } from './sharedCalculations.mjs'
+import { BAILOUT_SMOOTH, juliaMask, mandelbrot_high_precision } from './sharedCalculations.mjs'
 import { compileIterationToWGSL } from './wgslCompiler.mjs'
 import { WorkerContext } from './workerContext.mjs'
 import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
@@ -1699,7 +1699,7 @@ class Mandelbrot {
 /**
  * Julia セット用の軽量レンダラー。
  * 専用ワーカープールと offscreen バッファを使う。
- * 固定パラメータ c は setJuliaC() で設定する。
+ * c の固定成分の参照値は setJuliaC() で設定する。
  * 表示は常に中心 (0,0)、zoom=1 の標準ビューとする。
  */
 class JuliaRenderer {
@@ -1714,7 +1714,8 @@ class JuliaRenderer {
     this.jobLevel = 0
     this.tasksLeft = 0
 
-    // Julia セットの固定パラメータ c
+    // Julia の固定成分とその参照値
+    this.juliaComponents = 'both'
     this.juliaCRe = 0
     this.juliaCIm = 0
 
@@ -1828,7 +1829,13 @@ class JuliaRenderer {
     }
   }
 
-  /** 固定 Julia 定数 c を更新する */
+  // 軌道と詳細表示でも描画時と同じ初期座標から c を決める。
+  juliaCAt(re, im) {
+    const mask = juliaMask(true, this.juliaComponents)
+    return [mask & 1 ? this.juliaCRe : re, mask & 2 ? this.juliaCIm : im]
+  }
+
+  /** Julia の固定成分の参照値を更新する */
   setJuliaC(re, im) {
     this.juliaCRe = re
     this.juliaCIm = im
@@ -2000,7 +2007,7 @@ class JuliaRenderer {
           // CPU 側で使えるよう z0 をワーカーへ渡す
           z0Real: z0Real,
           z0Imag: z0Imag,
-          paramHash: `julia-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`,
+          paramHash: `julia-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaComponents}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`,
           resetCaches: false,
           skipTopLeft:
             this.jobLevel > 0 &&
@@ -2015,6 +2022,7 @@ class JuliaRenderer {
           precision: this.precision,
           requiredPrecision: 64,
           fractalType: this.fractalType,
+          juliaComponents: this.juliaComponents,
           juliaRe: this.juliaCRe,
           juliaIm: this.juliaCIm,
           iterationFunction: this.iterationFunction,
@@ -2059,7 +2067,7 @@ class JuliaRenderer {
       frameHeight: h,
       frameTopLeft,
       frameBottomRight,
-      paramHash: `julia-orbit-gpu-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${this._lastOrbitTrapGpuRenderKey}`,
+      paramHash: `julia-orbit-gpu-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaComponents}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${this._lastOrbitTrapGpuRenderKey}`,
       resetCaches: false,
       skipTopLeft: false,
       smooth: this.smooth,
@@ -2072,6 +2080,7 @@ class JuliaRenderer {
       z0: [z0Real, z0Imag],
       z0Real,
       z0Imag,
+      juliaComponents: this.juliaComponents,
       juliaRe: this.juliaCRe,
       juliaIm: this.juliaCIm,
       escapeRadius: this.escapeRadius,
@@ -2115,7 +2124,7 @@ class JuliaRenderer {
       frameHeight: h,
       frameTopLeft,
       frameBottomRight,
-      paramHash: `julia-gpu-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`,
+      paramHash: `julia-gpu-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaComponents}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`,
       resetCaches: false,
       skipTopLeft: false,
       smooth: this.smooth,
@@ -2124,6 +2133,7 @@ class JuliaRenderer {
       precision: this.precision,
       requiredPrecision: 64,
       fractalType: this.fractalType,
+      juliaComponents: this.juliaComponents,
       juliaRe: this.juliaCRe,
       juliaIm: this.juliaCIm,
       iterationFunction: this.iterationFunction,
@@ -3545,6 +3555,7 @@ function buildPaletteFromId(id) {
 
 function getCurrentJuliaCFromMain() {
   return {
+    components: document.getElementById('julia-components').value,
     re: fractal.center[0].toNumber ? fractal.center[0].toNumber() : 0,
     im: 0 - fractal.center[1].toNumber(),
   }
@@ -3567,9 +3578,11 @@ function syncJuliaRendererSettingsFromMain() {
   }
   renderer.syncSettings()
   const juliaC = getCurrentJuliaCFromMain()
-  if (juliaPinnedOrbit && (renderer.juliaCRe !== juliaC.re || renderer.juliaCIm !== juliaC.im)) {
+  if (juliaPinnedOrbit && (renderer.juliaCRe !== juliaC.re || renderer.juliaCIm !== juliaC.im ||
+    renderer.juliaComponents !== juliaC.components)) {
     _clearPinnedJuliaOrbit()
   }
+  renderer.juliaComponents = juliaC.components
   renderer.setJuliaC(juliaC.re, juliaC.im)
   return { renderer, juliaC }
 }
@@ -3585,6 +3598,7 @@ function getBuddhabrotTargetSnapshot() {
       renderer,
       fractalType: renderer.fractalType || 'julia',
       iterationFunction: renderer.iterationFunction || 'z*z + c',
+      juliaComponents: juliaC.components,
       juliaRe: juliaC.re,
       juliaIm: juliaC.im,
     }
@@ -4153,6 +4167,7 @@ function getBuddhaRenderParams(target, { samples, renderDelay, brightness, gamma
     z0Real: document.getElementById('z0-real') ? parseFloat(document.getElementById('z0-real').value) : undefined,
     z0Imag: document.getElementById('z0-imag') ? parseFloat(document.getElementById('z0-imag').value) : undefined,
     escapeRadius: targetRenderer.escapeRadius !== undefined ? targetRenderer.escapeRadius : 4.0,
+    juliaComponents: target.juliaComponents,
     juliaRe: target.juliaRe,
     juliaIm: target.juliaIm,
     gpu: (() => {
@@ -5646,7 +5661,7 @@ const FractalStateHelpers = {
       supersampling: isJuliaTarget ? fractal.supersampling : renderer.supersampling,
       fullres: DOM.app?.querySelector('#fullres')?.checked || false,
       escapeRadius: isJuliaTarget ? fractal.escapeRadius : renderer.escapeRadius,
-      juliaCStr: isJuliaTarget ? `${juliaC.re}|${juliaC.im}` : null,
+      juliaCStr: isJuliaTarget ? `${juliaC.components}|${juliaC.re}|${juliaC.im}` : null,
     }
   },
 
@@ -6010,6 +6025,7 @@ function scheduleJuliaBuddhabrotSourceRedraw() {
     if (!juliaState.active || !isBuddhabrotViewShownOnJulia()) return
     const c = getCurrentJuliaCFromMain()
     if (
+      lastBuddhaRenderParams?.juliaComponents === c.components &&
       lastBuddhaRenderParams?.juliaRe === c.re && lastBuddhaRenderParams?.juliaIm === c.im &&
       lastBuddhaRenderParams?.maxIter === fractal.max_iter
     ) return
@@ -7660,9 +7676,8 @@ function drawOrbitOnJuliaCanvasAtComplex(z0Real, z0Imag, refPixX = null, refPixY
   const scale = (jZoom * jW) / 4
   const jCenterX = renderer.center[0].toNumber ? renderer.center[0].toNumber() : 0
   const jCenterY = renderer.center[1].toNumber ? renderer.center[1].toNumber() : 0
-  const cReal = renderer.juliaCRe
-  const cImag = renderer.juliaCIm
   const z0Im = 0 - z0Imag
+  const [cReal, cImag] = renderer.juliaCAt(z0Real, z0Im)
 
   const baseCssX = refPixX !== null ? (refPixX * ow) / jW : (((z0Real - jCenterX) * scale + jW / 2) / jW) * ow
   const baseCssY = refPixY !== null ? (refPixY * oh) / jH : (((z0Imag - jCenterY) * scale + jH / 2) / jH) * oh
@@ -8056,8 +8071,7 @@ function computeDetailInfoForCoordinate(reFxp, imFxp, isJulia) {
     if (!juliaState.active || !juliaState.renderer) return null
     const re = reFxp.toNumber ? reFxp.toNumber() : 0
     const im = imFxp.toNumber ? 0 - imFxp.toNumber() : 0
-    const cReal = juliaState.renderer.juliaCRe
-    const cImag = juliaState.renderer.juliaCIm
+    const [cReal, cImag] = juliaState.renderer.juliaCAt(re, im)
     const iterFn = _getIterFn()
     const maxIter = juliaState.renderer.max_iter ?? fractal.max_iter
     const bailout = _getOrbitBailout(juliaState.renderer)
@@ -10226,6 +10240,7 @@ function initListeners() {
             // favorite へ移動するときは Julia モードを解除する
             if (juliaState?.active) {
               juliaState.active = false
+              document.getElementById('julia-components-wrap').hidden = true
               const jtToggle = document.getElementById('julia-toggle')
               if (jtToggle) jtToggle.checked = false
               const jtMb = document.getElementById('mandelbrot')
@@ -10337,11 +10352,15 @@ function initListeners() {
   try {
     const juliaToggleEl = document.getElementById('julia-toggle')
     const juliaResetBtn = document.getElementById('julia-reset')
+    document.getElementById('julia-components').addEventListener('change', () => {
+      if (juliaState.active) redrawJulia()
+    })
     if (juliaToggleEl) {
       juliaToggleEl.addEventListener('change', (e) => {
         const nextJuliaActive = e.target.checked
         const stoppedBuddhabrotRendering = stopRenderingForJuliaToggleDuringBuddhabrot()
         juliaState.active = nextJuliaActive
+        document.getElementById('julia-components-wrap').hidden = !nextJuliaActive
         const mandelbrotDiv = document.getElementById('mandelbrot')
         const juliaSection = document.getElementById('julia-section')
         const crosshair = document.getElementById('julia-crosshair')
@@ -11197,7 +11216,8 @@ function initFromParams(params) {
       if (p.orbitTrap.colorPattern) custom.setColorPattern(p.orbitTrap.colorPattern)
       _applyOrbitTrapSpecToUI(custom.trapSpec, custom._colorPatternId)
     }
-    applySettingsControls(p.controls)
+    if (p.controls) applySettingsControls({ 'julia-components': 'both', ...p.controls })
+    else document.getElementById('julia-components').value = 'both'
     if (p.juliaView && juliaState.renderer) {
       juliaState.renderer.setZoom(fxp.fromJSON(p.juliaView.zoom))
       juliaState.renderer.center = p.juliaView.center.map(fxp.fromJSON)

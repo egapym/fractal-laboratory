@@ -46,6 +46,19 @@ try {
         setToggle(doc, 'julia-toggle', true)
         await waitFor(() => hasRenderedPixels(doc, 'mandelbrot-canvas') && hasRenderedPixels(doc, 'julia-canvas'), 'Initial Julia render missing')
         await delay(750)
+        const components = doc.getElementById('julia-components')
+        const juliaImage = () => doc.getElementById('julia-canvas').toDataURL()
+        if (components.value !== 'both' || !components.offsetWidth) throw new Error('Missing Julia component selector')
+        const original = juliaImage()
+        for (const value of ['real', 'imag', 'both']) {
+          const previous = juliaImage()
+          components.value = value
+          components.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true }))
+          await waitFor(() => doc.getElementById('julia-progress-canvas').style.display === 'none' &&
+            hasRenderedPixels(doc, 'julia-canvas') && juliaImage() !== previous &&
+            (value !== 'both' || juliaImage() === original), 'Julia component change failed: ' + value)
+        }
+        passed.push(`PASS: ${width}px, Julia component selection and restoration`)
         if (params.has('fullscreenOnly')) {
           // 自動テスト用 iframe 内でユーザー操作を必要とせず、共通の全画面レイアウト処理を検証する。
           const main = doc.getElementById('main')

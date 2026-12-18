@@ -117,7 +117,7 @@
                     class="col-form-label text-nowrap py-0 d-block"
                     data-bs-toggle="tooltip"
                     data-bs-placement="left"
-                    title="Julia set mode: uses the center point of the canvas as the c parameter to render the Julia set"
+                    title="Use the main view center for the fixed components of c and the Julia pixel for the rest"
                     >Julia Set</label
                   >
                   <div class="d-flex align-items-center py-1">
@@ -127,7 +127,7 @@
                         class="form-check-input"
                         type="checkbox"
                         role="switch"
-                        title="Toggle Julia set mode: renders the Julia set using the canvas center point as the c parameter"
+                        title="Toggle Julia set mode"
                       />
                     </div>
                     <button
@@ -140,6 +140,14 @@
                     </button>
                   </div>
                 </div>
+              </div>
+              <div id="julia-components-wrap" class="mt-1" hidden>
+                <label for="julia-components" class="col-form-label py-0">Fixed Components of c</label>
+                <select id="julia-components" class="form-select form-select-sm py-0">
+                  <option value="both">Both</option>
+                  <option value="real">Real Only</option>
+                  <option value="imag">Imaginary Only</option>
+                </select>
               </div>
               <div id="fractal-type-zoom-help" class="form-text">
                 Mandelbrot supports zoom beyond 10<sup>300</sup>×. Other types reach up to 10<sup>14</sup>× on CPU or
@@ -1086,7 +1094,7 @@
 	                    </tr>
 	                    <tr>
 	                      <td><code>c</code></td>
-	                      <td>Constant complex value from the pixel position, or the Julia constant in Julia mode.</td>
+	                      <td>Complex constant from the pixel position. In Julia mode, the main view center supplies the fixed components.</td>
 	                      <td><code>z*z + 0.5*c</code></td>
 	                    </tr>
 	                    <tr>

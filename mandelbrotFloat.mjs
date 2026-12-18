@@ -6,7 +6,7 @@
 import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { createOrbitTrapSupersampler } from './palette.js'
-import { BAILOUT_SMOOTH, insideMainBulbs } from './sharedCalculations.mjs'
+import { BAILOUT_SMOOTH, insideMainBulbs, juliaMask } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // Mandelbrot 標準ステップ関数 (z = z² + c)
@@ -26,6 +26,7 @@ export class MandelbrotFloat {
    */
   constructor(ctx) {
     this.ctx = ctx
+    this.juliaMask = juliaMask(true)
     this.fractalType = 'mandelbrot' // 既定のフラクタル種別
   }
 
@@ -50,7 +51,8 @@ export class MandelbrotFloat {
     // 脱出半径を受け取る
     this.escapeRadius = task.escapeRadius !== undefined ? task.escapeRadius : 4.0
     // Julia 集合用の固定 c を受け取る
-    if (task.fractalType === 'julia') {
+    this.juliaMask = juliaMask(task.fractalType === 'julia', task.juliaComponents)
+    if (this.juliaMask) {
       this.juliaRe = task.juliaRe !== undefined ? task.juliaRe : 0.0
       this.juliaIm = 0 - (task.juliaIm ?? 0)
     }
@@ -143,7 +145,7 @@ export class MandelbrotFloat {
     // supersampling=0 は OFF、1 以上なら samples×samples 個のサブサンプルを使う
     const samples = supersampling > 0 ? supersampling : 1
     const supersample = samples > 1 ? createOrbitTrapSupersampler(trapSpec, {
-      samples, dr, di, isJulia,
+      samples, dr, di, isJulia, juliaMask: this.juliaMask,
       fixedRe: isJulia ? jRe : (this.z0Real ?? 0),
       fixedIm: isJulia ? jIm : (this.z0Imag ?? 0),
       iterate: MANDELBROT_STEP, maxIter: this.max_iter, escapeRadius, imaginaryAxis: 1,
@@ -157,8 +159,8 @@ export class MandelbrotFloat {
           otData[y * w + x] = supersample(re, im)
         } else {
           // Julia は z0 がピクセル座標、Mandelbrot は c がピクセル座標になる
-          const cr = isJulia ? jRe : re
-          const ci = isJulia ? jIm : im
+          const cr = this.juliaMask & 1 ? jRe : re
+          const ci = this.juliaMask & 2 ? jIm : im
           const z0r = isJulia ? re : (this.z0Real ?? 0.0)
           const z0i = isJulia ? im : (this.z0Imag ?? 0.0)
           otData[y * w + x] = calculatePixelOrbitTrap(
@@ -230,7 +232,7 @@ export class MandelbrotFloat {
     const offset = y * w + x
     const re = rmin + dr * x
 
-    // Julia 集合ではピクセル座標を z0 とし、c は固定値を使う
+    // Julia 集合ではピクセル座標を z0 とし、c の未固定成分も同じ座標から取る
     if (this.fractalType === 'julia') {
       if (supersampling > 0) {
         const samples = supersampling
@@ -382,7 +384,7 @@ export class MandelbrotFloat {
    * @returns {(number|number)[]|number[]}
    */
   /**
-   * Julia の初期値は (z0re, z0im)、c は this.juliaRe と this.juliaIm に固定する。
+   * Julia の初期値は (z0re, z0im)、c の指定成分だけを固定する。
    * @param {number} z0re - 初期値の実部（画素位置）
    * @param {number} z0im - 初期値の虚部（画素位置）
    * @param {number} max_iter
@@ -390,7 +392,8 @@ export class MandelbrotFloat {
    * @returns {[number, number]}
    */
   juliaIterate(z0re, z0im, max_iter, bailout) {
-    return this.iterateQuadratic(z0re, z0im, this.juliaRe, this.juliaIm, max_iter, bailout)
+    return this.iterateQuadratic(z0re, z0im,
+      this.juliaMask & 1 ? this.juliaRe : z0re, this.juliaMask & 2 ? this.juliaIm : z0im, max_iter, bailout)
   }
 
   mandelbrot(re, im, max_iter, bailout) {

@@ -104,6 +104,24 @@ async function run() {
     assert(periodGpu?.rgba?.every((component, i) => component === periodCpu.rgba[i]), 'Special function Orbit Period colors differ')
     checks++
 
+    // 未固定成分の参照値だけを脱出半径の外に置き、原点の軌道が動かないことを確認する。
+    for (const juliaComponents of ['real', 'imag']) {
+      const task = {
+        ...shipTask, h: 1, frameHeight: 1, fractalType: 'julia-custom', iterationFunction: 'z*z+c',
+        frameTopLeft: [fxp.fromNumber(0), fxp.fromNumber(0)], frameBottomRight: [fxp.fromNumber(0), fxp.fromNumber(0)],
+        juliaComponents, juliaRe: juliaComponents === 'real' ? 0 : 5, juliaIm: juliaComponents === 'imag' ? 0 : 5,
+      }
+      gpu.iterationFunction = task.iterationFunction
+      const actual = await gpu.calculate(1, 1, task)
+      const trapped = await trap.render(task)
+      assert(actual.values[0] === 2 && trapped.rgba[0] === 2, `Julia ${juliaComponents} escaped at the origin`)
+      const period = { ...task, periodRotation: 0 }
+      const cpu = await new MandelbrotCustom(context).process(period)
+      const result = await renderOrbitPeriodWebGPU(device, period)
+      assert(result?.rgba?.every((v, i) => v === cpu.rgba[i]), `Julia ${juliaComponents} period differs`)
+      checks += 3
+    }
+
     const roots = [[1, 0], [-0.5, Math.sqrt(3) / 2], [-0.5, -Math.sqrt(3) / 2]]
     const newton = functionPresets.find((preset) => preset.label === 'Newton · Cube Roots of Unity').expr
     for (const [real, imag] of roots) {
@@ -538,6 +556,13 @@ async function run() {
       [16, 18, 20].map((x) => 16 * 32 + x),
       fixedBuddha,
     )
+    for (const juliaComponents of ['real', 'imag']) {
+      await density({
+        iterationFunction: 'z*z+c', fractalType: 'julia-custom', fixedSample: [0, 0],
+        juliaComponents, juliaRe: juliaComponents === 'real' ? 0 : 5, juliaIm: juliaComponents === 'imag' ? 0 : 5,
+        mode: 'antibuddha',
+      }, [16 * 32 + 16], fixedBuddha)
+    }
     // 同じ画角で CPU/GPU の実画像を描き、投影の数値検証に加えてブラウザー上で向きとクリッピングを確認できるようにする。
     const width = 400
     const height = 300

@@ -6,7 +6,7 @@
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGHTNESS, getDensityExposure } from './buddhabrotExposure.mjs'
 
-import { MAIN_BULBS_WGSL } from './sharedCalculations.mjs'
+import { MAIN_BULBS_WGSL, juliaMask } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
@@ -334,8 +334,8 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
 	  let ry = u.samplingCenterY - (rpy - halfH) * invDenom_local;
 	    let sample = vec2<f32>(rx, ry);`}
 
-	    let c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), u.isJulia != 0u);
-	    var z = select(vec2<f32>(u.z0x, u.z0y), sample, u.isJulia != 0u);
+	    let c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), (vec2u(u.juliaMask) & vec2u(1u, 2u)) != vec2u(0u));
+	    var z = select(vec2<f32>(u.z0x, u.z0y), sample, u.juliaMask != 0u);
 	    // 初期点がすでに脱出していれば、どちらのモードでも密度に加算しない。
     if (${outsideOrbit('z')}) { continue; }
 `
@@ -377,7 +377,7 @@ struct Uniforms {
   centerX: f32, centerY: f32, zoom: f32,
   z0x: f32, z0y: f32,
   escapeRadius: f32,
-  isJulia: u32,
+  juliaMask: u32,
   juliaCr: f32,
   juliaCi: f32,
   samplingCenterX: f32, samplingCenterY: f32, samplingZoom: f32, samplingHeight: f32,
@@ -515,10 +515,10 @@ ${sampleCoordinates}
 ${escapePass('iterationLimit')}
 	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { continue; }
 	  // 採用した軌道を z0 からたどり直す。
-    z = select(vec2<f32>(u.z0x, u.z0y), sample, u.isJulia != 0u);
+    z = select(vec2<f32>(u.z0x, u.z0y), sample, u.juliaMask != 0u);
 ${historyReset}
     ${perTrajectory ? 'let trajectoryColor = sampleColor(iter);' : ''}
-    if (u.isJulia != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
+    if (u.juliaMask != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
       let pcoords0 = coordToIndex(sample.x, sample.y);
       let fx0 = pcoords0.x;
       let fy0 = pcoords0.y;
@@ -639,7 +639,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const erView = new Float32Array([params.escapeRadius !== undefined ? params.escapeRadius : 4.0])
     device.queue.writeBuffer(uniformBuf, 64, erView.buffer, 0, erView.byteLength)
     const isJulia = fractalType === 'julia' || fractalType === 'julia-custom'
-    const isJuliaView = new Uint32Array([isJulia ? 1 : 0])
+    const isJuliaView = new Uint32Array([juliaMask(isJulia, params.juliaComponents)])
     device.queue.writeBuffer(uniformBuf, 68, isJuliaView.buffer, 0, isJuliaView.byteLength)
     const juliaView = new Float32Array([params.juliaRe ?? 0, params.juliaIm ?? 0])
     device.queue.writeBuffer(uniformBuf, 72, juliaView.buffer, 0, juliaView.byteLength)

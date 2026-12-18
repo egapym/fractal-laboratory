@@ -1,3 +1,4 @@
+import { juliaMask } from './sharedCalculations.mjs'
 import { getQuadraticOrbitVariant, usesIterationHistory } from './customFunctionParser.mjs'
 import { ORBIT_PERIOD_CPU_PIXEL, REPEATS, sampleAxis, TOLERANCE_SQUARED } from './orbitPeriod.mjs'
 import {
@@ -42,7 +43,7 @@ struct Params {
 
 `
 
-function fixedIteration(variant, isJulia) {
+function fixedIteration(variant, mask) {
   const verifyBoundary = variant !== 'mandelbrot'
   return /* wgsl */ `
 // 48 ビットの小数部を持つ符号付き固定小数点。下位・上位の順に格納する。
@@ -98,10 +99,10 @@ fn distance(a: vec2u, b: vec2u) -> f32 {
 }
 
 fn periodAt(re: vec2u, im: vec2u) -> u32 {
-  var zr = ${isJulia ? 're' : 'params.z0.xy'};
-  var zi = ${isJulia ? 'im' : 'params.z0.zw'};
-  let cr = ${isJulia ? 'params.z0.xy' : 're'};
-  let ci = ${isJulia ? 'params.z0.zw' : 'im'};
+  var zr = ${mask ? 're' : 'params.z0.xy'};
+  var zi = ${mask ? 'im' : 'params.z0.zw'};
+  let cr = ${mask & 1 ? 'params.z0.xy' : 're'};
+  let ci = ${mask & 2 ? 'params.z0.zw' : 'im'};
   let length = min(params.maxIter + 1u, ${TAIL_LENGTH}u);
   let first = params.maxIter + 1u - length;
   var tail: array<vec4u, ${TAIL_LENGTH}>;
@@ -143,7 +144,7 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
 `
 }
 
-function customIteration(formula, isJulia) {
+function customIteration(formula, mask) {
   const history = usesIterationHistory(formula)
   const iteration = compileIterationToWGSL(formula, { orbitHistory: history })
   const step = iteration.seed
@@ -175,8 +176,8 @@ fn orbitHistoryDelay(index: f32, n: f32) -> vec2f {
 fn periodAt(re: vec2u, im: vec2u) -> u32 {
   let point = bitcast<vec2f>(vec2u(re.x, im.x));
   let fixedPoint = bitcast<vec2f>(params.z0.xz);
-  let c = ${isJulia ? 'fixedPoint' : 'point'};
-  var z = ${isJulia ? 'point' : 'fixedPoint'};
+  let c = vec2f(${mask & 1 ? 'fixedPoint.x' : 'point.x'}, ${mask & 2 ? 'fixedPoint.y' : 'point.y'});
+  var z = ${mask ? 'point' : 'fixedPoint'};
   let bailout = bitcast<f32>(params.bailout.x);
   let limit = min(params.maxIter, ${EARLY_ITERATIONS}u);
   for (var iter = 0; iter <= i32(limit); iter++) {
@@ -259,12 +260,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 `
 }
 
-function getPipeline(device, variant, formula, isJulia, mirrorRows, sparseColumns) {
+function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns) {
   if (!pipelines.has(device)) pipelines.set(device, new Map())
   const cache = pipelines.get(device)
-  const key = JSON.stringify([variant, formula, isJulia, mirrorRows, sparseColumns])
+  const key = JSON.stringify([variant, formula, mask, mirrorRows, sparseColumns])
   if (!cache.has(key)) {
-    const iteration = variant ? fixedIteration(variant, isJulia) : customIteration(formula, isJulia)
+    const iteration = variant ? fixedIteration(variant, mask) : customIteration(formula, mask)
     const module = device.createShaderModule({
       code: shaderBindings + iteration + colorShader(mirrorRows, sparseColumns),
       label: 'Orbit Period',
@@ -309,10 +310,11 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   const writeAxis = variant ? writeFixed : writeFloat
   xs.forEach((value, i) => writeAxis(axes, 2 * i, value))
   ys.forEach((value, i) => writeAxis(axes, 2 * (xs.length + i), axis * value))
+  const mask = juliaMask(isJulia, task.juliaComponents)
   const conjugate = (task.juliaIm ?? 0) === 0
-  // 複素数 c でも z と -z は1反復で一致する。周期判定の末尾に初期点が入る場合は共用できない。
+  // 両成分を固定した場合だけ z と -z で同じ c を使い、1反復で一致する。周期判定の末尾に初期点が入る場合は共用できない。
   const rowPlan =
-    isJulia && variant === 'mandelbrot' && (conjugate || task.maxIter >= TAIL_LENGTH)
+    mask === 3 && variant === 'mandelbrot' && (conjugate || task.maxIter >= TAIL_LENGTH)
       ? planJuliaRows(axes, w, h, samples, conjugate)
       : null
   const renderHeight = rowPlan?.rows.length ?? h
@@ -320,7 +322,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     device,
     variant,
     variant ? null : formula,
-    isJulia,
+    mask,
     !!rowPlan,
     !!rowPlan?.columns?.length,
   )

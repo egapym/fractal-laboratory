@@ -9,7 +9,7 @@ import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
 import { convergenceLight, convergenceRgb, createOrbitTrapSupersampler } from './palette.js'
-import { CONVERGED_FLAG, insideMainBulbs } from './sharedCalculations.mjs'
+import { CONVERGED_FLAG, insideMainBulbs, juliaMask } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // ============================================================================
@@ -92,6 +92,7 @@ export class MandelbrotCustom {
    */
   constructor(ctx) {
     this.ctx = ctx
+    this.juliaMask = juliaMask(true)
     this.compiledFunction = null
     this.currentFunctionStr = null
   }
@@ -115,7 +116,8 @@ export class MandelbrotCustom {
       this.z0Imag = undefined
     }
     // 'julia-custom' 用の固定 c を受け取る
-    if (task.fractalType === 'julia-custom') {
+    this.juliaMask = juliaMask(task.fractalType === 'julia-custom', task.juliaComponents)
+    if (this.juliaMask) {
       this.juliaRe = task.juliaRe !== undefined ? task.juliaRe : DEFAULT_JULIA_PARAM
       this.juliaIm = task.juliaIm ?? DEFAULT_JULIA_PARAM
     }
@@ -265,7 +267,7 @@ export class MandelbrotCustom {
   /**
    * カスタム反復関数を使ってOrbit trapデータを計算する。
    * trapSpec によって形状・モードが決まるため、パレット設定に応じた計算を行う。
-   * 'julia-custom': z0=ピクセル座標, c=固定値 / 'custom': z0=(z0Real, z0Imag), c=ピクセル座標
+   * 'julia-custom': z0=ピクセル座標, c=指定成分を固定 / 'custom': z0=(z0Real, z0Imag), c=ピクセル座標
    *
    * @param {Float32Array} otData
    * @param {number} w
@@ -292,7 +294,7 @@ export class MandelbrotCustom {
     // supersampling=0 は OFF、1 以上なら samples×samples 個のサブサンプルを使う
     const samples = supersampling > 0 ? supersampling : 1
     const supersample = samples > 1 ? createOrbitTrapSupersampler(trapSpec, {
-      samples, dr, di, isJulia,
+      samples, dr, di, isJulia, juliaMask: this.juliaMask,
       fixedRe: isJulia ? jRe : (this.z0Real ?? 0),
       fixedIm: isJulia ? jIm : (this.z0Imag ?? 0),
       iterate: fn, maxIter: this.max_iter, escapeRadius, imaginaryAxis: -1,
@@ -306,8 +308,8 @@ export class MandelbrotCustom {
         if (supersample) {
           otData[y * w + x] = supersample(re, im)
         } else {
-          const cr = isJulia ? jRe : re
-          const ci = isJulia ? jIm : im
+          const cr = this.juliaMask & 1 ? jRe : re
+          const ci = this.juliaMask & 2 ? jIm : im
           const z0r = isJulia ? re : (this.z0Real ?? 0.0)
           const z0i = isJulia ? im : (this.z0Imag ?? 0.0)
           otData[y * w + x] = calculatePixelOrbitTrap(cr, ci, z0r, z0i, fn, this.max_iter, trapSpec, escapeRadius, -1)
@@ -371,7 +373,7 @@ export class MandelbrotCustom {
       this.compiledFunction = replay.record
     }
     try {
-      // Julia 集合ではピクセル座標を z0 とし、c は固定値を使う
+      // Julia 集合ではピクセル座標を z0 とし、c の未固定成分も同じ座標から取る
       if (this.fractalType === 'julia-custom') {
         if (supersampling > 0) {
           const samples = supersampling
@@ -555,8 +557,8 @@ export class MandelbrotCustom {
       if (replay) {
         const isJulia = this.fractalType === 'julia-custom'
         this._trapData[offset] = calculatePixelOrbitTrap(
-          isJulia ? this.juliaRe : re,
-          isJulia ? this.juliaIm : im,
+          this.juliaMask & 1 ? this.juliaRe : re,
+          this.juliaMask & 2 ? this.juliaIm : im,
           isJulia ? re : (this.z0Real ?? 0),
           isJulia ? im : (this.z0Imag ?? 0),
           replay.play,
@@ -571,7 +573,7 @@ export class MandelbrotCustom {
 
   /**
    * コンパイル済みのカスタム式で Julia を反復する。
-   * 画素座標を初期値 z0 とし、c は (juliaRe, juliaIm) に固定する。
+   * 画素座標を初期値 z0 とし、c の指定成分だけを固定する。
    * @param {number} z0re - 初期値の実部
    * @param {number} z0im - 初期値の虚部
    * @param {number} max_iter
@@ -579,7 +581,8 @@ export class MandelbrotCustom {
    * @returns {[number, number]} - [反復回数, |z|^2]
    */
   juliaIterate(z0re, z0im, max_iter, bailout) {
-    return this.iterateOrbit(z0re, z0im, this.juliaRe, this.juliaIm, max_iter, bailout)
+    return this.iterateOrbit(z0re, z0im,
+      this.juliaMask & 1 ? this.juliaRe : z0re, this.juliaMask & 2 ? this.juliaIm : z0im, max_iter, bailout)
   }
 
   /**

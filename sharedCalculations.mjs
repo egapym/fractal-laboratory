@@ -5,6 +5,12 @@
 
 import * as fxp from './fxp.mjs'
 
+// c をメイン画像から固定する成分。下位ビットが実部、次のビットが虚部。0 は通常描画。
+export function juliaMask(isJulia, components) {
+  if (!isJulia) return 0
+  return components === 'real' ? 1 : components === 'imag' ? 2 : 3
+}
+
 // signs の下位ビットは終点の象限を保持する。
 export const CONVERGED_FLAG = 4
 
