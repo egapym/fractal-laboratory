@@ -105,6 +105,7 @@ export default {
   'Pure B/W': '白黒（外側が白）',
   'Pure W/B': '白黒（内側が白）',
   'Stripe': '縞',
+  'Two-Color Pattern': '2色パターン',
   'Grid': '格子',
   'Orbit Period': '軌道周期',
   'Orbit Period (Labels)': '軌道周期（周期を表示）',

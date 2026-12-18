@@ -153,7 +153,8 @@ async function checkSettings(width, height, url) {
       const initial = input.value
       const value = input.type === 'text' ? 'n % 7 < 3' : '0.4'
       edit(input, value, input.type === 'text' ? 'change' : 'input')
-      const customId = id === 'orbit_period_labels' ? 'orbit_period_custom' : id + '_custom'
+      const customId = ['stripe', 'grid'].includes(id) ? 'pattern_custom' :
+        id === 'orbit_period_labels' ? 'orbit_period_custom' : id + '_custom'
       assert(selected() === customId, 'Missing custom palette for ' + id)
       choose(id)
       assert(get('palette-fields').querySelector('input').value === initial, 'Preset changed for ' + id)
@@ -162,6 +163,8 @@ async function checkSettings(width, height, url) {
       assert(get('palette-editor').open, 'Editor stayed closed for ' + customId)
       assert(get('palette-fields').querySelector('input').value === value, 'Edit lost for ' + id)
     }
+    assert(get('custom-swatches').querySelectorAll('[data-palette="pattern_custom"]').length === 1 &&
+      !doc.querySelector('[data-palette="grid_custom"], [data-palette="stripe_custom"]'), 'Expected one pattern palette')
     assert(get('custom-swatches').querySelectorAll('[data-palette^="orbit_period"]').length === 1,
       'Expected one custom Orbit Period palette')
     const labels = () => get('palette-fields').querySelector('[role="switch"]')

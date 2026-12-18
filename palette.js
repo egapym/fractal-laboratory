@@ -1078,6 +1078,10 @@ export function editableCopy(item) {
   const copy = Object.assign(Object.create(Object.getPrototypeOf(item)), item, {
     custom: true, id: item.id + '_custom', presetId: item.id,
   })
+  if (item.condition) {
+    copy.id = 'pattern_custom'
+    copy.name = 'Two-Color Pattern'
+  }
   if (item.colorsOrbitPeriod) {
     copy.id = 'orbit_period_custom'
     copy.presetId = 'orbit_period'
@@ -1090,7 +1094,7 @@ export function editableCopy(item) {
 export const PALETTES = [
   ...PRESETS,
   RGB_WAVES,
-  ...PRESETS.filter((item) => !item.supportsSmooth && item.id !== 'orbit_period_labels').map(editableCopy),
+  ...PRESETS.filter((item) => !item.supportsSmooth && item.id !== 'grid' && item.id !== 'orbit_period_labels').map(editableCopy),
   OT_CROSS_COSINE,
   OT_CROSS_HSL,
   OT_TIA,

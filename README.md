@@ -139,7 +139,7 @@ These thresholds vary with resolution. With z0 fixed at zero and Orbit Trap off,
 - Hi-DPI toggle
 - Smooth coloring toggle and Escape Radius input
 - Supersampling selector (OFF, 2x2, 4x4, 8x8, 16x16, 32x32)
-- In **Coloring**, select a swatch. Hover over a swatch to see its name. Expand **Palette editor** to adjust it. Presets stay fixed. The first edit selects the corresponding **Custom** swatch. Edits from Mandelbrot through Pure W/B share one RGB waves slot. Stripe, Grid and Convergence Basins each have their own slot. Both Orbit Period presets share one slot with a **Show labels** switch. Permalinks retain these settings.
+- In **Coloring**, select a swatch. Hover over a swatch to see its name. Expand **Palette editor** to adjust it. Presets stay fixed. The first edit selects the corresponding **Custom** swatch. Edits from Mandelbrot through Pure W/B share one RGB waves slot. Stripe and Grid share the **Two-Color Pattern** slot. Convergence Basins has its own slot. Both Orbit Period presets share one slot with a **Show labels** switch. Permalinks retain these settings.
 - **Stripe** and **Grid** accept conditions using iteration count `n` and sign code `s` (1 for matching signs, 2 for opposite signs). For example, `n % 6 < 3 && s == 1` combines bands with the sign test. Use arithmetic, comparisons, parentheses, `!`, `&&` and `||`. Press Enter or leave the field to apply.
 - **Orbit Period** palettes have saturation and lightness controls. **Convergence Basins** has a saturation control. **RGB waves** starts with Mandelbrot. The source palette supplies the RGB curves. Adjust amplitude, median, phase and cycles together or per channel. For solid colors, increase amplitude from zero to introduce waves.
 

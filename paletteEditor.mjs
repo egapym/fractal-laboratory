@@ -109,15 +109,16 @@ export function paletteEdits() {
   const edits = {}
   for (const item of custom) {
     const values = fieldsFor(item).map(fieldValue)
+    if (item.condition && item.presetId === 'grid') values.push('grid')
     if (values.some((value, i) => value !== defaults.get(item)[i])) edits[item.id] = values
   }
   return edits
 }
 
-function restoreFields(item, values) {
+function restoreFields(item, values, fallback = defaults.get(item)) {
   fieldsFor(item).forEach((field, i) => {
     if (!Array.isArray(values) || !writeField(item, field, values[i])) {
-      if (defaults.has(item)) writeField(item, field, defaults.get(item)[i])
+      if (fallback) writeField(item, field, fallback[i])
     }
   })
 }
@@ -149,7 +150,10 @@ export function restoreEdits(data) {
   // 統合前に両方の配色を保存したリンクは、選択中だった方を優先する。
   const legacyLabels = sourceId === 'orbit_period_labels_custom' ||
     (sourceId === 'orbit_period_labels' && Array.isArray(edits?.orbit_period_labels))
-  const source = getPalette(legacyLabels ? 'orbit_period_custom' : sourceId ?? 'mandelbrot')
+  const legacyPattern = ['stripe_custom', 'grid_custom'].includes(sourceId) ||
+    (['stripe', 'grid'].includes(sourceId) && Array.isArray(edits?.[sourceId]))
+  const source = legacyPattern ? getPalette('pattern_custom') :
+    getPalette(legacyLabels ? 'orbit_period_custom' : sourceId ?? 'mandelbrot')
   const legacyId = source.supportsSmooth && !source.custom && Array.isArray(edits?.[source.id]) ? source.id : null
   const waves = readWaves(data?.waves)
   const base = legacyId ? waveBase(legacyId, edits[legacyId]) :
@@ -158,6 +162,17 @@ export function restoreEdits(data) {
   if (waves && !legacyId) RGB_WAVES.waves = waves
   for (const item of custom) {
     if (item === RGB_WAVES && legacyId) continue
+    if (item.condition) {
+      // Grid は符号、Stripe は反復回数で集合内部を判定するため、編集元も復元する。
+      const key = legacyPattern ? sourceId :
+        ['pattern_custom', 'stripe_custom', 'grid_custom', 'stripe', 'grid'].find((id) => Array.isArray(edits?.[id]))
+      const saved = key && edits?.[key]
+      const grid = key === 'grid_custom' || key === 'grid' || (key === 'pattern_custom' && saved[4] === 'grid')
+      const preset = getPalette(grid ? 'grid' : 'stripe')
+      item.presetId = preset.id
+      restoreFields(item, saved, fieldsFor(preset).map(fieldValue))
+      continue
+    }
     const values = edits?.[item.id] ?? edits?.[item.presetId]
     if (item.colorsOrbitPeriod && legacyLabels) {
       restoreFields(item, edits?.[sourceId])
