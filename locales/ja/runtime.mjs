@@ -108,7 +108,7 @@ export default {
   'Two-Color Pattern': '2色パターン',
   'Grid': '格子',
   'Orbit Period': '軌道周期',
-  'Orbit Period (Labels)': '軌道周期（周期を表示）',
+  'Orbit Period (Labels)': '軌道周期(周期を表示)',
   'Convergence Basins': '収束先で色分け',
   'Custom': 'カスタム',
   'Orbit trap Cross (Cosine)': '軌道トラップ：十字（余弦波）',
