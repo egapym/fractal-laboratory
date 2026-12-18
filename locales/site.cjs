@@ -3,19 +3,31 @@ const { lstatSync, readFileSync, realpathSync, mkdirSync, writeFileSync } = requ
 const { join, resolve } = require('node:path')
 
 const root = resolve(__dirname, '..')
-const origin = `https://${readFileSync(join(root, 'CNAME'), 'utf8').trim()}`
+const origin = 'https://fractal-laboratory.com'
+if (readFileSync(join(root, 'CNAME'), 'utf8').trim() !== new URL(origin).hostname) {
+  throw new Error('CNAME must match the canonical site hostname')
+}
 const languages = {
   en: { name: 'English', languageMenu: 'Change language', prefix: '', ogLocale: 'en_US', direction: 'ltr' },
   ja: { name: '日本語', languageMenu: '表示言語を変更', prefix: '/ja', ogLocale: 'ja_JP', direction: 'ltr', ...require('./ja/site.json') },
 }
-const filenames = ['index.html', 'user-guide.html', 'examples.html']
+// ソースと公開ビルドのファイル名は維持し、公開 URL だけ Cloudflare Pages に合わせる。
+const pageSlugs = new Map([
+  ['index.html', ''],
+  ['user-guide.html', 'user-guide'],
+  ['examples.html', 'examples'],
+])
+const filenames = [...pageSlugs.keys()]
 const escape = (value) => value.replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char])
-const pagePath = (language, file) => `${languages[language].prefix}/${file === 'index.html' ? '' : file}`
+const pagePath = (language, file) => languages[language].prefix + '/' + pageSlugs.get(file)
 const pageRoutes = new Map(Object.keys(languages).flatMap((language) =>
   filenames.map((file) => [pagePath(language, file), { language, file }]),
 ))
-for (const language of Object.keys(languages)) {
-  pageRoutes.set(`${languages[language].prefix}/index.html`, { language, file: 'index.html' })
+const pageAliases = new Map()
+for (const [pathname, { language, file }] of pageRoutes) {
+  pageAliases.set(languages[language].prefix + '/' + file, pathname)
+  const slashVariant = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname + '/'
+  if (slashVariant) pageAliases.set(slashVariant, pathname)
 }
 
 const messageAttributes = /(^|\s)(aria-label|title|alt|placeholder|data-bs-title)="([^"]*)"/g
@@ -52,7 +64,7 @@ function localizeTemplate(source, locale, currentPath) {
         const prefix = locale.prefix + '/'
         if (target.origin !== origin || !target.pathname.startsWith(prefix)) return match
         const topLevelFile = target.pathname.slice(prefix.length)
-        if (!topLevelFile || filenames.includes(topLevelFile)) return match
+        if (pageRoutes.has(target.pathname)) return match
         return `${space}${attr}="/${topLevelFile}${target.search}${target.hash}"`
       })
     }
@@ -149,21 +161,16 @@ function buildSite(destination) {
   }
   writeFileSync(join(destination, 'sitemap.xml'), renderSitemap())
 
-  // HTML の公開 URL と短縮 URL にだけ CSP の Pages Function を適用する。
-  const routes = new Set(pageRoutes.keys())
-  for (const path of pageRoutes.keys()) {
-    const cleanPath = path.replace(/\/index\.html$/, '').replace(/\.html$/, '')
-    routes.add(cleanPath || '/')
-    if (cleanPath && !cleanPath.endsWith('/')) routes.add(cleanPath + '/')
-  }
+  // HTML の正規 URL と旧 URL だけに CSP の Pages Function を適用する。
+  const routes = [...pageRoutes.keys(), ...pageAliases.keys()]
   writeFileSync(join(destination, '_routes.json'), JSON.stringify({
     version: 1,
-    include: [...routes],
+    include: routes,
     exclude: [],
   }, null, 2) + '\n')
 }
 
-module.exports = { languages, pageRoutes, renderPage, renderSitemap }
+module.exports = { languages, origin, pageRoutes, pageAliases, renderPage, renderSitemap }
 if (require.main === module) {
   if (!process.argv[2]) throw new Error('Specify the Pages staging directory')
   buildSite(process.argv[2])

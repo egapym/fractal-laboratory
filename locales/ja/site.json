@@ -319,7 +319,7 @@
     "nebula-dragon-buddhabrot": "式 <code>rotate(c,-n)*(z+1/z)</code> は <code>c</code> を時計回りに <code>n</code> ラジアン回転させ、<code>z</code> とその逆数の和に掛けます。初期値は1です。ブッダブロ表示では、発散した軌道が重なって星雲のような明るい渦や筋が現れます。作例を開くと決められたサンプル数で描画が始まります。",
     "orbit-period-labels": "<strong>軌道周期（周期を表示）</strong>では、<code>z*z + c</code> で反復した軌道が近づく周期によって色を変えます。周期 <code>2</code> は、軌道が2回の反復で一周するサイクルに近づくことを表します。ハート形の本体の <code>1</code>、左の丸い部分の <code>2</code>、上下の小さな部分の <code>3</code> を探してみてください。",
     "burning-ship-orbit-period": "<strong>軌道周期</strong>パレットでバーニングシップの境界を拡大します。軌道が近づくサイクルの長さが変わると、色も変わります。大きな紫の領域に沿って並ぶ小さな青や緑の領域に注目し、上の作例のように発散までの速さで着色したときと見比べてみてください。",
-    "example-links": "<a href=\"./\" data-explorer-launch=\"examples\">Fractal Laboratory を開く</a> · <a href=\"./user-guide.html\">使い方を読む</a>",
+    "example-links": "<a href=\"./\" data-explorer-launch=\"examples\">Fractal Laboratory を開く</a> · <a href=\"./user-guide\">使い方を読む</a>",
     "function-intro": "反復ごとに次の <code>z</code> を求める式を入力します。標準のマンデルブロ集合の式は <code>z*z + c</code> です。",
     "history-at": "反復 <code>k</code> 回目の <code>z</code> です。その回に達するまでは <code>0</code> です。",
     "history-delay": "<code>k</code> 回前の <code>z</code> です。履歴が足りない間は <code>0</code> です。",

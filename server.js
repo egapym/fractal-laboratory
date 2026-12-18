@@ -2,7 +2,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
-const { languages, pageRoutes, renderPage, renderSitemap } = require('./locales/site.cjs')
+const { languages, origin, pageRoutes, pageAliases, renderPage, renderSitemap } = require('./locales/site.cjs')
 
 const PORT = 3030
 const ROOT = fs.realpathSync(__dirname)
@@ -45,12 +45,22 @@ const server = http.createServer(async (req, res) => {
     return respond(res, 405)
   }
 
+  const queryStart = req.url.indexOf('?')
   let pathname
   try {
-    pathname = decodeURIComponent(req.url.split('?')[0])
+    pathname = decodeURIComponent(queryStart < 0 ? req.url : req.url.slice(0, queryStart))
   } catch {
     return respond(res, 400)
   }
+  const canonicalPath = pageAliases.get(pathname)
+  if (canonicalPath) {
+    // リクエストの Host やクエリを転送先の決定には使わない。
+    const target = new URL(canonicalPath, origin)
+    if (queryStart >= 0) target.search = req.url.slice(queryStart)
+    res.setHeader('Location', target.pathname + target.search)
+    return respond(res, 308)
+  }
+
   const page = pageRoutes.get(pathname)
   if (page || pathname === '/sitemap.xml') {
     try {

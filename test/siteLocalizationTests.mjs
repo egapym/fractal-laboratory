@@ -8,11 +8,13 @@ import { functionPresets } from '../functionPresets.mjs'
 import localization from '../locales/site.cjs'
 import { decodePermalinkSettings } from '../settingsState.mjs'
 
-const { languages, pageRoutes, renderPage, renderSitemap } = localization
+const { languages, pageRoutes, pageAliases, renderPage, renderSitemap } = localization
 const site = 'https://fractal-laboratory.com'
-const routes = [...pageRoutes.entries()].filter(([path]) => !path.endsWith('/index.html'))
+const routes = [...pageRoutes.entries()]
 
 test('言語別ページの正規URL、対応する言語のリンク、サイトマップが一致する', () => {
+  const canonicalPaths = ['/', '/user-guide', '/examples', '/ja/', '/ja/user-guide', '/ja/examples']
+  assert.deepEqual(new Set(pageRoutes.keys()), new Set(canonicalPaths))
   const pages = new Map(routes.map(([path, route]) => [path, renderPage(route.language, route.file)]))
   const sitemap = [...renderSitemap().matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1])
   assert.deepEqual(new Set(sitemap), new Set([...pages.keys()].map((path) => site + path)))
@@ -39,8 +41,41 @@ test('言語別ページの正規URL、対応する言語のリンク、サイ�
     }
   }
 
+  for (const prefix of ['', '/ja']) {
+    for (const slug of ['user-guide', 'examples']) {
+      assert.equal(pageAliases.get(prefix + '/' + slug + '.html'), prefix + '/' + slug)
+      assert.equal(pageAliases.get(prefix + '/' + slug + '/'), prefix + '/' + slug)
+    }
+    assert.equal(pageAliases.get(prefix + '/index.html'), prefix + '/')
+  }
+  assert.equal(pageAliases.get('/ja'), '/ja/')
+  assert.equal(pageAliases.has('/quick-start.html'), false)
   assert.equal(pageRoutes.has('/quick-start.html'), false)
   assert.equal(pageRoutes.has('/docs/BEGINNER_GUIDE_JA.md'), false)
+})
+
+test('公開版の内部リンクは現在の言語の正規 URL とアンカーを使う', () => {
+  for (const [path, { language, file }] of routes) {
+    const html = renderPage(language, file, undefined, { published: true })
+    const prefix = languages[language].prefix
+    const links = Array.from(html.matchAll(/<a\b[^>]*\bhref="([^"]+)"[^>]*>/g))
+      .filter(([tag]) => !tag.includes('data-language-link'))
+      .map(([, href]) => new URL(href, site + path))
+    const learnLinks = links.filter((url) => url.origin === site && /\/(?:examples|user-guide)(?:\.html)?\/?$/.test(url.pathname))
+    assert.ok(learnLinks.length >= 2, path)
+    for (const url of learnLinks) {
+      assert.ok(pageRoutes.has(url.pathname), url.href)
+      assert.equal(pageRoutes.get(url.pathname).language, language, url.href)
+    }
+    for (const slug of ['user-guide', 'examples']) {
+      assert.ok(learnLinks.some((url) => url.pathname === prefix + '/' + slug), path)
+    }
+    if (file === 'user-guide.html') {
+      for (const hash of ['#fractal-formulas', '#buddhabrot']) {
+        assert.ok(learnLinks.some((url) => url.pathname === prefix + '/examples' && url.hash === hash), path)
+      }
+    }
+  }
 })
 
 test('日本語版もアプリの入力値と作例の再現設定を保つ', () => {
@@ -49,7 +84,7 @@ test('日本語版もアプリの入力値と作例の再現設定を保つ', ()
   assert.match(app, /src="\/index\.js"/)
   assert.match(app, /src="\/embedded-mode\.js"/)
   assert.match(app, /href="\/style\.css"/)
-  assert.match(app, /href="\.\/user-guide\.html">使い方/)
+  assert.match(app, /href="\.\/user-guide">使い方/)
   assert.match(app, /aria-label="設定を隠す"/)
   assert.match(app, />発散半径<\/label/)
   assert.match(app, />\s*ブッダブロを描画\s*<\/button>/)

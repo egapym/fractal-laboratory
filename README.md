@@ -27,8 +27,8 @@ This project extends the original work by Bert Baron with advanced rendering mod
 
 ## Quick Start
 
-For the hosted explorer, see the [User Guide](https://fractal-laboratory.com/user-guide.html)
-and [rendered examples](https://fractal-laboratory.com/examples.html).
+For the hosted explorer, see the [User Guide](https://fractal-laboratory.com/user-guide)
+and [rendered examples](https://fractal-laboratory.com/examples).
 The [Japanese explorer](https://fractal-laboratory.com/ja/) includes its own guide and gallery.
 
 1. Clone this repository.
@@ -71,6 +71,12 @@ with a fresh nonce for Cloudflare JavaScript Detections. The build generates
 Use `npx wrangler pages dev dist` from the repository root to check the response
 headers locally. For Direct Upload projects, deploy with Wrangler from the same
 directory so it includes the Pages Function.
+
+The guide and examples use extensionless canonical URLs, and the sitemap lists
+those same URLs. Cloudflare Pages redirects older `.html` links to the
+corresponding pages. After deployment, verify the sitemap URLs return 200 before
+submitting the updated sitemap in Google Search Console.
+
 The built explorer runs on `https://fractal-laboratory.com`. Use `node server.js`
 when testing the explorer on localhost.
 
