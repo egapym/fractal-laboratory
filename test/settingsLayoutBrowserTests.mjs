@@ -233,6 +233,23 @@ async function checkSettings(width, height, url) {
       Math.abs(source.height - source.width * 0.75) < 1, 'Fractal View must fill the settings width at 4:3')
     assert(Math.abs(julia.width - area.width) < 1 && Math.abs(julia.height - area.height) < 1,
       'Julia must fill the main view')
+
+    const toggle = get('menu-toggle')
+    const juliaCanvas = get('julia-canvas')
+    const settingsStyle = frame.contentWindow.getComputedStyle(get('settings'))
+    const initialWidth = juliaCanvas.width
+    const initialHeight = juliaCanvas.height
+    assert(rect('menu-toggle').width > 0, 'Settings toggle missing outside fullscreen')
+    toggle.click()
+    await waitFor(() => juliaCanvas.width > initialWidth || juliaCanvas.height > initialHeight,
+      'Julia buffer did not expand')
+    assert(toggle.getAttribute('aria-expanded') === 'false' && settingsStyle.visibility === 'hidden' &&
+      rect('menu-toggle').width > 0, 'Settings did not collapse or toggle disappeared')
+    toggle.click()
+    await waitFor(() => juliaCanvas.width === initialWidth && juliaCanvas.height === initialHeight,
+      'Julia buffer did not return to its original size')
+    assert(toggle.getAttribute('aria-expanded') === 'true' && settingsStyle.visibility === 'visible',
+      'Settings did not reopen')
   } finally {
     frame.remove()
   }

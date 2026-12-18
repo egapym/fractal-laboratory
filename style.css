@@ -87,6 +87,7 @@ html.embedded-mode #mandelbrot-canvas {
 }
 
 #main {
+  position: relative;
   --settings-width: clamp(420px, 32vw, 480px);
   display: flex;
   justify-content: center;
@@ -162,10 +163,6 @@ html.embedded-mode #mandelbrot-canvas {
 
 .canvas-save-image.active {
   pointer-events: auto;
-}
-
-#menu-toggle {
-  display: none;
 }
 
 #palette-canvas {
@@ -659,7 +656,13 @@ kbd {
   transition: visibility 0.1s, opacity 0.1s linear;
 }
 
-#settings.hidden.fullscreen {
+/* Julia のプレビュー寸法を保ったまま、設定欄を通常の配置から外す。 */
+#settings.hidden:not(.fullscreen) {
+  position: absolute;
+  inset: 0 0 auto auto;
+}
+
+#settings.hidden {
   visibility: hidden;
   opacity: 0;
 }
@@ -686,11 +689,11 @@ kbd {
 }
 
 /* 開閉ボタンはパネルの内側の端に沿わせ、閉じたら画面端に残す。 */
-#menu-toggle.fullscreen {
+#menu-toggle {
   position: absolute;
   z-index: 3;
   top: max(.5rem, env(safe-area-inset-top));
-  right: var(--settings-width);
+  right: 0;
   display: grid;
   place-items: center;
   width: 2.75rem;
@@ -702,7 +705,11 @@ kbd {
   background: rgba(28, 30, 34, .97);
 }
 
-#menu-toggle.fullscreen:is(:hover, :focus-visible) {
+#menu-toggle:where(.fullscreen) {
+  right: var(--settings-width);
+}
+
+#menu-toggle:is(:hover, :focus-visible) {
   color: var(--accent);
   background: var(--bs-secondary-bg);
 }
@@ -712,7 +719,7 @@ kbd {
   height: 1.35rem;
 }
 
-#menu-toggle.hidden.fullscreen {
+#menu-toggle.hidden {
   right: env(safe-area-inset-right);
 }
 
@@ -776,6 +783,12 @@ kbd {
     max-width: 100%;
   }
 
+  #main #mandelbrot:not(.fullscreen):has(#menu-toggle.hidden) {
+    flex: 1;
+    min-height: 0;
+    max-height: 100%;
+  }
+
   #main #settings:not(.fullscreen) {
     width: 100%;
     flex: 1;
@@ -811,18 +824,22 @@ kbd {
   }
 
   /* 縦並びでは下部パネルの上端に合わせて、開閉方向も上下にする。 */
-  #menu-toggle.fullscreen {
+  #menu-toggle {
     top: auto;
     right: max(.5rem, env(safe-area-inset-right));
-    bottom: 50dvh;
+    bottom: 0;
     border-radius: 7px 7px 0 0;
   }
 
-  #menu-toggle.fullscreen .tool-icon {
+  #menu-toggle.fullscreen {
+    bottom: 50dvh;
+  }
+
+  #menu-toggle .tool-icon {
     transform: rotate(90deg);
   }
 
-  #menu-toggle.hidden.fullscreen {
+  #menu-toggle.hidden {
     right: max(.5rem, env(safe-area-inset-right));
     bottom: env(safe-area-inset-bottom);
   }

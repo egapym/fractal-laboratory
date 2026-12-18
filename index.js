@@ -2651,6 +2651,7 @@ function initMenu() {
     const description = t(hidden ? 'Show settings' : 'Hide settings')
     menuToggle.setAttribute('aria-label', description)
     menuToggle.setAttribute('title', description)
+    if (!isFullscreenActive()) scheduleResize()
   })
 }
 
