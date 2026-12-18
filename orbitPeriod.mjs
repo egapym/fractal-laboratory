@@ -6,7 +6,7 @@ import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
 export const TOLERANCE_SQUARED = 1e-16
 export const REPEATS = 3
 export const ORBIT_PERIOD_CPU_PIXEL = 254
-let cachedRotation
+let cachedColorKey
 let cachedColors
 
 function detectPeriod(real, imag, length) {
@@ -260,9 +260,10 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
     })
     : createFloatSampler(task, iterate, sentinel, first, real, imag)
   // 同じワーカーが処理するタイル間では回転済みのパレットを共用する。
-  if (!cachedColors || cachedRotation !== periodRotation) {
-    cachedColors = Array.from({ length: MAX_ORBIT_PERIOD + 2 }, (_, i) => orbitPeriodRgb(i - 1, periodRotation))
-    cachedRotation = periodRotation
+  const colorKey = JSON.stringify([periodRotation, task.periodStyle])
+  if (!cachedColors || cachedColorKey !== colorKey) {
+    cachedColors = Array.from({ length: MAX_ORBIT_PERIOD + 2 }, (_, i) => orbitPeriodRgb(i - 1, periodRotation, task.periodStyle))
+    cachedColorKey = colorKey
   }
   const colors = cachedColors
   const rgba = task.periodGpuRgba ?? new Uint8ClampedArray(w * h * 4)

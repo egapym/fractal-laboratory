@@ -9,7 +9,7 @@ if (readFileSync(join(root, 'CNAME'), 'utf8').trim() !== new URL(origin).hostnam
 }
 const languages = {
   en: { name: 'English', languageMenu: 'Change language', prefix: '', ogLocale: 'en_US', direction: 'ltr' },
-  ja: { name: '日本語', languageMenu: '表示言語を変更', prefix: '/ja', ogLocale: 'ja_JP', direction: 'ltr', ...require('./ja/site.json') },
+  ja: { name: '日本語', languageMenu: '表示言語を変更', prefix: '/ja', ogLocale: 'ja_JP', direction: 'ltr' },
 }
 // ソースと公開ビルドのファイル名は維持し、公開 URL だけ Cloudflare Pages に合わせる。
 const pageSlugs = new Map([
@@ -74,7 +74,11 @@ function localizeTemplate(source, locale, currentPath) {
 }
 
 function renderPage(language, file, sourceRoot = root, { published = false } = {}) {
-  const locale = languages[language]
+  // ローカルサーバーの起動後に編集した翻訳も、HTML と一緒に読み直す。
+  const locale = language === 'en' ? languages.en : {
+    ...languages[language],
+    ...JSON.parse(readTemplate(join(__dirname, language), 'site.json')),
+  }
   const pathname = pagePath(language, file)
   let source = readTemplate(sourceRoot, file)
   const page = locale.pages?.[file]

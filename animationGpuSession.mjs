@@ -151,7 +151,7 @@ export class AnimationGpuSession {
       inSetColor: view.paletteComponent.palette.inSetColor,
       animationQuick: false,
       finalOnly: true,
-      readEscapeZ: !analysis && view.paletteComponent.palette.id === 'convergence',
+      readEscapeZ: !analysis && !!view.paletteComponent.palette.convergence,
       convergenceSupersampling: analysis ? null : getConvergenceSupersampling(
         view.paletteComponent, view.iterationFunction, view.supersampling, frame.paletteDensity ?? this.targetDensity,
       ),

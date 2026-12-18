@@ -5,7 +5,7 @@ export const SETTING_CONTROL_IDS = [
   'z0-components', 'julia-toggle', 'julia-components', 'buddha-gpu', 'buddha-iterations', 'buddha-palette', 'buddhaMode',
   'buddha-bandmode', 'buddha-sampling-range', 'buddha-brightness', 'buddha-gamma',
   'buddha-draw-speed', 'buddha-point-batch-size', 'buddha-continuous', 'buddha-fixed-samples',
-  'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations', 'anim-enable',
+  'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations',
 ]
 
 const MAX_LINK_LENGTH = 256 * 1024

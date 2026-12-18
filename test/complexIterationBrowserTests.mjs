@@ -229,18 +229,18 @@ async function run() {
       checks += 2
     }
 
-    for (const fractalType of ['custom', 'julia-custom']) {
+    for (const [fractalType, saturation] of [['custom', 0.82], ['julia-custom', 0.82], ['custom', 0.35], ['julia-custom', 0]]) {
       const iterationFunction = fractalType === 'custom' ? 'converge(c, z, 0, 0)' : 'converge(z, z, 0, 0)'
       const task = {
         ...shipTask, w: 1, h: 1, frameWidth: 1, frameHeight: 1,
         frameTopLeft: [fxp.fromNumber(0), fxp.fromNumber(0)],
         frameBottomRight: [fxp.fromNumber(1), fxp.fromNumber(0)],
         fractalType, iterationFunction, juliaRe: 0, juliaIm: 0, supersampling: 2, trapSpec: null,
-        convergenceSupersampling: { density: 0, rotate: 0 },
+        convergenceSupersampling: { density: 0, rotate: 0, saturation },
       }
       gpu.iterationFunction = iterationFunction
-      const expectedLeft = convergenceRgb(true, -0.25, 0, 220, 0)
-      const expectedRight = convergenceRgb(true, 0.25, 0, 220, 0)
+      const expectedLeft = convergenceRgb(true, -0.25, 0, 220, 0, saturation)
+      const expectedRight = convergenceRgb(true, 0.25, 0, 220, 0, saturation)
       const expected = [...expectedLeft.map((v, i) => Math.round((v + expectedRight[i]) / 2)), 255]
       const cpu = await new MandelbrotCustom(context).process(task)
       const actual = await gpu.calculate(1, 1, task)

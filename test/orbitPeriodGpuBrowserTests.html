@@ -127,6 +127,7 @@ try {
       juliaIm = 0.23, supersampling = 0, maxIter = 128,
     } = entry
     const frame = {
+      periodStyle: { saturation: 0.4, lightness: 0.65 },
       ...task, w: 160, h: 120, frameWidth: 160, frameHeight: 120, maxIter,
       fractalType, iterationFunction: expr, z0Real, z0Imag, juliaRe: -0.7, juliaIm, supersampling,
       frameTopLeft: point(coordX - 2 / zoom, -coordY - 1.5 / zoom),

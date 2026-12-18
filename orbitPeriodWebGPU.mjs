@@ -328,7 +328,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   )
   if (shouldStop()) return null
   const colors = Uint32Array.from({ length: MAX_ORBIT_PERIOD + 2 }, (_, i) => {
-    const [r, g, b] = orbitPeriodRgb(i - 1, task.periodRotation)
+    const [r, g, b] = orbitPeriodRgb(i - 1, task.periodRotation, task.periodStyle)
     return r | (g << 8) | (b << 16)
   })
   // 反復回数とサンプル数に合わせて分割し、停止時には次の描画命令を送らない。

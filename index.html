@@ -62,7 +62,6 @@
           <canvas id="progress-canvas" width="20" height="20"></canvas>
           <textarea id="debug" readonly hidden></textarea>
           <label for="debug" hidden>Debug</label>
-          <canvas id="palette-canvas" hidden></canvas>
           <canvas id="coordinate-grid-canvas"></canvas>
           <!-- 軌道表示の重ね合わせ。pointer-events:none でポインター操作を背面へ通す。 -->
           <canvas id="orbit-canvas"></canvas>
@@ -89,384 +88,164 @@
         </div>
       </div>
       <div id="settings">
-        <div class="container container-sm">
-          <div class="mb-2 row">
-            <div class="col col-sm-12">
-              <div class="d-flex align-items-start gap-2">
-                <div style="flex: 1">
-                  <label
-                    for="fractalType"
-                    class="col-form-label py-0 d-block"
-                    data-bs-toggle="tooltip"
-                    data-bs-placement="left"
-                    title="Select fractal type"
-                    >Fractal Type</label
-                  >
-                  <select
-                    id="fractalType"
-                    class="form-select form-select-sm py-0"
-                    aria-describedby="fractal-type-zoom-help"
-                    title="Select the fractal type or preset to render"
-                  >
-                    <option value="preset:-1" data-preset-index="-1" disabled>custom</option>
-                  </select>
-                </div>
-                <div>
-                  <label
-                    for="julia-toggle"
-                    class="col-form-label text-nowrap py-0 d-block"
-                    data-bs-toggle="tooltip"
-                    data-bs-placement="left"
-                    title="Use the main view center for the fixed components of c and the Julia pixel for the rest"
-                    >Julia Set</label
-                  >
-                  <div class="d-flex align-items-center py-1">
-                    <div class="form-check form-switch m-0">
-                      <input
-                        id="julia-toggle"
-                        class="form-check-input"
-                        type="checkbox"
-                        role="switch"
-                        title="Toggle Julia set mode"
-                      />
-                    </div>
-                    <button
-                      id="julia-reset"
-                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-1"
-                      title="Reset Julia canvas position and zoom to initial values"
-                      hidden
-                    >
-                      ↺
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div id="julia-components-wrap" class="mt-1" hidden>
-                <label for="julia-components" class="col-form-label py-0">Fixed Components of c</label>
-                <select id="julia-components" class="form-select form-select-sm py-0">
-                  <option value="both">Both</option>
-                  <option value="real">Real Only</option>
-                  <option value="imag">Imaginary Only</option>
-                </select>
-              </div>
-              <div id="fractal-type-zoom-help" class="form-text">
-                Mandelbrot with z0 fixed at zero supports zoom beyond 10<sup>300</sup>×. Other settings reach up to 10<sup>14</sup>× on CPU or
-                10<sup>5</sup>× on WebGPU.
-              </div>
-            </div>
-          </div>
-          <!-- 全画面の Julia モードで設定内に表示する Mandelbrot のプレビュー -->
-          <div id="julia-mb-preview-wrap" class="mb-2 row" hidden>
-            <div class="col col-sm-12" id="julia-mb-preview-col">
-              <label class="col-form-label py-0" style="font-size: 0.82em; opacity: 0.7">Fractal View</label>
-              <!-- 全画面の Julia モードでは #mandelbrot-canvas-wrap をここに移す。 -->
-            </div>
-          </div>
-          <div class="mb-2 row">
-            <div class="col col-sm-12 d-flex align-items-center">
-              <div style="flex: 1">
-                <label
-                  for="iterationFunction"
-                  class="col-form-label col col-sm-6 py-0 text-nowrap"
-                  data-bs-toggle="tooltip"
-                  data-bs-placement="left"
-                  title="Iteration function (z: current value, c: constant)"
-                  >Iteration Function</label
-                >
-                <textarea
-                  id="iterationFunction"
-                  rows="2"
-                  class="form-control form-control-sm py-0 iteration-formula-field"
-                  placeholder="e.g., z*z + c"
-                  title="Custom iteration function. Ctrl+↑/↓ on a number adjusts its last written digit and applies the formula immediately. Other edits apply when you leave the field. See the help button below for symbols and examples."
-                >z*z + c</textarea>
-	              </div>
-              <div class="flex-shrink-0 ms-2">
-                <label
-                  class="col-form-label col col-sm-6 py-0"
-                  data-bs-toggle="tooltip"
-                  data-bs-placement="left"
-                  title="Initial z0 for iteration"
-                  >z0</label
-                >
-                <div class="d-flex">
-                  <input
-                    id="z0-real"
-                    type="number"
-                    class="form-control form-control-sm iteration-z0-field py-0 px-1"
-                    value="0"
-                    step="0.1"
-                    title="Real part of the initial z0 value for iteration (default: 0)"
-                  />
-                  <input
-                    id="z0-imag"
-                    type="number"
-                    class="form-control form-control-sm iteration-z0-field py-0 px-1 ms-2"
-                    value="0"
-                    step="0.1"
-                    title="Imaginary part of the initial z0 value for iteration (default: 0)"
-                  />
-                </div>
-              </div>
-            </div>
-            <div class="col-12 d-flex align-items-center mt-1">
-              <label for="z0-components" class="col-form-label text-nowrap py-0 me-2">Fixed Components of z0</label>
-              <select id="z0-components" class="form-select form-select-sm py-0"
-                title="Unfixed components use the pixel coordinates at the start of the iteration.">
-                <option value="both">Both</option>
-                <option value="real">Real Only</option>
-                <option value="imag">Imaginary Only</option>
-                <option value="none">None</option>
-              </select>
-            </div>
-          </div>
-	          <div class="mb-2 row">
-	            <div class="col col-sm-12">
-	              <button
-	                type="button"
-	                class="btn btn-outline-secondary btn-sm py-0"
-	                data-bs-toggle="modal"
-	                data-bs-target="#iteration-function-help-modal"
-	              >
-	                How to use the iteration function
-	              </button>
-	            </div>
-	          </div>
-          <div class="mb-2 row">
-            <div class="col col-sm-6">
-              <label for="max-iterations" class="col-form-label col col-sm-6 py-0">Max iterations</label>
-              <input
-                id="max-iterations"
-                type="number"
-                class="form-control form-control-sm py-0"
-                value="1000"
-                step="1000"
-                title="Maximum number of iterations per pixel. Higher values reveal more detail but are slower."
-              />
-            </div>
-            <div class="col col-sm-6">
-              <label for="palette-dropdown" class="col-form-label col col-sm-6 py-0">Palette</label>
-              <select
-                id="palette-dropdown"
-                class="form-select form-select-sm py-0"
-                title="Select the color palette used to render the fractal"
+        <div class="settings-toolbar">
+          <label
+            for="fractalType"
+            class="visually-hidden"
+            data-bs-toggle="tooltip"
+            data-bs-placement="left"
+            title="Select fractal type"
+            >Fractal Type</label
+          >
+          <select
+            id="fractalType"
+            class="form-select form-select-sm py-0"
+            aria-describedby="fractal-type-zoom-help"
+            title="Select the fractal type or preset to render"
+          >
+            <option value="preset:-1" data-preset-index="-1" disabled>custom</option>
+          </select>
+          <button class="btn btn-outline-secondary btn-sm" id="fullscreen" title="Toggle fullscreen mode.">
+            Fullscreen
+          </button>
+          <button
+            class="btn btn-primary btn-sm"
+            id="save-image"
+            type="button"
+            title="Save current image as PNG"
+          >
+            Save Image
+          </button>
+        </div>
+        <div id="image-save-support" class="image-save-support" hidden>
+          <span>Enjoying the explorer?</span>
+          <button type="button" data-bs-toggle="modal" data-bs-target="#support-modal" data-donation-placement="image_save">
+            Support development
+          </button>
+          <button type="button" id="dismiss-image-save-support" class="btn-close" aria-label="Dismiss support message"></button>
+        </div>
+        <div class="settings-body">
+        <div id="quick-formula">
+          <div class="d-flex align-items-start">
+            <div style="flex: 1">
+              <label
+                for="iterationFunction"
+                class="col-form-label py-0 text-nowrap"
+                data-bs-toggle="tooltip"
+                data-bs-placement="left"
+                title="Iteration function (z: current value, c: constant)"
+                >Iteration Function</label
               >
-                <!-- JavaScript で選択肢を追加する。 -->
-              </select>
-            </div>
-          </div>
-          <div id="mandelbrot-custom-panel" class="d-none border rounded p-2 mb-2 settings-outline-panel">
-            <div class="palette-panel-heading mb-1 fw-semibold d-flex align-items-center">
-              <span>Colors</span>
-              <button id="mandelbrot-colors-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2" aria-label="Reset Mandelbrot colors" title="Reset colors">↺</button>
-            </div>
-            <div id="mandelbrot-custom-colors" class="palette-color-fields"></div>
-          </div>
-<!-- ============================================================ -->
-<!-- Orbit Trap カスタム設定パネル                                   -->
-<!-- orbit_trap_custom パレット選択時のみ表示される                   -->
-<!-- ============================================================ -->
-<div id="orbit-trap-panel" class="d-none border rounded p-2 mb-2 settings-outline-panel settings-outline-panel-orbit">
-  <div class="palette-panel-heading mb-1 fw-semibold d-flex align-items-center">
-    <span>Orbit Trap Settings</span>
-    <button id="ot-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2" aria-label="Reset Orbit Trap settings" title="Reset Orbit Trap settings">↺</button>
-  </div>
-
-  <!-- 行1: Mode / Shape -->
-  <div class="mb-2 row g-2" id="ot-primary-controls-row">
-    <div class="col-6">
-      <label for="ot-mode" class="col-form-label py-0" style="font-size:0.8em">Mode</label>
-      <select id="ot-mode" class="form-select form-select-sm py-0" title="Choose the orbit trap mode">
-        <option value="distance_closest">Distance Closest</option>
-        <option value="distance_farthest">Distance Farthest</option>
-        <option value="distance_average">Distance Average</option>
-        <option value="capture_first">Capture First</option>
-        <option value="tia">TIA</option>
-        <option value="capture_step">N-th Step</option>
-      </select>
-    </div>
-    <div class="col-6" id="ot-shape-group">
-      <label for="ot-shape" class="col-form-label py-0" style="font-size:0.8em">Shape</label>
-      <select id="ot-shape" class="form-select form-select-sm py-0" title="Choose the trap shape">
-        <option value="ring">Circle (Ring)</option>
-        <option value="cross">Cross</option>
-        <option value="point">Point</option>
-        <option value="line">Line</option>
-        <option value="parabola">Parabola</option>
-        <option value="triangle">Triangle</option>
-        <option value="square">Square</option>
-        <option value="bitmap">Bitmap Image</option>
-      </select>
-    </div>
-  </div>
-
-  <!-- 行2: Color Pattern / Size / Angle -->
-  <div class="mb-2 row g-2" id="ot-secondary-controls-row">
-    <div class="col-4" id="ot-color-pattern-group">
-      <label for="ot-color-pattern" class="col-form-label py-0" style="font-size:0.8em">Color</label>
-      <select id="ot-color-pattern" class="form-select form-select-sm py-0" title="Choose the coloring pattern">
-        <option value="cosine_rgb">Cosine RGB</option>
-        <option value="hsl_capture">HSL Capture</option>
-        <option value="tia_triangle">TIA Triangle</option>
-      </select>
-    </div>
-    <div class="col-4" id="ot-size-group">
-      <label for="ot-size" class="col-form-label py-0" style="font-size:0.8em">Size</label>
-      <input id="ot-size" type="number" class="form-control form-control-sm py-0" value="0.5" step="0.1" min="0"
-        title="Size of the shape (radius or side length)" />
-    </div>
-    <div class="col-4" id="ot-angle-group">
-      <label for="ot-angle" class="col-form-label py-0" style="font-size:0.8em">Angle (°)</label>
-      <input id="ot-angle" type="number" class="form-control form-control-sm py-0" value="0" step="15"
-        title="Rotation angle in degrees" />
-    </div>
-  </div>
-
-  <div class="mb-2">
-    <div id="ot-pattern-settings" class="mb-2">
-      <div class="palette-color-fields align-items-end d-none" data-orbit-color-pattern="cosine_rgb">
-        <div class="orbit-trap-cycle-field">
-          <label for="ot-cosine-rgb-cycles">Cycles</label>
-          <input id="ot-cosine-rgb-cycles" type="number" class="form-control form-control-sm py-0" min="0" max="64" step="0.1" />
-        </div>
-        <div id="ot-cosine-colors" class="palette-color-fields"></div>
-      </div>
-      <div class="palette-color-fields d-none" data-orbit-color-pattern="hsl_capture">
-        <div id="ot-hsl-colors" class="palette-color-fields"></div>
-      </div>
-      <div class="palette-color-fields align-items-end d-none" data-orbit-color-pattern="tia_triangle">
-        <div class="orbit-trap-cycle-field">
-          <label for="ot-tia-triangle-cycles">Cycles</label>
-          <input id="ot-tia-triangle-cycles" type="number" class="form-control form-control-sm py-0" min="0" max="64" step="0.1" />
-        </div>
-        <div id="ot-tia-colors" class="palette-color-fields"></div>
-      </div>
-    </div>
-    <div class="palette-color-fields flex-column align-items-start gap-1">
-      <div id="ot-bitmap-bg-color-group" class="d-none">
-        <label for="ot-bitmap-bg-color">Background</label>
-        <input id="ot-bitmap-bg-color" type="color" class="form-control form-control-color form-control-sm p-1"
-          value="#002580" title="Background color" />
-      </div>
-      <div id="ot-inside-color" class="palette-color-fields"></div>
-    </div>
-  </div>
-
-  <!-- 行3: Center X / Y -->
-  <div class="mb-2 row g-2" id="ot-center-group">
-    <div class="col-6">
-      <label for="ot-tx" class="col-form-label py-0" style="font-size:0.8em">Center X</label>
-      <input id="ot-tx" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
-        title="X coordinate of the trap center" />
-    </div>
-    <div class="col-6">
-      <label for="ot-ty" class="col-form-label py-0" style="font-size:0.8em">Center Y</label>
-      <input id="ot-ty" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
-        title="Y coordinate of the trap center" />
-    </div>
-  </div>
-
-  <!-- 行4: Threshold / Start Iter (DISTANCE_FARTHEST / DISTANCE_AVERAGE / CAPTURE_FIRST) -->
-  <div class="mb-2 row g-2" id="ot-threshold-group">
-    <div class="col-6">
-      <label for="ot-threshold" class="col-form-label py-0" style="font-size:0.8em">Threshold</label>
-      <input id="ot-threshold" type="number" class="form-control form-control-sm py-0" value="0.5" step="0.05" min="0"
-        title="Capture when the distance is at or below this value" />
-    </div>
-    <div class="col-6" id="ot-start-iter-group">
-      <label for="ot-start-iter" class="col-form-label py-0" style="font-size:0.8em">Start Iter</label>
-      <input id="ot-start-iter" type="number" class="form-control form-control-sm py-0" value="0" step="1" min="0"
-        title="Iteration at which capture can begin" />
-    </div>
-  </div>
-
-  <!-- 行5: N-th Step (CAPTURE_STEP のみ表示) -->
-  <div class="mb-2 row g-2 d-none" id="ot-step-group">
-    <div class="col-6">
-      <label for="ot-capture-step" class="col-form-label py-0" style="font-size:0.8em">N-th Step</label>
-      <input id="ot-capture-step" type="number" class="form-control form-control-sm py-0" value="1" step="1" min="1"
-        title="Iteration to capture, starting from 1" />
-    </div>
-  </div>
-
-  <!-- 行6: Bitmap画像選択 (BITMAP のみ表示) -->
-  <div class="mb-2 row g-2 d-none" id="ot-bitmap-group">
-    <div class="col-12">
-      <label for="ot-bitmap-file" class="col-form-label py-0 d-block" style="font-size:0.8em">
-        Bitmap Image
-      </label>
-      <div class="d-flex align-items-center gap-2">
-        <input id="ot-bitmap-file" type="file" class="form-control form-control-sm py-0" accept="image/*"
-          title="Choose an image to map onto the rectangular orbit trap" />
-        <canvas id="ot-bitmap-preview" width="40" height="40" class="border rounded d-none"
-          style="image-rendering:pixelated"></canvas>
-      </div>
-    </div>
-  </div>
-</div>
-<!-- /orbit-trap-panel -->
-
-          <div class="mb-2 row">
-            <div class="col col-sm-6">
-              <div class="d-flex align-items-start gap-3 flex-nowrap">
-                <div>
-                  <label for="gpu" class="col-form-label py-0 d-block">Fractal GPU</label>
-                  <div class="d-flex align-items-center py-1">
-                    <div class="form-check form-switch m-0">
-                      <input id="gpu" class="form-check-input" type="checkbox" role="switch" checked
-                        title="Use WebGPU for accelerated fractal rendering (requires a compatible browser and GPU)" />
-                    </div>
-                  </div>
-                </div>
-                <div>
-                  <label for="fullres" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
-                    title="Use physical pixels if different from display-pixels">Hi DPI</label>
-                  <div class="d-flex align-items-center py-1">
-                    <div class="form-check form-switch m-0">
-                      <input id="fullres" class="form-check-input" type="checkbox" role="switch"
-                        title="Use physical (Hi-DPI) pixels for sharper rendering on high-resolution displays" />
-                    </div>
-                  </div>
-                </div>
+              <textarea
+                id="iterationFunction"
+                rows="2"
+                class="form-control form-control-sm py-0 iteration-formula-field"
+                placeholder="e.g., z*z + c"
+                title="Custom iteration function. Ctrl+↑/↓ on a number adjusts its last written digit and applies the formula immediately. Other edits apply when you leave the field. See the help button below for symbols and examples."
+              >z*z + c</textarea>
+              </div>
+            <div class="flex-shrink-0 ms-2">
+              <label
+                class="col-form-label py-0"
+                data-bs-toggle="tooltip"
+                data-bs-placement="left"
+                title="Initial z0 for iteration"
+                >z0</label
+              >
+              <div class="d-flex">
+                <input
+                  id="z0-real"
+                  type="number"
+                  class="form-control form-control-sm iteration-z0-field py-0 px-1"
+                  value="0"
+                  step="0.1"
+                  title="Real part of the initial z0 value for iteration (default: 0)"
+                />
+                <input
+                  id="z0-imag"
+                  type="number"
+                  class="form-control form-control-sm iteration-z0-field py-0 px-1 ms-2"
+                  value="0"
+                  step="0.1"
+                  title="Imaginary part of the initial z0 value for iteration (default: 0)"
+                />
               </div>
             </div>
-            <div class="col col-sm-6">
-              <div class="settings-render-options-grid">
-                <div>
-                  <label for="smooth" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
-                    title="Smooth coloring">Smooth</label>
-                  <div class="d-flex align-items-center py-1">
-                    <div class="form-check form-switch m-0">
-                      <input id="smooth" class="form-check-input" type="checkbox" role="switch"
-                        title="Enable smooth coloring using continuous iteration count for gradient transitions." />
-                    </div>
-                  </div>
-                </div>
-                <div>
-                  <label for="escape-radius" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
-                    title="Escape radius for escape-time formulas. Convergence formulas continue after crossing this radius. Changing disables smooth coloring.">Escape
-                    R</label>
-                  <input id="escape-radius" type="number" class="form-control form-control-sm py-0" value="4" min="0" step="0.1"
-                    style="width: 70px"
-                    title="Escape radius (default: 4). For z²+c boundary is 2; larger values shift color bands. Useful with custom functions." />
-                </div>
-                <div>
-                  <label for="supersampling" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
-                    title="Supersampling for smoother edges (slower)">Supersampling</label>
-                  <select id="supersampling" class="form-select form-select-sm py-0" style="width: 110px"
-                    title="Render multiple samples per pixel for smoother edges. Higher values significantly reduce performance.">
-                    <option value="0" selected>OFF</option>
-                    <option value="2">2x2</option>
-                    <option value="4">4x4</option>
-                    <option value="8">8x8</option>
-                    <option value="16">16x16</option>
-                  </select>
-                </div>
-                </div>
+          </div>
+          <button
+            type="button"
+            class="btn btn-outline-secondary btn-sm py-0"
+            data-bs-toggle="modal"
+            data-bs-target="#iteration-function-help-modal"
+          >
+            How to use the iteration function
+          </button>
+        </div>
+        <div class="settings-pinned">
+        <div class="settings-common">
+          <div>
+            <label for="max-iterations" class="col-form-label py-0">Max iterations</label>
+            <input
+              id="max-iterations"
+              type="number"
+              class="form-control form-control-sm py-0"
+              value="1000"
+              step="1000"
+              title="Maximum number of iterations per pixel. Higher values reveal more detail but are slower."
+            />
+          </div>
+          <div>
+            <label
+              for="julia-toggle"
+              class="col-form-label text-nowrap py-0 d-block"
+              data-bs-toggle="tooltip"
+              data-bs-placement="left"
+              title="Use the main view center for the fixed components of c and the Julia pixel for the rest"
+              >Julia Set</label
+            >
+            <div class="d-flex align-items-center py-1">
+              <div class="form-check form-switch m-0">
+                <input
+                  id="julia-toggle"
+                  class="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  title="Toggle Julia set mode"
+                />
+              </div>
+              <button
+                id="julia-reset"
+                class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-1"
+                title="Reset Julia canvas position and zoom to initial values"
+                hidden
+              >
+                ↺
+              </button>
             </div>
           </div>
-          <div class="mb-2 row">
-            <div class="col col-sm-6 d-flex align-items-start gap-3">
+          <button id="resetPosition" type="button" class="btn btn-outline-secondary btn-sm w-100"
+            title="Reset coordinates and zoom to initial values">Reset Coordinates</button>
+        </div>
+        <nav class="settings-jumps" aria-label="Explorer settings">
+          <button type="button" aria-controls="panel-explore">Explore</button>
+          <button type="button" aria-controls="panel-colors">Coloring</button>
+          <button type="button" aria-controls="panel-navigate">Navigate</button>
+          <button type="button" aria-controls="animation-panel">Animation</button>
+          <button type="button" aria-controls="panel-buddha">Buddhabrot</button>
+          <button type="button" aria-controls="panel-trap">Orbit Trap</button>
+        </nav>
+        </div>
+        <div class="settings-scroll" tabindex="0">
+          <section id="panel-explore" tabindex="-1">
+            <!-- 全画面の Julia モードで設定内に表示する Mandelbrot のプレビュー -->
+            <div id="julia-mb-preview-wrap" class="mb-2 row" hidden>
+              <div class="col col-sm-12" id="julia-mb-preview-col">
+                <label class="col-form-label py-0" style="font-size: 0.82em; opacity: 0.7">Fractal View</label>
+                <!-- 全画面の Julia モードでは #mandelbrot-canvas-wrap をここに移す。 -->
+              </div>
+            </div>
+            <h2>Display guides</h2>
+            <div class="settings-grid">
               <div>
                 <label
                   for="orbit-toggle"
@@ -521,8 +300,6 @@
                   </div>
                 </div>
               </div>
-            </div>
-            <div class="col col-sm-6 d-flex align-items-start gap-3 flex-wrap">
               <div>
                 <label for="coordinate-grid-toggle" class="col-form-label py-0 d-block" data-bs-toggle="tooltip"
                   data-bs-placement="left" title="Show coordinate grid and axis labels">Grid</label>
@@ -555,23 +332,116 @@
                 </div>
                 </div>
             </div>
-          </div>
-          <div class="mb-2 row">
-            <div class="col col-sm-6">
-              <div class="d-flex align-items-center">
-                <label id="palette-density-label" for="palette-density" class="col-form-label py-0"
-                  >Palette density</label
-                >
-                <button
-                  type="button"
-                  id="reset-palette-density"
-                  class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
-                  title="Reset density"
-                >
-                  ↺
-                </button>
+            <h2>Rendering quality</h2>
+            <div class="settings-grid">
+              <div>
+                <label for="gpu" class="col-form-label py-0 d-block">Fractal GPU</label>
+                <div class="d-flex align-items-center py-1">
+                  <div class="form-check form-switch m-0">
+                    <input id="gpu" class="form-check-input" type="checkbox" role="switch" checked
+                      title="Use WebGPU for accelerated fractal rendering (requires a compatible browser and GPU)" />
+                  </div>
+                </div>
               </div>
-              <div class="d-flex align-items-center gap-2">
+              <div>
+                <label for="fullres" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
+                  title="Use physical pixels if different from display-pixels">Hi DPI</label>
+                <div class="d-flex align-items-center py-1">
+                  <div class="form-check form-switch m-0">
+                    <input id="fullres" class="form-check-input" type="checkbox" role="switch"
+                      title="Use physical (Hi-DPI) pixels for sharper rendering on high-resolution displays" />
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label for="supersampling" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
+                  title="Supersampling for smoother edges (slower)">Supersampling</label>
+                <select id="supersampling" class="form-select form-select-sm py-0"
+                  title="Render multiple samples per pixel for smoother edges. Higher values significantly reduce performance.">
+                  <option value="0" selected>OFF</option>
+                  <option value="2">2x2</option>
+                  <option value="4">4x4</option>
+                  <option value="8">8x8</option>
+                  <option value="16">16x16</option>
+                </select>
+              </div>
+            </div>
+            <div id="fractal-type-zoom-help" class="form-text">
+              With z0 fixed at zero and Orbit Trap off, Mandelbrot has no fixed zoom limit. Available memory and computation time determine how far you can zoom.
+              <br />
+              Other formulas support up to 10<sup>14</sup>× on CPU or
+              10<sup>5</sup>× on WebGPU.
+            </div>
+            <h2>Formula</h2>
+            <div class="component-fields">
+              <div>
+                <label for="z0-components" class="col-form-label py-0">Fixed Components of z0</label>
+                <select id="z0-components" class="form-select form-select-sm py-0"
+                  title="Unfixed components use the pixel coordinates at the start of the iteration.">
+                  <option value="both">Both</option>
+                  <option value="real">Real Only</option>
+                  <option value="imag">Imaginary Only</option>
+                  <option value="none">None</option>
+                </select>
+              </div>
+              <div id="julia-components-wrap" hidden>
+                <label for="julia-components" class="col-form-label py-0">Fixed Components of c</label>
+                <select id="julia-components" class="form-select form-select-sm py-0">
+                  <option value="both">Both</option>
+                  <option value="real">Real Only</option>
+                  <option value="imag">Imaginary Only</option>
+                </select>
+              </div>
+              <div>
+                <label for="escape-radius" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
+                  title="Escape radius for escape-time formulas. Convergence formulas continue after crossing this radius. Changing disables smooth coloring.">Escape
+                  R</label>
+                <input id="escape-radius" type="number" class="form-control form-control-sm py-0" value="4" min="0" step="0.1"
+                  title="Escape radius (default: 4). For z²+c boundary is 2; larger values shift color bands. Useful with custom functions." />
+              </div>
+            </div>
+          </section>
+          <section id="panel-colors" tabindex="-1">
+            <h2>Coloring</h2>
+            <div id="palette-swatches" role="group" aria-label="Palette presets">
+              <div id="palette-previews" class="swatches"></div>
+              <div id="palette-labeled" class="swatches"></div>
+            </div>
+            <h3 id="custom-heading"></h3>
+            <div id="custom-swatches" class="swatches" role="group" aria-labelledby="custom-heading"></div>
+            <details id="palette-editor" class="palette-editor">
+              <summary>Palette editor <span id="editing-name" class="text-body-secondary small"></span></summary>
+              <div id="palette-fields"></div>
+              <div id="wave-fields" hidden>
+                <canvas id="rgb-curves" width="720" height="180" aria-label="RGB curves"></canvas>
+                <div id="rgb-channels" role="group" aria-label="Channel">
+                  <button type="button" aria-pressed="true">All</button>
+                  <button type="button" aria-pressed="false">Red</button>
+                  <button type="button" aria-pressed="false">Green</button>
+                  <button type="button" aria-pressed="false">Blue</button>
+                </div>
+                <div class="color-adjustments" id="rgb-controls"></div>
+                <div class="editor-actions">
+                  <button type="button" id="rgb-random" class="btn btn-sm btn-outline-secondary">Random</button>
+                </div>
+              </div>
+            </details>
+            <canvas id="palette-canvas" aria-label="Palette preview"></canvas>
+            <div id="palette-options">
+              <div class="color-adjustments">
+                <div class="d-flex align-items-center">
+                  <label id="palette-density-label" for="palette-density" class="col-form-label py-0"
+                    >Palette density</label
+                  >
+                  <button
+                    type="button"
+                    id="reset-palette-density"
+                    class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                    title="Reset density"
+                  >
+                    ↺
+                  </button>
+                </div>
                 <input
                   id="palette-density"
                   type="range"
@@ -588,44 +458,155 @@
                   class="form-control form-control-sm py-0"
                   value="1"
                   step="1"
-                  style="width: 70px"
+                  aria-labelledby="palette-density-label"
                   title="Palette density value. Accepts values outside the slider range."
+                />
+                <div class="d-flex align-items-center">
+                  <label id="palette-rotate-label" for="palette-rotate" class="col-form-label py-0"
+                    >Palette rotation</label
+                  >
+                  <button
+                    type="button"
+                    id="reset-palette-rotate"
+                    class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                    title="Reset rotation"
+                  >
+                    ↺
+                  </button>
+                </div>
+                <input
+                  id="palette-rotate"
+                  type="range"
+                  class="form-range"
+                  min="-180"
+                  max="180"
+                  step="1"
+                  value="0"
+                  title="Rotate the color offset of the palette (-180° to 180°)"
+                />
+                <input type="number" class="form-control form-control-sm" id="palette-rotate-input" min="-180" max="180" aria-labelledby="palette-rotate-label" />
+              </div>
+              <div id="smooth-option">
+                <label for="smooth" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
+                  title="Smooth coloring">Smooth</label>
+                <div class="d-flex align-items-center py-1">
+                  <div class="form-check form-switch m-0">
+                    <input id="smooth" class="form-check-input" type="checkbox" role="switch"
+                      title="Enable smooth coloring using continuous iteration count for gradient transitions." />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section id="panel-navigate" tabindex="-1">
+            <h2>Navigate</h2>
+          <div>
+            <div class="mb-2 row align-items-center settings-coordinate-row">
+              <div class="col col-sm-2">
+                <label for="coordX">X（Real）</label>
+              </div>
+              <div class="col col-sm-10">
+                <input
+                  type="text"
+                  id="coordX"
+                  class="form-control form-control-sm"
+                  placeholder="e.g., -0.716"
+                  title="Real part of the center coordinate"
                 />
               </div>
             </div>
-            <div class="col col-sm-6">
-              <div class="d-flex align-items-center">
-                <label id="palette-rotate-label" for="palette-rotate" class="col-form-label py-0"
-                  >Palette rotation</label
-                >
-                <button
-                  type="button"
-                  id="reset-palette-rotate"
-                  class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
-                  title="Reset rotation"
-                >
-                  ↺
-                </button>
+            <div class="mb-2 row align-items-center settings-coordinate-row">
+              <div class="col col-sm-2">
+                <label for="coordY">Y（Imaginary）</label>
               </div>
-              <input
-                id="palette-rotate"
-                type="range"
-                class="form-range"
-                min="-180"
-                max="180"
-                step="1"
-                value="0"
-                title="Rotate the color offset of the palette (-180° to 180°)"
-              />
+              <div class="col col-sm-10">
+                <input
+                  type="text"
+                  id="coordY"
+                  class="form-control form-control-sm"
+                  placeholder="e.g., -0.000809"
+                  title="Imaginary part of the center coordinate"
+                />
+              </div>
             </div>
+            <div class="mb-2 row align-items-center settings-coordinate-row">
+              <div class="col col-sm-2">
+                <label for="coordZoom">Zoom</label>
+              </div>
+              <div class="col col-sm-10">
+                <input
+                  type="text"
+                  id="coordZoom"
+                  class="form-control form-control-sm"
+                  placeholder="e.g., 50 or 4.70e3"
+                  title="Zoom level. Enter a plain number or scientific notation (e.g., 4.70e3)"
+                />
+              </div>
+            </div>
+            <button id="applyCoords" class="btn btn-sm btn-primary w-100"
+              title="Apply the entered X, Y coordinates and zoom level to navigate to that location">
+              Apply Coordinates
+            </button>
           </div>
+          </section>
+          <section id="animation-panel" tabindex="-1">
+            <div class="d-flex align-items-center">
+              <h2 class="m-0"><button id="anim-toggle" class="settings-section-toggle" type="button" aria-expanded="false" aria-controls="anim-controls">Animation Settings</button></h2>
+              <button id="anim-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                aria-label="Reset animation settings" title="Reset animation settings">↺</button>
+            </div>
+            <div id="anim-controls" class="mt-2" hidden>
+              <label for="anim-speed" class="form-label mb-0 animation-range-label">
+                <span>Zoom speed</span><output id="anim-speed-value" class="animation-range-value">0.15</output>
+              </label>
+              <input id="anim-speed" type="range" class="form-range" min="0.03" max="0.60" step="0.01" value="0.15" />
+              <label for="anim-fps" class="form-label mb-0 animation-range-label">
+                <span>Frame rate</span><output id="anim-fps-value" class="animation-range-value">30 fps</output>
+              </label>
+              <input id="anim-fps" type="range" class="form-range" min="15" max="60" step="1" value="30" />
+              <div class="form-check form-switch mb-2">
+                <input id="anim-auto-adjust" class="form-check-input" type="checkbox" role="switch" aria-controls="anim-iteration-settings" />
+                <label class="form-check-label" for="anim-auto-adjust">Auto adjust iterations &amp; density</label>
+              </div>
+              <div id="anim-iteration-settings" class="d-none mb-2">
+                <label for="anim-min-iterations" class="form-label mb-1">Minimum iterations</label>
+                <input id="anim-min-iterations" type="number" class="form-control form-control-sm" min="1" step="1" placeholder="1000" aria-describedby="anim-iteration-help" />
+                <div id="anim-iteration-help" class="form-text">Empty: 1000. Maximum: target Max iterations. Density: analyzed starting value to target.</div>
+              </div>
+              <div class="d-flex gap-1 mb-2">
+                <button id="anim-prepare" type="button" class="btn btn-primary btn-sm flex-fill">Prepare</button>
+                <button id="anim-play" type="button" class="btn btn-success btn-sm flex-fill" disabled>Play</button>
+              </div>
+              <div id="anim-progress-row" class="d-none d-flex align-items-center gap-2">
+                <progress id="anim-progress" class="flex-grow-1" max="100" value="0" aria-label="Animation preparation progress"></progress>
+                <output id="anim-progress-value">0%</output>
+              </div>
+              <div id="anim-status" class="small mt-1" role="status" aria-live="polite"></div>
+            </div>
+          </section>
+          <section id="panel-buddha" tabindex="-1">
+            <div class="d-flex align-items-center">
+              <h2 class="m-0"><button id="buddha-section-toggle" class="settings-section-toggle" type="button" aria-expanded="false" aria-controls="buddhabrot-section">Buddhabrot</button></h2>
+              <button id="buddha-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                aria-label="Reset Buddhabrot settings" title="Reset Buddhabrot settings">↺</button>
+            </div>
           <!-- Buddhabrot の操作項目 -->
-          <div id="buddhabrot-section">
-            <hr />
+          <div id="buddhabrot-section" class="mt-2" hidden>
             <div id="buddhabrot-controls" class="mb-2 g-1">
               <div class="mb-2 row">
-                <div class="col col-sm-6">
-                  <div class="d-flex align-items-start flex-wrap column-gap-3 row-gap-1">
+                <div class="col-12 action-col action-col--render">
+                  <button
+                    id="buddha-render"
+                    class="btn btn-primary btn-sm w-100"
+                    title="Start Buddhabrot rendering."
+                  >
+                    Render Buddhabrot
+                  </button>
+                </div>
+              </div>
+              <div class="mb-2 row">
+                <div class="col-12">
+                  <div class="settings-grid buddha-switches">
                     <div>
                       <label for="buddha-gpu" class="col-form-label py-0 d-block">Buddhabrot GPU</label>
                       <div class="d-flex align-items-center py-1">
@@ -666,8 +647,8 @@
                     </div>
                   </div>
                 </div>
-                <div class="col col-sm-6">
-                  <div class="d-flex align-items-start gap-3">
+                <div class="col-12">
+                  <div class="d-flex align-items-end gap-3">
                     <div style="flex: 1">
                       <label for="buddha-iterations" class="col-form-label py-0 d-block">Samples</label>
                       <input
@@ -700,7 +681,7 @@
                 <div id="buddha-custom-colors" class="palette-color-fields"></div>
               </div>
               <div class="mb-2 row">
-                <div class="col col-sm-6">
+                <div class="col-12">
                   <div class="d-flex align-items-end gap-3">
                     <div style="flex: 1">
                       <label for="buddhaMode" class="col-form-label py-0 d-block">Buddhabrot Mode</label>
@@ -726,8 +707,8 @@
                     </div>
                   </div>
                 </div>
-                <div class="col col-sm-6">
-                  <div class="d-flex align-items-start gap-3">
+                <div class="col-12">
+                  <div class="d-flex align-items-end gap-3">
                     <div style="flex: 1">
                       <label for="buddha-sampling-range" class="col-form-label py-0 d-block">Sampling Range</label>
                       <select
@@ -755,7 +736,8 @@
                   </div>
                 </div>
               </div>
-              <div class="mb-2 row">
+              <h2>Tone adjustments</h2>
+              <div class="mb-2 row settings-sliders">
                 <div class="col col-sm-6">
                   <div class="d-flex align-items-center">
                     <label for="buddha-brightness" class="col-form-label py-0">Buddhabrot Brightness: <span id="buddha-brightness-value" class="buddha-value">1.0</span></label>
@@ -803,7 +785,7 @@
                   />
                 </div>
               </div>
-              <div class="mb-2 row">
+              <div class="mb-2 row settings-sliders">
                 <div class="col-6">
                   <div class="d-flex align-items-center">
                     <label for="buddha-point-batch-size" class="col-form-label py-0"
@@ -855,197 +837,181 @@
                   />
                 </div>
               </div>
-              <div class="g-1 row settings-action-row settings-action-row--buddha">
-                <div class="col-8 action-col action-col--render">
-                  <button
-                    id="buddha-render"
-                    class="btn btn-primary btn-sm w-100"
-                    title="Start Buddhabrot rendering."
-                  >
-                    Render Buddhabrot
-                  </button>
-                </div>
-                <div class="col-4 action-col action-col--stop">
-                  <button
-                    id="buddha-stop"
-                    class="btn btn-outline-danger btn-sm w-100"
-                    type="button"
-                    title="Stop Buddhabrot"
-                  >
-                    Stop
-                  </button>
-                </div>
-              </div>
             </div>
-            <hr />
           </div>
           <!-- /#buddhabrot-section -->
-          <div class="g-1 row settings-action-row settings-action-row--primary">
-            <div class="col col-sm-6">
-              <button class="btn btn-success btn-sm w-100" id="fullscreen" title="Toggle fullscreen mode.">
-                Fullscreen
-              </button>
+          </section>
+          <section id="panel-trap" tabindex="-1">
+            <div class="d-flex align-items-center mb-2">
+              <h2 class="m-0"><label for="trap-enabled">Orbit Trap</label></h2>
+              <button id="ot-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                aria-label="Reset Orbit Trap settings" title="Reset Orbit Trap settings">↺</button>
+              <div class="form-check form-switch ms-auto mb-0">
+                <input id="trap-enabled" type="checkbox" role="switch" class="form-check-input" />
+              </div>
             </div>
-            <div class="col col-sm-6">
-              <button
-                class="btn btn-success btn-sm w-100"
-                id="save-image"
-                type="button"
-                title="Save current image as PNG"
-              >
-                Save Image
-              </button>
-            </div>
+            <p class="form-text">Color orbits by their distance to a shape. Turn off to restore the previous palette.</p>
+<div id="orbit-trap-panel" class="d-none mb-2">
+  <div id="trap-presets" class="editor-actions mb-2" role="group" aria-label="Orbit Trap"></div>
+  <!-- 行1: Mode / Shape -->
+  <div class="mb-2 row g-2" id="ot-primary-controls-row">
+    <div class="col-6">
+      <label for="ot-mode" class="col-form-label py-0" style="font-size:0.8em">Mode</label>
+      <select id="ot-mode" class="form-select form-select-sm py-0" title="Choose the orbit trap mode">
+        <option value="distance_closest">Distance Closest</option>
+        <option value="distance_farthest">Distance Farthest</option>
+        <option value="distance_average">Distance Average</option>
+        <option value="capture_first">Capture First</option>
+        <option value="tia">TIA</option>
+        <option value="capture_step">N-th Step</option>
+      </select>
+    </div>
+    <div class="col-6" id="ot-shape-group">
+      <label for="ot-shape" class="col-form-label py-0" style="font-size:0.8em">Shape</label>
+      <select id="ot-shape" class="form-select form-select-sm py-0" title="Choose the trap shape">
+        <option value="ring">Circle (Ring)</option>
+        <option value="cross">Cross</option>
+        <option value="point">Point</option>
+        <option value="line">Line</option>
+        <option value="parabola">Parabola</option>
+        <option value="triangle">Triangle</option>
+        <option value="square">Square</option>
+        <option value="bitmap">Bitmap Image</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- 行2: Size / Angle -->
+  <div class="mb-2 row g-2" id="ot-secondary-controls-row">
+    <div class="col-6" id="ot-size-group">
+      <label for="ot-size" class="col-form-label py-0" style="font-size:0.8em">Size</label>
+      <input id="ot-size" type="number" class="form-control form-control-sm py-0" value="0.5" step="0.1" min="0"
+        title="Size of the shape (radius or side length)" />
+    </div>
+    <div class="col-6" id="ot-angle-group">
+      <label for="ot-angle" class="col-form-label py-0" style="font-size:0.8em">Angle (°)</label>
+      <input id="ot-angle" type="number" class="form-control form-control-sm py-0" value="0" step="15"
+        title="Rotation angle in degrees" />
+    </div>
+  </div>
+
+  <!-- 行3: Center X / Y -->
+  <div class="mb-2 row g-2" id="ot-center-group">
+    <div class="col-6">
+      <label for="ot-tx" class="col-form-label py-0" style="font-size:0.8em">Center X</label>
+      <input id="ot-tx" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
+        title="X coordinate of the trap center" />
+    </div>
+    <div class="col-6">
+      <label for="ot-ty" class="col-form-label py-0" style="font-size:0.8em">Center Y</label>
+      <input id="ot-ty" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
+        title="Y coordinate of the trap center" />
+    </div>
+  </div>
+
+  <!-- 行4: Threshold / Start Iter (DISTANCE_FARTHEST / DISTANCE_AVERAGE / CAPTURE_FIRST) -->
+  <div class="mb-2 row g-2" id="ot-threshold-group">
+    <div class="col-6">
+      <label for="ot-threshold" class="col-form-label py-0" style="font-size:0.8em">Threshold</label>
+      <input id="ot-threshold" type="number" class="form-control form-control-sm py-0" value="0.5" step="0.05" min="0"
+        title="Capture when the distance is at or below this value" />
+    </div>
+    <div class="col-6" id="ot-start-iter-group">
+      <label for="ot-start-iter" class="col-form-label py-0" style="font-size:0.8em">Start Iter</label>
+      <input id="ot-start-iter" type="number" class="form-control form-control-sm py-0" value="0" step="1" min="0"
+        title="Iteration at which capture can begin" />
+    </div>
+  </div>
+
+  <!-- 行5: N-th Step (CAPTURE_STEP のみ表示) -->
+  <div class="mb-2 row g-2 d-none" id="ot-step-group">
+    <div class="col-6">
+      <label for="ot-capture-step" class="col-form-label py-0" style="font-size:0.8em">N-th Step</label>
+      <input id="ot-capture-step" type="number" class="form-control form-control-sm py-0" value="1" step="1" min="1"
+        title="Iteration to capture, starting from 1" />
+    </div>
+  </div>
+
+  <!-- 行6: Bitmap画像選択 (BITMAP のみ表示) -->
+  <div class="mb-2 row g-2 d-none" id="ot-bitmap-group">
+    <div class="col-12">
+      <label for="ot-bitmap-file" class="col-form-label py-0 d-block" style="font-size:0.8em">
+        Bitmap Image
+      </label>
+      <div class="d-flex align-items-center gap-2">
+        <input id="ot-bitmap-file" type="file" class="form-control form-control-sm py-0" accept="image/*"
+          title="Choose an image to map onto the rectangular orbit trap" />
+        <canvas id="ot-bitmap-preview" width="40" height="40" class="border rounded d-none"
+          style="image-rendering:pixelated"></canvas>
+      </div>
+    </div>
+  </div>
+  <div id="ot-color-pattern-group">
+    <h3>Coloring</h3>
+    <div id="trap-swatches" class="swatches" role="group" aria-label="Coloring"></div>
+  </div>
+  <details id="trap-editor" class="palette-editor">
+    <summary>Palette editor</summary>
+    <div class="mb-2">
+      <div id="ot-pattern-settings" class="mb-2">
+        <div class="palette-color-fields align-items-end d-none" data-orbit-color-pattern="cosine_rgb">
+          <div class="orbit-trap-cycle-field">
+            <label for="ot-cosine-rgb-cycles">Cycles</label>
+            <input id="ot-cosine-rgb-cycles" type="number" class="form-control form-control-sm py-0" min="0" max="64" step="0.1" />
           </div>
-          <div id="image-save-support" class="image-save-support" hidden>
-            <span>Enjoying the explorer?</span>
-            <button type="button" data-bs-toggle="modal" data-bs-target="#support-modal" data-donation-placement="image_save">
-              Support development
-            </button>
-            <button type="button" id="dismiss-image-save-support" class="btn-close" aria-label="Dismiss support message"></button>
+          <div id="ot-cosine-colors" class="palette-color-fields"></div>
+        </div>
+        <div class="palette-color-fields d-none" data-orbit-color-pattern="hsl_capture">
+          <div id="ot-hsl-colors" class="palette-color-fields"></div>
+        </div>
+        <div class="palette-color-fields align-items-end d-none" data-orbit-color-pattern="tia_triangle">
+          <div class="orbit-trap-cycle-field">
+            <label for="ot-tia-triangle-cycles">Cycles</label>
+            <input id="ot-tia-triangle-cycles" type="number" class="form-control form-control-sm py-0" min="0" max="64" step="0.1" />
           </div>
-          <div class="g-1 row settings-action-row settings-action-row--secondary">
-            <div class="col-12 d-flex align-items-center">
+          <div id="ot-tia-colors" class="palette-color-fields"></div>
+        </div>
+      </div>
+      <div class="palette-color-fields flex-column align-items-start gap-1">
+        <div id="ot-bitmap-bg-color-group" class="d-none">
+          <label for="ot-bitmap-bg-color">Background</label>
+          <input id="ot-bitmap-bg-color" type="color" class="form-control form-control-color form-control-sm p-1"
+            value="#002580" title="Background color" />
+        </div>
+        <div id="ot-inside-color" class="palette-color-fields"></div>
+      </div>
+    </div>
+
+  </details>
+</div>
+<!-- /orbit-trap-panel -->
+          </section>
+            <hr />
+            <div class="d-flex gap-2 pb-2">
               <button
                 id="reset"
-                class="btn btn-success btn-sm w-100"
+                class="btn btn-outline-danger btn-sm"
                 title="Reset all settings (iterations, palette, zoom, position, etc.) to their initial default values."
               >
                 Reset All Settings
               </button>
             </div>
-          </div>
-          <hr />
-          <div>
-            <div class="mb-2 row align-items-center settings-coordinate-row">
-              <div class="col col-sm-2">
-                <label for="coordX">X（Real）</label>
-              </div>
-              <div class="col col-sm-10">
-                <input
-                  type="text"
-                  id="coordX"
-                  class="form-control form-control-sm"
-                  placeholder="e.g., -0.716"
-                  title="Real part of the center coordinate"
-                />
-              </div>
-            </div>
-            <div class="mb-2 row align-items-center settings-coordinate-row">
-              <div class="col col-sm-2">
-                <label for="coordY">Y（Imaginary）</label>
-              </div>
-              <div class="col col-sm-10">
-                <input
-                  type="text"
-                  id="coordY"
-                  class="form-control form-control-sm"
-                  placeholder="e.g., -0.000809"
-                  title="Imaginary part of the center coordinate"
-                />
-              </div>
-            </div>
-            <div class="mb-2 row align-items-center settings-coordinate-row">
-              <div class="col col-sm-2">
-                <label for="coordZoom">Zoom</label>
-              </div>
-              <div class="col col-sm-10">
-                <input
-                  type="text"
-                  id="coordZoom"
-                  class="form-control form-control-sm"
-                  placeholder="e.g., 50 or 4.70e3"
-                  title="Zoom level. Enter a plain number or scientific notation (e.g., 4.70e3)"
-                />
-              </div>
-            </div>
-            <div class="g-1 row align-items-center settings-coordinate-actions">
-              <div class="col-12">
-                <div class="settings-coordinate-control-grid">
-                  <button
-                    id="applyCoords"
-                    class="btn btn-sm btn-primary w-100"
-                    title="Apply the entered X, Y coordinates and zoom level to navigate to that location"
-                  >
-                    Apply Coordinates
-                  </button>
-                  <div class="settings-animation-control">
-                    <label for="anim-enable" class="col-form-label py-0 d-block">Animation</label>
-                    <div class="d-flex align-items-center py-1">
-                      <div class="form-check form-switch m-0">
-                        <input
-                          class="form-check-input"
-                          type="checkbox"
-                          role="switch"
-                          id="anim-enable"
-                          title="Prepare and play a GPU-rendered animation to the applied coordinates"
-                          disabled
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="col-12">
-                <button
-                  id="resetPosition"
-                  class="btn btn-sm btn-success w-100"
-                  title="Reset coordinates and zoom to initial values"
-                >
-                  Reset Coordinates
-                </button>
-              </div>
-            </div>
-            <div id="animation-panel" class="d-none border rounded p-2 my-2 settings-outline-panel settings-outline-panel-animation">
-              <div class="mb-2 fw-semibold d-flex align-items-center" style="font-size:0.82em;opacity:0.8">
-                <span>Animation Settings</span>
-                <button id="anim-reset" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2" type="button" title="Reset animation settings">↺</button>
-              </div>
-              <label for="anim-speed" class="form-label mb-0 animation-range-label">
-                <span>Zoom speed</span><output id="anim-speed-value" class="animation-range-value">0.15</output>
-              </label>
-              <input id="anim-speed" type="range" class="form-range" min="0.03" max="0.60" step="0.01" value="0.15" />
-              <label for="anim-fps" class="form-label mb-0 animation-range-label">
-                <span>Frame rate</span><output id="anim-fps-value" class="animation-range-value">30 fps</output>
-              </label>
-              <input id="anim-fps" type="range" class="form-range" min="15" max="60" step="1" value="30" />
-              <div class="form-check form-switch mb-2">
-                <input id="anim-auto-adjust" class="form-check-input" type="checkbox" role="switch" aria-controls="anim-iteration-settings" />
-                <label class="form-check-label" for="anim-auto-adjust">Auto adjust iterations &amp; density</label>
-              </div>
-              <div id="anim-iteration-settings" class="d-none mb-2">
-                <label for="anim-min-iterations" class="form-label mb-1">Minimum iterations</label>
-                <input id="anim-min-iterations" type="number" class="form-control form-control-sm" min="1" step="1" placeholder="1000" aria-describedby="anim-iteration-help" />
-                <div id="anim-iteration-help" class="form-text">Empty: 1000. Maximum: target Max iterations. Density: analyzed starting value to target.</div>
-              </div>
-              <div class="d-flex gap-1 mb-2">
-                <button id="anim-prepare" type="button" class="btn btn-primary btn-sm flex-fill">Prepare</button>
-                <button id="anim-play" type="button" class="btn btn-success btn-sm flex-fill" disabled>Play</button>
-              </div>
-              <div id="anim-progress-row" class="d-none d-flex align-items-center gap-2">
-                <progress id="anim-progress" class="flex-grow-1" max="100" value="0" aria-label="Animation preparation progress"></progress>
-                <output id="anim-progress-value">0%</output>
-              </div>
-              <div id="anim-status" class="small mt-1" role="status" aria-live="polite"></div>
-            </div>
-            <hr />
-            <!-- <div class="mb-0 row">
-            <div class="col col-sm-3">
-              <label>Size</label>
-            </div>
-            <div class="col col-sm-3">
-              <span id="sizeValue"></span>
-            </div>
-          </div> -->
-            <div class="mb-0 row">
-              <div class="col col-sm-3">
-                <label>Render time</label>
-              </div>
-              <div class="col col-sm-3">
-                <span id="renderTimeValue"></span>
-              </div>
-            </div>
-          </div>
+        </div>
+        </div>
+        <div class="settings-status">
+          <strong id="render-backend"></strong>
+          <span id="render-progress"></span>
+          <span id="animation-progress"></span>
+          <span id="render-time"><span>Render time</span> <span id="renderTimeValue"></span></span>
+          <button
+            id="buddha-stop" hidden
+            class="btn btn-outline-danger btn-sm"
+            type="button"
+            title="Stop Buddhabrot"
+          >
+            Stop
+          </button>
+          <button type="button" id="animation-stop" class="btn btn-outline-danger btn-sm" hidden>Stop</button>
         </div>
       </div>
 

@@ -65,14 +65,16 @@
           <figcaption>Look just above the join between the central region and the left bulb for spirals.</figcaption>
         </figure>
         <ol>
-          <li>Under <strong>Fractal Type</strong>, select <strong>Mandelbrot</strong>. Use
+          <li>At the top of the settings panel, under <strong>Fractal Type</strong>, select <strong>Mandelbrot</strong>. Use
             <strong>Show settings</strong> if the panel is hidden.</li>
           <li>Point just above the join and scroll to zoom, or pinch out with two fingers on a touchscreen.
             Drag the image to follow a spiral.</li>
-          <li>Change <strong>Palette</strong> to see a different coloring. If the boundary looks
+          <li>Select a swatch in <strong>Coloring</strong> to see a different coloring. If the boundary looks
             coarse, raise <strong>Max iterations</strong> a little.</li>
         </ol>
-        <p><strong>Reset Coordinates</strong> restores the selected preset’s initial view.
+        <p>Use <strong>Navigate</strong> for coordinates, <strong>Animation</strong> for playback, and <strong>Buddhabrot</strong> for sampling and rendering orbits.
+          Scroll through the settings or use the shortcuts at the top to jump to a section. The Stop button stays at the bottom during rendering or playback.</p>
+        <p><strong>Reset Coordinates</strong> below Max iterations and Julia Set restores the selected preset’s initial view.
           <strong>Reset All Settings</strong> keeps the selected fractal type and resets its settings,
           including any uploaded Orbit Trap image. <strong>Fullscreen</strong> expands the canvas.</p>
       </section>
@@ -160,10 +162,21 @@
           <dt>Max iterations</dt>
           <dd>Sets the calculation limit for each pixel. Try 300 to 1,000 for a quick preview.
             Deep zooms can reveal more detail at 2,000 or above, at the cost of more rendering time.</dd>
-          <dt>Palette, Palette density, and Palette rotation</dt>
+          <dt>Coloring, Palette density, and Palette rotation</dt>
           <dd>Choose the coloring, spacing of color bands, and starting point of the palette.
             Some palettes have their own coloring rules. <strong>Orbit Period</strong> estimates
             repeating orbits, and <strong>Orbit Period (Labels)</strong> adds the estimated periods.</dd>
+          <dt>Palette editor</dt>
+          <dd>Pick a swatch in <strong>Coloring</strong> and expand <strong>Palette editor</strong>.
+            Editing a preset selects a copy under <strong>Custom</strong>. Mandelbrot through Pure W/B share
+            one <strong>RGB waves</strong> slot, initially set to Mandelbrot. Editing another preset in this group
+            replaces the previous RGB waves settings. For solid colors, increase amplitude to introduce waves.
+            Stripe, Grid and Convergence Basins each have their own copy. Both Orbit Period presets share one custom palette. Use <strong>Show labels</strong> to toggle period numbers without changing the colors.
+            For Stripe and Grid, try
+            <code>n % 6 &lt; 3 &amp;&amp; s == 1</code>. Here <code>n</code> is the iteration count and
+            <code>s</code> is 1 for matching real and imaginary signs or 2 for opposite signs.
+            Press Enter or leave the field to apply. Orbit Period offers saturation and lightness,
+            Convergence Basins offers saturation, and RGB waves lets you adjust each channel.</dd>
           <dt>Smooth and Escape R</dt>
           <dd><strong>Smooth</strong> softens color bands. <strong>Escape R</strong> sets the escape
             threshold for escape-time formulas. Changing it turns smoothing off until you re-enable it.
@@ -185,8 +198,8 @@
           by the iteration. Click or tap a point to pin its path, and click or tap the marker to
           unpin it. Choose lines, dots, or both. <strong>Gradient</strong> helps you follow the
           sequence of steps. <strong>Details</strong> shows information about the center of the view.</p>
-        <p>To color the fractal by how close each orbit comes to a shape, choose
-          <strong>Orbit Trap</strong> in the normal <strong>Palette</strong>. Start with
+        <p>To color the fractal by how close each orbit comes to a shape, open
+          <strong>Orbit Trap</strong> and enable it. Use its <strong>Coloring</strong> swatches and <strong>Palette editor</strong> to change colors independently of the shape. Turn Orbit Trap off to return to the previous palette. Start with
           <strong>Circle (Ring)</strong> or <strong>Cross</strong>, choose
           <strong>Distance Closest</strong>, and adjust <strong>Size</strong>. Choose
           <strong>Bitmap Image</strong> to use a local image. A shared link carries the settings
@@ -200,7 +213,7 @@
           escaping orbits and <strong>Anti-Buddhabrot</strong> plots orbits that reach the
           iteration limit without escaping.</p>
         <ol>
-          <li>Leave <strong>Continuous</strong> off and lower <strong>Samples</strong> for an
+          <li>Expand <strong>Buddhabrot</strong>, leave <strong>Continuous</strong> off and lower <strong>Samples</strong> for an
             initial preview.</li>
           <li>Select <strong>Render Buddhabrot</strong>. With Julia enabled, this renders the Julia
             Buddhabrot. Use <strong>Stop</strong> to keep the current image and end the render.</li>
@@ -232,11 +245,11 @@
         <h2 id="animation">Play a zoom animation</h2>
         <ol>
           <li>Move to the destination, or enter its coordinates and select <strong>Apply Coordinates</strong>.</li>
-          <li>Enable <strong>Animation</strong> and choose the zoom speed and frame rate.</li>
+          <li>Expand <strong>Animation Settings</strong> and choose the zoom speed and frame rate.</li>
           <li>Select <strong>Prepare</strong>. After the frames are ready, select <strong>Play</strong>.
             Use <strong>Stop</strong> to stop preparation or playback.</li>
         </ol>
-        <p>Regular fractal animations require a supported WebGPU configuration. With Buddhabrot in
+        <p>Regular fractal animations require a supported WebGPU configuration with <strong>Fractal GPU</strong> enabled. With Buddhabrot in
           the main view, the explorer prepares Buddhabrot frames using CPU workers and the finite
           sample count. Both modes require browser support for temporary storage (OPFS and Web Locks).
           Animation is unavailable while Julia mode is open.</p>
@@ -252,8 +265,9 @@
           the main fractal and the Julia image separately. A pinned orbit is included in the
           corresponding image.</p>
         <p>To share the view, wait for the address bar to update, then copy or bookmark the URL.
-          The link restores the formula, position, zoom, and rendering settings. Large or continuous
-          Buddhabrot renders may need to be started again with <strong>Render Buddhabrot</strong>.</p>
+          The link restores the formula, position, zoom, and rendering settings.
+          When a link starts a Buddhabrot render, the section opens automatically.
+          For large or continuous renders, expand <strong>Buddhabrot</strong> and select <strong>Render Buddhabrot</strong>.</p>
       </section>
 
       <section aria-labelledby="troubleshooting">

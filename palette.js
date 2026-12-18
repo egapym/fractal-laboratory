@@ -89,6 +89,7 @@ export function createOrbitTrapSupersampler(trapSpec, {
 }
 
 export function getPalette(id) {
+  if (id === 'mandelbrot_custom') return MANDELBROT
   const palette = PALETTES.find((p) => p.id === id)
   if (palette) return palette
   return BLUE_GOLD
@@ -184,6 +185,74 @@ class NormalPalette {
   }
 }
 
+// 位相は度数法で保持し、通常描画・Julia・アニメーションで同じ色テーブルを使う。
+export const WAVE_FIELDS = [
+  ['amplitude', 'Amplitude', 0, 2, 0.01],
+  ['median', 'Median', 0, 1, 0.01],
+  ['phase', 'Phase (°)', 0, 360, 1],
+  ['cycles', 'Cycles', 0.1, 12, 0.1],
+]
+
+export function defaultWaves() {
+  return [0, 0, 0].map((phase) => ({ amplitude: 1, median: 0.5, phase, cycles: 1 }))
+}
+
+export function readWaves(data) {
+  if (!Array.isArray(data) || data.length !== 3) return null
+  const waves = []
+  for (const source of data) {
+    const channel = {}
+    for (const [key, , min, max] of WAVE_FIELDS) {
+      const value = source?.[key]
+      if (!Number.isFinite(value) || value < min || value > max) return null
+      channel[key] = value
+    }
+    waves.push(channel)
+  }
+  return waves
+}
+
+export function waveColor(waves, position) {
+  return waves.map(({ amplitude, median, phase, cycles }) => {
+    const value = median + amplitude * 0.5 * Math.cos(2 * Math.PI * (position * cycles - phase / 360))
+    return Math.round(255 * Math.max(0, Math.min(1, value)))
+  })
+}
+
+// 元の補間曲線を各チャンネルの波形に使う。初期値では回転を含めて元の配色を保つ。
+export class WavePalette extends NormalPalette {
+  id = 'rgb_waves'
+  name = 'RGB waves'
+  custom = true
+
+  constructor(base) {
+    super()
+    this.base = base
+    this.inSetColor = base?.inSetColor ?? [0, 0, 0]
+    this.waves = defaultWaves()
+    if (base?.color) {
+      this.waves.forEach((wave, i) => {
+        wave.amplitude = 0
+        wave.median = base.color[i] / 255
+      })
+    }
+  }
+
+  getColor(v, rotate = 0) {
+    if (!this.base || this.base.color) return waveColor(this.waves, (v / 100 + rotate / 360 + 1) % 1)
+    let previous, rgb
+    return this.waves.map((wave, i) => {
+      if (!previous || previous.phase !== wave.phase || previous.cycles !== wave.cycles) {
+        const position = v * wave.cycles - 100 * wave.phase / 360
+        rgb = this.base.getColor(position, rotate)
+        previous = wave
+      }
+      const value = (rgb[i] - 127.5) * wave.amplitude + wave.median * 255
+      return Math.max(0, Math.min(255, value))
+    })
+  }
+}
+
 class BlueGoldPalette extends NormalPalette {
   constructor() {
     super()
@@ -222,7 +291,8 @@ class GrayScalePalette extends NormalPalette {
   getColor(v, rotate) {
     const idx = v * 1.6 + (rotate / 180) * 80
     const f = Math.sin((idx / 80) * Math.PI - Math.PI / 3) * 127 + 128
-    return [f, f, f]
+    const level = this.min + (this.max - this.min) * f / 255
+    return [level, level, level]
   }
 }
 
@@ -290,18 +360,6 @@ const MANDELBROT = new IndexedPalette(
   ],
   false,
 )
-
-export const CUSTOM_MANDELBROT_PALETTE = new IndexedPalette(
-  'mandelbrot_custom', 'Custom', MANDELBROT.colors, false, false, MANDELBROT.inSetColor,
-)
-
-export const DEFAULT_MANDELBROT_COLORS = [...MANDELBROT.colors, MANDELBROT.inSetColor]
-
-export function setCustomMandelbrotColors(colors, inSetColor) {
-  CUSTOM_MANDELBROT_PALETTE.colors = colors
-  CUSTOM_MANDELBROT_PALETTE.inSetColor = inSetColor
-  CUSTOM_MANDELBROT_PALETTE.interpolationFunctions = null
-}
 
 const LAVA = new IndexedPalette(
   'lava',
@@ -419,95 +477,78 @@ const JEWELLERY = new IndexedPalette(
 // 標準の lookup buffer は使わず、renderPixels() / renderPreview() を直接実装する。
 // ============================================================
 
-class StripePalette {
-  constructor() {
-    this.id = 'stripe'
-    this.name = 'Stripe'
-    this.supportsSmooth = false
-    this.inSetColor = [0, 0, 0]
-    this.color1 = [255, 255, 0] // 奇数イテレーション
-    this.color2 = [0, 0, 255] // 偶数イテレーション
-  }
+// 入力を JavaScript として実行せず、数値・反復回数・符号・演算子だけを解釈する。
+const operators = new Map([
+  ['||', [1, (a, b) => a || b]], ['&&', [2, (a, b) => a && b]],
+  ['==', [3, (a, b) => a === b]], ['!=', [3, (a, b) => a !== b]],
+  ['<', [4, (a, b) => a < b]], ['>', [4, (a, b) => a > b]],
+  ['<=', [4, (a, b) => a <= b]], ['>=', [4, (a, b) => a >= b]],
+  ['+', [5, (a, b) => a + b]], ['-', [5, (a, b) => a - b]],
+  ['*', [6, (a, b) => a * b]], ['/', [6, (a, b) => a / b]], ['%', [6, (a, b) => a % b]],
+])
 
-  // 描画では使わないが、initPallet() から呼ばれても壊れないように置く
-  getColor() {
-    return [0, 0, 0]
-  }
-
-  renderPixels(bufferData, _smoothData, values) {
-    const c1 = this.color1
-    const c2 = this.color2
-    for (let i = 0; i < values.length; i++) {
-      const iter = values[i]
-      let r, g, b
-      if (iter <= 3) {
-        r = 0
-        g = 0
-        b = 0
-      } else if ((iter & 1) === 1) {
-        r = c1[0]
-        g = c1[1]
-        b = c1[2]
-      } else {
-        r = c2[0]
-        g = c2[1]
-        b = c2[2]
-      }
-      bufferData[i * 4] = r
-      bufferData[i * 4 + 1] = g
-      bufferData[i * 4 + 2] = b
-      bufferData[i * 4 + 3] = 255
+export function parseCondition(source) {
+  if (typeof source !== 'string' || source.length > 160) return null
+  const tokens = source.match(/\d+(?:\.\d+)?|&&|\|\||[!=<>]=|\S/g) || []
+  let pos = 0
+  function expression(min = 1) {
+    const token = tokens[pos++]
+    let left
+    if (token === '(') {
+      left = expression()
+      if (tokens[pos++] !== ')') throw new SyntaxError()
+    } else if (token === '!' || token === '-') {
+      const operand = expression(7)
+      left = (n, s) => token === '!' ? !operand(n, s) : -operand(n, s)
+    } else if (token === 'n') left = (n) => n
+    else if (token === 's') left = (_, s) => s
+    else {
+      const value = Number(token)
+      if (!Number.isFinite(value)) throw new SyntaxError()
+      left = () => value
     }
+    while (operators.get(tokens[pos])?.[0] >= min) {
+      const [priority, op] = operators.get(tokens[pos++])
+      const lhs = left
+      const rhs = expression(priority + 1)
+      left = (n, s) => op(lhs(n, s), rhs(n, s))
+    }
+    return left
   }
-
-  renderPreview(ctx, width, height) {
-    const c1 = this.color1
-    const c2 = this.color2
-    ctx.fillStyle = `rgb(${c1[0]},${c1[1]},${c1[2]})`
-    ctx.fillRect(0, 0, Math.floor(width / 2), height)
-    ctx.fillStyle = `rgb(${c2[0]},${c2[1]},${c2[2]})`
-    ctx.fillRect(Math.floor(width / 2), 0, width - Math.floor(width / 2), height)
+  try {
+    const fn = expression()
+    return pos === tokens.length ? fn : null
+  } catch {
+    return null
   }
 }
 
-class GridPalette {
-  constructor() {
-    this.id = 'grid'
-    this.name = 'Grid'
+class PatternPalette {
+  constructor(id, name, condition) {
+    this.id = id
+    this.name = name
     this.supportsSmooth = false
     this.inSetColor = [0, 0, 0]
-    this.color1 = [255, 255, 0] // 同符号
-    this.color2 = [0, 0, 255] // 異符号
+    this.color1 = [255, 255, 0]
+    this.color2 = [0, 0, 255]
+    this.condition = condition
+    this.matches = parseCondition(condition)
   }
 
-  // 描画では使わないが、initPallet() から呼ばれても壊れないように置く
   getColor() {
-    return [0, 0, 0]
+    return this.inSetColor
   }
 
-  renderPixels(bufferData, _smoothData, values, _smooth, signs) {
-    const c1 = this.color1
-    const c2 = this.color2
+  renderPixels(buffer, _smoothData, values, _smooth, signs) {
+    const grid = (this.presetId ?? this.id) === 'grid'
     for (let i = 0; i < values.length; i++) {
-      const s = signs[i] & ~CONVERGED_FLAG
-      let r, g, b
-      if (s === 1) {
-        r = c1[0]
-        g = c1[1]
-        b = c1[2]
-      } else if (s === 2) {
-        r = c2[0]
-        g = c2[1]
-        b = c2[2]
-      } else {
-        r = 0
-        g = 0
-        b = 0
-      }
-      bufferData[i * 4] = r
-      bufferData[i * 4 + 1] = g
-      bufferData[i * 4 + 2] = b
-      bufferData[i * 4 + 3] = 255
+      const sign = signs?.[i] & ~CONVERGED_FLAG
+      const inside = grid ? sign !== 1 && sign !== 2 : values[i] <= 3
+      const color = inside ? this.inSetColor : this.matches(values[i] - 4, sign) ? this.color1 : this.color2
+      buffer[i * 4] = color[0]
+      buffer[i * 4 + 1] = color[1]
+      buffer[i * 4 + 2] = color[2]
+      buffer[i * 4 + 3] = 255
     }
   }
 
@@ -841,13 +882,21 @@ export class CustomOrbitTrapPalette extends OrbitTrapPalette {
   setColorPattern(patternId) {
     this._colorPatternId = Object.hasOwn(DEFAULT_ORBIT_TRAP_PATTERN_COLORS, patternId)
       ? patternId : COLOR_PATTERN.COSINE_RGB
-    this._colorFn = makeOrbitTrapColorFn(this._colorPatternId, this.patternColors, this.patternCycles)
+    this._colorFn = this.colorFunction(this._colorPatternId)
+  }
+
+  colorFunction(id) {
+    return makeOrbitTrapColorFn(id, this.colorsFor(id), this.patternSettings[id]?.cycles)
   }
 
   get patternColors() {
-    const colors = this.colorsByPattern[this._colorPatternId]
+    return this.colorsFor(this._colorPatternId)
+  }
+
+  colorsFor(id) {
+    const colors = this.colorsByPattern[id]
     // 2つのプリセット色見本で Cross (Cosine) の1周期を表す。
-    if (this._colorPatternId === COLOR_PATTERN.COSINE_RGB &&
+    if (id === COLOR_PATTERN.COSINE_RGB &&
       CROSS_COSINE_SWATCHES.every((color, i) => color.every((channel, j) => channel === colors[i][j]))) {
       return undefined
     }
@@ -911,18 +960,18 @@ export class CustomOrbitTrapPalette extends OrbitTrapPalette {
 export const CUSTOM_ORBIT_TRAP_PALETTE = new CustomOrbitTrapPalette()
 
 export function getConvergenceSupersampling(component, iterationFunction, supersampling, density = component.density) {
-  if (!supersampling || component.palette.id !== 'convergence' || !isConvergenceIteration(iterationFunction)) return null
-  return { density: Number(density), rotate: Number(component.rotate) }
+  if (!supersampling || !component.palette.convergence || !isConvergenceIteration(iterationFunction)) return null
+  return { density: Number(density), rotate: Number(component.rotate), saturation: component.palette.saturation }
 }
 
 export function convergenceLight(value) {
   return 220 / (1 + Math.max(0, value - 1) / 18)
 }
 
-export function convergenceRgb(converged, real, imag, light, rotate) {
+export function convergenceRgb(converged, real, imag, light, rotate, saturation = 0.82) {
   if (converged) {
     const hue = Math.atan2(-imag, real) / (2 * Math.PI) + rotate / 360
-    return hslToRgb(hue - Math.floor(hue), 0.82, 0.12 + light / 560)
+    return hslToRgb(hue - Math.floor(hue), saturation, 0.12 + light / 560)
   }
   const gray = Math.round(light * 0.24)
   return [gray, gray, gray]
@@ -932,6 +981,8 @@ class ConvergencePalette extends NormalPalette {
   constructor() {
     super()
     this.id = 'convergence'
+    this.convergence = true
+    this.saturation = 0.82
     this.name = 'Convergence Basins'
     this.inSetColor = [0, 0, 0]
     this.supportsSmooth = false
@@ -946,7 +997,7 @@ class ConvergencePalette extends NormalPalette {
     for (let i = 0; i < values.length; i++) {
       const offset = i * 4
       const light = lookup[values[i] * 4] ?? 0
-      const [r, g, b] = convergenceRgb(signs[i] & CONVERGED_FLAG, real[i], imag[i], light, rotate)
+      const [r, g, b] = convergenceRgb(signs[i] & CONVERGED_FLAG, real[i], imag[i], light, rotate, this.saturation)
       buffer[offset] = r
       buffer[offset + 1] = g
       buffer[offset + 2] = b
@@ -957,7 +1008,7 @@ class ConvergencePalette extends NormalPalette {
   renderPreview(ctx, width, height, _lookup, rotate) {
     for (let x = 0; x < width; x++) {
       const hue = x / width + rotate / 360
-      ctx.fillStyle = `rgb(${hslToRgb(hue - Math.floor(hue), 0.82, 0.5).join(',')})`
+      ctx.fillStyle = `rgb(${hslToRgb(hue - Math.floor(hue), this.saturation, 0.5).join(',')})`
       ctx.fillRect(x, 0, 1, height)
     }
   }
@@ -965,11 +1016,11 @@ class ConvergencePalette extends NormalPalette {
 
 export const MAX_ORBIT_PERIOD = 64
 
-export function orbitPeriodRgb(period, rotate) {
+export function orbitPeriodRgb(period, rotate, style) {
   if (period < 0) return [255, 255, 255]
   if (period === 0) return [50, 54, 64]
   const hue = 0.53 + (period - 1) * 0.61803398875 + rotate / 360
-  return hslToRgb(hue - Math.floor(hue), 0.78, 0.55)
+  return hslToRgb(hue - Math.floor(hue), style?.saturation ?? 0.78, style?.lightness ?? 0.55)
 }
 
 class OrbitPeriodPalette extends NormalPalette {
@@ -981,6 +1032,7 @@ class OrbitPeriodPalette extends NormalPalette {
     this.requiresCpu = true
     this.supportsSmooth = false
     this.colorsOrbitPeriod = true
+    this.periodStyle = { saturation: 0.78, lightness: 0.55 }
     this.showPeriodLabels = showPeriodLabels
     this.inSetColor = orbitPeriodRgb(0, 0)
   }
@@ -993,13 +1045,13 @@ class OrbitPeriodPalette extends NormalPalette {
     const count = 10
     for (let i = 0; i < count; i++) {
       const x = Math.floor((i * width) / count)
-      ctx.fillStyle = `rgb(${orbitPeriodRgb(i - 1, rotate).join(',')})`
+      ctx.fillStyle = `rgb(${orbitPeriodRgb(i - 1, rotate, this.periodStyle).join(',')})`
       ctx.fillRect(x, 0, Math.floor(((i + 1) * width) / count) - x, height)
     }
   }
 }
 
-export const PALETTES = [
+export const PRESETS = [
   MANDELBROT,
   BLUE_GOLD,
   LAVA,
@@ -1011,12 +1063,34 @@ export const PALETTES = [
   new GrayScalePalette('gray_scale', 'Gray Scale', 0, 255),
   new SingleColorPalette('black_white', 'Pure B/W', [255, 255, 255]),
   new InvertedSingleColorPalette('white_black', 'Pure W/B', [0, 0, 0], [255, 255, 255]),
-  new StripePalette(),
-  new GridPalette(),
+  new PatternPalette('stripe', 'Stripe', 'n % 2 == 1'),
+  new PatternPalette('grid', 'Grid', 's == 1'),
   new OrbitPeriodPalette(),
   new OrbitPeriodPalette(true),
   new ConvergencePalette(),
-  CUSTOM_MANDELBROT_PALETTE,
+]
+
+export const RGB_WAVES = new WavePalette(MANDELBROT)
+
+// プリセットを選び直しても、編集済みの設定をカスタム欄から呼び出せるようにする。
+export function editableCopy(item) {
+  if (item.supportsSmooth) return new WavePalette(item)
+  const copy = Object.assign(Object.create(Object.getPrototypeOf(item)), item, {
+    custom: true, id: item.id + '_custom', presetId: item.id,
+  })
+  if (item.colorsOrbitPeriod) {
+    copy.id = 'orbit_period_custom'
+    copy.presetId = 'orbit_period'
+    copy.name = 'Orbit Period'
+    copy.periodStyle = { ...item.periodStyle }
+  }
+  return copy
+}
+
+export const PALETTES = [
+  ...PRESETS,
+  RGB_WAVES,
+  ...PRESETS.filter((item) => !item.supportsSmooth && item.id !== 'orbit_period_labels').map(editableCopy),
   OT_CROSS_COSINE,
   OT_CROSS_HSL,
   OT_TIA,
@@ -1062,7 +1136,7 @@ function monotoneCubicInterpolationFN(values) {
   return (x) => {
     const t = x - Math.floor(x)
     let k = Math.floor(x)
-    if (k < 0) k += N
+    if (k < 0) k = (k % N + N) % N
 
     const yk0 = values[k % N]
     const yk1 = values[(k + 1) % N]

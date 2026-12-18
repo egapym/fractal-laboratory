@@ -119,7 +119,7 @@ The app dynamically switches algorithms based on zoom level and resolution.
 - Up to about `1e300`: Perturbation + BigInt fixed-point reference (`mandelbrotPerturbation.mjs`)
 - Beyond about `1e300`: Perturbation + extended float exponent (`mandelbrotPerturbationExtFloat.mjs`)
 
-At very high resolutions, switching can happen at different zoom levels to reduce visible artifacts.
+These thresholds vary with resolution. With z0 fixed at zero and Orbit Trap off, Mandelbrot has no fixed zoom cap. Available memory and computation time limit practical zoom.
 
 ## Main Features
 
@@ -139,7 +139,9 @@ At very high resolutions, switching can happen at different zoom levels to reduc
 - Hi-DPI toggle
 - Smooth coloring toggle and Escape Radius input
 - Supersampling selector (OFF, 2x2, 4x4, 8x8, 16x16, 32x32)
-- Palette selector plus palette density and palette rotation controls with reset buttons
+- In **Coloring**, select a swatch. Hover over a swatch to see its name. Expand **Palette editor** to adjust it. Presets stay fixed. The first edit selects the corresponding **Custom** swatch. Edits from Mandelbrot through Pure W/B share one RGB waves slot. Stripe, Grid and Convergence Basins each have their own slot. Both Orbit Period presets share one slot with a **Show labels** switch. Permalinks retain these settings.
+- **Stripe** and **Grid** accept conditions using iteration count `n` and sign code `s` (1 for matching signs, 2 for opposite signs). For example, `n % 6 < 3 && s == 1` combines bands with the sign test. Use arithmetic, comparisons, parentheses, `!`, `&&` and `||`. Press Enter or leave the field to apply.
+- **Orbit Period** palettes have saturation and lightness controls. **Convergence Basins** has a saturation control. **RGB waves** starts with Mandelbrot. The source palette supplies the RGB curves. Adjust amplitude, median, phase and cycles together or per channel. For solid colors, increase amplitude from zero to introduce waves.
 
 ### Orbit and Detail Overlays
 
@@ -150,13 +152,15 @@ At very high resolutions, switching can happen at different zoom levels to reduc
 
 ### Orbit Trap Controls
 
-- Orbit Trap settings panel shown when the Orbit Trap palette is selected
+- Enable **Orbit Trap** and choose a preset or adjust the shape and mode. Its **Coloring** swatches change only the color pattern. Expand its **Palette editor** to adjust colors and cycles. Switch Orbit Trap off to return to the previous palette.
 - Shape selector: ring, cross, point, line, parabola, triangle, square, bitmap
 - Data mode selector: closest, farthest, average, first capture, TIA, N-th step
 - Size, angle, color pattern, center position, threshold, start iteration controls
 - Optional bitmap file input with live preview for bitmap-based trapping
 
 ### Buddhabrot Controls
+
+Expand **Buddhabrot** to access its controls. The section opens automatically when a permalink starts a Buddhabrot render.
 
 - Buddhabrot mode selector (Buddhabrot / Anti-Buddhabrot)
 - Buddhabrot view toggle
@@ -260,7 +264,7 @@ Navigation reuses this project's CPU/WebGPU renderers.
 - Jump To favorites selector
 - Prepared animation with zoom-speed and frame-rate sliders
 
-Enable **Animation**, apply coordinates, then select **Prepare**.
+Apply coordinates under **Navigate**. Open **Animation Settings**, set the speed and frame rate, then select **Prepare**.
 When Buddhabrot is displayed, preparation renders Buddhabrot frames using the
 current formula, Max iterations, Samples, Supersampling, palette, mode, band mode,
 sampling range, Fixed Samples, brightness/gamma and Buddhabrot GPU selection.
@@ -301,7 +305,7 @@ entering the busy state.
 **Stop** cancels preparation or holds the current playback frame. A subsequent
 **Play** starts again from the beginning. Changing rendering settings, speed, frame
 rate, coordinates, or canvas resolution requires preparation again. Unapplied
-coordinate text is not used as the target. Animation OFF hides its settings and Stop.
+coordinate text is not used as the target. Expand **Animation Settings** to see why preparation is unavailable.
 
 **Auto adjust iterations & density** is OFF by default. When enabled, **Minimum
 iterations** defaults to 1000 if left empty; the maximum is the applied target's
@@ -333,8 +337,7 @@ and playback.
 
 Ordinary fractal animation requires WebGPU. Buddhabrot animation also supports
 CPU rendering. Both require browser temporary storage (OPFS and Web Locks).
-Ordinary fractal animation turns GPU on automatically and does not fall back to
-CPU rendering. Julia animation remains unavailable. Ordinary fractal settings
+Enable **Fractal GPU** to prepare ordinary fractal animations. Julia animation remains unavailable. Ordinary fractal settings
 unsupported by the GPU cannot be prepared. Lossless PNG
 frames are stored temporarily with a limit of 2 GiB or 80% of estimated free quota,
 whichever is smaller. Buffer limits and a 128 MiB decoded-image budget are checked
@@ -349,7 +352,7 @@ in a WebGPU-capable browser for GPU and storage integration tests.
 ### Coordinates and Diagnostics
 
 - Manual X (real), Y (imaginary), and Zoom text inputs
-- Apply Coordinates and Reset Coordinates actions
+- Apply Coordinates and Reset Coordinates below Max iterations and Julia Set
 - Render time display
 
 ## Key Files

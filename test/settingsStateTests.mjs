@@ -34,8 +34,8 @@ assert.deepEqual(readSettingsControls(document), initial, 'All controls return t
 // HTML のすべての設定を調べ、追加時に保存やリセットの対応漏れを検出する。
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 const modelControls = new Set(['fractalType', 'iterationFunction', 'max-iterations', 'smooth',
-  'z0-real', 'z0-imag', 'escape-radius', 'palette-dropdown', 'palette-density',
-  'palette-density-input', 'palette-rotate', 'coordX', 'coordY', 'coordZoom',
+  'z0-real', 'z0-imag', 'escape-radius', 'palette-density',
+  'palette-density-input', 'palette-rotate-input', 'trap-enabled', 'palette-rotate', 'coordX', 'coordY', 'coordZoom',
   'buddha-toggle', 'jump-to', 'ot-bitmap-file'])
 for (const match of html.matchAll(/<(input|select)\b[^>]*\bid="([^"]+)"[^>]*>/gs)) {
   const id = match[2]

@@ -23,6 +23,7 @@ import { compileIterationFunction, getIterationHistoryRequirements, getQuadratic
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
+import { initPaletteEditor, paletteEdits, waveSettings } from './paletteEditor.mjs'
 import * as favorites from './favorites.js'
 import { functionPresets } from './functionPresets.mjs'
 import * as fxp from './fxp.mjs'
@@ -276,7 +277,7 @@ function _applyOrbitTrapBitmapRecord(customPalette, bitmapRecord) {
  * @param {Object} spec  - 保存された TrapSpec
  * @param {string} [colorPatternId] - COLOR_PATTERN 値
  */
-function _applyOrbitTrapSpecToUI(spec, colorPatternId) {
+function _applyOrbitTrapSpecToUI(spec) {
   if (!spec) return
   const el = (id) => document.getElementById(id)
   const set = (id, v) => {
@@ -302,7 +303,7 @@ function _applyOrbitTrapSpecToUI(spec, colorPatternId) {
   }
   if (el('ot-start-iter')) set('ot-start-iter', spec.startIter != null ? spec.startIter : 0)
   if (el('ot-capture-step')) set('ot-capture-step', spec.captureStep != null ? spec.captureStep : 1)
-  if (colorPatternId && el('ot-color-pattern')) set('ot-color-pattern', colorPatternId)
+  paletteComponent.editor.syncTrap()
   _syncOrbitTrapBitmapBackgroundInputs(_getOrbitTrapBitmapBackgroundColor(spec))
 
   // 一部 UI は shape/mode 依存で隠されている可能性があるため再表示
@@ -526,7 +527,6 @@ const DOM = {
     samplingRange: document.getElementById('buddha-sampling-range'),
   },
   palette: {
-    dropdown: document.getElementById('palette-dropdown'),
     density: document.getElementById('palette-density'),
     rotate: document.getElementById('palette-rotate'),
   },
@@ -1028,9 +1028,11 @@ class Mandelbrot {
       const convergence = palette.getConvergenceSupersampling(this.paletteComponent, this.iterationFunction, this.renderSupersampling)
       const convergenceChanged = JSON.stringify(convergence) !== JSON.stringify(this._convergenceSupersampling ?? null)
       const periodRotation = paletteObj.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
-      const periodLabelsChanged = !!paletteObj.showPeriodLabels !== !!this._showPeriodLabels
+      const periodChanged = !!paletteObj.showPeriodLabels !== !!this._showPeriodLabels ||
+        JSON.stringify(paletteObj.periodStyle) !== this._periodStyleKey
       if (
-        convergenceChanged || periodLabelsChanged || periodRotation !== (this._periodRotation ?? null) ||
+        (this._skippedPixels && !paletteObj.supportsSmooth) ||
+        convergenceChanged || periodChanged || periodRotation !== (this._periodRotation ?? null) ||
         newTrapKey !== this._lastTrapSpecKey ||
         newOrbitTrapGpuRenderKey !== this._lastOrbitTrapGpuRenderKey
       ) {
@@ -1175,6 +1177,10 @@ class Mandelbrot {
       const frameBottomRight = this.canvas2complex(roundup(this.width), roundup(this.height))
 
       // 低精度側は行単位でも速いが、まずは重い計算に効く正方タイルを優先する
+      // 通常配色で省略した画素は、符号などを直接参照する配色への切り替え時に再計算する。
+      const skipTopLeft = this.jobLevel > 0 && !(screen.scale === 1 && this.renderSupersampling > 0) &&
+        this.paletteComponent.palette.supportsSmooth !== false
+      this._skippedPixels ||= skipTopLeft
       const rowsPerTask = tileSize === -1 ? h : tileSize
       const colsPerTask = tileSize === -1 ? w : tileSize
       // 先にタスクを集め、体感応答が良くなる順へ並べ替えられるようにする
@@ -1204,14 +1210,12 @@ class Mandelbrot {
             resetCaches: resetCaches,
             // skipTopLeft は前段結果を再利用する最適化。
             // ただし最終段で supersampling が有効な場合や特殊パレットでは無効にする。
-            skipTopLeft:
-              this.jobLevel > 0 &&
-              !(screen.scale === 1 && this.renderSupersampling > 0) &&
-              this.paletteComponent.palette.supportsSmooth !== false,
+            skipTopLeft,
             smooth: this.smooth,
             supersampling: screen.scale === 1 ? this.renderSupersampling : 0, // 最終パスのみ
             convergenceSupersampling: screen.scale === 1 ? this._convergenceSupersampling : null,
             periodRotation: this._periodRotation,
+            periodStyle: this.paletteComponent.palette.periodStyle,
             showPeriodLabels: screen.last && this._showPeriodLabels,
             maxIter: this.max_iter,
             precision: this.precision,
@@ -1361,7 +1365,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h)
+    this.progress.start(w * h, { backend: 'WebGPU' })
     const frameTopLeft = this.canvas2complex(0, 0)
     const roundup = (value) => Math.ceil(value / screen.scale) * screen.scale
     const frameBottomRight = this.canvas2complex(roundup(this.width), roundup(this.height))
@@ -1423,7 +1427,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h)
+    this.progress.start(w * h, { backend: 'WebGPU' })
     const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}`
     const frameTopLeft = this.canvas2complex(0, 0)
     // 幅や高さがピクセルサイズで割り切れない場合に備えて切り上げる
@@ -1476,7 +1480,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h)
+    this.progress.start(w * h, { backend: 'WebGPU' })
     // 先行計算していた paramHash は廃止済み
     const frameTopLeft = this.canvas2complex(0, 0)
     const roundup = (value) => Math.ceil(value / screen.scale) * screen.scale
@@ -1517,6 +1521,7 @@ class Mandelbrot {
       z0Real,
       z0Imag,
       periodRotation,
+      periodStyle: this.paletteComponent.palette.periodStyle,
       showPeriodLabels: periodRotation != null && this._showPeriodLabels,
       escapeRadius: this.escapeRadius,
       animationQuick: this.currentInteractionGpuRedraw,
@@ -1654,6 +1659,8 @@ class Mandelbrot {
     const periodRotation = this.paletteComponent.palette.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
     if ((periodRotation != null) !== (this._periodRotation != null)) this._updatePrecision()
     this._periodRotation = periodRotation
+    this._skippedPixels = false
+    this._periodStyleKey = JSON.stringify(this.paletteComponent.palette.periodStyle)
     this._showPeriodLabels = !!this.paletteComponent.palette.showPeriodLabels
     this._lastTrapSpecKey = _trapSpecKey(this.paletteComponent.palette.trapSpec)
     this._lastOrbitTrapGpuRenderKey = null
@@ -1797,9 +1804,11 @@ class JuliaRenderer {
     const convergence = palette.getConvergenceSupersampling(this.paletteComponent, this.iterationFunction, this.supersampling)
     const convergenceChanged = JSON.stringify(convergence) !== JSON.stringify(this._convergenceSupersampling ?? null)
     const periodRotation = paletteObj.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
-    const periodLabelsChanged = !!paletteObj.showPeriodLabels !== !!this._showPeriodLabels
+    const periodChanged = !!paletteObj.showPeriodLabels !== !!this._showPeriodLabels ||
+      JSON.stringify(paletteObj.periodStyle) !== this._periodStyleKey
     if (
-      convergenceChanged || periodLabelsChanged || periodRotation !== (this._periodRotation ?? null) ||
+      (this._skippedPixels && !paletteObj.supportsSmooth) ||
+      convergenceChanged || periodChanged || periodRotation !== (this._periodRotation ?? null) ||
       newTrapKey !== this._lastTrapSpecKey ||
       newOrbitTrapGpuRenderKey !== this._lastOrbitTrapGpuRenderKey
     ) {
@@ -1984,6 +1993,10 @@ class JuliaRenderer {
     const frameTopLeft = this.canvas2complex(0, 0)
     const roundup = (v) => Math.ceil(v / screen.scale) * screen.scale
     const frameBottomRight = this.canvas2complex(roundup(this.width), roundup(this.height))
+    // 通常配色で省略した画素は、符号などを直接参照する配色への切り替え時に再計算する。
+    const skipTopLeft = this.jobLevel > 0 && !(screen.scale === 1 && this.supersampling > 0) &&
+      this.paletteComponent.palette.supportsSmooth !== false
+    this._skippedPixels ||= skipTopLeft
     const rowsPerTask = tileSize === -1 ? h : tileSize
     const colsPerTask = tileSize === -1 ? w : tileSize
 
@@ -2013,14 +2026,12 @@ class JuliaRenderer {
           z0Imag: z0Imag,
           paramHash: `julia-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaComponents}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`,
           resetCaches: false,
-          skipTopLeft:
-            this.jobLevel > 0 &&
-            !(screen.scale === 1 && this.supersampling > 0) &&
-            this.paletteComponent.palette.supportsSmooth !== false,
+          skipTopLeft,
           smooth: this.smooth,
           supersampling: screen.scale === 1 ? this.supersampling : 0,
           convergenceSupersampling: screen.scale === 1 ? this._convergenceSupersampling : null,
           periodRotation: this._periodRotation,
+          periodStyle: this.paletteComponent.palette.periodStyle,
           showPeriodLabels: screen.last && this._showPeriodLabels,
           maxIter: this.max_iter,
           precision: this.precision,
@@ -2143,6 +2154,7 @@ class JuliaRenderer {
       iterationFunction: this.iterationFunction,
       z0: [z0Real, z0Imag],
       periodRotation: this._periodRotation,
+      periodStyle: this.paletteComponent.palette.periodStyle,
       showPeriodLabels: this._showPeriodLabels,
       escapeRadius: this.escapeRadius,
       readEscapeZ: isConvergenceIteration(this.iterationFunction),
@@ -2257,6 +2269,8 @@ class JuliaRenderer {
       this.paletteComponent, this.iterationFunction, this.supersampling,
     )
     this._periodRotation = this.paletteComponent.palette.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
+    this._skippedPixels = false
+    this._periodStyleKey = JSON.stringify(this.paletteComponent.palette.periodStyle)
     this._showPeriodLabels = !!this.paletteComponent.palette.showPeriodLabels
     this._lastTrapSpecKey = _trapSpecKey(this.paletteComponent.palette.trapSpec)
     this._lastOrbitTrapGpuRenderKey = null
@@ -2397,7 +2411,12 @@ class ProgressMonitor {
     this.canvas.style.display = 'none'
   }
 
-  start(tasks, { timeElementId = this.timeElementId } = {}) {
+  start(tasks, { timeElementId = this.timeElementId, backend = 'CPU', continuous = false } = {}) {
+    this.continuous = continuous
+    if (timeElementId) {
+      ProgressMonitor.statusOwner = this
+      document.getElementById('render-backend').textContent = backend
+    }
     this.activeTimeElementId = timeElementId
     this.tasks = tasks
     this.done = 0
@@ -2443,17 +2462,24 @@ class ProgressMonitor {
     if (this.finishedAt === null) this.finishedAt = Date.now()
     // 完了後に描画時間を表示し、進捗表示を隠す
     const jobTime = this.finishedAt - this.startTime
-    if (showRenderTime && this.activeTimeElementId) {
+    if (showRenderTime && this.activeTimeElementId && ProgressMonitor.statusOwner === this) {
       const renderTimeElement = document.getElementById(this.activeTimeElementId)
       if (renderTimeElement) {
         renderTimeElement.innerText = `${jobTime.toFixed(0)}ms`
         renderTimeElement.style.visibility = 'visible'
       }
     }
+    if (ProgressMonitor.statusOwner === this) {
+      document.getElementById('render-progress').textContent = ''
+      ProgressMonitor.statusOwner = null
+    }
     this._hide()
   }
 
   _draw(percentage) {
+    if (ProgressMonitor.statusOwner === this) {
+      document.getElementById('render-progress').textContent = this.continuous ? '∞' : `${Math.floor(percentage)}%`
+    }
     // 透明背景の上に、白円と赤い進捗扇形を描く
     const ctx = this.ctx
     const width = this.canvas.width
@@ -2515,6 +2541,7 @@ class ProgressMonitor {
 }
 
 function renderPalette(palette, paletteObj, rotate = 0) {
+  if (!palette || EMBEDDED_MODE) return
   const ctx = paletteCanvasElement.getContext('2d')
   const width = paletteCanvasElement.offsetWidth
   const height = paletteCanvasElement.offsetHeight
@@ -2539,6 +2566,34 @@ function renderPalette(palette, paletteObj, rotate = 0) {
     const b = palette[colorIndex * 4 + 2]
     ctx.fillStyle = `rgb(${r},${g},${b})`
     ctx.fillRect(pos, 0, w, height)
+  }
+}
+
+function setSettingsSectionExpanded(toggle, expanded) {
+  document.getElementById(toggle.getAttribute('aria-controls')).hidden = !expanded
+  toggle.setAttribute('aria-expanded', String(expanded))
+}
+
+function initSettingsNavigation() {
+  for (const toggle of document.querySelectorAll('.settings-section-toggle')) {
+    toggle.addEventListener('click', () => {
+      setSettingsSectionExpanded(toggle, toggle.getAttribute('aria-expanded') !== 'true')
+    })
+  }
+  const scroll = document.querySelector('.settings-scroll')
+  const body = document.querySelector('.settings-body')
+  const pinned = document.querySelector('.settings-pinned')
+  for (const button of document.querySelectorAll('.settings-jumps button')) {
+    button.addEventListener('click', () => {
+      const section = document.getElementById(button.getAttribute('aria-controls'))
+      // ページを動かさず、固定欄の直下に見出しを合わせる。狭い画面では探索で数式まで戻る。
+      const compact = getComputedStyle(body).overflowY === 'auto'
+      const target = compact ? body : scroll
+      const top = target.getBoundingClientRect().top + (compact ? pinned.offsetHeight : 0)
+      if (section.id === 'panel-explore') target.scrollTop = 0
+      else target.scrollTop += section.getBoundingClientRect().top - top
+      section.focus({ preventScroll: true })
+    })
   }
 }
 
@@ -2746,50 +2801,23 @@ class PaletteComponent {
   }
 
   init() {
-    const paletteSelect = document.getElementById('palette-dropdown')
-
-    palette.PALETTES.forEach((p) => {
-      try {
-        if (paletteSelect) {
-          const opt = document.createElement('option')
-          opt.value = p.id
-          opt.textContent = t(p.name)
-          if (p.colorsOrbitPeriod) {
-            opt.title = t('Color bounded orbits by detected period')
-          }
-          if (p.id === this.palette.id) opt.selected = true
-          paletteSelect.appendChild(opt)
-        }
-      } catch (e) {
-        // DOM 操作に失敗しても全体は続行する
-        console.warn('Error populating palette list entry:', e?.message ? e.message : e)
-      }
-    })
-
-    // セレクト変更時にパレット更新と再描画通知を行う
-    if (paletteSelect) {
-      paletteSelect.addEventListener('change', (e) => {
-        try {
-          const id = e.target.value
-          const p = palette.getPalette(id)
-          this.setPalette(p)
-          // カスタムパレットに切り替わったら、保存済みの仕様を UI に反映する
-          // （resetTrapSpec は呼ばない → 前回設定を復元する）
-          if (id === 'orbit_trap_custom' && palette.CUSTOM_ORBIT_TRAP_PALETTE) {
-            _applyOrbitTrapSpecToUI(
-              palette.CUSTOM_ORBIT_TRAP_PALETTE.trapSpec,
-              palette.CUSTOM_ORBIT_TRAP_PALETTE._colorPatternId,
-            )
-          }
-          this.notifyListeners()
-          updatePermalink()
-        } catch (err) {
-          console.warn('Error handling palette select change:', err)
-        }
-      })
+    const select = (item) => {
+      this.setPalette(item)
+      this.notifyListeners()
+      updateAnimationUi()
+      updatePermalink()
     }
-
-    // Buddhabrot 用パレットは専用セレクトだけに表示する
+    this.editor = initPaletteEditor(select)
+    this.trap = palette.CUSTOM_ORBIT_TRAP_PALETTE
+    this.normal = this.palette
+    document.getElementById('trap-enabled').addEventListener('change', (event) => {
+      // 上の通常配色欄の高さが変わってもスイッチを同じ位置に保つ。
+      const scroll = document.querySelector('.settings-scroll')
+      const target = getComputedStyle(scroll).overflowY === 'auto' ? scroll : scroll.parentElement
+      const top = event.target.getBoundingClientRect().top
+      select(event.target.checked ? this.trap : this.normal)
+      target.scrollTop += event.target.getBoundingClientRect().top - top
+    })
 
     let _permalinkDebounceTimer = null
     const _debouncedUpdatePermalink = () => {
@@ -2820,7 +2848,13 @@ class PaletteComponent {
       _debouncedUpdatePermalink()
     })
 
-    // buddha-supersampling の UI は廃止済み
+    this.rotateInput = document.getElementById('palette-rotate-input')
+    this.rotateInput.value = this.rotate
+    this.rotateInput.addEventListener('input', () => {
+      if (this.rotateInput.validity.valid && this.rotateInput.value !== '') this.setRotate(this.rotateInput.value)
+    })
+    this.rotateInput.addEventListener('change', () => { this.rotateInput.value = this.rotate })
+    this.setPalette(this.palette)
 
     // Orbit Trap カスタムパネルを初期化する
     this._initOrbitTrapPanel()
@@ -2828,32 +2862,36 @@ class PaletteComponent {
 
   setPalette(palette) {
     if (!palette) return
+    if (palette.trapSpec && palette !== this.trap) {
+      // プリセットの形状を編集可能な設定に写し、画像データと編集済みの色は保持する。
+      this.trap.updateTrapSpec({
+        size: 1, angle: 0, tx: 0, ty: 0, threshold: Infinity, startIter: 0, captureStep: 1,
+        shape: 'ring', ...palette.trapSpec,
+      })
+      this.trap.setColorPattern(palette._colorPatternId)
+      palette = this.trap
+    }
     this.palette = palette
     this.densitySlider.disabled = !!palette.colorsOrbitPeriod
     if (this.densityInput) this.densityInput.disabled = !!palette.colorsOrbitPeriod
     const resetDensity = document.getElementById('reset-palette-density')
     if (resetDensity) resetDensity.disabled = !!palette.colorsOrbitPeriod
-    document.getElementById('mandelbrot-custom-panel')?.classList.toggle(
-      'd-none', palette.id !== 'mandelbrot_custom',
-    )
     this._updateOrbitTrapPanel(palette.id)
-    const paletteSelect = document.getElementById('palette-dropdown')
+    if (palette.trapSpec) _applyOrbitTrapSpecToUI(palette.trapSpec)
+    else this.normal = palette
+    document.getElementById('trap-enabled').checked = !!palette.trapSpec
+    document.querySelector('[aria-controls="panel-trap"]').classList.toggle('active', !!palette.trapSpec)
+    this.editor.sync(this.normal, !!palette.trapSpec)
+    document.getElementById('palette-editor').hidden = !!palette.trapSpec
+    document.getElementById('palette-canvas').hidden = !!palette.trapSpec
+    document.getElementById('palette-options').hidden = !!palette.trapSpec || !!palette.condition || !!palette.color
+    document.getElementById('smooth-option').hidden = !palette.supportsSmooth
+  }
 
-    if (paletteSelect) {
-      // まずは value 直接設定で選択を試す
-      try {
-        paletteSelect.value = palette.id
-      } catch (_e) {
-        // だめなら option を順に探す
-        for (let i = 0; i < paletteSelect.options.length; i++) {
-          const opt = paletteSelect.options[i]
-          if (opt.value === palette.id) {
-            paletteSelect.selectedIndex = i
-            break
-          }
-        }
-      }
-    }
+  restorePalette(data) {
+    this.normal = this.editor.restore(data)
+    const active = palette.getPalette(data?.id ?? 'mandelbrot')
+    this.setPalette(active.trapSpec ? active : this.normal)
   }
 
   setDensity(density, skipControl, skipInput) {
@@ -2870,6 +2908,7 @@ class PaletteComponent {
     this.rotate = String(rotate)
     // document.getElementById("palette-rotate-label").innerText = "Rotate (" + rotate + ")"
     if (!skipControl) this.rotateSlider.value = this.rotate
+    this.rotateInput.value = this.rotate
     this.notifyListeners()
   }
 
@@ -2878,6 +2917,7 @@ class PaletteComponent {
   }
 
   notifyListeners() {
+    if (this.palette?.trapSpec) this.editor.syncTrap()
     for (const listener of this.listeners) {
       listener(this.palette)
     }
@@ -2903,7 +2943,7 @@ class PaletteComponent {
     }
     this._initOrbitTrapCycleInputs(applyChanges)
     this._updateOrbitTrapPanel(this.palette?.id)
-    _applyOrbitTrapSpecToUI(customPalette.trapSpec, customPalette._colorPatternId)
+    _applyOrbitTrapSpecToUI(customPalette.trapSpec)
 
     // 形状
     const shapeSelect = document.getElementById('ot-shape')
@@ -2992,14 +3032,6 @@ class PaletteComponent {
       }
     })
 
-    // 配色パターン
-    const colorPatternSelect = document.getElementById('ot-color-pattern')
-    colorPatternSelect?.addEventListener('change', () => {
-      customPalette.setColorPattern(colorPatternSelect.value)
-      this._updateOrbitTrapModeVisibility()
-      applyChanges()
-    })
-
     // ビットマップ背景
     const bitmapBgColorInput = document.getElementById('ot-bitmap-bg-color')
     const applyBitmapBackgroundColor = (value) => {
@@ -3030,7 +3062,7 @@ class PaletteComponent {
       // 既定の trapSpec と色パターンへ戻す
       customPalette.resetTrapSpec()
       customPaletteEditors.orbitTrap.set()
-      _applyOrbitTrapSpecToUI(customPalette.trapSpec, customPalette._colorPatternId)
+      _applyOrbitTrapSpecToUI(customPalette.trapSpec)
       applyChanges()
     })
 
@@ -3107,10 +3139,8 @@ class PaletteComponent {
     const mode = modeSelect.value
     // TIA は形状を参照しないため、形状関連 UI をすべて非表示にする
     const isTia = mode === 'tia'
-    const primaryRow = document.getElementById('ot-primary-controls-row')
     const secondaryRow = document.getElementById('ot-secondary-controls-row')
     const shapeGroup = document.getElementById('ot-shape-group')
-    const colorPatternGroup = document.getElementById('ot-color-pattern-group')
     const sizeGroup = document.getElementById('ot-size-group')
     const angleGroup = document.getElementById('ot-angle-group')
     const isBitmap = shape === 'bitmap'
@@ -3121,36 +3151,7 @@ class PaletteComponent {
     sizeGroup?.classList.toggle('d-none', hideSize)
     document.getElementById('ot-center-group')?.classList.toggle('d-none', isTia)
 
-    // TIA のときは Color を Shape の位置へ移し、Mode と横並びにする。
-    // 通常モードへ戻ったら元の行へ戻す。
-    if (isTia) {
-      if (primaryRow && colorPatternGroup && colorPatternGroup.parentElement !== primaryRow) {
-        primaryRow.appendChild(colorPatternGroup)
-      }
-      colorPatternGroup?.classList.remove('col-4')
-      colorPatternGroup?.classList.add('col-6')
-      secondaryRow?.classList.add('d-none')
-    } else {
-      if (secondaryRow && colorPatternGroup && colorPatternGroup.parentElement !== secondaryRow) {
-        secondaryRow.insertBefore(colorPatternGroup, sizeGroup ?? angleGroup ?? null)
-      }
-      colorPatternGroup?.classList.remove('col-6')
-      colorPatternGroup?.classList.add('col-4')
-      secondaryRow?.classList.remove('d-none')
-    }
-
-    // Bitmap では Color が隠れるため、Size と Angle を 2 カラムで横並びにする。
-    if (isBitmap && !isTia) {
-      sizeGroup?.classList.remove('col-4')
-      sizeGroup?.classList.add('col-6')
-      angleGroup?.classList.remove('col-4')
-      angleGroup?.classList.add('col-6')
-    } else {
-      sizeGroup?.classList.remove('col-6')
-      sizeGroup?.classList.add('col-4')
-      angleGroup?.classList.remove('col-6')
-      angleGroup?.classList.add('col-4')
-    }
+    secondaryRow?.classList.toggle('d-none', isTia)
 
     // サイズラベルを調整（ラインは半長さとして扱う）。
     // point/​tia ではサイズコントロール自体が隠れているのでここでは強調不要。
@@ -3177,7 +3178,7 @@ class PaletteComponent {
     document.getElementById('ot-bitmap-bg-color-group')?.classList.toggle('d-none', !useBitmapColors)
     document.getElementById('ot-color-pattern-group')?.classList.toggle('d-none', useBitmapColors)
     document.getElementById('ot-pattern-settings')?.classList.toggle('d-none', useBitmapColors)
-    const colorPattern = document.getElementById('ot-color-pattern')?.value
+    const colorPattern = this.trap._colorPatternId
     for (const field of document.querySelectorAll('#ot-pattern-settings [data-orbit-color-pattern]')) {
       field.classList.toggle('d-none', field.dataset.orbitColorPattern !== colorPattern)
     }
@@ -3648,6 +3649,7 @@ function hideInactiveBuddhabrotProgress(targetKind = BuddhabrotState.targetKind)
 }
 
 function finishBuddhabrotProgress(targetKind = BuddhabrotState.targetKind, options = {}) {
+  DOM.buddha.stop.hidden = true
   const progressMonitor = getBuddhabrotProgressMonitor(targetKind)
   if (!progressMonitor) return
   try {
@@ -4587,7 +4589,12 @@ async function startBuddhaRender({
       // ProgressMonitor はタスク数前提なので、sample 数をそのまま使う
       const progress = getBuddhabrotProgressMonitor(target.kind)
       // Julia は通常時間を表示しないが、Buddhabrot は共通の Render time を使う。
-      progress?.start(samples, { timeElementId: 'renderTimeValue' })
+      DOM.buddha.stop.hidden = false
+      progress?.start(samples, {
+        timeElementId: 'renderTimeValue',
+        backend: buddhaRunner.devicePromise ? 'WebGPU' : 'CPU',
+        continuous,
+      })
       // Continuous では進捗率を表示せず、描画時間だけを測る。
       if (continuous) hideProgressMonitor(progress)
     }
@@ -4714,7 +4721,7 @@ function stopBuddhaPreserveDisplay() {
   updateBuddhaContinuousSamples(buddhaContinuousSampleCount, true)
   const displayCanvas = getBuddhabrotDisplayCanvas()
   // 停止時は最終画像の取得や GPU の非同期読み戻しに先立って表示を固定する。
-  if (buddhaRunner?.continuous) finishBuddhabrotProgress()
+  if (buddhaRunner?.continuous || buddhaRunner?.running) finishBuddhabrotProgress()
   if (buddhaRunner?.running) {
     buddhaRunner.stop()
   }
@@ -5214,28 +5221,20 @@ function animationAdjustmentError() {
 }
 
 function updateAnimationUi() {
-  const toggle = document.getElementById('anim-enable')
-  if (!toggle || !preparedAnimation) return
-  const enabled = toggle.checked
+  if (!preparedAnimation) return
   const busy = preparedAnimation.busy || animationUiPending || !!animationInvalidation
-  const available = animationGpuAvailable || isBuddhabrotAnimation()
   const gpu = DOM.gpuToggle
   if (preparedAnimation.state === 'playing' && !animationLockedControls.has(gpu)) {
     animationLockedControls.set(gpu, gpu.disabled)
     gpu.disabled = true
   }
-  toggle.disabled = !available || (busy && animationLockedControls.has(gpu))
-  toggle.title = t(available
-    ? 'Prepare an animation to the applied coordinates'
-    : 'WebGPU is unavailable in this browser')
-  document.getElementById('animation-panel').classList.toggle('d-none', !enabled)
-  const exceptions = new Set(['anim-enable', 'anim-play', 'gpu'])
+  const exceptions = new Set(['anim-play', 'animation-stop', 'gpu'])
   if (busy && !animationControlsLocked) {
     animationControlsLocked = true
     for (const control of document.querySelectorAll(
       '#settings input, #settings select, #settings button, #settings textarea',
     )) {
-      if (exceptions.has(control.id)) continue
+      if (exceptions.has(control.id) || control.closest('.settings-jumps')) continue
       if (!animationLockedControls.has(control)) animationLockedControls.set(control, control.disabled)
       control.disabled = true
     }
@@ -5251,13 +5250,17 @@ function updateAnimationUi() {
     'd-none', isBuddhabrotAnimation() || !document.getElementById('anim-auto-adjust').checked,
   )
   document.getElementById('anim-prepare').disabled =
-    busy || !enabled || !!reason || !!adjustmentError || preparedAnimation.state === 'ready'
+    busy || !!reason || !!adjustmentError || preparedAnimation.state === 'ready'
   const playButton = document.getElementById('anim-play')
   const canStop = preparedAnimation.busy || animationUiPending
+  const stopButton = document.getElementById('animation-stop')
+  stopButton.hidden = !canStop
+  stopButton.disabled = preparedAnimation.stopping
+  document.getElementById('animation-progress').textContent = canStop ? `${Math.floor(preparedAnimation.progress)}%` : ''
   playButton.textContent = t(canStop ? 'Stop' : 'Play')
   playButton.classList.toggle('btn-success', !canStop)
   playButton.classList.toggle('btn-outline-danger', canStop)
-  playButton.disabled = (!canStop && (busy || !enabled || !!reason || preparedAnimation.state !== 'ready')) ||
+  playButton.disabled = (!canStop && (busy || !!reason || preparedAnimation.state !== 'ready')) ||
     (canStop && preparedAnimation.stopping)
   document.getElementById('anim-speed-value').value = Number(document.getElementById('anim-speed').value).toFixed(2)
   document.getElementById('anim-fps-value').value = `${document.getElementById('anim-fps').value} fps`
@@ -5320,7 +5323,6 @@ async function prepareAnimation() {
     ])
     if (
       setupGeneration !== animationSetupGeneration ||
-      !document.getElementById('anim-enable').checked ||
       (!isBuddhabrotAnimation() && !fractal.useGpu)
     )
       return
@@ -5444,10 +5446,10 @@ async function playAnimation() {
 
 function initAnimationControls() {
   preparedAnimation = new PreparedAnimation({ changed: updateAnimationUi })
-  const toggle = document.getElementById('anim-enable')
-  toggle.checked = false
-  toggle.disabled = true
   document.getElementById('anim-prepare').addEventListener('click', prepareAnimation)
+  document.getElementById('animation-stop').addEventListener('click', () => {
+    if (preparedAnimation.busy || animationUiPending) document.getElementById('anim-play').click()
+  })
   document.getElementById('anim-play').addEventListener('click', () => {
     if (preparedAnimation.busy || animationUiPending) {
       animationSetupGeneration++
@@ -5466,21 +5468,12 @@ function initAnimationControls() {
     invalidateAnimation()
     updateAnimationUi()
   })
-  toggle.addEventListener('change', () => {
-    if (toggle.checked && !isBuddhabrotAnimation()) {
-      fractal.useGpu = true
-      document.getElementById('gpu').checked = true
-      fractal.applyZoomLimitForConfiguredMode()
-      redraw()
-    } else invalidateAnimation()
-    updateAnimationUi()
-  })
   for (const id of ['anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations'])
     document.getElementById(id).addEventListener('input', () => {
       invalidateAnimation()
       updateAnimationUi()
     })
-  // 準備中は Stop と2つのトグルで中断できる。再生中に操作できるのは Stop のみ。
+  // 準備中は Stop と GPU 切り替えで中断できる。再生中に操作できるのは Stop のみ。
   for (const type of [
     'pointerdown',
     'pointermove',
@@ -5498,8 +5491,8 @@ function initAnimationControls() {
       type,
       (event) => {
         const target = event.target
-        const allowed = target.closest?.('#anim-play') ||
-          (!animationLockedControls.has(DOM.gpuToggle) && target.closest?.('#anim-enable, #gpu'))
+        const allowed = target.closest?.('#anim-play, #animation-stop, .settings-jumps button') ||
+          (!animationLockedControls.has(DOM.gpuToggle) && target.closest?.('#gpu'))
         if (
           (preparedAnimation.busy || animationUiPending) &&
           !allowed &&
@@ -5545,7 +5538,6 @@ function initAnimationControls() {
     for (const device of devices)
       device.lost.then(() => {
         animationGpuAvailable = false
-        toggle.checked = false
         invalidateAnimation()
         preparedAnimation.reportError(new Error('WebGPU device lost'))
         updateAnimationUi()
@@ -5663,6 +5655,8 @@ const FractalStateHelpers = {
       centerStr: `${curCenterX}|${curCenterY}`,
       zoomStr: fxpToDecimalString(renderer.zoom, 30),
       paletteId: paletteComponent?.palette?.id || null,
+      paletteSettings: paletteComponent.palette.trapSpec ? _orbitTrapGpuRenderKey(paletteComponent.palette) :
+        JSON.stringify([paletteEdits()[paletteComponent.palette.id], paletteComponent.palette.waves && waveSettings()]),
       paletteDensity: paletteComponent ? String(paletteComponent.density) : null,
       paletteRotate: paletteComponent ? String(paletteComponent.rotate) : null,
       supersampling: isJuliaTarget ? fractal.supersampling : renderer.supersampling,
@@ -5683,7 +5677,7 @@ const FractalStateHelpers = {
       savedState.fractalType === currentState.fractalType &&
       savedState.centerStr === currentState.centerStr &&
       savedState.zoomStr === currentState.zoomStr &&
-      savedState.paletteId === currentState.paletteId &&
+      savedState.paletteId === currentState.paletteId && savedState.paletteSettings === currentState.paletteSettings &&
       savedState.paletteDensity === currentState.paletteDensity &&
       savedState.paletteRotate === currentState.paletteRotate &&
       savedState.supersampling === currentState.supersampling &&
@@ -8625,8 +8619,16 @@ function scheduleResize(entries) {
 }
 
 function onResize(entries) {
-  // let debugText = `${canvasElement.offsetWidth}x${canvasElement.offsetHeight}`
   if (shouldIgnoreScrollOnlyResize(entries)) return false
+
+  // 端末回転などで上下配置と左右配置が切り替わったらプレビューの置き場所も合わせる。
+  if (juliaState.active && !isFullscreenActive()) {
+    const inPreview = !document.getElementById('julia-mb-preview-wrap').hidden
+    if (usesMobileSettingsDrawerLayout() !== inPreview) {
+      if (inPreview) exitJuliaFullscreen()
+      else enterJuliaFullscreen()
+    }
+  }
 
   devicePixelBoxSize = null
   if (entries && entries.length > 0) {
@@ -8654,8 +8656,8 @@ function resizeToCanvasSize({ preservePixels = false } = {}) {
     // ── Julia プレビュー表示: Julia はメイン表示、MB は設定内のプレビューサイズ ──
     if (usesJuliaPreviewLayout()) {
       const vw = window.innerWidth
-      // モバイル通常時は従来の 4:3 canvas サイズを保つ。
-      const vh = isFullscreenActive() ? window.innerHeight : Math.round((vw * 3) / 4)
+      // 設定欄の操作スペースを残し、通常表示の高さを CSS とそろえる。
+      const vh = isFullscreenActive() ? window.innerHeight : Math.round(Math.min(vw * 0.75, window.innerHeight * 0.42))
 
       // Julia キャンバスはビューポート全体を埋める
       const juliaWrap = document.querySelector('.julia-canvas-wrap')
@@ -8716,16 +8718,15 @@ function resizeToCanvasSize({ preservePixels = false } = {}) {
     const titleEl = document.querySelector('.site-title')
     const titleH = EMBEDDED_MODE ? 0 : titleEl ? titleEl.offsetHeight + 8 : 50
 
-    // 1412px 以上では #mandelbrot.julia-mode は CSS で高さ管理されるため、
-    // offsetHeight が使える。未満では高さが内容依存なので、viewport 基準で計算する。
-    const isWideLayout = !EMBEDDED_MODE && window.innerWidth >= 1412
-    const mobileSettingsDrawerHeight = usesMobileSettingsDrawerLayout() ? Math.round(window.innerHeight * 0.5) : 0
+    // 横並びでは #mandelbrot.julia-mode は CSS で高さ管理されるため、
+    // offsetHeight が使える。埋め込みではビューポートを使う。
+    const isWideLayout = !EMBEDDED_MODE && !usesMobileSettingsDrawerLayout()
     const availViewH =
       EMBEDDED_MODE
         ? window.innerHeight
         : isWideLayout && mandelbrotDiv && mandelbrotDiv.offsetHeight > 150
         ? mandelbrotDiv.offsetHeight
-        : window.innerHeight - titleH - 40 - mobileSettingsDrawerHeight
+        : window.innerHeight - titleH - 40
 
     // 幅も同様に、広いレイアウトでは offsetWidth、それ以外は viewport 幅を使う。
     const availW =
@@ -8814,7 +8815,7 @@ function resizeToCanvasSize({ preservePixels = false } = {}) {
   // ── 通常モード ──────────────────────────────────────────
   const mandelbrotDiv = document.getElementById('mandelbrot')
   const mbWrap = document.getElementById('mandelbrot-canvas-wrap')
-  const isWideLayout = window.innerWidth >= 1412
+  const isWideLayout = !usesMobileSettingsDrawerLayout()
   if (mandelbrotDiv) {
     if (isFullscreenActive()) {
       // Chrome native fullscreen では 100dvh / window.innerHeight が遷移直後に
@@ -8938,8 +8939,8 @@ function scheduleFullscreenBuddhabrotResizeRedraw() {
 }
 
 function usesMobileSettingsDrawerLayout() {
-  if (isFullscreenActive()) return false
-  return window.matchMedia?.('(max-width: 600px), (hover: none) and (pointer: coarse)').matches ?? window.innerWidth <= 600
+  if (EMBEDDED_MODE || isFullscreenActive()) return false
+  return getComputedStyle(document.getElementById('main')).flexDirection === 'column'
 }
 
 function usesJuliaPreviewLayout() {
@@ -10023,6 +10024,20 @@ function initListeners() {
     console.warn('Error wiring buddha-draw-speed input handler:', e)
   }
 
+  document.getElementById('buddha-reset').addEventListener('click', () => {
+    const panel = document.getElementById('panel-buddha')
+    const defaults = Object.fromEntries(Object.entries(initialSettingsControls)
+      .filter(([id]) => panel.contains(document.getElementById(id))))
+    invalidateAnimation()
+    if (buddhaRenderPending || hasVisibleOrRunningBuddhabrot()) {
+      savedFractalImageData = null
+      redraw(true)
+    }
+    customPaletteEditors.buddha.set()
+    restoreSettingsValues(defaults)
+    updateAnimationUi()
+  })
+
   DOM.resetButton.addEventListener('click', (_event) => {
     reset()
   })
@@ -10280,10 +10295,6 @@ function initListeners() {
               resizeToCanvasSize()
             }
 
-            // Julia 中に隠していた Buddhabrot UI を戻す
-            const buddhabrotSection = document.getElementById('buddhabrot-section')
-            if (buddhabrotSection) buddhabrotSection.removeAttribute('hidden')
-
             // ほかのパラメータも復元する
             initFromParams(fav.params)
             _clearPinnedOrbits()
@@ -10373,13 +10384,9 @@ function initListeners() {
         const juliaSection = document.getElementById('julia-section')
         const crosshair = document.getElementById('julia-crosshair')
 
-        // Buddhabrot UI は Julia 中も表示したままにする
-        const buddhabrotSection = document.getElementById('buddhabrot-section')
-
         if (juliaState.active) {
           // Julia モードを有効化する
           mandelbrotDiv?.classList.add('julia-mode')
-          if (buddhabrotSection) buddhabrotSection.removeAttribute('hidden')
           if (juliaSection) {
             juliaSection.removeAttribute('hidden')
             juliaSection.classList.add('visible')
@@ -10412,7 +10419,6 @@ function initListeners() {
         } else {
           // Julia モードを解除する
           mandelbrotDiv?.classList.remove('julia-mode')
-          if (buddhabrotSection) buddhabrotSection.removeAttribute('hidden')
           if (juliaSection) {
             juliaSection.setAttribute('hidden', '')
             juliaSection.classList.remove('visible')
@@ -10488,8 +10494,7 @@ function captureSettingsControls() {
   return controls
 }
 
-function applySettingsControls(controls) {
-  if (!controls) return
+function restoreSettingsValues(controls) {
   fixedBuddhaSamples.clear()
   // Continuous を有効にする前に Samples を復元し、有限描画の上限を保つ。
   if (DOM.buddha.continuous.checked) {
@@ -10497,10 +10502,7 @@ function applySettingsControls(controls) {
     syncBuddhaContinuousModeUi()
   }
   const changed = writeSettingsControls(document, controls)
-  syncZ0Controls()
   syncBuddhaPalettePanel()
-  fractal.useGpu = DOM.gpuToggle.checked
-  fractal.supersampling = Number(DOM.supersamplingToggle.value)
   syncBuddhaContinuousModeUi()
   // 以前のスライダー上限でバッチサイズが切り詰められている場合がある。
   syncBuddhaPointBatchSize()
@@ -10508,13 +10510,22 @@ function applySettingsControls(controls) {
     DOM.buddha.pointBatchSize.value = controls['buddha-point-batch-size']
     syncBuddhaPointBatchSize()
   }
-  for (const id of ['orbit-toggle', 'orbit-mode', 'orbit-gradient-toggle',
-    'coordinate-grid-toggle', 'detail-toggle', 'julia-toggle']) {
-    if (changed.includes(id)) document.getElementById(id).dispatchEvent(new Event('change'))
-  }
   for (const id of ['buddha-brightness', 'buddha-gamma', 'buddha-draw-speed']) {
     const output = document.getElementById(`${id}-value`)
     if (output) output.textContent = document.getElementById(id).value
+  }
+  return changed
+}
+
+function applySettingsControls(controls) {
+  if (!controls) return
+  const changed = restoreSettingsValues(controls)
+  syncZ0Controls()
+  fractal.useGpu = DOM.gpuToggle.checked
+  fractal.supersampling = Number(DOM.supersamplingToggle.value)
+  for (const id of ['orbit-toggle', 'orbit-mode', 'orbit-gradient-toggle',
+    'coordinate-grid-toggle', 'detail-toggle', 'julia-toggle']) {
+    if (changed.includes(id)) document.getElementById(id).dispatchEvent(new Event('change'))
   }
   resizeToCanvasSize()
   updateAnimationUi()
@@ -10554,7 +10565,6 @@ function reset() {
     DOM.z0Imag.value = String(initialZ0Imag)
     fractal.setZoom(getInitialFractalZoom(fractal.precision, selectedPreset?.zoom))
     fractal.setCenter(getPresetCenter(selectedPreset))
-    paletteComponent.setPalette(palette.getPalette(selectedPreset?.palette ?? 'mandelbrot'))
     paletteComponent.setDensity(1)
     paletteComponent.setRotate(0)
     const custom = palette.CUSTOM_ORBIT_TRAP_PALETTE
@@ -10562,7 +10572,9 @@ function reset() {
     custom.trapSpec = {}
     custom.resetTrapSpec()
     for (const editor of Object.values(customPaletteEditors)) editor.set()
-    _applyOrbitTrapSpecToUI(custom.trapSpec, custom._colorPatternId)
+    paletteComponent.restorePalette({ id: selectedPreset?.palette })
+    for (const editor of document.querySelectorAll('.palette-editor')) editor.open = false
+    _applyOrbitTrapSpecToUI(custom.trapSpec)
     document.getElementById('ot-bitmap-file').value = ''
     const preview = document.getElementById('ot-bitmap-preview')
     preview.getContext('2d').clearRect(0, 0, preview.width, preview.height)
@@ -10718,6 +10730,10 @@ function updatePermalink() {
     ],
     palette: {
       id: paletteComponent.palette.id,
+      normal: paletteComponent.normal.id,
+      trap: paletteComponent.trap.id,
+      ...waveSettings(),
+      edits: paletteEdits(),
       density: paletteComponent.density,
       rotate: paletteComponent.rotate,
     },
@@ -10752,12 +10768,6 @@ function initUI() {
     updatePermalink()
   }
   customPaletteEditors = {
-    mandelbrot: createPaletteColorEditor(
-      'mandelbrot-custom-colors', palette.DEFAULT_MANDELBROT_COLORS,
-      ['Color 1', 'Color 2', 'Color 3', 'Color 4', 'Color 5', 'Inside Set'],
-      (colors) => palette.setCustomMandelbrotColors(colors.slice(0, -1), colors.at(-1)), applyFractalColors,
-      'mandelbrot-colors-reset',
-    ),
     orbitTrap: createOrbitTrapColorEditor(applyFractalColors),
     buddha: createPaletteColorEditor(
       'buddha-custom-colors', DEFAULT_BUDDHA_COLORS,
@@ -11061,6 +11071,7 @@ async function init() {
   const params = new URL(window.location).searchParams.get('params')
   applyingSettings = true
   initUI()
+  initSettingsNavigation()
   // resizeTmpCanvas()
   onResize()
   fractal.initPallete()
@@ -11069,7 +11080,7 @@ async function init() {
   initialSettingsControls = captureSettingsControls()
   // 画面だけを更新する操作も含め、すべての設定変更を記録する。
   document.addEventListener('click', (event) => {
-    if (event.target.closest?.('button')) setTimeout(updatePermalink, 0)
+    if (event.target.closest?.('button:not(.settings-jumps button)')) setTimeout(updatePermalink, 0)
   })
   for (const type of ['input', 'change']) document.addEventListener(type, (event) => {
     if (event.target.matches?.('input, select') && !event.target.readOnly) updatePermalink()
@@ -11103,6 +11114,7 @@ async function init() {
   await redraw()
   // redraw() は Worker/GPU の処理を予約して戻る。初期描画が完了する前の画像を View OFF 用に保存しない。
   if (restoredParams?.buddhaView) {
+    setSettingsSectionExpanded(document.getElementById('buddha-section-toggle'), true)
     // Julia Buddhabrot は Julia 画像だけを置き換える。予約済みのメイン描画は完了まで続ける。
     await startBuddhaRender({ captureFractalImage: false, preserveSourceRender: juliaState.active })
   } else {
@@ -11175,8 +11187,9 @@ function initFromParams(params) {
     for (const [id, editor] of Object.entries(customPaletteEditors)) editor.set(p.customColors?.[id])
     palette.CUSTOM_ORBIT_TRAP_PALETTE.restorePatternSettings(p.orbitTrap?.patternSettings)
     paletteComponent._syncOrbitTrapCycleInputs()
+    const legacyColors = p.palette?.id === 'mandelbrot_custom' && p.customColors?.mandelbrot
+    paletteComponent.restorePalette(legacyColors ? { ...p.palette, edits: { mandelbrot: legacyColors } } : p.palette)
     if (p.palette) {
-      paletteComponent.setPalette(palette.getPalette(p.palette.id))
       for (const [key, setValue] of [
         ['density', (value) => paletteComponent.setDensity(value)],
         ['rotate', (value) => paletteComponent.setRotate(value)],
@@ -11194,7 +11207,7 @@ function initFromParams(params) {
         }
         // トラップの設定
         restorePermalinkTrapSpec(custom, p.palette.trapSpec)
-        _applyOrbitTrapSpecToUI(custom.trapSpec, custom._colorPatternId)
+        _applyOrbitTrapSpecToUI(custom.trapSpec)
       }
     }
 
@@ -11204,11 +11217,13 @@ function initFromParams(params) {
       if (escapeRadiusEl) escapeRadiusEl.value = String(fractal.escapeRadius)
     }
 
-    if (p.orbitTrap) {
+    // 旧プリセットのリンクでは、保存されていた別の編集用トラップで上書きしない。
+    const savedPalette = palette.getPalette(p.palette?.id)
+    if (p.orbitTrap && (!savedPalette.trapSpec || savedPalette === palette.CUSTOM_ORBIT_TRAP_PALETTE)) {
       const custom = palette.CUSTOM_ORBIT_TRAP_PALETTE
       restorePermalinkTrapSpec(custom, p.orbitTrap.trapSpec)
       if (p.orbitTrap.colorPattern) custom.setColorPattern(p.orbitTrap.colorPattern)
-      _applyOrbitTrapSpecToUI(custom.trapSpec, custom._colorPatternId)
+      _applyOrbitTrapSpecToUI(custom.trapSpec)
     }
     DOM.z0Components.value = 'both'
     if (p.controls) applySettingsControls({ 'julia-components': 'both', ...p.controls })

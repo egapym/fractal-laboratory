@@ -243,7 +243,7 @@ export class MandelbrotCustom {
             }
             const count = iter - ITERATION_CONFIG.ESCAPE_OFFSET
             const light = count < 0 ? 0 : Math.round(convergenceLight(density * count))
-            const [r, g, b] = convergenceRgb(converged, zr, zi, light, rotate)
+            const [r, g, b] = convergenceRgb(converged, zr, zi, light, rotate, convergenceSupersampling.saturation)
             red += r
             green += g
             blue += b

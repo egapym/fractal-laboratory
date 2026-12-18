@@ -33,6 +33,7 @@ html.embedded-mode #julia-progress-canvas {
 }
 
 html.embedded-mode #main {
+  padding: 0;
   position: fixed;
   inset: 0;
   width: 100vw;
@@ -60,30 +61,28 @@ html.embedded-mode #mandelbrot-canvas {
   height: 100% !important;
 }
 
-/* メディアクエリに頼りすぎない、シンプルな折り返しレイアウト。
-    親は折り返し可能な flex で、横に並べる余裕があれば横並び、
-    足りなければ縦に回り込む。 */
+#app {
+  display: grid;
+  height: 100dvh;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  background: #f3f5f8;
+}
+
 #main {
   display: flex;
-  flex-direction: row;
   justify-content: center;
-  align-items: stretch;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  /* 幅が足りないときは自動で折り返す */
-  box-sizing: border-box;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1rem;
+  min-height: 0;
 }
 
 #mandelbrot {
   position: relative;
-  /* 基本は 800px 幅だが、はみ出さないよう必要時は縮む。 */
   flex: 0 1 800px;
-  /* 拡大しない、縮小可、基準は 800px */
-  width: min(800px, 100%);
   aspect-ratio: 4 / 3;
-  box-sizing: border-box;
-  /* 余白は #main の gap に任せ、狭い幅でぶれた左 margin は使わない */
-  margin: 0px 0.3rem;
+  max-height: 100%;
 }
 
 /* 必要なら内容幅よりも縮められるようにし、意図しないはみ出しを防ぐ */
@@ -91,89 +90,6 @@ html.embedded-mode #mandelbrot-canvas {
 #settings,
 .canvas-wrap {
   min-width: 0;
-}
-
-/* 十分に広い画面では 2 カラム固定にし、キャンバスを 800x600 で維持する */
-@media (min-width: 1412px) {
-  #mandelbrot {
-    flex: 0 0 800px;
-    /* 2 カラム時は固定幅 */
-    width: 800px;
-    height: 600px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  #mandelbrot-canvas {
-    width: 800px;
-    height: 600px;
-    display: block;
-  }
-}
-
-@media (min-width: 1412px) {
-
-  /* キャンバスのラッパーを全体に広げ、内部キャンバスを中央に置く */
-  .canvas-wrap {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-sizing: border-box;
-  }
-
-  .canvas-wrap canvas {
-    max-width: 100%;
-    max-height: 100%;
-  }
-}
-
-/* 広い画面では全体を縦方向に整え、余計なスクロールを出さない */
-@media (min-width: 1412px) {
-  html {
-    height: 100%;
-  }
-
-  body {
-    height: 100%;
-    /* タイトル行は自然高、残りを #main が使う */
-    display: grid;
-    grid-template-rows: auto 1fr;
-  }
-
-  /* タイトルの残り高さを #main が使う。設定欄が長いときは内部だけスクロールする */
-  #main {
-    min-height: 0;
-    align-items: center;
-    /* 行を縦中央に寄せる */
-    padding-top: 0;
-    box-sizing: border-box;
-    padding-bottom: 0;
-  }
-
-  /* タイトル下の余白で高さが増えないようにする */
-  .site-title {
-    margin-bottom: 0;
-  }
-
-  /* Mandelbrot 側と設定欄が #main 内に収まるようにする */
-  #mandelbrot {
-    max-height: 100%;
-    box-sizing: border-box;
-  }
-
-  .canvas-wrap {
-    max-height: 100%;
-  }
-
-  #settings {
-    max-height: 100%;
-    overflow: auto;
-    align-self: flex-start;
-    /* 縦中央ではなく常に上寄せ */
-  }
 }
 
 #mandelbrot-canvas {
@@ -231,20 +147,6 @@ html.embedded-mode #mandelbrot-canvas {
   pointer-events: auto;
 }
 
-.settings-render-options-grid {
-  display: grid;
-  grid-template-columns: auto auto minmax(7rem, 1fr);
-  align-items: start;
-  column-gap: 1rem;
-}
-
-.settings-device-options-grid {
-  display: grid;
-  grid-template-columns: auto auto;
-  align-items: start;
-  column-gap: 1rem;
-}
-
 #menu-toggle {
   position: absolute;
   top: 0;
@@ -263,12 +165,11 @@ html.embedded-mode #mandelbrot-canvas {
 }
 
 #palette-canvas {
-  position: absolute;
-  bottom: 0;
-  left: 0;
+  display: block;
   width: 100%;
-  height: 20px;
-  z-index: 1;
+  height: 22px;
+  border-radius: 5px;
+  margin-bottom: 1rem;
 }
 
 /* 詳細モード時に座標や反復回数を表示するポップアップ */
@@ -294,17 +195,242 @@ html.embedded-mode #mandelbrot-canvas {
 
 /* 設定欄全体を少しだけコンパクトに見せる */
 #settings {
-  /* 余った横幅を使うが、狭すぎる幅にはしない。足りないときは下へ回り込む。 */
-  flex: 1 1 600px;
-  /* 拡大可、縮小可、基準は 600px */
-  /* 狭い画面でもあふれず全幅近くまで広がれる最小幅 */
-  min-width: clamp(300px, 50vw, 600px);
-  /* 極端に広い画面でも設定欄が広がりすぎないよう上限を設ける */
-  max-width: 800px;
-  padding: 0 0 0.5rem 0;
-  font-size: 0.8rem;
-  line-height: 1.0;
-  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  container: settings / size;
+  width: clamp(390px, 34vw, 510px);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 12px;
+  background: var(--bs-body-bg);
+  font-size: .875rem;
+  line-height: 1.4;
+}
+
+.settings-toolbar, .settings-status {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: .5rem;
+  padding: .65rem .85rem;
+}
+
+#settings #fractalType {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+#settings #save-image {
+  background: var(--bs-primary) !important;
+  color: white !important;
+}
+
+#settings #save-image:hover {
+  background: #0954bc !important;
+}
+
+.settings-common, .settings-grid {
+  display: grid;
+  column-gap: .65rem;
+  row-gap: .25rem;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, 1.35fr) minmax(0, 1.45fr);
+}
+
+.buddha-switches {
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1.15fr);
+}
+
+.settings-common {
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) 35%;
+  padding: 0 .85rem .65rem;
+}
+
+.settings-common > #resetPosition {
+  grid-column: 1 / -1;
+  margin-top: .25rem;
+}
+
+/* 同じ段のラベルが折り返しても、入力欄とスイッチの中心線を合わせる。 */
+.settings-common > div, .settings-grid > div {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  min-width: 0;
+  align-items: center;
+}
+
+#settings :is(.settings-common, .settings-grid) .col-form-label {
+  margin: 0;
+  align-self: end;
+  overflow-wrap: anywhere;
+}
+
+.settings-grid > div > .d-flex, .settings-common > div > .d-flex {
+  min-height: 2.15rem;
+}
+
+.settings-jumps {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-inline: .5rem;
+  background: var(--bs-tertiary-bg);
+  border-block: 1px solid var(--bs-border-color);
+}
+
+.settings-jumps button {
+  flex: auto;
+  padding: .6rem .1rem;
+  border: none;
+  background: transparent;
+  font-size: .825rem;
+  font-weight: 600;
+  color: var(--bs-link-color);
+}
+
+@container settings (max-width: 410px) {
+  .settings-jumps {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  #settings .settings-jumps button {
+    padding-block: .3rem;
+  }
+}
+
+.settings-jumps button:hover {
+  text-decoration: underline;
+}
+
+.settings-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding-inline: .85rem;
+}
+
+.settings-scroll > section {
+  padding-block: .85rem;
+  outline: none;
+}
+
+.settings-scroll > section + section {
+  border-top: 1px solid var(--bs-border-color);
+}
+
+#settings .settings-grid select {
+  width: 100%;
+  padding-right: 1.25rem;
+  background-position: right .3rem center;
+}
+
+.settings-sliders > div {
+  display: grid;
+  grid-template-rows: 1fr 2.15rem;
+  align-items: center;
+}
+
+.settings-sliders > div > div:first-child {
+  align-self: stretch;
+  justify-content: space-between;
+}
+
+#buddhabrot-controls .buddha-value {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+
+#buddhabrot-controls .d-flex:has(> #buddha-regenerate-seed) {
+  min-height: 2.15rem;
+}
+
+.settings-section-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.settings-section-toggle::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: .4rem;
+}
+
+.settings-section-toggle[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+
+#settings .settings-scroll > section > h2:first-of-type {
+  margin-top: 0;
+}
+
+#settings :is(.settings-jumps button, .settings-scroll):focus-visible {
+  outline: 2px solid var(--bs-primary);
+  outline-offset: -2px;
+}
+
+#settings h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 1rem 0 .75rem;
+}
+
+#settings h2:first-child {
+  margin-top: 0;
+}
+
+#settings .row {
+  --bs-gutter-x: .75rem;
+  row-gap: .5rem;
+}
+
+#settings .d-flex > div {
+  min-width: 0;
+}
+
+#settings .col-form-label {
+  width: auto;
+  margin-bottom: .25rem;
+}
+
+#settings .form-control:not([type=color]), #settings .form-select {
+  min-height: 2.15rem;
+}
+
+#settings .form-check-input {
+  font-size: 1rem;
+}
+
+.settings-status {
+  border-top: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+  font-size: .8rem;
+  min-height: 3rem;
+}
+
+#render-time, .settings-status button {
+  margin-inline-start: auto;
+}
+
+.settings-status span:empty, #render-progress:not(:empty) ~ #render-time,
+#animation-progress:not(:empty) ~ #render-time {
+  display: none;
+}
+
+#settings .settings-status:has(#animation-stop:not([hidden])) :is(#render-progress, #render-backend, #buddha-stop) {
+  display: none;
 }
 
 #settings .form-control-sm {
@@ -314,6 +440,7 @@ html.embedded-mode #mandelbrot-canvas {
 #settings .iteration-formula-field {
   font-family: monospace;
   resize: vertical;
+  max-height: 7rem;
 }
 
 #settings .iteration-z0-field {
@@ -330,18 +457,8 @@ html.embedded-mode #mandelbrot-canvas {
   }
 }
 
-#settings .container.container-sm {
-  padding-left: 0;
-  padding-right: 0.3rem;
-  overflow-x: hidden;
-  /* Bootstrap の負 margin による横スクロールを防ぐ */
-  overflow-y: hidden;
-  /* Bootstrap の負 margin によるはみ出しを防ぐ */
-}
-
-/* 設定欄内の行間を少し詰める */
 #settings .mb-2 {
-  margin-bottom: 0.25rem !important;
+  margin-bottom: .85rem !important;
 }
 
 /* 設定欄内の区切り線も詰める */
@@ -410,8 +527,6 @@ kbd {
   z-index: 1;
 }
 
-/* 現在のレイアウトは折り返し flex と min-width を使うため、細かな分岐は少なくてよい */
-
 /* フルスクリーン時はキャンバスと進捗表示を中心に見せる */
 #main:fullscreen {
   /* fullscreen 要素と描画面を同一のビューポート矩形へ固定する。
@@ -477,15 +592,9 @@ kbd {
   left: 5px;
   z-index: 2;
   border-radius: 5px;
-  /* フルスクリーン時は少し細めにする */
-  max-width: 40vw;
-  /* 画面下にはみ出さないようにし、内部だけスクロール可にする */
-  max-height: calc(100vh - 35px);
   max-height: calc(100dvh - 35px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  background-color: rgba(0, 0, 0, 0.5);
+  height: 100%;
+  background-color: rgba(20, 25, 32, .96);
   visibility: visible;
   opacity: 1;
   transition: visibility 0.1s, opacity 0.1s linear;
@@ -536,48 +645,89 @@ kbd {
   display: none;
 }
 
-/* タッチ端末では設定を画面下半分に置き、キャンバス上部を常に見せる。 */
-@media (max-width: 600px), (hover: none) and (pointer: coarse) {
-  /* 通常表示でも canvas は従来の 4:3 のまま上部に置き、設定をその直下の
-     半画面ドロワーにする。fullscreen と同じ操作性を保ちつつ重なりは作らない。 */
+@media (max-width: 959px) {
+  #quick-formula, .settings-common, .settings-toolbar, .settings-scroll, .settings-status {
+    padding-inline: .625rem;
+  }
+
+  #settings #fractalType {
+    padding-inline: .375rem 1.4rem;
+    background-position: right .25rem center;
+  }
+
+  .settings-toolbar .btn {
+    font-size: .75rem;
+    padding: .4rem;
+  }
+
+  .settings-common, .settings-grid {
+    column-gap: .4rem;
+    font-size: .8rem;
+  }
+
+  .settings-common {
+    padding-bottom: .375rem;
+    grid-template-columns: minmax(0, 1fr) 35%;
+  }
+
+  .settings-jumps {
+    padding-inline: .125rem;
+  }
+}
+
+/* 横向きの小画面は左右に並べ、設定欄の高さを確保する。 */
+@media (max-width: 959px) and (orientation: landscape) {
+  #main {
+    padding: .5rem;
+    gap: .5rem;
+  }
+
+  #settings {
+    width: clamp(320px, 52vw, 390px);
+  }
+
+  .settings-jumps button {
+    font-size: .75rem;
+  }
+
+  .settings-toolbar, .settings-status {
+    padding: .25rem .625rem;
+  }
+}
+
+@media (max-width: 539px), (max-width: 959px) and (orientation: portrait) {
   #main:not(:fullscreen):not(.fullscreen-fallback) {
+    padding: 0;
     flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
+    align-items: center;
     gap: 0;
   }
 
-  #main:not(:fullscreen):not(.fullscreen-fallback) #mandelbrot {
-    flex: 0 0 auto;
+  #main #mandelbrot:not(.fullscreen) {
+    flex: none;
     width: 100%;
-    margin: 0;
+    max-height: 42dvh;
+    max-width: 100%;
   }
 
-  #main:not(:fullscreen):not(.fullscreen-fallback) #settings {
-    --settings-content-edge-padding: 0.5rem;
-    flex: 0 0 auto;
-    align-self: stretch;
+  #main #settings:not(.fullscreen) {
     width: 100%;
-    min-width: 0;
-    max-width: none;
-    height: 50vh;
-    height: 50dvh;
-    max-height: 50vh;
-    max-height: 50dvh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-    padding-top: var(--settings-content-edge-padding);
-    padding-bottom: max(var(--settings-content-edge-padding), env(safe-area-inset-bottom));
+    flex: 1;
+    border-radius: 0;
   }
 
-  #main:not(:fullscreen):not(.fullscreen-fallback) #mandelbrot.julia-mode {
-    width: 100% !important;
-    align-self: stretch;
+  .settings-toolbar, .settings-status {
+    padding: .375rem .625rem;
+  }
+
+
+
+  .settings-jumps button {
+    font-size: clamp(.72rem, 3.25vw, .85rem);
   }
 
   #settings.fullscreen {
-    --settings-content-edge-padding: 0.5rem;
+    --settings-content-edge-padding: 0.25rem;
     top: auto;
     right: 0;
     bottom: 0;
@@ -685,37 +835,235 @@ kbd {
   white-space: nowrap;
 }
 
-#settings .settings-action-row+.settings-action-row {
-  margin-top: 0rem;
+.settings-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
-#settings .settings-action-row--secondary {
-  margin-top: 0.375rem;
+.settings-pinned {
+  flex: none;
 }
 
-#settings .image-save-support[hidden]+.settings-action-row--secondary {
-  /* 座標ボタンとアニメーションコントロールの高さの差による余白を補う。 */
-  margin-top: 4.5px;
+/* 高さが足りないときは数式も一緒にスクロールし、共通操作だけを固定する。 */
+@container settings (max-height: 540px) {
+  .settings-body {
+    display: block;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scroll-padding-top: 10rem;
+  }
+
+  .settings-pinned {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding-top: .25rem;
+    background: var(--bs-body-bg);
+  }
+
+  .settings-scroll {
+    overflow: visible;
+  }
 }
 
-#settings .settings-coordinate-control-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.25rem;
-  align-items: center;
+#quick-formula {
+  flex: none;
+  padding: 0 .85rem .65rem;
 }
 
-#settings .settings-coordinate-control-grid .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 31px;
-  line-height: 1.15;
-  white-space: nowrap;
+#quick-formula > button {
+  margin-top: .35rem;
 }
 
-#settings .settings-animation-control {
+.component-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .65rem;
+}
+
+.component-fields > div {
   min-width: 0;
+  flex: 1 1 8rem;
+}
+
+#settings .settings-jumps button.active, #rgb-channels button[aria-pressed="true"] {
+  color: var(--bs-primary-text-emphasis) !important;
+  background: var(--bs-primary-bg-subtle) !important;
+}
+
+#panel-trap h2, #panel-trap h3, #custom-heading {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.8rem), 1fr));
+  gap: .375rem;
+  margin-bottom: .75rem;
+}
+
+.swatches button {
+  font-size: .8rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  border: 2px solid transparent;
+  padding: 2px;
+  border-radius: .4rem;
+  color: inherit;
+  background: var(--bs-tertiary-bg);
+}
+
+.swatches canvas {
+  margin-bottom: .25rem;
+  display: block;
+  width: 100%;
+  height: 1.5rem;
+  border-radius: .2rem;
+}
+
+#palette-previews {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: .375rem;
+}
+
+#palette-previews canvas {
+  margin-bottom: 0;
+}
+
+.swatches button:hover {
+  border-color: var(--bs-secondary-color);
+}
+
+.swatches button[aria-pressed="true"] {
+  border-color: var(--bs-primary);
+}
+
+#editing-name {
+  margin-inline-start: .5rem;
+  font-weight: normal;
+}
+
+.palette-editor {
+  margin-block: .65rem;
+  padding: .6rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: .45rem;
+}
+
+.palette-editor summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.palette-editor[open] summary, #panel-trap h3, #custom-heading {
+  margin-bottom: .6rem;
+}
+
+#palette-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
+  gap: .5rem;
+  font-size: .85rem;
+}
+
+#palette-fields:has(> .form-switch) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#palette-fields .form-switch {
+  grid-column: 1 / -1;
+  cursor: pointer;
+}
+
+#palette-fields .condition {
+  grid-column: 1 / -1;
+}
+
+#rgb-curves {
+  display: block;
+  width: 100%;
+  border-radius: .4rem;
+  margin-block: .65rem;
+}
+
+#rgb-channels, .editor-actions {
+  display: flex;
+  gap: .375rem;
+  margin-block: .6rem;
+  flex-wrap: wrap;
+}
+
+#rgb-channels button {
+  flex: 1;
+  border: 1px solid var(--bs-border-color);
+  border-radius: .375rem;
+  background: var(--bs-tertiary-bg);
+  padding-block: .35rem;
+  color: inherit;
+}
+
+#rgb-channels button:not(:first-child)::before {
+  content: '';
+  display: inline-block;
+  width: .55rem;
+  height: .55rem;
+  border-radius: 50%;
+  margin-right: .25rem;
+  background: #ed4857;
+}
+
+#rgb-channels button:nth-child(3)::before {
+  background: #23ae65;
+}
+
+#rgb-channels button:nth-child(4)::before {
+  background: #408bff;
+}
+
+.color-adjustments {
+  display: grid;
+  grid-template-columns: minmax(6rem, 35%) minmax(0, 1fr) 4.6rem;
+  align-items: center;
+  gap: .45rem;
+  margin-block: .6rem;
+  font-size: .8125rem;
+}
+
+#settings .color-adjustments label {
+  margin: 0;
+}
+
+.color-adjustments > div {
+  justify-content: space-between;
+}
+
+#settings .editor-actions .btn {
+  flex: auto;
+  padding-inline: .4rem;
+  font-size: .8rem;
+}
+
+@media (max-height: 440px) {
+  .settings-status {
+    min-height: 2rem;
+  }
+
+  .settings-jumps button {
+    padding-block: .35rem;
+  }
+
+  #settings .settings-common .col-form-label {
+    font-size: .75rem;
+  }
 }
 
 /* 共通の設定背景が見えるようにパネルを透明にし、枠線にアクセント色を使う。 */
@@ -723,14 +1071,6 @@ kbd {
   background: transparent !important;
   border-width: 1px !important;
   border-style: solid !important;
-}
-
-.settings-outline-panel-orbit {
-  border-color: rgba(92, 227, 205, 0.72) !important;
-}
-
-.settings-outline-panel-animation {
-  border-color: rgba(124, 252, 0, 0.72) !important;
 }
 
 .palette-panel-heading {
@@ -1037,16 +1377,6 @@ kbd {
 }
 
 @media (max-width: 560px) {
-  #settings .container.container-sm {
-    padding-left: 0.3rem;
-    padding-right: 0.3rem;
-  }
-
-  #orbit-mode {
-    width: 8.25rem;
-    max-width: 100%;
-  }
-
   .site-header {
     padding-inline: 8px;
   }
@@ -1065,94 +1395,15 @@ kbd {
     font-size: 0.68rem;
   }
 
-  /* ラベルが折り返されてもスライダーの値の行がずれないようにする。 */
-  #buddhabrot-controls .buddha-value {
-    display: block;
-  }
 }
 
-@media (max-width: 1411px) {
-  #mandelbrot {
-    margin-left: 0;
-    margin-right: 0;
-  }
+#settings .settings-coordinate-row {
+  display: grid;
+  grid-template-columns: 7.25rem minmax(0, 1fr);
 }
 
-@media (max-width: 520px) {
-  #settings .settings-action-row {
-    --bs-gutter-x: 0;
-    display: grid;
-    gap: 0.25rem;
-    margin-left: 0;
-    margin-right: 0;
-  }
-
-  #settings .settings-action-row+.settings-action-row {
-    margin-top: 0.375rem;
-  }
-
-  #settings .settings-action-row>[class*="col"] {
-    width: auto;
-    max-width: none;
-    flex: initial;
-    padding-left: 0;
-    padding-right: 0;
-  }
-
-  #settings .settings-action-row--buddha {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  #settings .settings-action-row--buddha .action-col--render,
-  #settings .settings-action-row--buddha .action-col--stop,
-  #settings .settings-action-row--buddha .action-col--download,
-  #settings .settings-action-row--primary>* {
-    grid-column: 1 / -1;
-  }
-
-  #settings .settings-action-row--secondary {
-    grid-template-columns: 1fr;
-  }
-
-  #settings .image-save-support[hidden]+.settings-action-row--secondary {
-    margin-top: calc(4.5px + 0.25rem);
-  }
-
-  #settings .settings-coordinate-actions {
-    --bs-gutter-x: 0;
-    display: grid;
-    gap: 0.25rem;
-    grid-template-columns: 1fr;
-    margin-left: 0;
-    margin-right: 0;
-  }
-
-  #settings .settings-coordinate-actions>[class*="col"] {
-    width: auto;
-    max-width: none;
-    flex: initial;
-    grid-column: 1 / -1;
-    padding-left: 0;
-    padding-right: 0;
-  }
-
-  #settings .settings-coordinate-control-grid {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  #settings .settings-coordinate-row>.col-sm-2 {
-    flex: 0 0 auto;
-    width: 16.66666667%;
-  }
-
-  #settings .settings-coordinate-row>.col-sm-10 {
-    flex: 0 0 auto;
-    width: 83.33333333%;
-  }
-
-  #settings .settings-inline-stop {
-    margin-left: 0;
-  }
+#settings .settings-coordinate-row > div {
+  width: auto;
 }
 
 /* ============================================================
@@ -1180,7 +1431,7 @@ kbd {
   flex-direction: column !important;
   /* 狭い画面では中央寄せ、広い画面では後で右寄せに上書きする */
   align-items: center !important;
-  justify-content: center !important;
+  justify-content: flex-start !important;
   aspect-ratio: auto !important;
   height: auto !important;
   flex: 0 0 auto !important;
@@ -1194,13 +1445,13 @@ kbd {
 }
 
 /* Julia モード時は広幅レイアウトの固定寸法を上書きする */
-@media (min-width: 1412px) {
+@media (min-width: 960px), (min-width: 540px) and (orientation: landscape) {
   #mandelbrot.julia-mode {
-    width: min(800px, 50vw) !important;
+    width: min(800px, 44vw) !important;
     /* #main の高さいっぱいまで伸ばし、2 つのキャンバスで使い切る */
     align-self: stretch !important;
     height: 100% !important;
-    flex: 0 0 min(800px, 50vw) !important;
+    flex: 0 0 min(800px, 44vw) !important;
     /* 横並び時はキャンバスを設定欄側へ寄せる */
     align-items: flex-end !important;
   }

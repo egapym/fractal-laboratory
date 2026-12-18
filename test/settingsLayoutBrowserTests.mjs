@@ -1,0 +1,232 @@
+const result = document.getElementById('result')
+const assert = (condition, message) => {
+  if (!condition) throw new Error(message)
+}
+
+async function waitFor(check, message) {
+  const deadline = performance.now() + 15000
+  while (!check()) {
+    if (performance.now() > deadline) throw new Error(message)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
+async function checkSettings(width, height, url) {
+  const frame = document.createElement('iframe')
+  frame.style.cssText = `width:${width}px;height:${height}px;border:0`
+  frame.src = url
+  const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }))
+  document.body.append(frame)
+  try {
+    await loaded
+    const doc = frame.contentDocument
+    const get = (id) => doc.getElementById(id)
+    await waitFor(() => get('renderTimeValue').textContent.includes('ms'), 'Initial render missing')
+    const jumps = [...doc.querySelectorAll('.settings-jumps button')]
+    if (doc.documentElement.lang === 'ja') {
+      assert([...get('fractalType').options].some((option) => option.textContent === '星雲のドラゴン（ブッダブロ）'),
+        'Missing Japanese preset name')
+    }
+    const scroll = doc.querySelector('.settings-scroll')
+    const canvas = get('mandelbrot-canvas')
+    const image = canvas.toDataURL()
+    const rect = (id) => get(id).getBoundingClientRect()
+    const common = ['fractalType', 'max-iterations', 'julia-toggle', 'resetPosition', 'save-image']
+    const pinned = doc.querySelector('.settings-pinned')
+    const header = doc.querySelector('.settings-toolbar')
+    assert(rect('iterationFunction').top >= rect('fractalType').bottom &&
+      rect('iterationFunction').bottom <= rect('max-iterations').top, 'Formula is not under Fractal Type')
+    assert(!get('anim-enable') && rect('animation-panel').height > 0, 'Animation settings unavailable')
+    assert(!get('palette-dropdown') && !doc.querySelector('[data-palette="mandelbrot_custom"]'), 'Old palettes')
+    assert(!get('palette-editor').open && !get('trap-editor').open, 'Editors must start collapsed')
+    const swatches = get('palette-swatches').querySelectorAll('button')
+    assert(swatches[0].dataset.palette === 'mandelbrot' && swatches[8].dataset.palette === 'gray_scale',
+      'Unexpected palette range')
+    for (const [index, button] of swatches.entries()) {
+      const preview = button.querySelector('canvas').getBoundingClientRect()
+      assert(button.title && button.getAttribute('aria-label') === button.title &&
+        button.textContent === (index < 9 ? '' : button.title), 'Wrong label on ' + button.dataset.palette)
+      if (index < 9) {
+        assert(button.offsetHeight === swatches[0].offsetHeight &&
+          button.offsetLeft === swatches[index % 3].offsetLeft &&
+          button.offsetTop === swatches[index - index % 3].offsetTop, 'Uneven preview grid')
+      }
+      assert(preview.height >= 24 && preview.width > 0 && button.scrollWidth <= button.clientWidth,
+        'Palette preview overflow: ' + button.dataset.palette)
+    }
+    assert(get('trap-swatches').children.length === 3, 'Missing trap colors')
+    assert(rect('z0-components').top > rect('supersampling').bottom && rect('reset').top > rect('panel-trap').bottom,
+      'Formula or reset misplaced')
+    const tops = common.map((id) => rect(id).top)
+    assert(doc.documentElement.scrollWidth <= width && doc.documentElement.scrollHeight <= height, 'Page overflow')
+    const viewport = getComputedStyle(scroll).overflowY === 'auto' ? scroll : scroll.parentElement
+    assert(viewport.clientWidth === viewport.scrollWidth && viewport.scrollHeight > viewport.clientHeight, 'Panel overflow')
+    for (const [index, id] of ['orbit-toggle', 'orbit-mode', 'orbit-gradient-toggle'].entries()) {
+      const guide = rect(id)
+      const quality = rect(['gpu', 'fullres', 'supersampling'][index])
+      assert(Math.abs(guide.left - quality.left) < 1, 'Misaligned column: ' + id)
+      const mode = rect('orbit-mode')
+      assert(Math.abs(guide.top + guide.height / 2 - mode.top - mode.height / 2) < 1, 'Misaligned row: ' + id)
+    }
+    assert(jumps.length === 6 && jumps.every((button, index) =>
+      button.getAttribute('aria-controls') === scroll.children[index].id), 'Shortcut order differs from sections')
+    assert(get('panel-buddha').nextElementSibling === get('panel-trap'), 'Trap must follow Buddhabrot')
+    const reset = rect('resetPosition')
+    assert(reset.top >= Math.max(rect('max-iterations').bottom, rect('julia-toggle').bottom) &&
+      reset.bottom <= doc.querySelector('.settings-jumps').getBoundingClientRect().top &&
+      Math.abs(reset.left - rect('max-iterations').left) < 1 &&
+      Math.abs(reset.right - get('julia-toggle').closest('.settings-common > div').getBoundingClientRect().right) < 1,
+      'Coordinate reset should span both columns')
+    for (const jump of jumps) {
+      jump.click()
+      const panel = get(jump.getAttribute('aria-controls'))
+      const offset = panel.getBoundingClientRect().top - pinned.getBoundingClientRect().bottom
+      const end = doc.querySelector('.settings-status').getBoundingClientRect().top
+      assert(doc.activeElement === panel && offset >= -1 && (offset <= 1 || panel.getBoundingClientRect().bottom <= end + 1),
+        'Section shortcut failed: ' + panel.id)
+      assert(common.every((id, i) => width >= 960 ? rect(id).top === tops[i] :
+        rect(id).top >= header.getBoundingClientRect().top && rect(id).bottom <= pinned.getBoundingClientRect().bottom),
+      'Common settings not accessible')
+      assert([...scroll.children].every((section) => section.offsetHeight > 0 && !section.inert), 'Hidden section')
+    }
+    assert(canvas.toDataURL() === image, 'Scrolling changed the fractal')
+    const buddhaSection = get('buddha-section-toggle')
+    assert(buddhaSection.getAttribute('aria-expanded') === 'false' && !rect('buddha-render').height,
+      'Buddhabrot settings should start collapsed')
+    buddhaSection.click()
+    assert(buddhaSection.getAttribute('aria-expanded') === 'true' && rect('buddha-render').height > 0,
+      'Buddhabrot settings did not expand')
+    buddhaSection.click()
+    assert(!rect('buddha-render').height, 'Buddhabrot settings did not collapse')
+    assert(rect('anim-speed').height === 0, 'Animation settings should start collapsed')
+    get('anim-toggle').click()
+    assert(rect('anim-speed').height > 0, 'Animation settings did not expand')
+    get('anim-speed').value = '0.42'
+    get('anim-toggle').click()
+    get('anim-reset').click()
+    assert(get('anim-speed').value === get('anim-speed').defaultValue && get('anim-controls').hidden,
+      'Reset should preserve the collapsed state')
+    viewport.scrollTop = viewport.scrollHeight
+    assert(rect('reset').bottom + 6 <= viewport.getBoundingClientRect().bottom, 'Missing bottom spacing')
+    const initialZoom = get('coordZoom').value
+    get('coordZoom').value = '2'
+    get('applyCoords').click()
+    await waitFor(() => canvas.toDataURL() !== image, 'Zoom did not change')
+    get('resetPosition').click()
+    await waitFor(() => get('coordZoom').value === initialZoom && canvas.toDataURL() === image,
+      'Navigate reset did not restore the initial view')
+    assert(get('palette-canvas').width > 0, 'Empty palette preview')
+
+    const choose = (id) => doc.querySelector('[data-palette="' + id + '"]').click()
+    const selected = () => doc.querySelector('[data-palette][aria-pressed="true"]')?.dataset.palette
+    const edit = (input, value, event = 'input') => {
+      input.value = value
+      input.dispatchEvent(new Event(event, { bubbles: true }))
+    }
+    choose('mandelbrot')
+    assert(!get('palette-editor').open, 'Preset expanded the editor')
+    choose('rgb_waves')
+    assert(get('palette-editor').open, 'Custom palette did not expand the editor')
+    get('palette-editor').open = false
+    choose('rgb_waves')
+    assert(get('palette-editor').open, 'Reselecting a custom palette did not reopen the editor')
+    assert(canvas.toDataURL() === image, 'RGB waves should start with Mandelbrot colors')
+    for (const button of swatches) {
+      const id = button.dataset.palette
+      choose(id)
+      if (!get('wave-fields').hidden) {
+        assert(get('rgb-phase').value === '0', 'Preset was overwritten')
+        edit(get('rgb-phase'), '40')
+        assert(selected() === 'rgb_waves', 'Missing RGB transition for ' + id)
+        continue
+      }
+      const input = get('palette-fields').querySelector('input')
+      const initial = input.value
+      const value = input.type === 'text' ? 'n % 7 < 3' : '0.4'
+      edit(input, value, input.type === 'text' ? 'change' : 'input')
+      const customId = id === 'orbit_period_labels' ? 'orbit_period_custom' : id + '_custom'
+      assert(selected() === customId, 'Missing custom palette for ' + id)
+      choose(id)
+      assert(get('palette-fields').querySelector('input').value === initial, 'Preset changed for ' + id)
+      get('palette-editor').open = false
+      choose(customId)
+      assert(get('palette-editor').open, 'Editor stayed closed for ' + customId)
+      assert(get('palette-fields').querySelector('input').value === value, 'Edit lost for ' + id)
+    }
+    assert(get('custom-swatches').querySelectorAll('[data-palette^="orbit_period"]').length === 1,
+      'Expected one custom Orbit Period palette')
+    const labels = () => get('palette-fields').querySelector('[role="switch"]')
+    choose('orbit_period_custom')
+    assert(labels().checked, 'Label preset did not retain its labels')
+    labels().click()
+    assert(!labels().checked && get('palette-fields').querySelector('input').value === '0.4', 'Toggle changed colors')
+    choose('orbit_period_labels')
+    assert(labels().checked, 'Label preset changed')
+    choose('orbit_period')
+    assert(!labels().checked, 'Ordinary preset changed')
+    labels().click()
+    assert(selected() === 'orbit_period_custom' && labels().checked, 'Toggle did not activate custom palette')
+    choose('mandelbrot')
+    assert(get('rgb-phase').value === '0', 'Mandelbrot was edited')
+    edit(get('rgb-phase'), '90')
+    await waitFor(() => canvas.toDataURL() !== image, 'Palette did not change')
+    const waveImage = canvas.toDataURL()
+    get('rgb-random').click()
+    await waitFor(() => canvas.toDataURL() !== waveImage, 'Random had no effect')
+    doc.querySelector('[aria-controls="panel-trap"]').click()
+    const switchTop = rect('trap-enabled').top
+    get('trap-enabled').click()
+    assert(Math.abs(rect('trap-enabled').top - switchTop) <= 1, 'Trap switch moved')
+    assert(get('orbit-trap-panel').offsetHeight > 0, 'Custom trap hidden')
+    const mode = get('ot-mode').value
+    edit(get('ot-mode'), 'distance_farthest', 'change')
+    get('ot-reset').click()
+    assert(get('ot-mode').value === mode && get('trap-enabled').checked, 'Trap reset failed')
+    get('trap-enabled').click()
+    assert(!get('wave-fields').hidden && !get('orbit-trap-panel').offsetHeight, 'Palette not restored')
+    get('reset').click()
+    await waitFor(() => canvas.toDataURL() === image, 'Reset did not restore initial colors')
+
+    // 設定をスクロールした後も共通欄から連続描画を停止できる。
+    buddhaSection.click()
+    get('buddha-continuous').click()
+    get('buddha-render').click()
+    await waitFor(() => !get('buddha-stop').hidden && get('buddha-toggle').checked, 'Render did not start')
+    jumps[1].click()
+    get('buddha-stop').click()
+    await waitFor(() => get('buddha-stop').hidden && !get('buddha-toggle').disabled, 'Stop failed')
+    assert(get('buddha-toggle').checked, 'Stopped view was cleared')
+    get('anim-speed').value = '0.42'
+    get('buddhaMode').value = 'antibuddha'
+    get('buddha-reset').click()
+    assert(!get('buddha-toggle').checked && !get('buddha-continuous').checked &&
+      get('buddhaMode').value === 'buddha' && !get('buddha-iterations').readOnly &&
+      get('buddha-iterations').value === get('buddha-iterations').defaultValue &&
+      get('anim-speed').value === '0.42', 'Buddhabrot reset failed')
+    await waitFor(() => canvas.toDataURL() === image, 'Fractal not restored after Buddhabrot reset')
+    get('buddha-continuous').click()
+    get('buddha-render').click()
+    await waitFor(() => !get('buddha-stop').hidden && get('buddha-toggle').checked, 'Restart failed')
+    get('buddha-reset').click()
+    await waitFor(() => get('buddha-stop').hidden && !get('buddha-toggle').checked && canvas.toDataURL() === image,
+      'Reset during continuous rendering failed')
+    if (width >= 960) {
+      buddhaSection.click()
+      get('julia-toggle').click()
+      await waitFor(() => rect('julia-canvas').height > 0, 'Missing Julia canvas')
+      assert(get('buddhabrot-section').hidden, 'Julia toggle expanded Buddhabrot')
+      assert(Math.abs(rect('mandelbrot-canvas').top - rect('mandelbrot').top) < 1, 'Canvas not top aligned')
+    }
+  } finally {
+    frame.remove()
+  }
+}
+
+try {
+  await checkSettings(1280, 1200, '../')
+  await checkSettings(390, 844, '../ja/')
+  result.textContent = 'PASS: shared settings, scrolling, alignment, Julia and Stop'
+} catch (error) {
+  result.textContent = 'FAIL: ' + error.stack
+  throw error
+}

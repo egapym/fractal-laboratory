@@ -529,7 +529,7 @@ struct Spec {
   coordinateMask: u32,
   juliaCr: f32,
   juliaCi: f32,
-  ${colorSamples ? 'paletteDensity: f32, paletteRotation: f32,' : ''}
+  ${colorSamples ? 'paletteDensity: f32, paletteRotation: f32, paletteSaturation: f32,' : ''}
 };
 
 @group(0) @binding(0) var<uniform> spec: Spec;
@@ -644,7 +644,7 @@ fn convergenceSampleColor(result: IterResult) -> vec3<f32> {
   let wrapped = phase - 6.0 * floor(phase / 6.0);
   let weight = clamp(abs(wrapped - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0));
   let luminance = 0.12 + light / 560.0;
-  let rgb = vec3<f32>(luminance) + 0.82 * (weight - 0.5) * (1.0 - abs(2.0 * luminance - 1.0));
+  let rgb = vec3<f32>(luminance) + spec.paletteSaturation * (weight - 0.5) * (1.0 - abs(2.0 * luminance - 1.0));
   return floor(rgb * 255.0 + 0.5);
 }
 ` : ''}
@@ -777,6 +777,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (colorSamples) {
       specView.setFloat32(offset + 4, 2 ** (params.convergenceSupersampling.density / 10), true)
       specView.setFloat32(offset + 8, params.convergenceSupersampling.rotate / 360, true)
+      specView.setFloat32(offset + 12, params.convergenceSupersampling.saturation ?? 0.82, true)
     }
     device.queue.writeBuffer(specBuffer, 0, specData)
 

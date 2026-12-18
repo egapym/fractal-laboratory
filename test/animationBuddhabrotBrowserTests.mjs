@@ -21,7 +21,7 @@ function pixels(doc) {
 }
 
 function assertPlaybackLock(doc) {
-  for (const id of ['anim-enable', 'gpu']) {
+  for (const id of ['anim-auto-adjust', 'gpu']) {
     const toggle = doc.getElementById(id)
     assert(toggle.disabled, `${id} was enabled during playback`)
     const checked = toggle.checked
@@ -32,7 +32,7 @@ function assertPlaybackLock(doc) {
 }
 
 function assertPlaybackUnlock(doc, gpuWasDisabled) {
-  assert(!doc.getElementById('anim-enable').disabled, 'Animation toggle stayed disabled after playback')
+  assert(!doc.getElementById('anim-speed').disabled, 'Animation speed stayed disabled after playback')
   assert(doc.getElementById('gpu').disabled === gpuWasDisabled, 'GPU toggle did not return to its original availability')
 }
 async function editExposure(doc, phase) {
@@ -143,7 +143,8 @@ try {
     await waitFor(() => !doc.getElementById('buddha-toggle').disabled, 'Fixed Samples render missing')
     // 固定シードで終点画像が完全一致すれば、同じ Buddhabrot カーネル、取得矩形、パレット、色帯、露出が使われたと確認できる。
     const baseline = pixels(doc)
-    change(doc, 'anim-enable', true)
+    doc.getElementById('anim-toggle').click()
+    assert(doc.getElementById('anim-speed').offsetHeight > 0, 'Animation panel is hidden')
     change(doc, 'anim-fps', '15')
     doc.getElementById('anim-prepare').click()
     await waitFor(() => !doc.getElementById('anim-play').disabled && doc.getElementById('anim-play').textContent === 'Play',
@@ -171,7 +172,7 @@ try {
     assertPlaybackLock(doc)
     doc.getElementById('anim-play').click()
     await waitFor(() => doc.getElementById('anim-play').textContent === 'Play', 'Stop failed')
-    await waitFor(() => !doc.getElementById('anim-enable').disabled, 'Toggles did not unlock after Stop')
+    await waitFor(() => !doc.getElementById('anim-speed').disabled, 'Toggles did not unlock after Stop')
     assertPlaybackUnlock(doc, gpuWasDisabled)
     await switchView(doc, 'playback Stop')
     await editExposure(doc, 'playback Stop')
