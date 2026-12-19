@@ -299,7 +299,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   if (shouldStop()) return null
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
   const isCustom = task.fractalType === 'custom' || task.fractalType === 'julia-custom'
-  const formula = task.iterationFunction || 'z*z + c'
+  const formula = task.iterationFunction || 'z^2 + c'
   const variant = isCustom ? getQuadraticOrbitVariant(formula) : 'mandelbrot'
   const { w, h, frameTopLeft, frameBottomRight, xOffset, yOffset, frameWidth, frameHeight } = task
   const samples = Math.max(1, task.supersampling || 1)

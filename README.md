@@ -9,7 +9,7 @@ This project extends the original work by Bert Baron with advanced rendering mod
 ## Highlights
 
 - Deep zoom support with automatic algorithm switching (Float64, perturbation, extended-float perturbation)
-- Custom fractal formulas such as `z*z + c`, `sin(z) + c`, and other parser-supported expressions
+- Custom fractal formulas such as `z^2 + c`, `sin(z) + c`, and other parser-supported expressions
 - Optional WebGPU renderers for standard Mandelbrot and custom formulas
 - Experimental Buddhabrot rendering (CPU workers and WebGPU path)
 - Parallel CPU rendering with tile-based Web Workers

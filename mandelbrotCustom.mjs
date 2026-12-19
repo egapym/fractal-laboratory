@@ -38,7 +38,7 @@ function terminalSign(iter, real, imaginary, converged) {
   return quadrant | (converged ? CONVERGED_FLAG : 0)
 }
 
-const DEFAULT_FUNCTION = 'z*z + c'
+const DEFAULT_FUNCTION = 'z^2 + c'
 const DEFAULT_ESCAPE_RADIUS = 4.0
 const DEFAULT_JULIA_PARAM = 0.0
 const DEFAULT_Z0_COMPONENT = 0.0

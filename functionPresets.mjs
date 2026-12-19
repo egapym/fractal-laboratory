@@ -23,7 +23,7 @@ import { bessel, formatProgram, zetaNewton } from './formulaPresets.mjs'
  */
 export const functionPresets = [
   {
-    expr: 'z*z + c',
+    expr: 'z^2 + c',
     label: 'Mandelbrot',
     fractalType: 'mandelbrot',
     z0Real: 0,

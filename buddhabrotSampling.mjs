@@ -4,7 +4,7 @@ import { compileIterationFunction } from './customFunctionParser.mjs'
 
 // 両サンプラーとも脱出点を除くため、初回の反復で脱出しない点だけが軌道に寄与する。z1=a*c+b ならその範囲は円盤になる。
 export function getInitialBuddhabrotSamplingRange({
-  iterationFunction = 'z*z + c',
+  iterationFunction = 'z^2 + c',
   fractalType = 'custom',
   z0Components = 'both',
   z0Real = 0,

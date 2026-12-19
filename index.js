@@ -70,7 +70,7 @@ function supportsGpuIterationFunction(iterationFunction) {
   let supported = getIterationHistoryRequirements(iterationFunction).supportedOnGpu
   if (supported) {
     try {
-      compileIterationToWGSL(iterationFunction ?? 'z*z + c')
+      compileIterationToWGSL(iterationFunction ?? 'z^2 + c')
     } catch {
       supported = false
     }
@@ -320,7 +320,7 @@ const ORBIT_PERIOD_CPU_TILE_SIZE = 32
 const CPU_BATCH_SIZE = 4
 const DEFAULT_ITERATIONS = 1000
 const DEFAULT_FRACTAL_TYPE = 'mandelbrot'
-const DEFAULT_ITERATION_FUNCTION = 'z*z + c'
+const DEFAULT_ITERATION_FUNCTION = 'z^2 + c'
 const DEFAULT_FRACTAL_PRESET_VALUE = 'preset:0'
 const DEFAULT_WORKER_COUNT = Math.max(1, navigator.hardwareConcurrency || 4)
 
@@ -814,7 +814,7 @@ class Mandelbrot {
     this.useGpu = true
     this.supersampling = 0 // 0=OFF, 2=2x2, 3=3x3, 4=4x4
     this.fractalType = 'mandelbrot' // 既定のフラクタル種別
-    this.iterationFunction = 'z*z + c' // 既定の反復式
+    this.iterationFunction = 'z^2 + c' // 既定の反復式
     this.escapeRadius = 4.0 // 脱出判定に使う半径（0-4）
 
     this.palette = []
@@ -874,7 +874,7 @@ class Mandelbrot {
     if (!this.shownErrors.has(errorMessage)) {
       this.shownErrors.add(errorMessage)
       this.logError('Custom Function Error', errorMessage)
-      console.info('デフォルトのマンデルブロ集合 (z*z + c) を使用します。')
+      console.info('デフォルトのマンデルブロ集合 (z^2 + c) を使用します。')
       DOMHelpers.setIterationFunctionError(true)
     }
   }
@@ -1750,7 +1750,7 @@ class JuliaRenderer {
     this.precision = 64
     // フラクタル種別と反復関数もメイン側に合わせる
     this.fractalType = 'julia'
-    this.iterationFunction = 'z*z + c'
+    this.iterationFunction = 'z^2 + c'
     this._lastOrbitTrapGpuRenderKey = null
 
     // 固定ビュー: center (0,0), zoom 1
@@ -3381,7 +3381,7 @@ function getBuddhaSamplingRange(renderer, kind) {
   }
   // Initial View は式から求めた取得領域を画面座標へ変換して使う。
   const range = getInitialBuddhabrotSamplingRange({
-    iterationFunction: renderer.iterationFunction || 'z*z + c',
+    iterationFunction: renderer.iterationFunction || 'z^2 + c',
     fractalType: kind === 'julia' ? 'julia-custom' : renderer.fractalType,
     z0Components: renderer.z0Components,
     z0Real: Number(document.getElementById('z0-real')?.value || 0),
@@ -3718,7 +3718,7 @@ function syncJuliaRendererSettingsFromMain() {
     renderer.iterationFunction = fractal.iterationFunction
   } else {
     renderer.fractalType = 'julia'
-    renderer.iterationFunction = 'z*z + c'
+    renderer.iterationFunction = 'z^2 + c'
   }
   renderer.syncSettings()
   const juliaC = getCurrentJuliaCFromMain()
@@ -3741,7 +3741,7 @@ function getBuddhabrotTargetSnapshot() {
       canvas: juliaCanvasElement,
       renderer,
       fractalType: renderer.fractalType || 'julia',
-      iterationFunction: renderer.iterationFunction || 'z*z + c',
+      iterationFunction: renderer.iterationFunction || 'z^2 + c',
       juliaComponents: juliaC.components,
       juliaRe: juliaC.re,
       juliaIm: juliaC.im,
@@ -5782,7 +5782,7 @@ const FractalStateHelpers = {
     const renderer = isJuliaTarget ? juliaState.renderer : fractal
     const juliaC = isJuliaTarget ? getCurrentJuliaCFromMain() : null
     const juliaType = selectedFractalType() === 'custom' ? 'julia-custom' : 'julia'
-    const juliaIterationFunction = selectedFractalType() === 'custom' ? fractal.iterationFunction : 'z*z + c'
+    const juliaIterationFunction = selectedFractalType() === 'custom' ? fractal.iterationFunction : 'z^2 + c'
     const curCenterX = fxpToDecimalString(renderer.center[0], 30)
     const curCenterY = fxpToDecimalString(renderer.center[1], 30)
 
@@ -7345,7 +7345,7 @@ function parseDecimalString(str, scale = 60) {
 /** 現在の反復式をコンパイルし、失敗時は z^2+c に戻す。 */
 function _getIterFn() {
   try {
-    return compileIterationFunction(DOM.iterationFunctionInput?.value || 'z*z + c')
+    return compileIterationFunction(DOM.iterationFunctionInput?.value || 'z^2 + c')
   } catch (_e) {
     return (zr, zi, cr, ci) => [zr * zr - zi * zi + cr, 2 * zr * zi + ci]
   }
@@ -7459,7 +7459,7 @@ function _getOrbitBailout(renderer = fractal) {
 /**
  * 指定した高精度複素点での Mandelbrot 軌道を BigInt 演算で求める。
  * 深いズームで Float64 では区別できない近接ピクセルも正確に判定できる。
- * 標準 Mandelbrot（z0=0、iterFn=z*z+c）でのみ有効。
+ * 標準 Mandelbrot（z0=0、iterFn=z^2+c）でのみ有効。
  * @param {FxP} cReFxp - c の実部
  * @param {FxP} cImFxp - c の虚部
  * @param {number} bailout - 描画側と同じ脱出判定値

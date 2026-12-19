@@ -70,10 +70,10 @@ function _splitF32(value) {
 }
 
 function _isDefaultMandelbrotIteration(iterationFunction) {
-  const expr = String(iterationFunction || 'z*z + c')
+  const expr = String(iterationFunction || 'z^2 + c')
     .replace(/\s+/g, '')
     .toLowerCase()
-  return expr === 'z*z+c' || expr === 'c+z*z'
+  return expr === 'z^2+c' || expr === 'z*z+c' || expr === 'c+z*z'
 }
 
 function _createPackedBitmap(bitmapData, width, height) {
@@ -192,7 +192,7 @@ export class OrbitTrapWebGPU {
 
     const iteration =
       task.fractalType === 'custom' || task.fractalType === 'julia-custom'
-        ? compileIterationToWGSL(task.iterationFunction || 'z*z + c')
+        ? compileIterationToWGSL(task.iterationFunction || 'z^2 + c')
         : { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
     const pipeline = await this._getPipeline(device, iteration)
     const bitmapBuffer = this._ensureBitmapBuffer(device, trapSpec)

@@ -120,7 +120,7 @@ export class MandelbrotCustomWebGPU {
     this.p = p
     this.ctx = ctx
     this.errorCallback = errorCallback
-    this.iterationFunction = 'z*z + c' // 既定値
+    this.iterationFunction = 'z^2 + c' // 既定値
     // 実際に使える GPU / device があるかどうかを保持する
     this.available = true
     this.devicePromise = options.devicePromise || this.initGpu()
@@ -182,7 +182,7 @@ export class MandelbrotCustomWebGPU {
     }
     this.currentTask = task.jobToken
 
-    this.iterationFunction = task.iterationFunction || 'z*z + c'
+    this.iterationFunction = task.iterationFunction || 'z^2 + c'
     this.max_iter = task.maxIter
     const w = task.w
     const h = task.h
