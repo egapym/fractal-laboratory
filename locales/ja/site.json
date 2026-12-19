@@ -66,7 +66,7 @@
     "Julia Set": "ジュリア集合",
     "Toggle Julia set mode": "ジュリア集合の表示を切り替えます",
     "Reset Julia canvas position and zoom to initial values": "ジュリア集合の表示位置と拡大率を元に戻します",
-    "With z0 fixed at zero and Orbit Trap off, Mandelbrot has no fixed zoom limit. Available memory and computation time determine how far you can zoom.": "z0 を 0 に固定し、軌道トラップをオフにしたマンデルブロ集合には、拡大倍率の上限を設けていません。実際にどこまで拡大できるかは、使えるメモリと計算時間に左右されます。",
+    "With z0 fixed at zero and Orbit Trap off, Mandelbrot has no fixed zoom limit. Available memory and computation time determine how far you can zoom.": "マンデルブロ集合は、z0 = 0 で軌道トラップがオフのとき、メモリと計算時間が許す限り拡大できます。",
     "Other formulas support up to 10": "他の反復式では、CPUで最大10",
     "× on CPU or 10": "倍、WebGPUで最大10",
     "× on WebGPU.": "倍です。",
