@@ -344,6 +344,8 @@ html.embedded-mode #mandelbrot-canvas {
 .settings-jumps button {
   display: grid;
   justify-items: center;
+  white-space: nowrap;
+  line-height: 1.05rem;
   gap: .3rem;
   border: none;
   background: transparent;
@@ -351,6 +353,14 @@ html.embedded-mode #mandelbrot-canvas {
   font-size: .7rem;
   font-weight: 500;
   color: #b3b9c2;
+}
+
+/* 日本語の長い見出しも、英語と同じ等幅の枠内に一行で収める。 */
+@media (min-width: 960px) {
+  :lang(ja) .settings-jumps button {
+    padding-inline: 0;
+    font-size: min(.7rem, 2.34cqw);
+  }
 }
 
 .settings-jumps .tool-icon {
