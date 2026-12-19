@@ -107,24 +107,8 @@ export const functionPresets = [
   { expr: '(|Re(z)| - i*|Im(z)|) * conj(c) + c', z0Real: 0, z0Imag: 0 },
   { expr: 'conj(z) * sin(z) + c', z0Real: 0, z0Imag: 0 },
   { expr: 'sin(z) * (1 + |z|) + c', z0Real: 0, z0Imag: 0 },
-  {
-    expr: 'sqrt(cos(z * i) ^ pi) + c * conj(ln((Re(c) - i*Im(c)) ^ e)) / (c / e)',
-    z0Real: 0,
-    z0Imag: 0,
-  },
-  {
-    expr: 'sin(|Re(z)| + i*Im(c)) * conj(z) + exp(-i*|z|) * c',
-    z0Real: 0,
-    z0Imag: 0,
-  },
-
   { expr: 'z^(z/c) + c', z0Real: 0, z0Imag: 0 },
   { expr: 'z/(c+1) + c', z0Real: 0, z0Imag: 0, coordX: -1, coordY: 0 },
-  {
-    expr: '(1.000333 * conj(z)^3) - (0.000333 * conj(z)^2 * i) - (0.932635 * conj(z)) + (0.361745 * conj(z) * i) + c',
-    z0Real: 0,
-    z0Imag: 0,
-  },
   { expr: 'c*(z+1/z)', z0Real: 1, z0Imag: 0 },
   { expr: 'z*z / c*c', z0Real: 1, z0Imag: 0 },
   { expr: 'z*z + 0.5/c', z0Real: 0, z0Imag: 0, coordX: 0.5, coordY: 0 },
@@ -133,11 +117,6 @@ export const functionPresets = [
   { expr: 'exp((z^2-1.00001*z)/c^3)', z0Real: 0, z0Imag: 0 },
   { expr: 'c/z^(c/z)', z0Real: 0, z0Imag: 0 },
   {
-    expr: 'conj(z) * (|Re(c)| + i*|Im(c)|) + sin(Re(z) ^ 2) + ((z^c)/(z+c))^(0.1) + 0.05/(c*0.14)',
-    z0Real: 0,
-    z0Imag: 0,
-  },
-  {
     expr: '(1/z)*(1/z) + z/c',
     z0Real: 1,
     z0Imag: 0,
@@ -145,6 +124,6 @@ export const functionPresets = [
   { expr: 'i*z*Re(|c|) + c' },
   { expr: '((1/z)/c)*(z+1/z)', z0Real: 1, z0Imag: 0 },
   { expr: 'conj(c/z)^2 + z', z0Real: 1, z0Imag: 0 },
-  { expr: 'rotate(c,-n)*(z+1/z)', label: 'Nebula Dragon(Buddhabrot)', z0Real: 1, z0Imag: 0 },
   { expr: 'c^2*(z^2+1/(2*z^2))', z0Real: 1, z0Imag: 0 },
+  { expr: 'rotate(c,-n)*(z+1/z)', label: 'Nebula Dragon(Buddhabrot)', z0Real: 1, z0Imag: 0 },
 ]
