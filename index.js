@@ -2585,6 +2585,80 @@ function setSettingsSectionExpanded(toggle, expanded) {
   toggle.setAttribute('aria-expanded', String(expanded))
 }
 
+function initSettingsKeyboard(settings, body, mobile) {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  const app = document.body
+  let width = 0
+  let shift = 0
+  let releaseTimer = null
+
+  function release() {
+    clearTimeout(releaseTimer)
+    releaseTimer = null
+    width = 0
+    shift = 0
+    settings.classList.remove('editing')
+    settings.style.removeProperty('translate')
+    app.style.removeProperty('--app-height')
+  }
+
+  function scheduleRelease() {
+    clearTimeout(releaseTimer)
+    releaseTimer = setTimeout(release, 350)
+  }
+
+  function adjust() {
+    if (!width) return
+    if (!mobile.matches || width !== window.innerWidth) {
+      release()
+      return
+    }
+    // iOS のキーボード収納中は最後の画面変化から待ち直す。
+    if (releaseTimer !== null) scheduleRelease()
+
+    // 設定欄の寸法は変えず、キーボードの上にスクロール領域を移す。
+    const bounds = body.getBoundingClientRect()
+    const top = bounds.top - shift
+    const bottom = bounds.bottom - shift
+    const visibleBottom = viewport.offsetTop + viewport.height
+    shift = Math.min(0, visibleBottom - bottom)
+    if (top + shift < viewport.offsetTop) shift = viewport.offsetTop - top
+    settings.style.translate = `0 ${shift}px`
+
+    const field = document.activeElement
+    if (releaseTimer !== null || !body.contains(field)) return
+    // Safari の自動スクロール後にも、入力欄と直前のラベルを見える位置に戻す。
+    const rect = field.getBoundingClientRect()
+    const space = Math.min(bounds.height, viewport.height)
+    const margin = Math.min(24, Math.max(0, space - rect.height - 4))
+    const start = top + shift + margin
+    const end = top + shift + space - 4
+    if (rect.bottom > end) body.scrollTop += rect.bottom - end
+    else if (rect.top < start) body.scrollTop += rect.top - start
+  }
+
+  body.addEventListener('focusin', (event) => {
+    if (!mobile.matches || !event.target.matches('textarea, input[type=text], input[type=number], input:not([type])')) return
+    clearTimeout(releaseTimer)
+    releaseTimer = null
+    if (!width) {
+      // キーボード開閉中の dvh の変化で描画バッファが作り直されるのを防ぐ。
+      width = window.innerWidth
+      settings.classList.add('editing')
+      app.style.setProperty('--app-height', `${app.getBoundingClientRect().height}px`)
+    }
+    requestAnimationFrame(adjust)
+  })
+  body.addEventListener('focusout', () => {
+    // 次の入力欄へのフォーカス移動とキーボードの収納を待つ。
+    if (width) scheduleRelease()
+  })
+  viewport.addEventListener('resize', adjust)
+  viewport.addEventListener('scroll', adjust)
+  window.addEventListener('resize', adjust)
+}
+
 function initSettingsNavigation() {
   for (const toggle of document.querySelectorAll('.settings-section-toggle')) {
     toggle.addEventListener('click', () => {
@@ -2597,7 +2671,26 @@ function initSettingsNavigation() {
   const navigation = document.querySelector('.settings-jumps')
   const jumps = [...navigation.querySelectorAll('button')]
   const sections = jumps.map((button) => document.getElementById(button.getAttribute('aria-controls')))
+  const mobile = matchMedia('(max-width: 959px)')
+  const preview = document.getElementById('julia-mb-preview-wrap')
   let selected = 0
+
+  // 画面幅に応じてメニューとプレビューの位置を切り替える。
+  function arrangeSettings() {
+    if (mobile.matches) {
+      body.before(navigation)
+      body.prepend(preview)
+    } else {
+      pinned.append(navigation)
+      document.getElementById('panel-explore').prepend(preview)
+    }
+    body.scrollTop = scroll.scrollTop = 0
+    updateCurrentSection()
+  }
+
+  mobile.addEventListener('change', arrangeSettings)
+  arrangeSettings()
+  initSettingsKeyboard(document.getElementById('settings'), body, mobile)
 
   function scrollTarget() {
     return getComputedStyle(body).overflowY === 'auto' ? body : scroll
@@ -2608,10 +2701,10 @@ function initSettingsNavigation() {
     const top = navigation.getBoundingClientRect().bottom + 1
     // 末尾では見出しを上端まで移動できないため、表示中の移動先を優先する。
     const atEnd = target.scrollHeight - target.scrollTop <= target.clientHeight + 1
-    if (!atEnd || sections[selected].getBoundingClientRect().top < top - 2) {
-      selected = 0
+    if (!atEnd || !jumps[selected]?.offsetHeight || sections[selected].getBoundingClientRect().top < top - 2) {
+      selected = jumps.findIndex((button) => button.offsetHeight)
       for (const [index, section] of sections.entries()) {
-        if (section.getBoundingClientRect().top <= top) selected = index
+        if (jumps[index].offsetHeight && section.getBoundingClientRect().top <= top) selected = index
       }
     }
     for (const [index, button] of jumps.entries()) {
@@ -2630,9 +2723,9 @@ function initSettingsNavigation() {
       const section = sections[index]
       // 高さが小さい画面ではナビゲーションだけが固定される。
       const target = scrollTarget()
-      const offset = target === body ? pinned.offsetHeight || navigation.offsetHeight : 0
+      const offset = target === body && !mobile.matches ? pinned.offsetHeight || navigation.offsetHeight : 0
       const top = target.getBoundingClientRect().top + offset
-      if (section.id === 'panel-explore') target.scrollTop = 0
+      if (!mobile.matches && section.id === 'panel-explore') target.scrollTop = 0
       else target.scrollTop += section.getBoundingClientRect().top - top
       section.focus({ preventScroll: true })
       selected = index
@@ -5277,7 +5370,7 @@ function updateAnimationUi() {
   if (busy && !animationControlsLocked) {
     animationControlsLocked = true
     for (const control of document.querySelectorAll(
-      '#settings input, #settings select, #settings button, #settings textarea',
+      '#settings input, #settings select, #settings button, #settings textarea, #fullscreen',
     )) {
       if (exceptions.has(control.id) || control.closest('.settings-jumps')) continue
       if (!animationLockedControls.has(control)) animationLockedControls.set(control, control.disabled)
@@ -5543,7 +5636,7 @@ function initAnimationControls() {
           !allowed &&
           (target.closest?.('canvas, .canvas-wrap') ||
             (!['wheel', 'touchstart', 'touchmove', 'pointermove', 'mousemove'].includes(type) &&
-              target.closest?.('#settings')))
+              target.closest?.('#settings, #fullscreen')))
         ) {
           event.preventDefault()
           event.stopImmediatePropagation()
@@ -8955,6 +9048,9 @@ function applyFullscreenState() {
   const active = isFullscreenActive()
   const main = document.getElementById('main')
   main?.classList.toggle('fullscreen-fallback', appFullscreenFallbackActive)
+  const label = t(active ? 'Exit fullscreen' : 'Fullscreen')
+  DOM.fullScreenButton.title = label
+  DOM.fullScreenButton.setAttribute('aria-label', label)
   for (const element of ELEMENTS_WITH_FS_CLASS) {
     document.getElementById(element)?.classList.toggle('fullscreen', active)
   }
@@ -10802,7 +10898,10 @@ function showJuliaPreview() {
   if (mbWrap && previewCol && mbWrap.parentElement !== previewCol) {
     previewCol.appendChild(mbWrap)
   }
-  if (previewWrap) previewWrap.removeAttribute('hidden')
+  if (previewWrap) {
+    previewWrap.removeAttribute('hidden')
+    if (previewWrap.parentElement.matches('.settings-body')) previewWrap.parentElement.scrollTop = 0
+  }
 }
 
 function hideJuliaPreview() {

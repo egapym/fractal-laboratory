@@ -80,6 +80,12 @@
             <path class="panel-arrow" d="m8 9 3 3-3 3" />
           </svg>
         </button>
+        <button id="fullscreen" type="button" aria-label="Fullscreen" title="Fullscreen">
+          <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path class="expand-view" d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
+            <path class="shrink-view" d="M9 4v5H4m11-5v5h5M4 15h5v5m6 0v-5h5" />
+          </svg>
+        </button>
         <!-- Julia モードで表示するキャンバス -->
         <div id="julia-section" hidden>
           <div class="canvas-wrap julia-canvas-wrap">
@@ -112,9 +118,35 @@
           >
             <option value="preset:-1" data-preset-index="-1" disabled>custom</option>
           </select>
-          <button class="btn btn-outline-secondary btn-sm" id="fullscreen" title="Toggle fullscreen mode.">
-            <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>Fullscreen
-          </button>
+          <div id="julia-controls">
+            <label
+              for="julia-toggle"
+              class="col-form-label text-nowrap py-0 d-block"
+              data-bs-toggle="tooltip"
+              data-bs-placement="left"
+              title="Use the main view center for the fixed components of c and the Julia pixel for the rest"
+              >Julia Set</label
+            >
+            <div class="d-flex align-items-center py-1">
+              <div class="form-check form-switch m-0">
+                <input
+                  id="julia-toggle"
+                  class="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  title="Toggle Julia set mode"
+                />
+              </div>
+              <button
+                id="julia-reset"
+                class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-1"
+                title="Reset Julia canvas position and zoom to initial values"
+                hidden
+              >
+                ↺
+              </button>
+            </div>
+          </div>
           <button
             class="btn btn-primary btn-sm"
             id="save-image"
@@ -132,7 +164,7 @@
           <button type="button" id="dismiss-image-save-support" class="btn-close" aria-label="Dismiss support message"></button>
         </div>
         <div class="settings-body">
-        <div id="quick-formula">
+        <div id="quick-formula" tabindex="-1">
           <label
             for="iterationFunction"
             class="col-form-label py-0 text-nowrap"
@@ -197,39 +229,12 @@
               />
             </div>
           </div>
-          <div>
-            <label
-              for="julia-toggle"
-              class="col-form-label text-nowrap py-0 d-block"
-              data-bs-toggle="tooltip"
-              data-bs-placement="left"
-              title="Use the main view center for the fixed components of c and the Julia pixel for the rest"
-              >Julia Set</label
-            >
-            <div class="d-flex align-items-center py-1">
-              <div class="form-check form-switch m-0">
-                <input
-                  id="julia-toggle"
-                  class="form-check-input"
-                  type="checkbox"
-                  role="switch"
-                  title="Toggle Julia set mode"
-                />
-              </div>
-              <button
-                id="julia-reset"
-                class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-1"
-                title="Reset Julia canvas position and zoom to initial values"
-                hidden
-              >
-                ↺
-              </button>
-            </div>
-          </div>
           <button id="resetPosition" type="button" class="btn btn-outline-secondary btn-sm w-100"
             title="Reset coordinates and zoom to initial values"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/></svg>Reset Coordinates</button>
         </div>
         <nav class="settings-jumps" aria-label="Explorer settings">
+          <button type="button" aria-controls="julia-mb-preview-wrap">Fractal View</button>
+          <button type="button" aria-controls="quick-formula">Formula</button>
           <button type="button" aria-controls="panel-explore"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>Explore</button>
           <button type="button" aria-controls="panel-colors"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c3 0 0-4 3-5s6 1 6-4a9 9 0 0 0-9-9ZM7 12h.5M9 8h.5M14 7.5h.5M17 11h.5"/></svg>Coloring</button>
           <button type="button" aria-controls="panel-navigate"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 2v5m0 10v5M2 12h5m10 0h5M12 12h.1"/></svg>Navigate</button>
@@ -241,7 +246,7 @@
         <div class="settings-scroll" tabindex="0">
           <section id="panel-explore" tabindex="-1">
             <!-- Julia モードで設定内に表示する Mandelbrot のプレビュー -->
-            <div id="julia-mb-preview-wrap" class="mb-2 row" hidden>
+            <div id="julia-mb-preview-wrap" tabindex="-1" class="mb-2 row" hidden>
               <div class="col col-sm-12" id="julia-mb-preview-col">
                 <label class="col-form-label py-0" style="font-size: 0.82em; opacity: 0.7">Fractal View</label>
                 <!-- 全画面の Julia モードでは #mandelbrot-canvas-wrap をここに移す。 -->
@@ -532,7 +537,7 @@
                 />
               </div>
             </div>
-            <div class="mb-2 row align-items-center settings-coordinate-row">
+            <div class="row align-items-center settings-coordinate-row">
               <div class="col col-sm-2">
                 <label for="coordZoom">Zoom</label>
               </div>
@@ -989,8 +994,8 @@
 </div>
 <!-- /orbit-trap-panel -->
           </section>
-            <hr />
-            <div class="d-flex gap-2 pb-2">
+            <hr class="mb-0" />
+            <div class="settings-reset">
               <button
                 id="reset"
                 class="btn btn-outline-danger btn-sm"

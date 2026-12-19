@@ -22,7 +22,37 @@ async function checkSettings(width, height, url) {
     const doc = frame.contentDocument
     const get = (id) => doc.getElementById(id)
     await waitFor(() => get('renderTimeValue').textContent.includes('ms'), 'Initial render missing')
-    const jumps = [...doc.querySelectorAll('.settings-jumps button')]
+    const mobile = width < 960
+    const navigation = doc.querySelector('.settings-jumps')
+    const visibleJumps = () => [...navigation.querySelectorAll('button')].filter((button) => button.offsetHeight)
+    const jumps = visibleJumps()
+    const style = frame.contentWindow.getComputedStyle
+    const actionSpacing = style(get('applyCoords')).marginTop
+    const toolbarStyle = style(doc.querySelector('.settings-toolbar'))
+    assert(toolbarStyle.paddingTop === actionSpacing && toolbarStyle.paddingBottom === actionSpacing,
+      'Uneven toolbar spacing')
+    function checkShortcutSpacing() {
+      const shortcuts = visibleJumps()
+      for (const button of shortcuts) {
+        const { paddingTop, paddingBottom } = style(button)
+        assert(paddingTop === '4px' && paddingBottom === '4px', 'Uneven shortcut spacing')
+      }
+      const rows = new Map()
+      for (const button of shortcuts) {
+        const bounds = button.getBoundingClientRect()
+        if (!rows.has(bounds.top)) rows.set(bounds.top, [])
+        rows.get(bounds.top).push(bounds)
+      }
+      const counts = [...rows.values()].map((row) => row.length)
+      const expected = mobile ? (get('julia-toggle').checked ? [4, 4] : [3, 4]) : [6]
+      assert(counts.join() === expected.join(), 'Unexpected number of shortcuts per row')
+      for (const row of rows.values()) {
+        const width = navigation.clientWidth / row.length
+        assert(row.every((bounds) => Math.abs(bounds.width - width) < 1),
+          'Each row must divide the full width evenly')
+      }
+    }
+    checkShortcutSpacing()
     if (doc.documentElement.lang === 'ja') {
       assert([...get('fractalType').options].some((option) => option.textContent === '星雲のドラゴン（ブッダブロ）'),
         'Missing Japanese preset name')
@@ -32,7 +62,6 @@ async function checkSettings(width, height, url) {
     const image = canvas.toDataURL()
     const rect = (id) => get(id).getBoundingClientRect()
     const common = ['fractalType', 'max-iterations', 'z0-real', 'z0-imag', 'julia-toggle', 'resetPosition', 'save-image']
-    const pinned = doc.querySelector('.settings-pinned')
     const header = doc.querySelector('.settings-toolbar')
     assert(rect('iterationFunction').top >= rect('fractalType').bottom &&
       rect('iterationFunction').bottom <= rect('max-iterations').top, 'Formula is not under Fractal Type')
@@ -57,7 +86,6 @@ async function checkSettings(width, height, url) {
     assert(get('trap-swatches').children.length === 3, 'Missing trap colors')
     assert(rect('z0-components').top > rect('supersampling').bottom && rect('reset').top > rect('panel-trap').bottom,
       'Formula or reset misplaced')
-    const tops = common.map((id) => rect(id).top)
     assert(doc.documentElement.scrollWidth <= width && doc.documentElement.scrollHeight <= height, 'Page overflow')
     const viewport = getComputedStyle(scroll).overflowY === 'auto' ? scroll : scroll.parentElement
     assert(viewport.clientWidth === viewport.scrollWidth && viewport.scrollHeight > viewport.clientHeight, 'Panel overflow')
@@ -68,36 +96,79 @@ async function checkSettings(width, height, url) {
       const mode = rect('orbit-mode')
       assert(Math.abs(guide.top + guide.height / 2 - mode.top - mode.height / 2) < 1, 'Misaligned row: ' + id)
     }
-    assert(jumps.length === 6 && jumps.every((button, index) =>
-      button.getAttribute('aria-controls') === scroll.children[index].id), 'Shortcut order differs from sections')
+    const targets = [...scroll.querySelectorAll(':scope > section')].map((section) => section.id)
+    if (mobile) targets.unshift('quick-formula')
+    assert(jumps.length === targets.length && jumps.every((button, index) =>
+      button.getAttribute('aria-controls') === targets[index]), 'Shortcut order differs from sections')
     assert(get('panel-buddha').nextElementSibling === get('panel-trap'), 'Trap must follow Buddhabrot')
     const iterations = rect('max-iterations')
     const real = rect('z0-real')
     const imaginary = rect('z0-imag')
     const juliaToggle = rect('julia-toggle')
-    assert(iterations.right <= real.left && real.right <= imaginary.left && imaginary.right <= juliaToggle.left &&
+    assert(iterations.right <= real.left && real.right <= imaginary.left &&
       Math.abs(iterations.top - real.top) < 1 && Math.abs(real.top - imaginary.top) < 1,
-      'Max iterations and z0 must share a row before Julia Set')
+      'Max iterations and z0 must share a row')
+    assert(header.contains(get('julia-toggle')) && rect('fractalType').right <= juliaToggle.left &&
+      juliaToggle.right <= rect('save-image').left, 'Julia must sit between the preset and Save Image')
+    function checkFullscreenPlacement() {
+      const button = rect('fullscreen')
+      const menu = rect('menu-toggle')
+      assert(mobile ? !button.width : button.width > 0 && button.right === menu.right && button.top >= menu.bottom,
+        'Wrong fullscreen placement')
+    }
+    checkFullscreenPlacement()
+    if (mobile) {
+      // キーボード表示中の段階的な高さ変更と入力欄の移動を再現する。
+      const initialHeight = canvas.height
+      const initialTop = rect('settings').top
+      for (const [id, h] of [['max-iterations', 580], ['max-iterations', 420], ['iterationFunction', 420]]) {
+        get(id).focus()
+        frame.style.height = h + 'px'
+        await waitFor(() => {
+          const panel = viewport.getBoundingClientRect()
+          const field = rect(id)
+          return field.top >= Math.max(0, panel.top) && field.bottom <= Math.min(h, panel.bottom)
+        }, 'Focused field outside panel: ' + id)
+        assert(canvas.height === initialHeight && rect('mandelbrot-canvas').height === initialHeight,
+          'Keyboard resized canvas')
+      }
+      // 収納がフォーカス解除から350msを超えても、途中でバッファを消去しない。
+      const changes = []
+      const observer = new MutationObserver((records) => changes.push(...records))
+      observer.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] })
+      doc.activeElement.blur()
+      for (const h of [460, 510, 570, 620, height]) {
+        frame.style.height = h + 'px'
+        await new Promise((resolve) => setTimeout(resolve, 120))
+      }
+      await waitFor(() => rect('settings').top === initialTop && !get('settings').classList.contains('editing'),
+        'Settings did not return after blur')
+      observer.disconnect()
+      assert(changes.length === 0, 'Keyboard dismissal resized canvas buffer')
+      assert(canvas.toDataURL() === image, 'Keyboard changed canvas pixels')
+      viewport.scrollTop = 0
+    }
     const reset = rect('resetPosition')
     assert(reset.top >= Math.max(rect('max-iterations').bottom, rect('julia-toggle').bottom) &&
-      reset.bottom <= doc.querySelector('.settings-jumps').getBoundingClientRect().top &&
+      (mobile || reset.bottom <= navigation.getBoundingClientRect().top) &&
       Math.abs(reset.left - rect('max-iterations').left) < 1 &&
-      Math.abs(reset.right - get('julia-toggle').closest('.settings-common > div').getBoundingClientRect().right) < 1,
+      Math.abs(reset.right - imaginary.right) < 1,
       'Coordinate reset should span all columns')
-    for (const jump of jumps) {
+    function checkJump(jump) {
+      const tops = common.map((id) => rect(id).top)
       jump.click()
       const panel = get(jump.getAttribute('aria-controls'))
-      assert(jumps.filter((item) => item.hasAttribute('aria-current')).length === 1 &&
+      assert(visibleJumps().filter((item) => item.hasAttribute('aria-current')).length === 1 &&
         jump.getAttribute('aria-current') === 'location', 'Wrong active shortcut: ' + panel.id)
-      const offset = panel.getBoundingClientRect().top - pinned.getBoundingClientRect().bottom
+      const offset = panel.getBoundingClientRect().top - navigation.getBoundingClientRect().bottom
       const end = doc.querySelector('.settings-status').getBoundingClientRect().top
       assert(doc.activeElement === panel && offset >= -1 && (offset <= 1 || panel.getBoundingClientRect().bottom <= end + 1),
         'Section shortcut failed: ' + panel.id)
-      assert(common.every((id, i) => width >= 960 ? rect(id).top === tops[i] :
-        rect(id).top >= header.getBoundingClientRect().top && rect(id).bottom <= pinned.getBoundingClientRect().bottom),
-      'Common settings not accessible')
+      assert(common.every((id, i) => (mobile && !header.contains(get(id))) || rect(id).top === tops[i]),
+        'Fixed settings moved')
       assert([...scroll.children].every((section) => section.offsetHeight > 0 && !section.inert), 'Hidden section')
     }
+    jumps.forEach(checkJump)
     assert(canvas.toDataURL() === image, 'Scrolling changed the fractal')
     const buddhaSection = get('buddha-section-toggle')
     assert(buddhaSection.getAttribute('aria-expanded') === 'false' && !rect('buddha-render').height,
@@ -116,7 +187,19 @@ async function checkSettings(width, height, url) {
     assert(get('anim-speed').value === get('anim-speed').defaultValue && get('anim-controls').hidden,
       'Reset should preserve the collapsed state')
     viewport.scrollTop = viewport.scrollHeight
-    assert(rect('reset').bottom + 6 <= viewport.getBoundingClientRect().bottom, 'Missing bottom spacing')
+    const spacing = reset.top - real.bottom
+    const apply = rect('applyCoords')
+    const resetAll = rect('reset')
+    const gaps = [
+      doc.querySelector('.settings-common').getBoundingClientRect().bottom - rect('resetPosition').bottom,
+      apply.top - rect('coordZoom').bottom,
+      rect('animation-panel').top - apply.bottom,
+      resetAll.top - scroll.querySelector(':scope > hr').getBoundingClientRect().bottom,
+      get('reset').parentElement.getBoundingClientRect().bottom - resetAll.bottom,
+    ]
+    assert(spacing >= 6 && gaps.every((gap) => Math.abs(gap - spacing) < 0.1), 'Uneven button spacing')
+    // スクロール位置の丸めによる端数を許容する。
+    assert(Math.abs(viewport.getBoundingClientRect().bottom - resetAll.bottom - spacing) < 1, 'Missing bottom spacing')
     const initialZoom = get('coordZoom').value
     get('coordZoom').value = '2'
     get('applyCoords').click()
@@ -204,7 +287,7 @@ async function checkSettings(width, height, url) {
     get('buddha-continuous').click()
     get('buddha-render').click()
     await waitFor(() => !get('buddha-stop').hidden && get('buddha-toggle').checked, 'Render did not start')
-    jumps[1].click()
+    navigation.querySelector('[aria-controls="panel-colors"]').click()
     get('buddha-stop').click()
     await waitFor(() => get('buddha-stop').hidden && !get('buddha-toggle').disabled, 'Stop failed')
     assert(get('buddha-toggle').checked, 'Stopped view was cleared')
@@ -223,14 +306,25 @@ async function checkSettings(width, height, url) {
     await waitFor(() => get('buddha-stop').hidden && !get('buddha-toggle').checked && canvas.toDataURL() === image,
       'Reset during continuous rendering failed')
     buddhaSection.click()
+    jumps.at(-1).click()
     get('julia-toggle').click()
     await waitFor(() => rect('julia-canvas').height > 0, 'Missing Julia canvas')
     assert(get('buddhabrot-section').hidden, 'Julia toggle expanded Buddhabrot')
     const source = rect('mandelbrot-canvas')
     const julia = rect('julia-canvas')
     const area = rect('mandelbrot')
-    assert(get('julia-mb-preview-col').contains(canvas) && Math.abs(source.width - rect('panel-explore').width) < 1 &&
-      Math.abs(source.height - source.width * 0.75) < 1, 'Fractal View must fill the settings width at 4:3')
+    assert(get('julia-mb-preview-col').contains(canvas) && (mobile ? source.width > 0 : Math.abs(source.width - rect('panel-explore').width) < 1) &&
+      Math.abs(source.height - source.width * 0.75) < 1, 'Incorrect Fractal View size')
+    if (mobile) {
+      assert(source.top >= navigation.getBoundingClientRect().bottom && source.bottom <= viewport.getBoundingClientRect().bottom,
+        'Fractal View requires scrolling after Julia activation')
+      const shortcuts = visibleJumps()
+      checkShortcutSpacing()
+      assert(shortcuts.length === 8 && shortcuts[0].getAttribute('aria-controls') === 'julia-mb-preview-wrap',
+        'Missing Fractal View shortcut')
+      shortcuts.forEach(checkJump)
+      checkJump(shortcuts[0])
+    }
     assert(Math.abs(julia.width - area.width) < 1 && Math.abs(julia.height - area.height) < 1,
       'Julia must fill the main view')
 
@@ -243,6 +337,7 @@ async function checkSettings(width, height, url) {
     toggle.click()
     await waitFor(() => juliaCanvas.width > initialWidth || juliaCanvas.height > initialHeight,
       'Julia buffer did not expand')
+    checkFullscreenPlacement()
     assert(toggle.getAttribute('aria-expanded') === 'false' && settingsStyle.visibility === 'hidden' &&
       rect('menu-toggle').width > 0, 'Settings did not collapse or toggle disappeared')
     toggle.click()

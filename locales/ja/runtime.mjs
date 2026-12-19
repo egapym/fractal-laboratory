@@ -26,6 +26,8 @@ export default {
 
   'Show settings': '設定を表示',
   'Hide settings': '設定を隠す',
+  'Fullscreen': '全画面',
+  'Exit fullscreen': '全画面を終了',
   'Initial z0 for iteration': '反復の初期値 z0',
   'Color bounded orbits by detected period': '軌道が繰り返す周期を推定し、その周期ごとに色分けします',
   'Half‑length': '半分の長さ',
