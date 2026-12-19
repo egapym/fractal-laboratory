@@ -73,8 +73,9 @@ async function checkSettings(width, height, url) {
       'Unexpected palette range')
     for (const [index, button] of swatches.entries()) {
       const preview = button.querySelector('canvas').getBoundingClientRect()
-      assert(button.title && button.getAttribute('aria-label') === button.title &&
-        button.textContent === (index < 9 ? '' : button.title), 'Wrong label on ' + button.dataset.palette)
+      const label = button.getAttribute('aria-label')
+      assert(!button.hasAttribute('title') && label &&
+        button.textContent === (index < 9 ? '' : label), 'Wrong label on ' + button.dataset.palette)
       if (index < 9) {
         assert(button.offsetHeight === swatches[0].offsetHeight &&
           button.offsetLeft === swatches[index % 3].offsetLeft &&
@@ -83,6 +84,11 @@ async function checkSettings(width, height, url) {
       assert(preview.height >= 24 && preview.width > 0 && button.scrollWidth <= button.clientWidth,
         'Palette preview overflow: ' + button.dataset.palette)
     }
+    const customSwatches = [...get('custom-swatches').querySelectorAll('button')]
+    assert(customSwatches.length && customSwatches.every((button) =>
+      !button.hasAttribute('title') && button.getAttribute('aria-label') && button.textContent),
+    'Missing custom palette name or unexpected tooltip')
+    assert(get('palette-density').hasAttribute('title'), 'Missing density help')
     assert(get('trap-swatches').children.length === 3, 'Missing trap colors')
     assert(rect('z0-components').top > rect('supersampling').bottom && rect('reset').top > rect('panel-trap').bottom,
       'Formula or reset misplaced')

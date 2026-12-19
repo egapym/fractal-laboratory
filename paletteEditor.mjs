@@ -9,7 +9,6 @@ const el = (id) => document.getElementById(id)
 function swatch(parent, name, apply, showName = true) {
   const button = document.createElement('button')
   button.type = 'button'
-  button.title = name
   button.setAttribute('aria-label', name)
   button.addEventListener('click', apply)
   const canvas = document.createElement('canvas')
@@ -282,6 +281,7 @@ export function initPaletteEditor(select) {
       trap.setColorPattern(id)
       select(trap)
     })
+    ctx.canvas.parentElement.title = t(name)
     patterns.set(id, ctx)
   }
 
