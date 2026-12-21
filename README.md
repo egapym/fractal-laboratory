@@ -94,22 +94,22 @@ language links, reciprocal hreflang tags, and sitemap from the language registry
 at the original URLs, and every translated page has its own canonical URL. Use `node --test
 test/siteLocalizationTests.mjs` to check the generated metadata, navigation, and example permalinks.
 
-## Search and donation reporting
+## Search and tip reporting
 
 After publishing the site, submit `https://fractal-laboratory.com/sitemap.xml` in Search Console and inspect the home page, User Guide, and Examples. Compare search impressions and clicks by page and query. GA4 also shows visits from other search engines.
 
 Use the GA4 `explorer_open_click` event to count clicks from the User Guide and Examples. The `source_page` parameter distinguishes those pages, and `site_language` distinguishes the localized site versions.
 
-Use GA4 sessions for the donation funnel. On the production host, the app records these events:
+Tips are optional, one-time payments for fractal rendering already provided. Keep the existing `donation_*` event names for GA4 reporting continuity. On the production host, the app records these events:
 
 | Event | What it measures |
 | --- | --- |
 | `image_download_start` | Save Image started exporting at least one PNG. |
-| `donation_prompt_shown` | The inline support message appeared after a download started. |
-| `donation_prompt_open` | The support dialog became visible. |
-| `donation_checkout_click` | The visitor clicked the Stripe link in the support dialog. |
+| `donation_prompt_shown` | The inline tip message appeared after a download started. |
+| `donation_prompt_open` | The tip dialog became visible. |
+| `donation_checkout_click` | The visitor clicked the Stripe link in the tip dialog. |
 
-For the donation events, register an event-scoped GA4 custom dimension for `placement` to report `header` and `image_save` separately. Count sessions with each event, and use successful payments for the site's payment link in Stripe to count completed donations over the same period. Check that GA4's enhanced measurement does not record a new page view for every browser-history change before comparing page view totals.
+For the tip events, register an event-scoped GA4 custom dimension for `placement` to report `header` and `image_save` separately. Count sessions with each event, and use successful payments for the site's payment link in Stripe to count completed tips over the same period. Check that GA4's enhanced measurement does not record a new page view for every browser-history change before comparing page view totals.
 
 ## Core Rendering Strategy
 

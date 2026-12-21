@@ -11068,12 +11068,12 @@ function initSupport() {
   const modal = document.getElementById('support-modal')
   let placement = 'header'
   modal.addEventListener('show.bs.modal', (event) => {
-    placement = event.relatedTarget?.dataset.donationPlacement ?? 'header'
+    placement = event.relatedTarget?.dataset.tipPlacement ?? 'header'
   })
   modal.addEventListener('shown.bs.modal', () => {
     trackSiteEvent('donation_prompt_open', { placement })
   })
-  modal.querySelector('.support-donate-link').addEventListener('click', () => {
+  modal.querySelector('.support-tip-link').addEventListener('click', () => {
     trackSiteEvent('donation_checkout_click', { placement })
   })
   document.getElementById('dismiss-image-save-support').addEventListener('click', () => {
