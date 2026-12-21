@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { borrowDeepGpuScratch } from '../customDeepGpuScratch.mjs'
 import { CustomDeepZoom, canPerturbOnGpu, needsCustomDeepZoom } from '../customDeepZoom.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
@@ -382,4 +383,28 @@ test('特殊関数の参照が周期的なら 4096 反復を超えても局所�
   assert.equal(reference.steps[1], reference.steps[4999])
   assert.notEqual(reference.steps[0], reference.steps[1])
   assert.equal(deep.sample(1, 2)[0], deep.direct(1, 2)[0])
+})
+
+
+test('高倍率の一時領域の確保前に、サイズの違う未使用バッファを解放する', () => {
+  const mib = 1024 ** 2
+  let allocated = 0
+  const device = { createBuffer({ size, usage }) {
+    assert.ok(allocated + size <= 96 * mib)
+    allocated += size
+    let destroyed = false
+    return { size, usage, mapState: 'unmapped', destroy() {
+      assert.equal(destroyed, false)
+      destroyed = true
+      allocated -= size
+    } }
+  } }
+  const first = borrowDeepGpuScratch(device)
+  first.allocate(80 * mib, 1)
+  first.finish(true)
+  const resized = borrowDeepGpuScratch(device)
+  resized.allocate(72 * mib, 1)
+  assert.equal(allocated, 72 * mib)
+  resized.finish(false)
+  assert.equal(allocated, 0)
 })

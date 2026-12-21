@@ -4,6 +4,7 @@ export function deltaShader(
   historySize,
   extended = false,
   resume = false,
+  tiledHistory = 0,
 ) {
   if (local)
     return `
@@ -28,14 +29,15 @@ export function deltaShader(
     save.push(`past[n%${length}u]=${stored};`)
   }
   // 同じ反復番号の履歴を隣接させ、隣り合うスレッドの書き込みを連続させる。
-  const pastIndex = (n) => (historySize ? n : `lane+${n}*lanes`)
+  const pastIndex = (n) => (historySize ? n : tiledHistory ? `historyBase+${n}*historyPitch` : `lane+${n}*lanes`)
   if (dynamic) {
     storage.push(
       historySize
         ? `var<private> dynamicPast:array<${type},${historySize}>;`
         : `@group(0) @binding(4) var<storage,read_write> dynamicPast:array<${type}>;
         var<private> lane:u32;
-        var<private> lanes:u32;`,
+        var<private> lanes:u32;
+        ${tiledHistory ? 'var<private> historyBase:u32; var<private> historyPitch:u32;' : ''}`,
     )
     save.push(`dynamicPast[${pastIndex('n')}]=${stored};`)
   }

@@ -232,6 +232,77 @@ async function checkCustomDeepZoom(device) {
   }
 }
 
+async function checkDeepScratchReuse(device) {
+  const counts = { readback: 0, submissions: 0 }
+  let injectMapFailure = false
+  const queue = new Proxy(device.queue, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      if (key === 'submit') return (...args) => {
+        counts.submissions++
+        return value.apply(target, args)
+      }
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  const counted = new Proxy(device, {
+    get(target, key) {
+      if (key === 'queue') return queue
+      const value = Reflect.get(target, key, target)
+      if (key === 'createBuffer') return (settings) => {
+        const buffer = value.call(target, settings)
+        if (settings.usage & GPUBufferUsage.MAP_READ) {
+          counts.readback++
+          const map = buffer.mapAsync.bind(buffer)
+          buffer.mapAsync = (...args) => {
+            if (injectMapFailure) throw new Error('injected deep mapping failure')
+            return map(...args)
+          }
+        }
+        return buffer
+      }
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  const precision = 176, unit = 1n << 176n, half = 2n * unit / 10n ** 45n
+  const box = (center, direction) => [
+    new fxp.FxP(center + direction * half, precision),
+    new fxp.FxP(direction * half, precision),
+  ]
+  const task = { w: 13, h: 9, frameWidth: 13, frameHeight: 9, xOffset: 0, yOffset: 0,
+    precision, requiredPrecision: 162, iterationFunction: '0.5*z+0.125*zDelay(n/2)+c',
+    fractalType: 'custom', smooth: true, supersampling: 2, maxIter: 96, escapeRadius: 4,
+    frameTopLeft: box(unit / 8n, -1n), frameBottomRight: box(unit / 8n, 1n), finalOnly: true, readEscapeZ: true }
+  const outside = { ...task, frameTopLeft: box(unit * 5n, -1n), frameBottomRight: box(unit * 5n, 1n) }
+  const stopped = () => false
+  const inside = await renderCustomDeepGpu(counted, task, stopped)
+  const outsideResult = await renderCustomDeepGpu(counted, outside, stopped)
+  assert(inside.values.every(v => v === 2) && outsideResult.values.every(v => v >= 4),
+    'Reusing scratch retained the previous frame')
+  assert(counts.readback === 1, 'Deep sequential frames should reuse readback storage')
+  const [a, b] = await Promise.all([
+    renderCustomDeepGpu(counted, outside, stopped), renderCustomDeepGpu(counted, task, stopped),
+  ])
+  equal(a, outsideResult)
+  equal(b, inside)
+  assert(counts.readback === 2, 'Concurrent deep frames must not share active readback storage')
+  const beforeCancel = counts.submissions
+  assert(await renderCustomDeepGpu(counted, task, () => counts.submissions > beforeCancel) === null,
+    'Stopped GPU frame returned stale output')
+  equal(inside, await renderCustomDeepGpu(counted, task, stopped))
+  injectMapFailure = true
+  let rejected = false
+  try {
+    await renderCustomDeepGpu(counted, outside, stopped)
+  } catch (error) {
+    rejected = error.message === 'injected deep mapping failure'
+  }
+  injectMapFailure = false
+  const readbacksBeforeRecovery = counts.readback
+  equal(outsideResult, await renderCustomDeepGpu(counted, outside, stopped))
+  assert(rejected && counts.readback > readbacksBeforeRecovery, 'Failed deep readback was retained')
+}
+
 async function checkMandelbrotReadback() {
   const renderer = new MandelbrotWebGPU({ onGpuUpdate() {} }, new WorkerContext(), error => { throw new Error(error) })
   const device = await renderer.devicePromise
@@ -483,11 +554,12 @@ async function run() {
     await checkReferenceBoundaryAndFinalReadback()
     await checkPerturbationShaderParity(device)
     await checkCustomDeepZoom(device)
+    await checkDeepScratchReuse(device)
     await checkCustomShaderParity(device)
     await checkOrbitTrapCapture(device)
     await device.queue.onSubmittedWorkDone()
     assert(errors.length === 0, errors.join('\n'))
-    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, Orbit Trap bitmap capture and nearest-color parity'
+    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, deep scratch reuse/concurrency/stop/recovery, Orbit Trap bitmap capture and nearest-color parity'
   } finally {
     renderer.pipeline.dispose()
   }

@@ -1,3 +1,4 @@
+import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
@@ -111,7 +112,9 @@ fn trace(index:u32, subIndex:u32)->vec4f{
   return vec4f(2,0,0,0);
 }
 `
-const entryPoint = (packed, buffered, parallelSamples = false) => `
+const HISTORY_TILE_SIZE = 64
+
+const entryPoint = (packed, buffered, parallelSamples = false, tiledHistory = false) => `
 @group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
 @group(0) @binding(2) var<storage,read> params:array<f32>;
 @group(0) @binding(3) var<storage,read> retry:array<u32>;
@@ -166,6 +169,11 @@ fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index
     lanes=arrayLength(&dynamicPast)/u32(params[12]);
     lane=id.x;
     if(lane>=lanes){return;}
+    ${tiledHistory ? `
+    // 末尾のグループが短くても、履歴ストレージの割り当てを越えない。
+    let block=lane&~${HISTORY_TILE_SIZE - 1}u;
+    historyBase=block*u32(params[12])+(lane&${HISTORY_TILE_SIZE - 1}u);
+    historyPitch=min(${HISTORY_TILE_SIZE}u,lanes-block);` : ''}
     for(var index=lane;index<u32(params[0]);index+=lanes){
       uncertain=false;
       pixel(index,0u);
@@ -175,7 +183,7 @@ fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, packed, resume, fixed) {
+async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = false) {
   const { program, historySize, task } = deep
   const extended = task.requiredPrecision > 200
   let cache = pipelines.get(device)
@@ -187,7 +195,7 @@ async function pipelineFor(device, deep, packed, resume, fixed) {
   const key = JSON.stringify(
     fixed
       ? [fixed, packed, parallelSamples]
-      : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume],
+      : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory],
   )
   const cached = cache.get(key)
   if (cached) {
@@ -199,8 +207,8 @@ async function pipelineFor(device, deep, packed, resume, fixed) {
     code:
       (fixed
         ? quadraticShader(fixed)
-        : deltaShader(program, historySize, extended, !!resume) + shader(program, extended, resume)) +
-      entryPoint(packed, deep.bufferedHistory, parallelSamples),
+        : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
+      entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   if (cache.size >= 4 && !cache.has(key)) cache.delete(cache.keys().next().value)
@@ -238,9 +246,12 @@ export async function renderCustomDeepGpu(device, task, stopped) {
   )
   if (!rows) throw new Error('Too many samples in a row')
   const bytes = packed ? 4 : 16
-  const selectPipeline = (resume) => pipelineFor(device, deep, packed, resume)
   const info = device.adapterInfo
   const hardware = !info?.isFallbackAdapter && !/swiftshader/i.test(info?.architecture ?? '')
+  // 大画面の実 GPU では近接する複数の反復も同じレーン群に集める。小画面や
+  // ソフトウェア GPU は従来の反復優先の配置を使う。
+  const tiledHistory = deep.bufferedHistory && hardware && w * h >= 32768 && available >= 1024
+  const selectPipeline = (resume) => pipelineFor(device, deep, packed, resume, null, tiledHistory)
   const fixed = fixedQuadratic(deep, hardware && packed && samples === 2)
   const compactFixed = fixed?.digits === 9
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
@@ -255,12 +266,8 @@ export async function renderCustomDeepGpu(device, task, stopped) {
   const zimag = packed ? null : new Float32Array(w * h)
   const rgba = task.convergenceSupersampling ? new Uint8ClampedArray(4 * w * h) : null
   const input = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-  const buffers = []
-  function allocate(size, usage) {
-    const buffer = device.createBuffer({ size, usage })
-    buffers.push(buffer)
-    return buffer
-  }
+  const { allocate, finish } = borrowDeepGpuScratch(device)
+  let completed = false
   try {
     const capacity = rows * rowSize
     const output = allocate(capacity * bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
@@ -461,9 +468,10 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         group = upload(reference)
       }
     }
+    completed = true
     return rgba ? { rgba } : { values, smooth, signs, zreal, zimag }
   } finally {
-    for (const buffer of buffers) buffer.destroy()
+    finish(completed)
   }
 }
 

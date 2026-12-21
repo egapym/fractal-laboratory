@@ -1,3 +1,4 @@
+import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { deltaShader } from './customDeltaShader.mjs'
 import { compileIterationFunction } from './customFunctionParser.mjs'
@@ -134,14 +135,13 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
     cache.set(device, cached)
   }
   const { pipeline } = cached
-  const buffers = []
-  const dispose = () => {
-    for (const buffer of buffers) buffer.destroy()
-  }
-  function allocate(size, usage) {
-    const buffer = device.createBuffer({ size, usage })
-    buffers.push(buffer)
-    return buffer
+  const { allocate, finish } = borrowDeepGpuScratch(device)
+  let disposed = false, inFlight = false, usable = false
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    // Stop で投入済みのバッチを破棄する場合は、結果を読んだ別のバッチと共有しない。
+    finish(usable && !inFlight)
   }
   try {
     const input = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
@@ -154,7 +154,7 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
     const starts = fixed ? null : allocate(capacity * 8, input)
     const output = allocate(capacity * stride * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
-    async function compute(offsets, start = 0, count = offsets.length / 2) {
+    async function computeBatch(offsets, start = 0, count = offsets.length / 2) {
       if (!count || count > capacity) throw new RangeError('Invalid orbit batch size')
       const size = count * stride * 4
       if (fixed) {
@@ -204,6 +204,18 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
         }
       } finally {
         read.unmap()
+      }
+    }
+    async function compute(...args) {
+      if (disposed || inFlight) throw new Error('Orbit batch is not available')
+      inFlight = true
+      usable = false
+      try {
+        const result = await computeBatch(...args)
+        usable = true
+        return result
+      } finally {
+        inFlight = false
       }
     }
     return { capacity, compute, dispose }
