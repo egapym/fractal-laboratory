@@ -1,6 +1,6 @@
 // フラクタルとパレットのモデルに含まれない設定。Jump To、ファイル選択、再生などの一時的な操作は含めない。
 export const SETTING_CONTROL_IDS = [
-  'gpu', 'fullres', 'supersampling',
+  'gpu', 'fullres', 'canvas-scale', 'supersampling',
   'orbit-toggle', 'orbit-mode', 'orbit-gradient-toggle', 'coordinate-grid-toggle', 'detail-toggle',
   'z0-components', 'julia-toggle', 'julia-components', 'buddha-gpu', 'buddha-iterations', 'buddha-palette', 'buddhaMode',
   'buddha-bandmode', 'buddha-sampling-range', 'buddha-brightness', 'buddha-gamma',

@@ -125,10 +125,14 @@ async function checkSettings(width, height, url) {
     checkFullscreenPlacement()
     if (mobile) {
       // キーボード表示中の段階的な高さ変更と入力欄の移動を再現する。
+      frame.contentWindow.focus()
+      await waitFor(() => doc.hasFocus(), 'Focus the browser tab before simulating keyboard input')
       const initialHeight = canvas.height
       const initialTop = rect('settings').top
       for (const [id, h] of [['max-iterations', 580], ['max-iterations', 420], ['iterationFunction', 420]]) {
         get(id).focus()
+        await waitFor(() => doc.activeElement === get(id) && get('settings').classList.contains('editing'),
+          'Focused input did not activate keyboard layout: ' + id)
         frame.style.height = h + 'px'
         await waitFor(() => {
           const panel = viewport.getBoundingClientRect()

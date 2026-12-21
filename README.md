@@ -506,6 +506,11 @@ node server.js
 http://localhost:3030/test/test.html
 ```
 
+For `test/settingsLayoutBrowserTests.html`, keep the test tab focused so the browser
+emits the input focus events used to simulate the mobile keyboard. In headless
+Chromium with CDP, use `Page.bringToFront` and `Emulation.setFocusEmulationEnabled`
+with `enabled: true` before running the page.
+
 ## Performance Notes
 
 - CPU mode scales with worker count and tile size.

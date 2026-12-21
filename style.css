@@ -433,6 +433,23 @@ html.embedded-mode #mandelbrot-canvas {
   background-position: right .3rem center;
 }
 
+.canvas-size-setting {
+  display: grid;
+  justify-items: start;
+  gap: .25rem;
+  margin-top: .5rem;
+}
+
+.canvas-size-setting .form-select {
+  width: 7rem;
+  max-width: 100%;
+}
+
+.canvas-size-setting .form-text {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .settings-sliders > div {
   display: grid;
   grid-template-rows: 1fr 2.15rem;
@@ -1498,7 +1515,65 @@ kbd {
   overflow: hidden;
 }
 
-#mandelbrot:not(.julia-mode) #mandelbrot-canvas-wrap {
+/* 枠を丸ごと中央へ寄せ、座標グリッド・軌道・十字線とポインターの基準を一致させる。 */
+#mandelbrot.canvas-reduced > #mandelbrot-canvas-wrap,
+#mandelbrot.canvas-reduced > #julia-section > .julia-canvas-wrap {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: var(--canvas-size);
+  height: var(--canvas-size);
+  flex: none;
+}
+
+#canvas-size-warning {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: max(.5rem, env(safe-area-inset-top));
+  inset-inline: 3rem;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 6rem);
+  border: 1px solid #bb913b;
+  border-radius: .4rem;
+  background: #382d18;
+  color: #ffe5ac;
+  font: 500 .85rem/1.35 var(--sans-font-family);
+}
+
+#canvas-size-warning:not([hidden]) {
+  display: flex;
+}
+
+#canvas-size-warning button {
+  border: 0;
+  border-radius: .35rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+#canvas-size-warning button:is(:hover, :focus-visible) {
+  background: #524025;
+}
+
+#canvas-size-reduce {
+  min-width: 0;
+  padding: .4rem .75rem;
+}
+
+#canvas-size-reduce:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+
+#canvas-size-warning #canvas-size-dismiss {
+  flex: 0 0 2.5rem;
+  min-height: 2.5rem;
+  border-inline-start: 1px solid #bb913b;
+  font-size: 1.25rem;
+}
+
+#mandelbrot:not(.julia-mode, .canvas-reduced) #mandelbrot-canvas-wrap {
   width: 100%;
   height: 100%;
   flex: 1 1 auto;
@@ -1558,6 +1633,7 @@ kbd {
 }
 
 #julia-section.visible {
+  position: relative;
   display: flex;
   justify-content: center;
 }

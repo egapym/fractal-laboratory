@@ -2838,6 +2838,18 @@ const canvasElement = document.getElementById('mandelbrot-canvas')
 const progressElement = document.getElementById('progress-canvas')
 const paletteCanvasElement = document.getElementById('palette-canvas')
 const fullResToggle = document.getElementById('fullres')
+const canvasScaleSelect = document.getElementById('canvas-scale')
+const canvasSizeWarning = document.getElementById('canvas-size-warning')
+const canvasSizeReduce = document.getElementById('canvas-size-reduce')
+const canvasSizeDismiss = document.getElementById('canvas-size-dismiss')
+const canvasSizeDismissedKey = 'fractal-laboratory:canvas-size-warning-dismissed'
+let canvasSizeWarningDismissed = false
+try {
+  canvasSizeWarningDismissed = !EMBEDDED_MODE && sessionStorage.getItem(canvasSizeDismissedKey) === '1'
+} catch (_e) {
+  // ストレージを利用できなくても、現在のページでは閉じられるようにする。
+}
+const canvasResolutionOutput = document.getElementById('canvas-resolution')
 
 const tempCanvas = document.createElement('canvas')
 
@@ -5789,6 +5801,7 @@ const FractalStateHelpers = {
       paletteRotate: paletteComponent ? String(paletteComponent.rotate) : null,
       supersampling: isJuliaTarget ? fractal.supersampling : renderer.supersampling,
       fullres: DOM.app?.querySelector('#fullres')?.checked || false,
+      canvasScale: canvasScaleSelect.value,
       escapeRadius: isJuliaTarget ? fractal.escapeRadius : renderer.escapeRadius,
       z0Components: isJuliaTarget ? null : fractal.z0Components,
       juliaCStr: isJuliaTarget ? `${juliaC.components}|${juliaC.re}|${juliaC.im}` : null,
@@ -5809,7 +5822,7 @@ const FractalStateHelpers = {
       savedState.paletteDensity === currentState.paletteDensity &&
       savedState.paletteRotate === currentState.paletteRotate &&
       savedState.supersampling === currentState.supersampling &&
-      savedState.fullres === currentState.fullres &&
+      savedState.fullres === currentState.fullres && savedState.canvasScale === currentState.canvasScale &&
       savedState.escapeRadius === currentState.escapeRadius &&
       savedState.z0Components === currentState.z0Components &&
       savedState.juliaCStr === currentState.juliaCStr
@@ -8698,8 +8711,10 @@ function observeCanvasPixelSize() {
   })
   try {
     canvasPixelResizeObserver.observe(canvasElement, { box: 'device-pixel-content-box' })
+    if (!EMBEDDED_MODE) canvasPixelResizeObserver.observe(juliaCanvasElement, { box: 'device-pixel-content-box' })
   } catch (_e) {
     canvasPixelResizeObserver.observe(canvasElement)
+    if (!EMBEDDED_MODE) canvasPixelResizeObserver.observe(juliaCanvasElement)
   }
 }
 
@@ -8752,7 +8767,7 @@ function onResize(entries) {
 
   devicePixelBoxSize = null
   if (entries && entries.length > 0) {
-    const entry = entries[0]
+    const entry = entries.find((item) => item.target === canvasElement)
     devicePixelBoxSize = getDevicePixelContentBoxCanvasSize(entry)
   }
   if (devicePixelBoxSize == null) {
@@ -8768,7 +8783,37 @@ function refreshDevicePixelBoxSize() {
   updateFullResToggleAvailability()
 }
 
-function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, leavingJulia = false } = {}) {
+function updateCanvasResolutionUi(width, height, scale) {
+  if (EMBEDDED_MODE) return
+  const dimensions = `${width} × ${height} px`
+  if (canvasResolutionOutput.value !== dimensions) canvasResolutionOutput.value = dimensions
+
+  // 警告は論理解像度で判定し、Hi DPI の描画画素数は縮小後の負荷と推奨倍率の計算に使う。
+  const displayPixels = Math.max(window.innerWidth * window.innerHeight, screen.width * screen.height)
+  const pixels = width * height
+  const fullHd = 1920 * 1080
+  const lower = Array.from(canvasScaleSelect.options, (option) => Number(option.value)).filter((value) => value < scale)
+  if (canvasSizeWarningDismissed || displayPixels <= fullHd || !lower.length || (scale < 100 && pixels <= fullHd)) {
+    canvasSizeWarning.hidden = true
+    return
+  }
+  // 720p相当を目安に、選べる範囲で一番大きい倍率を勧める。
+  const recommended = lower.find((value) => pixels * (value / scale) ** 2 <= 1280 * 720) ?? lower.at(-1)
+  const text = t('Rendering on a large display may be slow. Click to reduce the canvas to {scale}%.', { scale: recommended })
+  if (canvasSizeReduce.textContent !== text) canvasSizeReduce.textContent = text
+  canvasSizeReduce.value = String(recommended)
+  canvasSizeWarning.hidden = false
+}
+
+function resizeToCanvasSize({ preservePixels = false, keepStoppedBuddha = false, enteringJulia = false, leavingJulia = false } = {}) {
+  const mandelbrotDiv = document.getElementById('mandelbrot')
+  const scale = EMBEDDED_MODE ? 100 : Number(canvasScaleSelect.value)
+  mandelbrotDiv.classList.toggle('canvas-reduced', scale < 100)
+  if (mandelbrotDiv.style.getPropertyValue('--canvas-size') !== `${scale}%`) {
+    mandelbrotDiv.style.setProperty('--canvas-size', `${scale}%`)
+    // 変更前の ResizeObserver の寸法で一度大きく描画してしまうのを防ぐ。
+    refreshDevicePixelBoxSize()
+  }
   // バッファ寸法を変えたら必ず再描画する。Buddhabrot 停止直後に Julia を連続で切り替える場合も同様。
   invalidateAnimation()
   // Julia モード
@@ -8805,11 +8850,11 @@ function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, lea
         fractal.resized()
       }
 
-      const sizeEl = document.getElementById('sizeValue')
-      if (sizeEl) sizeEl.innerText = `${juliaBufferWidth}x${juliaBufferHeight}`
+      updateCanvasResolutionUi(juliaBufferWidth, juliaBufferHeight, scale)
       showZoomFactor()
       const canvasSizeChanged = mainCanvasChanged || mainRendererSizeChanged || juliaCanvasChanged
-      if (canvasSizeChanged) redraw()
+      if (canvasSizeChanged && !keepStoppedBuddha) redraw()
+      else if (keepStoppedBuddha && (mainCanvasChanged || mainRendererSizeChanged)) fractal.render()
       return canvasSizeChanged
     }
 
@@ -8827,9 +8872,9 @@ function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, lea
     // 縦横とも収まるよう等比で縮小する
     const scaleH = maxH / naturalH
     const scaleW = maxW / naturalW
-    const scale = Math.min(1, scaleH, scaleW)
-    const canvasH = Math.max(1, Math.round(naturalH * scale))
-    const canvasW = Math.max(1, Math.round(naturalH * scale * naturalAspect))
+    const fit = Math.min(1, scaleH, scaleW)
+    const canvasH = Math.max(1, Math.round(naturalH * fit))
+    const canvasW = Math.max(1, Math.round(naturalH * fit * naturalAspect))
 
     // 両方のキャンバス枠へ明示サイズを設定する。
     // flex:none にして、flex レイアウトによる上書きを防ぐ。
@@ -8848,9 +8893,6 @@ function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, lea
 
     // Hi DPI: CSS表示サイズ(canvasW/canvasH)は変えず、バッファを物理ピクセルに拡大する
     const [bufW, bufH] = getCanvasBufferSizeForDisplaySize(canvasW, canvasH)
-
-    const sizeEl = document.getElementById('sizeValue')
-    if (sizeEl) sizeEl.innerText = `${bufW}x${bufH}`
 
     // メインキャンバスの実ピクセルサイズを設定する
     const mainCanvasChanged = setCanvasBufferSizeIfChanged(canvasElement, bufW, bufH, preservePixels)
@@ -8894,7 +8936,6 @@ function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, lea
   }
 
   // ── 通常モード ──────────────────────────────────────────
-  const mandelbrotDiv = document.getElementById('mandelbrot')
   const mbWrap = document.getElementById('mandelbrot-canvas-wrap')
   const isWideLayout = !usesMobileSettingsDrawerLayout()
   if (mandelbrotDiv) {
@@ -8919,14 +8960,13 @@ function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, lea
       setStyleIfChanged(mandelbrotDiv, 'flex', '')
     }
   }
-  if (mbWrap) {
+  if (EMBEDDED_MODE && mbWrap) {
     setStyleIfChanged(mbWrap, 'width', '100%')
     setStyleIfChanged(mbWrap, 'height', '100%')
     setStyleIfChanged(mbWrap, 'flex', '1 1 auto')
   }
 
-  let width = Math.max(1, Math.round(mandelbrotDiv?.clientWidth || canvasElement.offsetWidth || 1))
-  let height = Math.max(1, Math.round(mandelbrotDiv?.clientHeight || canvasElement.offsetHeight || 1))
+  let [width, height] = getDisplayPixelCanvasSize()
 
   if (devicePixelBoxSize == null && fullResToggle?.checked) {
     refreshDevicePixelBoxSize()
@@ -8936,8 +8976,7 @@ function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, lea
     ;[width, height] = devicePixelBoxSize
   }
 
-  const sizeEl = document.getElementById('sizeValue')
-  if (sizeEl) sizeEl.innerText = `${width}x${height}`
+  updateCanvasResolutionUi(width, height, scale)
 
   const sizeKey = `${width}x${height}|julia:${juliaState?.active ? 1 : 0}|fs:${isFullscreenActive() ? 1 : 0}|hidpi:${fullResUsesPhysicalPixels() ? 1 : 0}`
   if (!leavingJulia && lastAppliedCanvasSizeKey === sizeKey && canvasElement.width === width && canvasElement.height === height) {
@@ -8949,6 +8988,11 @@ function resizeToCanvasSize({ preservePixels = false, enteringJulia = false, lea
   const mainCanvasChanged = setCanvasBufferSizeIfChanged(canvasElement, width, height, preservePixels)
 
   if (mainCanvasChanged) resizeTmpCanvas()
+  if (keepStoppedBuddha) {
+    // Stop した画像は転写済み。縮小だけで通常描画やサンプリングを再開しない。
+    showZoomFactor()
+    return mainCanvasChanged
+  }
   // Chrome native fullscreen は fullscreenchange の後にも canvas の表示矩形を
   // 変更する。その変更でバッファが消えるため、古い密度を拡大するだけでは
   // 下端に未描画の帯が残る。最終サイズへの変更なら Buddhabrot 自体を作り直す。
@@ -9859,6 +9903,39 @@ function initListeners() {
   })
   DOM.fullScreenButton.addEventListener('click', (_event) => {
     toggleFullScreen()
+  })
+  canvasScaleSelect.addEventListener('change', () => {
+    const changed = resizeToCanvasSize({
+      preservePixels: true, keepStoppedBuddha: buddhaPreservedDisplay && !buddhaActive && !buddhaRenderPending,
+    })
+    if (changed) {
+      _refreshActiveOrbitOverlays()
+      if (detailEnabled) _renderDetailIndicator()
+      // 全画面と Julia のリサイズは既存の再描画経路が担当する。
+      if (!juliaState.active && !isFullscreenActive() && (buddhaActive || buddhaRenderPending)) {
+        redrawBuddhaForExecutionSettingChange({ showIfHidden: buddhaRenderPending })
+      }
+    }
+  })
+  function focusAfterCanvasSizeWarning() {
+    // 消えたボタンへフォーカスを残さず、設定パネルのスクロール位置も変えない。
+    document.getElementById('menu-toggle').focus({ preventScroll: true })
+  }
+  canvasSizeReduce.addEventListener('click', () => {
+    if (canvasSizeWarning.hidden) return
+    canvasScaleSelect.value = canvasSizeReduce.value
+    canvasScaleSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    if (canvasSizeWarning.hidden) focusAfterCanvasSizeWarning()
+  })
+  canvasSizeDismiss.addEventListener('click', () => {
+    canvasSizeWarningDismissed = true
+    canvasSizeWarning.hidden = true
+    try {
+      sessionStorage.setItem(canvasSizeDismissedKey, '1')
+    } catch (_e) {
+      // ストレージ制限下でも現在のページでは非表示を維持する。
+    }
+    focusAfterCanvasSizeWarning()
   })
   fullResToggle.addEventListener('change', (_event) => {
     const canvasSizeChanged = resizeToCanvasSize({ preservePixels: true })
@@ -11276,7 +11353,7 @@ function initFromParams(params) {
       _applyOrbitTrapSpecToUI(custom.trapSpec)
     }
     DOM.z0Components.value = 'both'
-    if (p.controls) applySettingsControls({ 'julia-components': 'both', ...p.controls })
+    if (p.controls) applySettingsControls({ 'julia-components': 'both', 'canvas-scale': '100', ...p.controls })
     else {
       document.getElementById('julia-components').value = 'both'
       syncZ0Controls()

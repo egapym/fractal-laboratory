@@ -1,4 +1,5 @@
 export default {
+  'Rendering on a large display may be slow. Click to reduce the canvas to {scale}%.': '高解像度の画面では描画に時間がかかることがあります。クリックしてキャンバスを{scale}%に縮小します。',
   'RGB waves': 'RGB波形',
   'Amplitude': '振幅',
   'Median': '中心値',
