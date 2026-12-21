@@ -5,6 +5,7 @@ import {
 } from './orbitPeriod.mjs'
 import {
   orbitHistoryShader,
+  prepareOrbitIteration,
   compileIterationToWGSL,
   CONVERGENCE_WGSL,
   getCustomFunctionWgslHelpers,
@@ -297,13 +298,14 @@ function customIteration(formula, mask, hardware, extraTail) {
   const bound = contractionBound(periodFunction, exponential)
   const history = usesIterationHistory(formula)
   // CPU の同じプリセットと同じ順に二乗する。通常配色のシェーダーは変えない。
-  const iteration = compileIterationToWGSL(expFormula ? 'exp((z*z)*Im(z))+c' : formula, { orbitHistory: history })
+  const sourceIteration = compileIterationToWGSL(expFormula ? 'exp((z*z)*Im(z))+c' : formula, { orbitHistory: history })
+  const { iteration, setup } = prepareOrbitIteration(sourceIteration, { legacyFactorial: false })
   const step = iteration.seed
     ? wgslIterationStep({ ...iteration, tolerance: `(${iteration.tolerance}) * 0.125` }, 'z_next')
     : wgslIterationStep(iteration, 'z_next')
   return /* wgsl */ `
 ${exponential ? exponentialMetric : ''}
-${getCustomFunctionWgslHelpers(iteration)}
+${getCustomFunctionWgslHelpers(sourceIteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 ${history ? orbitHistoryShader(EARLY_ITERATIONS + 1) : ''}
 
@@ -313,6 +315,7 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
   let c = vec2f(${mask & 1 ? 'fixedPoint.x' : 'point.x'}, ${mask & 2 ? 'fixedPoint.y' : 'point.y'});
   var z = vec2f(${mask & 4 ? 'point.x' : 'fixedPoint.x'}, ${mask & 8 ? 'point.y' : 'fixedPoint.y'});
   let bailout = bitcast<f32>(params.bailout.x);
+  ${setup}
   let limit = min(params.maxIter, ${extraTail ? ADAPTIVE_CONTRACTION_ITERATIONS : bound ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS}u);
   ${bound ? `var uncertainty = 1e-6 * (1.0 + length(z)); var recent:array<vec4f,${exponential ? 8 : 4}>;` : ''}
   ${exponential ? `var product = mat2x2f(1,0,0,1); var startError = uncertainty; var noise = 0.0;

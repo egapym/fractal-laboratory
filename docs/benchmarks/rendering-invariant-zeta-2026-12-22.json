@@ -1,0 +1,5626 @@
+{
+  "date": "2026-12-22",
+  "baseline": "60b59c7a624280e57899fff99b93d2b41daf645b",
+  "machine": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M5"
+  },
+  "chrome": "Chrome/159.0.8154.110",
+  "node": "26.15.0",
+  "notes": [
+    "Wall time includes render and GPU readback but not final canvas composition. Medians were taken after the stated warmup pairs.",
+    "Where available, GPU time sums GPU compute passes without including readback or CPU correction.",
+    "Images compare the exact input on both GPU revisions plus existing CPU references where appropriate. For Buddhabrot the seed, sample count, palette and mode are fixed.",
+    "Reproduce timing with node test/renderPerformanceBenchmark.mjs --baseline 60b59c7 --backend <backend> --cases <comma-separated names> --max-iter <case limit> --workload <workload> --rounds <pairs> --warmup <warmupPairs>.",
+    "Medium and deep cases use the existing reference model or CPU refinement when necessary; faster steady-state normal rendering does not imply speed parity at every depth.",
+    "In the discarded Newton tail profiling, active is the count of value=2 at the given artificial cap, which also includes any already detected fixed points or cycles."
+  ],
+  "runs": [
+    {
+      "id": "final-native",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "workload": 1,
+      "pairs": 7,
+      "warmupPairs": 2,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "formula-invariant-zeta",
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 19.399999856948853,
+              "gpuMs": 8.54
+            },
+            "before": {
+              "wallMs": 33.700000047683716,
+              "gpuMs": 25.302834
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 3,
+                "gpuMs": 1.679278
+              },
+              "before": {
+                "wallMs": 18.299999952316284,
+                "gpuMs": 16.99081
+              }
+            },
+            {
+              "before": {
+                "wallMs": 18.40000009536743,
+                "gpuMs": 17.059719
+              },
+              "after": {
+                "wallMs": 2.9000000953674316,
+                "gpuMs": 1.678238
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.799999952316284,
+                "gpuMs": 1.677696
+              },
+              "before": {
+                "wallMs": 18.5,
+                "gpuMs": 17.071634
+              }
+            },
+            {
+              "before": {
+                "wallMs": 17.899999856948853,
+                "gpuMs": 16.500987
+              },
+              "after": {
+                "wallMs": 3.1000001430511475,
+                "gpuMs": 1.678529
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3,
+                "gpuMs": 1.678278
+              },
+              "before": {
+                "wallMs": 17.799999952316284,
+                "gpuMs": 16.524992
+              }
+            },
+            {
+              "before": {
+                "wallMs": 17.90000009536743,
+                "gpuMs": 16.525866
+              },
+              "after": {
+                "wallMs": 2.799999952316284,
+                "gpuMs": 1.679065
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.9000000953674316,
+                "gpuMs": 1.678897
+              },
+              "before": {
+                "wallMs": 17.799999952316284,
+                "gpuMs": 16.503575
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 17.90000009536743,
+            "afterMs": 2.9000000953674316,
+            "changePercent": -83.70786458912288
+          },
+          "gpu": {
+            "beforeMs": 16.525866,
+            "afterMs": 1.678529,
+            "changePercent": -89.84400113476606
+          }
+        },
+        {
+          "name": "formula-invariant-zeta-ss2",
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2
+          },
+          "first": {
+            "before": {
+              "wallMs": 79.79999995231628,
+              "gpuMs": 74.944236
+            },
+            "after": {
+              "wallMs": 11.599999904632568,
+              "gpuMs": 6.786439
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 76.20000004768372,
+                "gpuMs": 74.707429
+              },
+              "after": {
+                "wallMs": 8.299999952316284,
+                "gpuMs": 6.924163
+              }
+            },
+            {
+              "after": {
+                "wallMs": 8.099999904632568,
+                "gpuMs": 6.787335
+              },
+              "before": {
+                "wallMs": 76.09999990463257,
+                "gpuMs": 75.018336
+              }
+            },
+            {
+              "before": {
+                "wallMs": 77.60000014305115,
+                "gpuMs": 76.301921
+              },
+              "after": {
+                "wallMs": 8,
+                "gpuMs": 6.805542
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.900000095367432,
+                "gpuMs": 6.787354
+              },
+              "before": {
+                "wallMs": 76.70000004768372,
+                "gpuMs": 75.351267
+              }
+            },
+            {
+              "before": {
+                "wallMs": 76.09999990463257,
+                "gpuMs": 74.87365
+              },
+              "after": {
+                "wallMs": 7.900000095367432,
+                "gpuMs": 6.789939
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 6.787522
+              },
+              "before": {
+                "wallMs": 75.90000009536743,
+                "gpuMs": 74.828192
+              }
+            },
+            {
+              "before": {
+                "wallMs": 76.19999980926514,
+                "gpuMs": 74.856192
+              },
+              "after": {
+                "wallMs": 7.900000095367432,
+                "gpuMs": 6.788188
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 76.19999980926514,
+            "afterMs": 7.900000095367432,
+            "changePercent": -89.63254578065383
+          },
+          "gpu": {
+            "beforeMs": 74.87365,
+            "afterMs": 6.788188,
+            "changePercent": -90.93169473542015
+          }
+        },
+        {
+          "name": "julia-invariant-zeta",
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "zeta(c*c-3)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": 0.3,
+            "juliaIm": 0.2,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 8.200000047683716,
+              "gpuMs": 1.689475
+            },
+            "before": {
+              "wallMs": 22.5,
+              "gpuMs": 18.441886
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 3,
+                "gpuMs": 1.688057
+              },
+              "before": {
+                "wallMs": 19.5,
+                "gpuMs": 18.441803
+              }
+            },
+            {
+              "before": {
+                "wallMs": 19.5,
+                "gpuMs": 18.44601
+              },
+              "after": {
+                "wallMs": 2.799999952316284,
+                "gpuMs": 1.689015
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.8999998569488525,
+                "gpuMs": 1.688808
+              },
+              "before": {
+                "wallMs": 19.59999990463257,
+                "gpuMs": 18.444302
+              }
+            },
+            {
+              "before": {
+                "wallMs": 19.800000190734863,
+                "gpuMs": 18.825003
+              },
+              "after": {
+                "wallMs": 2.799999952316284,
+                "gpuMs": 1.688974
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.8000001907348633,
+                "gpuMs": 1.688975
+              },
+              "before": {
+                "wallMs": 19.5,
+                "gpuMs": 18.446009
+              }
+            },
+            {
+              "before": {
+                "wallMs": 19.600000143051147,
+                "gpuMs": 18.476927
+              },
+              "after": {
+                "wallMs": 2.700000047683716,
+                "gpuMs": 1.688933
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.799999952316284,
+                "gpuMs": 1.688641
+              },
+              "before": {
+                "wallMs": 19.5,
+                "gpuMs": 18.444344
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 19.5,
+            "afterMs": 2.799999952316284,
+            "changePercent": -85.64102588555753
+          },
+          "gpu": {
+            "beforeMs": 18.446009,
+            "afterMs": 1.688933,
+            "changePercent": -90.84466761192482
+          }
+        },
+        {
+          "name": "formula-invariant-zeta-buddha",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 256,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "before": {
+              "wallMs": 25.100000143051147,
+              "gpuMs": 12.023484
+            },
+            "after": {
+              "wallMs": 11.5,
+              "gpuMs": 0.445911
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 13.899999856948853,
+                "gpuMs": 12.005234
+              },
+              "after": {
+                "wallMs": 2.0999999046325684,
+                "gpuMs": 0.42466
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.8999998569488525,
+                "gpuMs": 0.42424
+              },
+              "before": {
+                "wallMs": 13.800000190734863,
+                "gpuMs": 12.001692
+              }
+            },
+            {
+              "before": {
+                "wallMs": 13.799999952316284,
+                "gpuMs": 12.004192
+              },
+              "after": {
+                "wallMs": 1.9000000953674316,
+                "gpuMs": 0.42466
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.8999998569488525,
+                "gpuMs": 0.424119
+              },
+              "before": {
+                "wallMs": 13.700000047683716,
+                "gpuMs": 12.198398
+              }
+            },
+            {
+              "before": {
+                "wallMs": 13.5,
+                "gpuMs": 12.040773
+              },
+              "after": {
+                "wallMs": 1.9000000953674316,
+                "gpuMs": 0.424827
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.7999999523162842,
+                "gpuMs": 0.426202
+              },
+              "before": {
+                "wallMs": 13.5,
+                "gpuMs": 12.002277
+              }
+            },
+            {
+              "before": {
+                "wallMs": 13.700000047683716,
+                "gpuMs": 12.008233
+              },
+              "after": {
+                "wallMs": 1.7999999523162842,
+                "gpuMs": 0.42512
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 13.700000047683716,
+            "afterMs": 1.8999998569488525,
+            "changePercent": -86.23188331932911
+          },
+          "gpu": {
+            "beforeMs": 12.005234,
+            "afterMs": 0.42466,
+            "changePercent": -96.46270951486659
+          }
+        },
+        {
+          "name": "formula-invariant-zeta-anti-buddha",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 256,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "after": {
+              "wallMs": 10.700000047683716,
+              "gpuMs": 1.058567
+            },
+            "before": {
+              "wallMs": 32.69999980926514,
+              "gpuMs": 23.110521
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 2.700000047683716,
+                "gpuMs": 1.193438
+              },
+              "before": {
+                "wallMs": 24.5,
+                "gpuMs": 23.09323
+              }
+            },
+            {
+              "before": {
+                "wallMs": 24.700000047683716,
+                "gpuMs": 23.083189
+              },
+              "after": {
+                "wallMs": 2.5,
+                "gpuMs": 1.042193
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.5,
+                "gpuMs": 1.044442
+              },
+              "before": {
+                "wallMs": 24.700000047683716,
+                "gpuMs": 23.069898
+              }
+            },
+            {
+              "before": {
+                "wallMs": 24.5,
+                "gpuMs": 23.080523
+              },
+              "after": {
+                "wallMs": 2.5,
+                "gpuMs": 1.046275
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.3999998569488525,
+                "gpuMs": 1.043234
+              },
+              "before": {
+                "wallMs": 24.700000047683716,
+                "gpuMs": 23.096061
+              }
+            },
+            {
+              "before": {
+                "wallMs": 24.700000047683716,
+                "gpuMs": 23.172354
+              },
+              "after": {
+                "wallMs": 2.799999952316284,
+                "gpuMs": 1.098234
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.5999999046325684,
+                "gpuMs": 1.029236
+              },
+              "before": {
+                "wallMs": 24.700000047683716,
+                "gpuMs": 23.076647
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 24.700000047683716,
+            "afterMs": 2.5,
+            "changePercent": -89.79591836734694
+          },
+          "gpu": {
+            "beforeMs": 23.083189,
+            "afterMs": 1.044442,
+            "changePercent": -95.47270646796964
+          }
+        },
+        {
+          "name": "formula-zeta-newton",
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": 0.5,
+              "y": -17.5
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "slope(s) = (zeta(s+0.002)-zeta(s-0.002))/0.004;\nconverge(z+c,res,zeta(z),z-res/slope(z),2e-5)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "before": {
+              "wallMs": 96,
+              "gpuMs": 81.999873
+            },
+            "after": {
+              "wallMs": 88.89999985694885,
+              "gpuMs": 81.04693
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 82,
+                "gpuMs": 80.238109
+              },
+              "after": {
+                "wallMs": 87.80000019073486,
+                "gpuMs": 86.015021
+              }
+            },
+            {
+              "after": {
+                "wallMs": 84.70000004768372,
+                "gpuMs": 82.789153
+              },
+              "before": {
+                "wallMs": 85,
+                "gpuMs": 82.509116
+              }
+            },
+            {
+              "before": {
+                "wallMs": 84.79999995231628,
+                "gpuMs": 83.192939
+              },
+              "after": {
+                "wallMs": 84.29999995231628,
+                "gpuMs": 82.581282
+              }
+            },
+            {
+              "after": {
+                "wallMs": 86.70000004768372,
+                "gpuMs": 84.905288
+              },
+              "before": {
+                "wallMs": 86.89999985694885,
+                "gpuMs": 84.778997
+              }
+            },
+            {
+              "before": {
+                "wallMs": 85.09999990463257,
+                "gpuMs": 83.593307
+              },
+              "after": {
+                "wallMs": 88.09999990463257,
+                "gpuMs": 86.445972
+              }
+            },
+            {
+              "after": {
+                "wallMs": 86.69999980926514,
+                "gpuMs": 85.04091
+              },
+              "before": {
+                "wallMs": 87.90000009536743,
+                "gpuMs": 86.163645
+              }
+            },
+            {
+              "before": {
+                "wallMs": 87.60000014305115,
+                "gpuMs": 85.960606
+              },
+              "after": {
+                "wallMs": 85.59999990463257,
+                "gpuMs": 83.820138
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 85.09999990463257,
+            "afterMs": 86.69999980926514,
+            "changePercent": -0.3529411203720967
+          },
+          "gpu": {
+            "beforeMs": 83.593307,
+            "afterMs": 84.905288,
+            "changePercent": 0.14896496121556968
+          }
+        },
+        {
+          "name": "mandelbrot-direct",
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 4.5,
+              "gpuMs": 0.360119
+            },
+            "before": {
+              "wallMs": 1.7999999523162842,
+              "gpuMs": 0.363744
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 1.5,
+                "gpuMs": 0.357912
+              },
+              "before": {
+                "wallMs": 1.5999999046325684,
+                "gpuMs": 0.359787
+              }
+            },
+            {
+              "before": {
+                "wallMs": 1.2999999523162842,
+                "gpuMs": 0.34787
+              },
+              "after": {
+                "wallMs": 1.4000000953674316,
+                "gpuMs": 0.363202
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.4000000953674316,
+                "gpuMs": 0.345077
+              },
+              "before": {
+                "wallMs": 1.4000000953674316,
+                "gpuMs": 0.350161
+              }
+            },
+            {
+              "before": {
+                "wallMs": 1.2999999523162842,
+                "gpuMs": 0.341953
+              },
+              "after": {
+                "wallMs": 1.5,
+                "gpuMs": 0.35162
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.2999999523162842,
+                "gpuMs": 0.357037
+              },
+              "before": {
+                "wallMs": 1.4000000953674316,
+                "gpuMs": 0.367744
+              }
+            },
+            {
+              "before": {
+                "wallMs": 1.2999999523162842,
+                "gpuMs": 0.339578
+              },
+              "after": {
+                "wallMs": 1.3999998569488525,
+                "gpuMs": 0.360244
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.2999999523162842,
+                "gpuMs": 0.358787
+              },
+              "before": {
+                "wallMs": 1.4000000953674316,
+                "gpuMs": 0.367411
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 1.4000000953674316,
+            "afterMs": 1.4000000953674316,
+            "changePercent": 0
+          },
+          "gpu": {
+            "beforeMs": 0.350161,
+            "afterMs": 0.357912,
+            "changePercent": -0.5211416754913323
+          }
+        }
+      ]
+    },
+    {
+      "id": "final-trap-period",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "workload": 1,
+      "pairs": 7,
+      "warmupPairs": 2,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "formula-invariant-zeta-trap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 128,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "first": {
+            "before": {
+              "wallMs": 61.10000014305115,
+              "gpuMs": 44.060584
+            },
+            "after": {
+              "wallMs": 21.299999952316284,
+              "gpuMs": 8.40256
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 34.90000009536743,
+                "gpuMs": 34.088776
+              },
+              "after": {
+                "wallMs": 9.099999904632568,
+                "gpuMs": 8.450723
+              }
+            },
+            {
+              "after": {
+                "wallMs": 9.200000047683716,
+                "gpuMs": 8.477858
+              },
+              "before": {
+                "wallMs": 34.60000014305115,
+                "gpuMs": 33.996925
+              }
+            },
+            {
+              "before": {
+                "wallMs": 34.69999980926514,
+                "gpuMs": 33.889264
+              },
+              "after": {
+                "wallMs": 9,
+                "gpuMs": 8.406029
+              }
+            },
+            {
+              "after": {
+                "wallMs": 9.100000143051147,
+                "gpuMs": 8.510605
+              },
+              "before": {
+                "wallMs": 35,
+                "gpuMs": 34.370009
+              }
+            },
+            {
+              "before": {
+                "wallMs": 34.40000009536743,
+                "gpuMs": 33.798035
+              },
+              "after": {
+                "wallMs": 9.299999952316284,
+                "gpuMs": 8.621771
+              }
+            },
+            {
+              "after": {
+                "wallMs": 9.200000047683716,
+                "gpuMs": 8.397825
+              },
+              "before": {
+                "wallMs": 34.40000009536743,
+                "gpuMs": 33.81926
+              }
+            },
+            {
+              "before": {
+                "wallMs": 34.5,
+                "gpuMs": 33.842926
+              },
+              "after": {
+                "wallMs": 9.100000143051147,
+                "gpuMs": 8.413284
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 34.60000014305115,
+            "afterMs": 9.100000143051147,
+            "changePercent": -73.62318799115609
+          },
+          "gpu": {
+            "beforeMs": 33.889264,
+            "afterMs": 8.450723,
+            "changePercent": -75.16851344470577
+          }
+        },
+        {
+          "name": "formula-invariant-zeta-period",
+          "settings": {
+            "width": 800,
+            "height": 600,
+            "maxIter": 128,
+            "center": {
+              "x": -5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c*c-3)+z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 105.29999995231628,
+              "gpuMs": 0.194953
+            },
+            "before": {
+              "wallMs": 101.29999995231628,
+              "gpuMs": 0.539192
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 91.80000019073486,
+                "gpuMs": 0.283703
+              },
+              "before": {
+                "wallMs": 97,
+                "gpuMs": 2.52092
+              }
+            },
+            {
+              "before": {
+                "wallMs": 94.70000004768372,
+                "gpuMs": 2.518837
+              },
+              "after": {
+                "wallMs": 95.30000019073486,
+                "gpuMs": 0.909444
+              }
+            },
+            {
+              "after": {
+                "wallMs": 91.5,
+                "gpuMs": 0.907903
+              },
+              "before": {
+                "wallMs": 94.09999990463257,
+                "gpuMs": 2.513919
+              }
+            },
+            {
+              "before": {
+                "wallMs": 93.90000009536743,
+                "gpuMs": 2.51892
+              },
+              "after": {
+                "wallMs": 94.39999985694885,
+                "gpuMs": 0.909236
+              }
+            },
+            {
+              "after": {
+                "wallMs": 93.80000019073486,
+                "gpuMs": 0.908194
+              },
+              "before": {
+                "wallMs": 93.59999990463257,
+                "gpuMs": 2.513337
+              }
+            },
+            {
+              "before": {
+                "wallMs": 93.5,
+                "gpuMs": 2.516587
+              },
+              "after": {
+                "wallMs": 122,
+                "gpuMs": 0.909195
+              }
+            },
+            {
+              "after": {
+                "wallMs": 119.59999990463257,
+                "gpuMs": 0.908361
+              },
+              "before": {
+                "wallMs": 125.60000014305115,
+                "gpuMs": 2.51567
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 94.09999990463257,
+            "afterMs": 94.39999985694885,
+            "changePercent": 0.21367551955777664
+          },
+          "gpu": {
+            "beforeMs": 2.516587,
+            "afterMs": 0.908361,
+            "changePercent": -63.891885660678874
+          }
+        },
+        {
+          "name": "orbit-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 128,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "first": {
+            "before": {
+              "wallMs": 21.899999856948853,
+              "gpuMs": 11.104205
+            },
+            "after": {
+              "wallMs": 19.5,
+              "gpuMs": 7.395054
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 7.800000190734863,
+                "gpuMs": 7.204806
+              },
+              "after": {
+                "wallMs": 8.399999856948853,
+                "gpuMs": 7.699049
+              }
+            },
+            {
+              "after": {
+                "wallMs": 8.099999904632568,
+                "gpuMs": 7.357805
+              },
+              "before": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 7.226265
+              }
+            },
+            {
+              "before": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 7.21039
+              },
+              "after": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 7.163683
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.8999998569488525,
+                "gpuMs": 7.232306
+              },
+              "before": {
+                "wallMs": 8,
+                "gpuMs": 7.284098
+              }
+            },
+            {
+              "before": {
+                "wallMs": 8,
+                "gpuMs": 7.230515
+              },
+              "after": {
+                "wallMs": 7.900000095367432,
+                "gpuMs": 7.339888
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 7.239973
+              },
+              "before": {
+                "wallMs": 7.700000047683716,
+                "gpuMs": 7.201474
+              }
+            },
+            {
+              "before": {
+                "wallMs": 7.6000001430511475,
+                "gpuMs": 7.170974
+              },
+              "after": {
+                "wallMs": 7.800000190734863,
+                "gpuMs": 7.294056
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 7.799999952316284,
+            "afterMs": 7.8999998569488525,
+            "changePercent": 1.2987000521207825
+          },
+          "gpu": {
+            "beforeMs": 7.21039,
+            "afterMs": 7.294056,
+            "changePercent": 1.5126585035782458
+          }
+        },
+        {
+          "name": "orbit-period-labels",
+          "settings": {
+            "width": 800,
+            "height": 600,
+            "maxIter": 128,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 20.40000009536743,
+              "gpuMs": 12.084983
+            },
+            "before": {
+              "wallMs": 15.700000047683716,
+              "gpuMs": 12.301395
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 15.199999809265137,
+                "gpuMs": 12.562934
+              },
+              "before": {
+                "wallMs": 15.199999809265137,
+                "gpuMs": 12.518851
+              }
+            },
+            {
+              "before": {
+                "wallMs": 15,
+                "gpuMs": 12.473685
+              },
+              "after": {
+                "wallMs": 15.299999952316284,
+                "gpuMs": 12.808555
+              }
+            },
+            {
+              "after": {
+                "wallMs": 15.400000095367432,
+                "gpuMs": 12.780723
+              },
+              "before": {
+                "wallMs": 15.5,
+                "gpuMs": 12.774555
+              }
+            },
+            {
+              "before": {
+                "wallMs": 16.399999856948853,
+                "gpuMs": 13.21559
+              },
+              "after": {
+                "wallMs": 16.299999952316284,
+                "gpuMs": 13.398963
+              }
+            },
+            {
+              "after": {
+                "wallMs": 16.59999990463257,
+                "gpuMs": 13.603291
+              },
+              "before": {
+                "wallMs": 15,
+                "gpuMs": 11.903777
+              }
+            },
+            {
+              "before": {
+                "wallMs": 12.899999856948853,
+                "gpuMs": 10.396883
+              },
+              "after": {
+                "wallMs": 11.599999904632568,
+                "gpuMs": 9.462271
+              }
+            },
+            {
+              "after": {
+                "wallMs": 11.5,
+                "gpuMs": 9.295442
+              },
+              "before": {
+                "wallMs": 11.799999952316284,
+                "gpuMs": 9.405814
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 15,
+            "afterMs": 15.299999952316284,
+            "changePercent": -0.6097555213709138
+          },
+          "gpu": {
+            "beforeMs": 12.473685,
+            "afterMs": 12.780723,
+            "changePercent": 0.35213295533271793
+          }
+        }
+      ]
+    },
+    {
+      "id": "final-large",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "workload": 4,
+      "pairs": 5,
+      "warmupPairs": 2,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "formula-invariant-zeta",
+          "settings": {
+            "width": 1920,
+            "height": 1080,
+            "maxIter": 384,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 30.300000190734863,
+              "gpuMs": 16.497166
+            },
+            "before": {
+              "wallMs": 76.80000019073486,
+              "gpuMs": 65.548248
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 10.700000047683716,
+                "gpuMs": 6.679508
+              },
+              "before": {
+                "wallMs": 69.70000004768372,
+                "gpuMs": 65.471129
+              }
+            },
+            {
+              "before": {
+                "wallMs": 69.59999990463257,
+                "gpuMs": 65.15785
+              },
+              "after": {
+                "wallMs": 10.900000095367432,
+                "gpuMs": 6.679903
+              }
+            },
+            {
+              "after": {
+                "wallMs": 10.799999952316284,
+                "gpuMs": 6.679778
+              },
+              "before": {
+                "wallMs": 70.60000014305115,
+                "gpuMs": 65.108805
+              }
+            },
+            {
+              "before": {
+                "wallMs": 70,
+                "gpuMs": 65.450752
+              },
+              "after": {
+                "wallMs": 10.700000047683716,
+                "gpuMs": 6.721754
+              }
+            },
+            {
+              "after": {
+                "wallMs": 10.200000047683716,
+                "gpuMs": 6.680337
+              },
+              "before": {
+                "wallMs": 69.20000004768372,
+                "gpuMs": 65.437418
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 69.70000004768372,
+            "afterMs": 10.700000047683716,
+            "changePercent": -84.70254967360749
+          },
+          "gpu": {
+            "beforeMs": 65.437418,
+            "afterMs": 6.679903,
+            "changePercent": -89.74812244418746
+          }
+        },
+        {
+          "name": "julia-invariant-zeta",
+          "settings": {
+            "width": 1920,
+            "height": 1080,
+            "maxIter": 384,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "zeta(c*c-3)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": 0.3,
+            "juliaIm": 0.2,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 13.899999856948853,
+              "gpuMs": 6.721253
+            },
+            "before": {
+              "wallMs": 81,
+              "gpuMs": 74.014288
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 10.200000047683716,
+                "gpuMs": 6.722315
+              },
+              "before": {
+                "wallMs": 77.19999980926514,
+                "gpuMs": 73.494128
+              }
+            },
+            {
+              "before": {
+                "wallMs": 77.60000014305115,
+                "gpuMs": 73.956039
+              },
+              "after": {
+                "wallMs": 10.299999952316284,
+                "gpuMs": 6.721232
+              }
+            },
+            {
+              "after": {
+                "wallMs": 10,
+                "gpuMs": 6.721648
+              },
+              "before": {
+                "wallMs": 78.09999990463257,
+                "gpuMs": 73.890373
+              }
+            },
+            {
+              "before": {
+                "wallMs": 77.20000004768372,
+                "gpuMs": 73.518671
+              },
+              "after": {
+                "wallMs": 10.200000047683716,
+                "gpuMs": 6.721688
+              }
+            },
+            {
+              "after": {
+                "wallMs": 10.200000047683716,
+                "gpuMs": 6.722397
+              },
+              "before": {
+                "wallMs": 77.29999995231628,
+                "gpuMs": 73.56017
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 77.29999995231628,
+            "afterMs": 10.200000047683716,
+            "changePercent": -86.78756471323376
+          },
+          "gpu": {
+            "beforeMs": 73.56017,
+            "afterMs": 6.721688,
+            "changePercent": -90.86136288157029
+          }
+        },
+        {
+          "name": "mandelbrot-direct",
+          "settings": {
+            "width": 1920,
+            "height": 1080,
+            "maxIter": 384,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 7.8999998569488525,
+              "gpuMs": 1.006026
+            },
+            "before": {
+              "wallMs": 5.200000047683716,
+              "gpuMs": 1.005818
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 4.5,
+                "gpuMs": 1.019652
+              },
+              "before": {
+                "wallMs": 4.5,
+                "gpuMs": 1.00661
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 1.005985
+              },
+              "after": {
+                "wallMs": 4.400000095367432,
+                "gpuMs": 1.023443
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.400000095367432,
+                "gpuMs": 1.005901
+              },
+              "before": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 1.007068
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.6000001430511475,
+                "gpuMs": 1.00615
+              },
+              "after": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 1.00836
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.6000001430511475,
+                "gpuMs": 1.005735
+              },
+              "before": {
+                "wallMs": 4.5,
+                "gpuMs": 1.021859
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 4.599999904632568,
+            "afterMs": 4.5,
+            "changePercent": -5.183012430354239e-06
+          },
+          "gpu": {
+            "beforeMs": 1.00661,
+            "afterMs": 1.00836,
+            "changePercent": 0.21964915768024618
+          }
+        }
+      ]
+    },
+    {
+      "id": "final-deep",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "workload": 1,
+      "pairs": 5,
+      "warmupPairs": 2,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "medium-invariant-zeta",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": -4,
+              "y": -0.1
+            },
+            "zoom": 1000000,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "before": {
+              "wallMs": 120.40000009536743,
+              "gpuMs": 0.928401
+            },
+            "after": {
+              "wallMs": 78.29999995231628,
+              "gpuMs": 0.959313
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 3.0999999046325684,
+                "gpuMs": 0.927692
+              },
+              "after": {
+                "wallMs": 2.8000001907348633,
+                "gpuMs": 0.95973
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.799999952316284,
+                "gpuMs": 0.962772
+              },
+              "before": {
+                "wallMs": 2.700000047683716,
+                "gpuMs": 0.92911
+              }
+            },
+            {
+              "before": {
+                "wallMs": 2.700000047683716,
+                "gpuMs": 0.92786
+              },
+              "after": {
+                "wallMs": 2.6999998092651367,
+                "gpuMs": 0.958651
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.6000001430511475,
+                "gpuMs": 0.960316
+              },
+              "before": {
+                "wallMs": 2.6000001430511475,
+                "gpuMs": 0.92911
+              }
+            },
+            {
+              "before": {
+                "wallMs": 2.5,
+                "gpuMs": 0.928776
+              },
+              "after": {
+                "wallMs": 2.4000000953674316,
+                "gpuMs": 0.960983
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 2.700000047683716,
+            "afterMs": 2.6999998092651367,
+            "changePercent": -8.830317588248704e-06
+          },
+          "gpu": {
+            "beforeMs": 0.928776,
+            "afterMs": 0.960316,
+            "changePercent": 3.4535169000056154
+          }
+        },
+        {
+          "name": "deep-invariant-zeta",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": -4,
+              "y": -0.1
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 7.099999904632568,
+              "gpuMs": 0.960484
+            },
+            "before": {
+              "wallMs": 7.099999904632568,
+              "gpuMs": 0.927985
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 2.5,
+                "gpuMs": 0.960317
+              },
+              "before": {
+                "wallMs": 2.5,
+                "gpuMs": 0.929527
+              }
+            },
+            {
+              "before": {
+                "wallMs": 2.299999952316284,
+                "gpuMs": 0.928026
+              },
+              "after": {
+                "wallMs": 2.5,
+                "gpuMs": 0.964316
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.5,
+                "gpuMs": 0.959651
+              },
+              "before": {
+                "wallMs": 2.5,
+                "gpuMs": 0.933693
+              }
+            },
+            {
+              "before": {
+                "wallMs": 2.4000000953674316,
+                "gpuMs": 0.928901
+              },
+              "after": {
+                "wallMs": 2.299999952316284,
+                "gpuMs": 0.961608
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.1000001430511475,
+                "gpuMs": 0.959276
+              },
+              "before": {
+                "wallMs": 2.0999999046325684,
+                "gpuMs": 0.927652
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 2.4000000953674316,
+            "afterMs": 2.5,
+            "changePercent": 0
+          },
+          "gpu": {
+            "beforeMs": 0.928901,
+            "afterMs": 0.960317,
+            "changePercent": 3.40903700956825
+          }
+        },
+        {
+          "name": "medium-zeta",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1000000,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c)+z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 9.200000047683716,
+              "gpuMs": 0.05258
+            },
+            "before": {
+              "wallMs": 9,
+              "gpuMs": 0.050456
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 0.5,
+                "gpuMs": 0.05058
+              },
+              "before": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.050331
+              }
+            },
+            {
+              "before": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.051247
+              },
+              "after": {
+                "wallMs": 0.5,
+                "gpuMs": 0.050206
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.5,
+                "gpuMs": 0.050247
+              },
+              "before": {
+                "wallMs": 0.2999999523162842,
+                "gpuMs": 0.050457
+              }
+            },
+            {
+              "before": {
+                "wallMs": 0.39999985694885254,
+                "gpuMs": 0.050539
+              },
+              "after": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.05354
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.050497
+              },
+              "before": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.053497
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 0.40000009536743164,
+            "afterMs": 0.5,
+            "changePercent": 24.999970197684718
+          },
+          "gpu": {
+            "beforeMs": 0.050539,
+            "afterMs": 0.050497,
+            "changePercent": -0.41619596884476806
+          }
+        }
+      ]
+    },
+    {
+      "id": "final-swift",
+      "backend": "swift",
+      "adapter": {
+        "vendor": "google",
+        "architecture": "swiftshader",
+        "isFallbackAdapter": true
+      },
+      "workload": 1,
+      "pairs": 3,
+      "warmupPairs": 1,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "formula-invariant-zeta",
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 128,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 127.20000004768372,
+              "gpuMs": 41.359417
+            },
+            "before": {
+              "wallMs": 932.5,
+              "gpuMs": 847.317417
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 965.4000000953674,
+                "gpuMs": 963.165333
+              },
+              "after": {
+                "wallMs": 43.799999952316284,
+                "gpuMs": 40.056541
+              }
+            },
+            {
+              "after": {
+                "wallMs": 45.5,
+                "gpuMs": 43.205917
+              },
+              "before": {
+                "wallMs": 872.0999999046326,
+                "gpuMs": 869.497792
+              }
+            },
+            {
+              "before": {
+                "wallMs": 878.7000000476837,
+                "gpuMs": 876.139083
+              },
+              "after": {
+                "wallMs": 44.30000019073486,
+                "gpuMs": 42.107792
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 878.7000000476837,
+            "afterMs": 44.30000019073486,
+            "changePercent": -94.95846134194483
+          },
+          "gpu": {
+            "beforeMs": 876.139083,
+            "afterMs": 42.107792,
+            "changePercent": -95.19393749040185
+          }
+        },
+        {
+          "name": "julia-invariant-zeta",
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 128,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "zeta(c*c-3)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": 0.3,
+            "juliaIm": 0.2,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 125.89999985694885,
+              "gpuMs": 40.007
+            },
+            "before": {
+              "wallMs": 979.5999999046326,
+              "gpuMs": 899.546125
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 913.8999998569489,
+                "gpuMs": 911.534291
+              },
+              "after": {
+                "wallMs": 44.299999952316284,
+                "gpuMs": 42.000375
+              }
+            },
+            {
+              "after": {
+                "wallMs": 43.09999990463257,
+                "gpuMs": 41.480875
+              },
+              "before": {
+                "wallMs": 921.5,
+                "gpuMs": 919.344292
+              }
+            },
+            {
+              "before": {
+                "wallMs": 918.2999999523163,
+                "gpuMs": 915.719333
+              },
+              "after": {
+                "wallMs": 44.700000047683716,
+                "gpuMs": 42.8595
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 918.2999999523163,
+            "afterMs": 44.299999952316284,
+            "changePercent": -95.15264252552244
+          },
+          "gpu": {
+            "beforeMs": 915.719333,
+            "afterMs": 42.000375,
+            "changePercent": -95.39234284275544
+          }
+        },
+        {
+          "name": "formula-invariant-zeta-buddha",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 128,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "before": {
+              "wallMs": 812.2000000476837,
+              "gpuMs": 305.568708
+            },
+            "after": {
+              "wallMs": 465.2999999523163,
+              "gpuMs": 15.033042
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 383.2999999523163,
+                "gpuMs": 13.999333
+              },
+              "before": {
+                "wallMs": 749,
+                "gpuMs": 302.475084
+              }
+            },
+            {
+              "before": {
+                "wallMs": 798.2000000476837,
+                "gpuMs": 311.62175
+              },
+              "after": {
+                "wallMs": 425.39999985694885,
+                "gpuMs": 14.723208
+              }
+            },
+            {
+              "after": {
+                "wallMs": 389.2999999523163,
+                "gpuMs": 13.458708
+              },
+              "before": {
+                "wallMs": 747.2999999523163,
+                "gpuMs": 299.013
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 749,
+            "afterMs": 389.2999999523163,
+            "changePercent": -47.90579419548284
+          },
+          "gpu": {
+            "beforeMs": 302.475084,
+            "afterMs": 13.999333,
+            "changePercent": -95.37174010669916
+          }
+        },
+        {
+          "name": "formula-invariant-zeta-trap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 128,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "first": {
+            "before": {
+              "wallMs": 3420.300000190735,
+              "gpuMs": 2724.572833
+            },
+            "after": {
+              "wallMs": 963.0999999046326,
+              "gpuMs": 413.071209
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 430.90000009536743,
+                "gpuMs": 429.719292
+              },
+              "before": {
+                "wallMs": 2832.7000000476837,
+                "gpuMs": 2831.55225
+              }
+            },
+            {
+              "before": {
+                "wallMs": 2821.0999999046326,
+                "gpuMs": 2820.033083
+              },
+              "after": {
+                "wallMs": 428.59999990463257,
+                "gpuMs": 427.459375
+              }
+            },
+            {
+              "after": {
+                "wallMs": 451.30000019073486,
+                "gpuMs": 449.664583
+              },
+              "before": {
+                "wallMs": 2824.100000143051,
+                "gpuMs": 2823.369666
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 2824.100000143051,
+            "afterMs": 430.90000009536743,
+            "changePercent": -84.78836445482706
+          },
+          "gpu": {
+            "beforeMs": 2823.369666,
+            "afterMs": 429.719292,
+            "changePercent": -84.82389678664768
+          }
+        }
+      ]
+    }
+  ],
+  "imageComparisons": {
+    "native": {
+      "direct": [
+        {
+          "name": "zeta affine",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "zeta affine SS",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0.1
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 2,
+          "readEscapeZ": false,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "zeta affine extreme iterations",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 1024,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "zeta nonlinear argument",
+          "iterationFunction": "zeta(c*c-3)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "factorial",
+          "iterationFunction": "(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -0.5,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "factorial SS",
+          "iterationFunction": "(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -0.4,
+            0.2
+          ],
+          "zoom": 3.2,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 2,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 440,
+          "afterVsCpu": 440
+        },
+        {
+          "name": "two distinct special calls",
+          "iterationFunction": "zeta(c+2)+(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -3,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "partial fixed Julia",
+          "iterationFunction": "zeta(c*c-3)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 2,
+          "readEscapeZ": true,
+          "fractalType": "julia-custom",
+          "juliaComponents": "real",
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "complex constant Julia",
+          "iterationFunction": "zeta(c*c-3)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "fractalType": "julia-custom",
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "nested partial candidate",
+          "iterationFunction": "zeta(z+zeta(c+c))+z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 48,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "iteration-index control",
+          "iterationFunction": "zeta(c+n)+z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 30,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "history control",
+          "iterationFunction": "zeta(c+zDelay(2))+z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 32,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 1,
+          "afterVsCpu": 1
+        },
+        {
+          "name": "conditional control",
+          "iterationFunction": "iflt(Re(z),0,zeta(c+1),z+c)",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 32,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "medium zeta",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0.01
+          ],
+          "zoom": 1000000,
+          "requiredPrecision": 32,
+          "maxIter": 32,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "deep zeta",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0.01
+          ],
+          "zoom": 1e+42,
+          "requiredPrecision": 150,
+          "maxIter": 24,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "deep quadratic control",
+          "iterationFunction": "z*z+2*c",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0,
+            0.5
+          ],
+          "zoom": 1e+42,
+          "requiredPrecision": 150,
+          "maxIter": 48,
+          "supersampling": 2,
+          "readEscapeZ": false,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "quadratic ordinary control",
+          "iterationFunction": "z*z+c",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -0.5,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 128,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 16,
+          "afterVsCpu": 16
+        }
+      ],
+      "trap": [
+        {
+          "name": "distance_closest bitmap",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 103,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "distance_closest ring",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "distance_closest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 103,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "distance_farthest ring",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "distance_farthest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 105,
+          "h": 79,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "distance_average bitmap",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "distance_average",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 107,
+          "h": 81,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture_first ring",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "capture_first",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 109,
+          "h": 83,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture_step bitmap",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "capture_step",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 111,
+          "h": 85,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tia ring",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "tia",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 113,
+          "h": 87,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "julia bitmap",
+          "iterationFunction": "zeta(c*c-3)+0.8*z",
+          "center": [
+            -0.5,
+            0
+          ],
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 109,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia-custom",
+          "juliaRe": 0.3,
+          "juliaIm": 0.2,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "deep trap control",
+          "iterationFunction": "sin(z)+c",
+          "center": [
+            0.2,
+            0.4
+          ],
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 89,
+          "h": 67,
+          "ss": 2,
+          "zoom": 100000,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "closest live zoom",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -3.5,
+            0.1
+          ],
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 83,
+          "h": 65,
+          "ss": 4,
+          "zoom": 4,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        }
+      ],
+      "period": [
+        {
+          "name": "Zeta likely escapes",
+          "iterationFunction": "zeta(c*c-3)+z",
+          "supersampling": 0,
+          "w": 137,
+          "h": 93,
+          "cx": -5,
+          "cy": 0,
+          "zoom": 1,
+          "maxIter": 36,
+          "beforeVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "afterVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "beforeVsAfter": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "markers": {
+            "before": {
+              "0": 3626,
+              "total": 3626
+            },
+            "after": {
+              "0": 3626,
+              "total": 3626
+            }
+          },
+          "submissions": {
+            "before": 1,
+            "after": 1
+          }
+        },
+        {
+          "name": "Zeta mixed boundary",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "supersampling": 0,
+          "w": 113,
+          "h": 83,
+          "cx": -4,
+          "cy": 0.2,
+          "zoom": 1,
+          "maxIter": 32,
+          "beforeVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "afterVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "beforeVsAfter": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "markers": {
+            "before": {
+              "3": 9379,
+              "total": 9379
+            },
+            "after": {
+              "3": 9379,
+              "total": 9379
+            }
+          },
+          "submissions": {
+            "before": 1,
+            "after": 1
+          }
+        },
+        {
+          "name": "Zeta complex Julia",
+          "iterationFunction": "zeta(c*c-3)+z",
+          "supersampling": 2,
+          "w": 107,
+          "h": 87,
+          "cx": 0.12,
+          "cy": 0.1,
+          "zoom": 1,
+          "maxIter": 24,
+          "juliaRe": 0.3,
+          "juliaIm": 0.2,
+          "beforeVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "afterVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "beforeVsAfter": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "markers": {
+            "before": {
+              "3": 9309,
+              "total": 9309
+            },
+            "after": {
+              "3": 9309,
+              "total": 9309
+            }
+          },
+          "submissions": {
+            "before": 1,
+            "after": 1
+          }
+        }
+      ],
+      "buddha": [
+        {
+          "name": "Zeta",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "mode": "buddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 12001,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            }
+          ],
+          "rgba": 0,
+          "beforeVsCpu": {
+            "density": [
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              }
+            ],
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": [
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              }
+            ],
+            "rgba": 0
+          }
+        },
+        {
+          "name": "Zeta anti",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "mode": "antibuddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 37417,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 389
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 741
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 741
+            }
+          ],
+          "rgba": 0,
+          "beforeVsCpu": {
+            "density": [
+              {
+                "count": 708,
+                "max": 80.841796875,
+                "nonzero": 389
+              },
+              {
+                "count": 1109,
+                "max": 43.8291015625,
+                "nonzero": 741
+              },
+              {
+                "count": 1110,
+                "max": 12.1279296875,
+                "nonzero": 741
+              }
+            ],
+            "rgba": 1061
+          },
+          "afterVsCpu": {
+            "density": [
+              {
+                "count": 708,
+                "max": 80.841796875,
+                "nonzero": 389
+              },
+              {
+                "count": 1109,
+                "max": 43.8291015625,
+                "nonzero": 741
+              },
+              {
+                "count": 1110,
+                "max": 12.1279296875,
+                "nonzero": 741
+              }
+            ],
+            "rgba": 1061
+          }
+        },
+        {
+          "name": "Factorial",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "(c/2)!+0.8*z",
+            "mode": "buddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -2.7,
+              "y": 0.1
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 29783,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 1
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 9524
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 9524
+            }
+          ],
+          "rgba": 0
+        },
+        {
+          "name": "Julia Zeta",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "julia-custom",
+            "iterationFunction": "zeta(c*c-3)+0.8*z",
+            "mode": "buddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "juliaRe": 0.3,
+            "juliaIm": 0.2,
+            "samples": 34713,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            }
+          ],
+          "rgba": 0
+        },
+        {
+          "name": "Sampling-area anti Zeta",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "mode": "antibuddha",
+            "sampleSeed": 464367618,
+            "zoom": 3,
+            "center": {
+              "x": -4,
+              "y": 0.1
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 33397,
+            "samplingCenter": {
+              "x": -4.2,
+              "y": 0.1
+            },
+            "samplingZoom": 1,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            }
+          ],
+          "rgba": 0
+        }
+      ]
+    },
+    "swift": {
+      "direct": [
+        {
+          "name": "zeta affine",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "zeta affine SS",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0.1
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 2,
+          "readEscapeZ": false,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "zeta affine extreme iterations",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 1024,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "zeta nonlinear argument",
+          "iterationFunction": "zeta(c*c-3)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 10,
+          "afterVsCpu": 10
+        },
+        {
+          "name": "factorial",
+          "iterationFunction": "(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -0.5,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 74,
+          "afterVsCpu": 74
+        },
+        {
+          "name": "factorial SS",
+          "iterationFunction": "(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -0.4,
+            0.2
+          ],
+          "zoom": 3.2,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 2,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 417,
+          "afterVsCpu": 417
+        },
+        {
+          "name": "two distinct special calls",
+          "iterationFunction": "zeta(c+2)+(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -3,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 169,
+          "afterVsCpu": 169
+        },
+        {
+          "name": "partial fixed Julia",
+          "iterationFunction": "zeta(c*c-3)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 2,
+          "readEscapeZ": true,
+          "fractalType": "julia-custom",
+          "juliaComponents": "real",
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "complex constant Julia",
+          "iterationFunction": "zeta(c*c-3)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "fractalType": "julia-custom",
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "nested partial candidate",
+          "iterationFunction": "zeta(z+zeta(c+c))+z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 48,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 29,
+          "afterVsCpu": 29
+        },
+        {
+          "name": "iteration-index control",
+          "iterationFunction": "zeta(c+n)+z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 30,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 41,
+          "afterVsCpu": 41
+        },
+        {
+          "name": "history control",
+          "iterationFunction": "zeta(c+zDelay(2))+z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 32,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 35,
+          "afterVsCpu": 35
+        },
+        {
+          "name": "conditional control",
+          "iterationFunction": "iflt(Re(z),0,zeta(c+1),z+c)",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0.3,
+            0.2
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 32,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "medium zeta",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0.01
+          ],
+          "zoom": 1000000,
+          "requiredPrecision": 32,
+          "maxIter": 32,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "deep zeta",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -4,
+            0.01
+          ],
+          "zoom": 1e+42,
+          "requiredPrecision": 150,
+          "maxIter": 24,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "deep quadratic control",
+          "iterationFunction": "z*z+2*c",
+          "w": 127,
+          "h": 83,
+          "center": [
+            0,
+            0.5
+          ],
+          "zoom": 1e+42,
+          "requiredPrecision": 150,
+          "maxIter": 48,
+          "supersampling": 2,
+          "readEscapeZ": false,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "quadratic ordinary control",
+          "iterationFunction": "z*z+c",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -0.5,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 128,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 0,
+            "zimag": 0,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 27,
+          "afterVsCpu": 27
+        }
+      ],
+      "trap": [
+        {
+          "name": "distance_closest bitmap",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 103,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "distance_closest ring",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "distance_closest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 103,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "distance_farthest ring",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "distance_farthest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 105,
+          "h": 79,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "distance_average bitmap",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "distance_average",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 107,
+          "h": 81,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture_first ring",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "capture_first",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 109,
+          "h": 83,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture_step bitmap",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "capture_step",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 111,
+          "h": 85,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tia ring",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -4,
+            0.1
+          ],
+          "mode": "tia",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 113,
+          "h": 87,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "julia bitmap",
+          "iterationFunction": "zeta(c*c-3)+0.8*z",
+          "center": [
+            -0.5,
+            0
+          ],
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 109,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia-custom",
+          "juliaRe": 0.3,
+          "juliaIm": 0.2,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "deep trap control",
+          "iterationFunction": "sin(z)+c",
+          "center": [
+            0.2,
+            0.4
+          ],
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 89,
+          "h": 67,
+          "ss": 2,
+          "zoom": 100000,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "closest live zoom",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "center": [
+            -3.5,
+            0.1
+          ],
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 83,
+          "h": 65,
+          "ss": 4,
+          "zoom": 4,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        }
+      ],
+      "period": [
+        {
+          "name": "Zeta likely escapes",
+          "iterationFunction": "zeta(c*c-3)+z",
+          "supersampling": 0,
+          "w": 137,
+          "h": 93,
+          "cx": -5,
+          "cy": 0,
+          "zoom": 1,
+          "maxIter": 36,
+          "beforeVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "afterVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "beforeVsAfter": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "markers": {
+            "before": {
+              "0": 3628,
+              "total": 3628
+            },
+            "after": {
+              "0": 3628,
+              "total": 3628
+            }
+          },
+          "submissions": {
+            "before": 1,
+            "after": 1
+          }
+        },
+        {
+          "name": "Zeta mixed boundary",
+          "iterationFunction": "zeta(c+2)+0.8*z",
+          "supersampling": 0,
+          "w": 113,
+          "h": 83,
+          "cx": -4,
+          "cy": 0.2,
+          "zoom": 1,
+          "maxIter": 32,
+          "beforeVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "afterVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "beforeVsAfter": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "markers": {
+            "before": {
+              "3": 9379,
+              "total": 9379
+            },
+            "after": {
+              "3": 9379,
+              "total": 9379
+            }
+          },
+          "submissions": {
+            "before": 1,
+            "after": 1
+          }
+        },
+        {
+          "name": "Zeta complex Julia",
+          "iterationFunction": "zeta(c*c-3)+z",
+          "supersampling": 2,
+          "w": 107,
+          "h": 87,
+          "cx": 0.12,
+          "cy": 0.1,
+          "zoom": 1,
+          "maxIter": 24,
+          "juliaRe": 0.3,
+          "juliaIm": 0.2,
+          "beforeVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "afterVsCpu": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "beforeVsAfter": {
+            "rgba": 0,
+            "periods": 0
+          },
+          "markers": {
+            "before": {
+              "3": 9309,
+              "total": 9309
+            },
+            "after": {
+              "3": 9309,
+              "total": 9309
+            }
+          },
+          "submissions": {
+            "before": 1,
+            "after": 1
+          }
+        }
+      ],
+      "buddha": [
+        {
+          "name": "Zeta",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "mode": "buddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 12001,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            }
+          ],
+          "rgba": 0,
+          "beforeVsCpu": {
+            "density": [
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              }
+            ],
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": [
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              }
+            ],
+            "rgba": 0
+          }
+        },
+        {
+          "name": "Zeta anti",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "mode": "antibuddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -4,
+              "y": 0
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 37417,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 396
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 741
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 741
+            }
+          ],
+          "rgba": 0,
+          "beforeVsCpu": {
+            "density": [
+              {
+                "count": 712,
+                "max": 80.63058471679688,
+                "nonzero": 396
+              },
+              {
+                "count": 1112,
+                "max": 42.1015625,
+                "nonzero": 741
+              },
+              {
+                "count": 1113,
+                "max": 10.94921875,
+                "nonzero": 741
+              }
+            ],
+            "rgba": 1075
+          },
+          "afterVsCpu": {
+            "density": [
+              {
+                "count": 712,
+                "max": 80.63058471679688,
+                "nonzero": 396
+              },
+              {
+                "count": 1112,
+                "max": 42.1015625,
+                "nonzero": 741
+              },
+              {
+                "count": 1113,
+                "max": 10.94921875,
+                "nonzero": 741
+              }
+            ],
+            "rgba": 1075
+          }
+        },
+        {
+          "name": "Factorial",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "(c/2)!+0.8*z",
+            "mode": "buddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -2.7,
+              "y": 0.1
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 29783,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 1
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 9524
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 9524
+            }
+          ],
+          "rgba": 0
+        },
+        {
+          "name": "Julia Zeta",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "julia-custom",
+            "iterationFunction": "zeta(c*c-3)+0.8*z",
+            "mode": "buddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "juliaRe": 0.3,
+            "juliaIm": 0.2,
+            "samples": 34713,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            }
+          ],
+          "rgba": 0
+        },
+        {
+          "name": "Sampling-area anti Zeta",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "zeta(c+2)+0.8*z",
+            "mode": "antibuddha",
+            "sampleSeed": 464367618,
+            "zoom": 3,
+            "center": {
+              "x": -4,
+              "y": 0.1
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 33397,
+            "samplingCenter": {
+              "x": -4.2,
+              "y": 0.1
+            },
+            "samplingZoom": 1,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            },
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 0
+            }
+          ],
+          "rgba": 0
+        }
+      ]
+    }
+  },
+  "ui": [
+    {
+      "label": "Zeta",
+      "palette": "mandelbrot",
+      "ss": "0",
+      "width": 290,
+      "height": 322,
+      "backend": "WebGPU",
+      "renderTime": "5ms",
+      "submits": 1,
+      "validDraws": 1,
+      "changedPixels": true
+    },
+    {
+      "label": "Julia-capable Zeta",
+      "palette": "orbit_period_labels",
+      "ss": "0",
+      "width": 290,
+      "height": 322,
+      "backend": "WebGPU",
+      "renderTime": "169ms",
+      "submits": 1,
+      "validDraws": 1,
+      "changedPixels": false
+    }
+  ],
+  "regressionTests": {
+    "node": {
+      "tests": 106,
+      "pass": 106,
+      "fail": 0
+    },
+    "chrome": [
+      {
+        "url": "/test/complexIterationBrowserTests.html",
+        "passed": true,
+        "summary": "PASS: complex-angle rotation, 70 formula values, and 1198 escape and Buddhabrot orbit checks (CPU/WebGPU)"
+      },
+      {
+        "url": "/test/test.html?suite=gpu-resources",
+        "passed": true,
+        "summary": "PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, Orbit Trap bitmap capture and nearest-color parity"
+      },
+      {
+        "url": "/test/test.html?suite=gpu-rendering-diagnostics",
+        "passed": true,
+        "summary": "PASS"
+      },
+      {
+        "url": "/test/test.html?suite=buddhabrot-gpu-preview",
+        "passed": true,
+        "summary": "PASS: Float32 readback, completion: 3 previews, exact density; Float32 readback, Stop: 1 previews, exact density; integer readback, completion: 3 previews, exact density; integer readback, Stop: 1 previews, exact density; app canvas updates during finite GPU rendering; completion and Stop retain image and restore View; deep Worker GPU and CPU density parity"
+      },
+      {
+        "url": "/test/orbitPeriodGpuBrowserTests.html",
+        "passed": true,
+        "summary": "Cancellation, Worker lease reuse, labels, and CPU/GPU tolerances"
+      },
+      {
+        "url": "/test/test.html?suite=canvas-redraw&gpu=true",
+        "passed": true,
+        "summary": "PASS: Julia ON (WebGPU)"
+      },
+      {
+        "url": "/test/test.html?suite=animation",
+        "passed": true,
+        "summary": "PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss"
+      }
+    ]
+  },
+  "discardedTrials": {
+    "newtonZetaPairedSlopeMs": [
+      [
+        "formula-zeta-newton",
+        87.90000009536743,
+        173.59999990463257
+      ],
+      [
+        "formula-bessel-newton",
+        8.200000047683716,
+        8.399999856948853
+      ],
+      [
+        "formula-zeta",
+        4.5,
+        4.5
+      ],
+      [
+        "formula-zeta-high",
+        1.6000001430511475,
+        1.6999998092651367
+      ],
+      [
+        "newton",
+        1.7000000476837158,
+        1.7999999523162842
+      ],
+      [
+        "period-size-direct",
+        1.5999999046325684,
+        1.7000000476837158
+      ]
+    ],
+    "newtonZetaSharedLogMs": [
+      [
+        "formula-zeta-newton",
+        82.90000009536743,
+        122.29999995231628
+      ],
+      [
+        "formula-zeta",
+        4.5,
+        4.599999904632568
+      ],
+      [
+        "formula-zeta-high",
+        1.5,
+        1.6000001430511475
+      ],
+      [
+        "formula-bessel-newton",
+        9.100000143051147,
+        9
+      ],
+      [
+        "newton",
+        1.7000000476837158,
+        1.7999999523162842
+      ],
+      [
+        "period-size-direct",
+        1.7000000476837158,
+        1.6999998092651367
+      ]
+    ],
+    "newtonZetaBernoulliUnrollMs": [
+      [
+        "formula-zeta-newton",
+        83.29999995231628,
+        86
+      ],
+      [
+        "formula-zeta",
+        4.400000095367432,
+        4.400000095367432
+      ],
+      [
+        "formula-zeta-high",
+        1.2999999523162842,
+        1.3000001907348633
+      ],
+      [
+        "formula-bessel-newton",
+        8.700000047683716,
+        8.699999809265137
+      ],
+      [
+        "newton",
+        2,
+        2
+      ]
+    ],
+    "newtonZetaReplay": [
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 1,
+        "beforeMs": 83,
+        "afterMs": 91.20000004768372,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 0.45,
+        "beforeMs": 81,
+        "afterMs": 90.79999995231628,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Bessel Zeros",
+        "zoom": 1,
+        "beforeMs": 8.5,
+        "afterMs": 8.600000143051147,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Cube Roots of Unity",
+        "zoom": 1,
+        "beforeMs": 2,
+        "afterMs": 2.0999999046325684,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      }
+    ],
+    "newtonZetaResume": [
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 1,
+        "beforeMs": 82.90000009536743,
+        "afterMs": 84.29999995231628,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 0.45,
+        "beforeMs": 78.20000004768372,
+        "afterMs": 86.09999990463257,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Bessel Zeros",
+        "zoom": 1,
+        "beforeMs": 8.599999904632568,
+        "afterMs": 8.5,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Cube Roots of Unity",
+        "zoom": 1,
+        "beforeMs": 2,
+        "afterMs": 2,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      }
+    ],
+    "newtonBesselResume": [
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 1,
+        "beforeMs": 83.29999995231628,
+        "afterMs": 85.10000014305115,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 0.45,
+        "beforeMs": 80.09999990463257,
+        "afterMs": 87.60000014305115,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Bessel Zeros",
+        "zoom": 1,
+        "beforeMs": 8.5,
+        "afterMs": 7.799999952316284,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Bessel Zeros",
+        "zoom": 0.5,
+        "beforeMs": 7.900000095367432,
+        "afterMs": 7.599999904632568,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Cube Roots of Unity",
+        "zoom": 1,
+        "beforeMs": 2,
+        "afterMs": 2.1999998092651367,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      }
+    ],
+    "newtonBesselHornerUnroll": [
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 1,
+        "beforeMs": 83.90000009536743,
+        "afterMs": 83.79999995231628,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 0.45,
+        "beforeMs": 79.90000009536743,
+        "afterMs": 78.79999995231628,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      },
+      {
+        "label": "Newton · Bessel Zeros",
+        "zoom": 1,
+        "beforeMs": 8.5,
+        "afterMs": 8.700000047683716,
+        "differentChannels": {
+          "values": 78,
+          "smooth": 0,
+          "signs": 258,
+          "zreal": 24514,
+          "zimag": 196124
+        }
+      },
+      {
+        "label": "Newton · Bessel Zeros",
+        "zoom": 0.5,
+        "beforeMs": 8.299999952316284,
+        "afterMs": 8,
+        "differentChannels": {
+          "values": 312,
+          "smooth": 0,
+          "signs": 947,
+          "zreal": 70961,
+          "zimag": 296547
+        }
+      },
+      {
+        "label": "Newton · Cube Roots of Unity",
+        "zoom": 1,
+        "beforeMs": 2.0999999046325684,
+        "afterMs": 2,
+        "differentChannels": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0
+        }
+      }
+    ],
+    "newtonZetaIterationTail": [
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 1,
+        "pixels": 518400,
+        "cutoffs": [
+          {
+            "maxIter": 384,
+            "active": 1817,
+            "ms": 85.29999995231628
+          },
+          {
+            "maxIter": 8,
+            "active": 199645,
+            "ms": 33.10000002384186
+          },
+          {
+            "maxIter": 12,
+            "active": 122163,
+            "ms": 42.00000011920929
+          },
+          {
+            "maxIter": 16,
+            "active": 90505,
+            "ms": 45.85000002384186
+          },
+          {
+            "maxIter": 24,
+            "active": 62618,
+            "ms": 51.449999928474426
+          },
+          {
+            "maxIter": 32,
+            "active": 47755,
+            "ms": 55.5
+          },
+          {
+            "maxIter": 48,
+            "active": 29089,
+            "ms": 63.25
+          },
+          {
+            "maxIter": 64,
+            "active": 16855,
+            "ms": 70.14999997615814
+          }
+        ]
+      },
+      {
+        "label": "Newton · Zeta Zeros",
+        "zoom": 0.45,
+        "pixels": 518400,
+        "cutoffs": [
+          {
+            "maxIter": 384,
+            "active": 929,
+            "ms": 78.25
+          },
+          {
+            "maxIter": 8,
+            "active": 240862,
+            "ms": 30.550000071525574
+          },
+          {
+            "maxIter": 12,
+            "active": 100265,
+            "ms": 40.75
+          },
+          {
+            "maxIter": 16,
+            "active": 67727,
+            "ms": 45.549999952316284
+          },
+          {
+            "maxIter": 24,
+            "active": 42986,
+            "ms": 52.050000071525574
+          },
+          {
+            "maxIter": 32,
+            "active": 30616,
+            "ms": 55.5
+          },
+          {
+            "maxIter": 48,
+            "active": 16447,
+            "ms": 62.300000071525574
+          },
+          {
+            "maxIter": 64,
+            "active": 9112,
+            "ms": 67.20000004768372
+          }
+        ]
+      }
+    ],
+    "workgroupShapeTrials": [
+      {
+        "formula": "Newton · Zeta Zeros",
+        "zoom": 1,
+        "shapes": [
+          {
+            "workgroup": [
+              8,
+              4
+            ],
+            "medianMs": 83.14999997615814
+          },
+          {
+            "workgroup": [
+              4,
+              4
+            ],
+            "medianMs": 112.200000166893
+          },
+          {
+            "workgroup": [
+              8,
+              2
+            ],
+            "medianMs": 117.39999997615814
+          },
+          {
+            "workgroup": [
+              16,
+              2
+            ],
+            "medianMs": 91.69999992847443
+          },
+          {
+            "workgroup": [
+              2,
+              16
+            ],
+            "medianMs": 91.94999992847443
+          },
+          {
+            "workgroup": [
+              4,
+              8
+            ],
+            "medianMs": 82.70000004768372
+          },
+          {
+            "workgroup": [
+              16,
+              4
+            ],
+            "medianMs": 91.39999997615814
+          },
+          {
+            "workgroup": [
+              8,
+              8
+            ],
+            "medianMs": 83.85000002384186
+          },
+          {
+            "workgroup": [
+              32,
+              1
+            ],
+            "medianMs": 105.95000004768372
+          },
+          {
+            "workgroup": [
+              16,
+              8
+            ],
+            "medianMs": 92.39999997615814
+          },
+          {
+            "workgroup": [
+              32,
+              2
+            ],
+            "medianMs": 106.25
+          },
+          {
+            "workgroup": [
+              8,
+              1
+            ],
+            "medianMs": 177.85000002384186
+          },
+          {
+            "workgroup": [
+              4,
+              2
+            ],
+            "medianMs": 165.04999995231628
+          }
+        ]
+      },
+      {
+        "formula": "Newton · Zeta Zeros",
+        "zoom": 0.45,
+        "shapes": [
+          {
+            "workgroup": [
+              8,
+              4
+            ],
+            "medianMs": 79.10000002384186
+          },
+          {
+            "workgroup": [
+              4,
+              4
+            ],
+            "medianMs": 101.70000004768372
+          },
+          {
+            "workgroup": [
+              8,
+              2
+            ],
+            "medianMs": 105.25
+          },
+          {
+            "workgroup": [
+              16,
+              2
+            ],
+            "medianMs": 84.10000002384186
+          },
+          {
+            "workgroup": [
+              2,
+              16
+            ],
+            "medianMs": 86.75
+          },
+          {
+            "workgroup": [
+              4,
+              8
+            ],
+            "medianMs": 78.20000004768372
+          },
+          {
+            "workgroup": [
+              16,
+              4
+            ],
+            "medianMs": 84.95000004768372
+          },
+          {
+            "workgroup": [
+              8,
+              8
+            ],
+            "medianMs": 78.54999995231628
+          },
+          {
+            "workgroup": [
+              32,
+              1
+            ],
+            "medianMs": 96.69999992847443
+          },
+          {
+            "workgroup": [
+              16,
+              8
+            ],
+            "medianMs": 85.80000007152557
+          },
+          {
+            "workgroup": [
+              32,
+              2
+            ],
+            "medianMs": 97.45000004768372
+          },
+          {
+            "workgroup": [
+              8,
+              1
+            ],
+            "medianMs": 154.14999997615814
+          },
+          {
+            "workgroup": [
+              4,
+              2
+            ],
+            "medianMs": 143.44999992847443
+          }
+        ]
+      },
+      {
+        "formula": "Newton · Bessel Zeros",
+        "zoom": 1,
+        "shapes": [
+          {
+            "workgroup": [
+              8,
+              4
+            ],
+            "medianMs": 8.049999952316284
+          },
+          {
+            "workgroup": [
+              4,
+              4
+            ],
+            "medianMs": 8.899999976158142
+          },
+          {
+            "workgroup": [
+              8,
+              2
+            ],
+            "medianMs": 9.25
+          },
+          {
+            "workgroup": [
+              16,
+              2
+            ],
+            "medianMs": 8.700000047683716
+          },
+          {
+            "workgroup": [
+              2,
+              16
+            ],
+            "medianMs": 7.700000047683716
+          },
+          {
+            "workgroup": [
+              4,
+              8
+            ],
+            "medianMs": 7.649999976158142
+          },
+          {
+            "workgroup": [
+              16,
+              4
+            ],
+            "medianMs": 8.699999928474426
+          },
+          {
+            "workgroup": [
+              8,
+              8
+            ],
+            "medianMs": 8.549999952316284
+          },
+          {
+            "workgroup": [
+              32,
+              1
+            ],
+            "medianMs": 9.700000047683716
+          },
+          {
+            "workgroup": [
+              16,
+              8
+            ],
+            "medianMs": 9.149999976158142
+          },
+          {
+            "workgroup": [
+              32,
+              2
+            ],
+            "medianMs": 9.450000047683716
+          },
+          {
+            "workgroup": [
+              8,
+              1
+            ],
+            "medianMs": 11.350000023841858
+          },
+          {
+            "workgroup": [
+              4,
+              2
+            ],
+            "medianMs": 10.450000047683716
+          }
+        ]
+      },
+      {
+        "formula": "Newton · Cube Roots of Unity",
+        "zoom": 1,
+        "shapes": [
+          {
+            "workgroup": [
+              8,
+              4
+            ],
+            "medianMs": 2.3000000715255737
+          },
+          {
+            "workgroup": [
+              4,
+              4
+            ],
+            "medianMs": 2.5999999046325684
+          },
+          {
+            "workgroup": [
+              8,
+              2
+            ],
+            "medianMs": 2.350000023841858
+          },
+          {
+            "workgroup": [
+              16,
+              2
+            ],
+            "medianMs": 2
+          },
+          {
+            "workgroup": [
+              2,
+              16
+            ],
+            "medianMs": 2.1500000953674316
+          },
+          {
+            "workgroup": [
+              4,
+              8
+            ],
+            "medianMs": 2.0500000715255737
+          },
+          {
+            "workgroup": [
+              16,
+              4
+            ],
+            "medianMs": 2.3000000715255737
+          },
+          {
+            "workgroup": [
+              8,
+              8
+            ],
+            "medianMs": 2.600000023841858
+          },
+          {
+            "workgroup": [
+              32,
+              1
+            ],
+            "medianMs": 2.350000023841858
+          },
+          {
+            "workgroup": [
+              16,
+              8
+            ],
+            "medianMs": 2.6999999284744263
+          },
+          {
+            "workgroup": [
+              32,
+              2
+            ],
+            "medianMs": 2.700000047683716
+          },
+          {
+            "workgroup": [
+              8,
+              1
+            ],
+            "medianMs": 4.699999928474426
+          },
+          {
+            "workgroup": [
+              4,
+              2
+            ],
+            "medianMs": 4.799999952316284
+          }
+        ]
+      }
+    ],
+    "factorialRoundingTrial": {
+      "direct": [
+        {
+          "name": "factorial",
+          "iterationFunction": "(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -0.5,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 788,
+            "zimag": 3517,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        },
+        {
+          "name": "two distinct special calls",
+          "iterationFunction": "zeta(c+2)+(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -3,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 3229,
+            "zimag": 4232,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        }
+      ],
+      "buddhabrot": [
+        {
+          "name": "Factorial",
+          "iterations": 64,
+          "w": 161,
+          "h": 113,
+          "caseSettings": {
+            "gpu": true,
+            "width": 161,
+            "height": 113,
+            "fractalType": "custom",
+            "iterationFunction": "(c/2)!+0.8*z",
+            "mode": "buddha",
+            "sampleSeed": 464367618,
+            "zoom": 1,
+            "center": {
+              "x": -2.7,
+              "y": 0.1
+            },
+            "escapeRadius": 4,
+            "maxIter": 64,
+            "buddhaBandMode": "perPoint",
+            "samples": 29783,
+            "palette": "Preset-05"
+          },
+          "density": [
+            {
+              "count": 0,
+              "max": 0,
+              "nonzero": 1
+            },
+            {
+              "count": 2,
+              "max": 0.3154296875,
+              "nonzero": 9524
+            },
+            {
+              "count": 2,
+              "max": 0.52734375,
+              "nonzero": 9524
+            }
+          ],
+          "rgba": 27
+        }
+      ],
+      "mixedZetaAndFactorial": [
+        {
+          "name": "two distinct special calls",
+          "iterationFunction": "zeta(c+2)+(c/2)!+0.8*z",
+          "w": 127,
+          "h": 83,
+          "center": [
+            -3,
+            0
+          ],
+          "zoom": 1,
+          "requiredPrecision": 20,
+          "maxIter": 112,
+          "supersampling": 0,
+          "readEscapeZ": true,
+          "beforeVsAfter": {
+            "values": 0,
+            "signs": 0,
+            "zreal": 3,
+            "zimag": 5,
+            "smooth": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": 0,
+          "afterVsCpu": 0
+        }
+      ]
+    }
+  }
+}

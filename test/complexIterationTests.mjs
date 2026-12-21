@@ -9,6 +9,41 @@ import { compileIterationFunction, isConvergenceIteration, stepIterationNumber }
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { compileIterationToWGSL, prepareOrbitIteration } from '../wgslCompiler.mjs'
+
+test('WebGPU evaluates a repeated c-only special function once per orbit', () => {
+  const source = compileIterationToWGSL('(c+c)*zeta(c/2)+z')
+  const { iteration, setup, declarations } = prepareOrbitIteration(source)
+  assert.equal(setup.match(/complexZeta\(/g)?.length, 1)
+  assert.match(setup, /let orbitConstant_0 = complexZeta\(/)
+  assert.doesNotMatch(iteration.step, /complexZeta\(/)
+  assert.equal(declarations, '')
+  assert.match(source.step, /complexZeta\(/)
+  const privateOrbit = prepareOrbitIteration(source, { privateScope: true })
+  assert.equal(privateOrbit.declarations, 'var<private> orbitConstant_0: vec2f;')
+  assert.match(privateOrbit.setup, /^orbitConstant_0 = complexZeta\(/)
+  const nested = prepareOrbitIteration(compileIterationToWGSL('zeta(z+zeta(c+c))+z'))
+  assert.equal(nested.setup.match(/complexZeta\(/g)?.length, 1)
+  assert.equal(nested.iteration.step.match(/complexZeta\(/g)?.length, 1)
+})
+
+test('WebGPU does not hoist special function arguments that change or carry formula state', () => {
+  for (const formula of [
+    'zeta(z+c)+z',
+    'zeta(c+n)+z',
+    '(c/2)!+z',
+    'zeta(c+2)+(c/2)!+z',
+    'zeta(c+zDelay(2))+z',
+    'zeta(c+zDelay(n))+z',
+    'iflt(Re(z),0,zeta(c+1),z+c)',
+    'converge(z+c,zeta(z),z-zeta(c+1),1e-5)',
+  ]) {
+    const source = compileIterationToWGSL(formula, { orbitHistory: true })
+    const prepared = prepareOrbitIteration(source)
+    assert.equal(prepared.iteration, source, formula)
+    assert.equal(prepared.setup, '', formula)
+  }
+})
 
 const workerSource = readFileSync(new URL('../buddhabrotWorker.mjs', import.meta.url), 'utf8')
   .replace(/^import .*$/gm, '')

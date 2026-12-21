@@ -1,8 +1,39 @@
 # カスタム関数の高速描画 引き継ぎメモ
 
-2026-12-22 第 4 追試。カスタム式のビットマップ Orbit Trap で、最近接色と脱出を一度の GPU 軌道走査で求める。Buddhabrot / Anti-Buddhabrot の試行、高倍率の 4×4・8×8 SS の試行は、性能・画像比較を経て採用しなかった。任意の式・全モード・全倍率での同速は未達。
+2026-12-22 第 5 追試。変化しない座標式のゼータ関数を WebGPU の軌道ごとに一度だけ評価する。通常、Julia、Orbit Trap、Buddhabrot と Anti-Buddhabrot で短縮を確認。Orbit Period は GPU 計算が短くなったが CPU 補正は残る。全式・全モード・全倍率での同速は未達。
 
 目標は、カスタム式でも通常 Mandelbrot に近い速度で、通常描画、Julia、Orbit Trap、Orbit Period、Buddhabrot とその派生モードを深い倍率まで使えるようにすること。速度を優先する。非発散領域の誤判定、未完了フレーム、CPU への意図しない切り替えは独立に検査し、Smooth や最終色の差も記録する。任意の式・座標・モードでの同速や完全一致は未達。
+
+## 第 5 追試の変更と検証（基準 `60b59c7`）
+
+- **WebGPU のゼータ関数**：`zeta(c+2)` や `zeta(c*c-3)` のように、定数と画素のパラメーター `c` だけで決まる呼び出しは、元の WGSL 式を一度計算し、軌道の反復で共用する。引数に `z`、反復番号や履歴が入る呼び出しは移動しない。収束式・遅延評価や計算予算を持つフォーム、階乗と混在する式は従来どおり。Orbit Trap は標本ごとに初期化し、脱出と配色の走査で共用する。CPU 側の反復・色・補正条件は変更していない。
+
+Apple M5、Chrome 159.0.8154.110 / Metal。ウォームアップ 2 対、計測 7 対。描画完了の中央値は読み戻しと必要な CPU 補正を含み、Canvas への合成を含まない。通常・Julia は 960×540、Buddhabrot 系は 640×360・10 万サンプル、Orbit Trap は 640×360、Orbit Period は 800×600。
+
+| 対象 | 描画完了（ms） |
+| --- | ---: |
+| 通常・ゼータ | 17.9 → 2.9 |
+| 通常・ゼータ、2×2 SS | 76.2 → 7.9 |
+| Julia・ゼータ | 19.5 → 2.8 |
+| Buddhabrot・ゼータ | 13.7 → 1.9 |
+| Anti-Buddhabrot・ゼータ | 24.7 → 2.5 |
+| ビットマップ Orbit Trap・ゼータ、2×2 SS | 34.6 → 9.1 |
+| Orbit Period・ゼータ | 94.1 → 94.4 |
+| 通常 Mandelbrot（対照） | 1.4 → 1.4 |
+| Newton · Zeta Zeros（対象外） | 85.1 → 86.7 |
+
+最大反復は通常・Julia が 384、Buddhabrot 系が 256、トラップと周期が 128。
+
+- **周期**：計算パスは 2.5 → 0.9 ms。補正画素数・判定は変えず、完了時間は CPU 補正に支配される。
+- **大画面**：1920×1080 では通常ゼータが 69.7 → 10.7 ms、Julia が 77.3 → 10.2 ms（5 対）。
+- **中倍率・極深倍率**：160×90 の 10⁶ 倍では 2.7 → 2.7 ms、10⁴⁵ 倍では 2.4 → 2.5 ms（5 対）。参照軌道や CPU 補正の高速化ではない。
+- **SwiftShader**：通常ゼータは 878.7 → 44.3 ms、Julia は 918.3 → 44.3 ms（最大 128 反復、3 対）。他の実機 GPU は未確認。
+- **画像**：Metal で通常・Julia、Supersampling、中倍率・深倍率、Orbit Trap 全 6 配色モード、Orbit Period、固定シードの Buddhabrot / Anti-Buddhabrot を含む **35 条件・382,479 画素**。旧 GPU と RGBA、反復・滑らかさ・象限・必要な脱出終点、周期・密度の各配列が一致した。CPU 参照に元からあった差は増えていない。
+- **SwiftShader の画像**：35 条件・382,479 画素が旧 GPU の出力配列・RGBA と一致した。
+- **実アプリ**：カスタム式をパーマリンクで復元し、通常配色と周期配色でホイール操作後の WebGPU 投入・Canvas 再描画を確認。通常配色の画像が更新され、周期配色は比較範囲で同じ色のまま。
+- **不採用**：ゼータ零点 Newton の差分評価を共有する案は 87.9 → 173.6 ms、対数を別 GPU バッファから読む案は 82.9 → 122.3 ms。16 反復を超える画素だけの間接投入は自動再計算・チェックポイント再開ともに短縮しなかった。ワークグループ形状、Bernoulli 項・Bessel 多項式の展開は有意差がない。階乗引数の拡張では脱出終点が変わり、Buddhabrot の RGBA が 27 画素変わったため見送った。
+- **残課題**：軌道値ごとにゼータを再評価する Newton は普通の二次式と大きな差が残る。CPU 補正が支配する Orbit Period、参照軌道を失う深い倍率も今回の対象外。新しい最適化は品質を保持できるケースについてのみ行う。
+- **再現**：`node test/renderPerformanceBenchmark.mjs --baseline 60b59c7 --backend native --cases formula-invariant-zeta,formula-invariant-zeta-ss2,julia-invariant-zeta,formula-invariant-zeta-buddha,formula-invariant-zeta-anti-buddha,formula-zeta-newton,mandelbrot-direct --rounds 7 --warmup 2`。トラップと周期は `--cases formula-invariant-zeta-trap,formula-invariant-zeta-period,orbit-trap-bitmap,orbit-period-labels --max-iter 128`。詳細条件・ペアの実測・画像差は[第 5 追試の記録](benchmarks/rendering-invariant-zeta-2026-12-22.json)。
 
 ## 第 4 追試の変更と検証（基準 `82d15c8`）
 

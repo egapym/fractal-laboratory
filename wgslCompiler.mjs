@@ -2219,19 +2219,49 @@ fn withinTolerance(residual: vec2<f32>, tolerance: vec2<f32>) -> bool {
 }
 `
 
-// c のみを引数にする高コストの関数を軌道ごとにまとめ、ループの外で一度だけ計算する。
-// 遅延評価や収束判定を持つ式の実行順序は変えない。
-export function prepareOrbitIteration(iteration) {
-  if (iteration.helpers || iteration.seed) return { iteration, setup: '' }
-  let step = iteration.step
-  let setup = ''
-  for (const name of ['complexFactorial','complexZeta']) {
-    const expression = name+'(vec2<f32>(c.x, c.y))'
-    if (!step.includes(expression)) continue
-    setup += `let orbit_${name}=${expression};\n`
-    step = step.replaceAll(expression, 'orbit_'+name)
+// c からだけ決まる特殊関数は、同じ軌道の全反復で共有する。
+const ORBIT_CONSTANT_NAMES = new Set([
+  'c', 'x', 'y', 'vec2', 'f32',
+  'abs', 'acos', 'asin', 'atan', 'atan2', 'ceil', 'clamp', 'cos', 'cosh', 'dot', 'exp', 'exp2',
+  'floor', 'fract', 'length', 'log', 'log2', 'max', 'min', 'pow', 'round', 'select', 'sign',
+  'sin', 'sinh', 'sqrt', 'tan', 'tanh', 'trunc', 'complexZeta',
+])
+
+export function prepareOrbitIteration(iteration, { privateScope = false, legacyFactorial = true } = {}) {
+  // 履歴・反復値や、予算の消費・失敗判定を持つフォームの評価は移動しない。
+  if (iteration.helpers || iteration.seed) return { iteration, setup: '', declarations: '' }
+  const { step } = iteration
+  const hasFactorial = step.includes('complexFactorial(')
+  const calls = /\b(complexFactorial|complexZeta)\(/g
+  const constants = new Map()
+  let substituted = ''
+  let offset = 0
+  for (let match = calls.exec(step); match; match = calls.exec(step)) {
+    let end = calls.lastIndex
+    let depth = 1
+    while (end < step.length && depth) {
+      const ch = step[end++]
+      if (ch === '(') depth++
+      else if (ch === ')') depth--
+    }
+    const expression = step.slice(match.index, end)
+    if (depth) continue
+    const simple = expression === `${match[1]}(vec2<f32>(c.x, c.y))`
+    // 階乗と混在すると脱出終点や密度が変わるため、その式は従来の c だけの最適化に限る。
+    if (hasFactorial && !(simple && legacyFactorial)) continue
+    if (match[1] === 'complexZeta' &&
+      [...expression.matchAll(/\b[A-Za-z_]\w*\b/g)].some(([name]) => !ORBIT_CONSTANT_NAMES.has(name))) continue
+    if (!constants.has(expression)) constants.set(expression, simple ? `orbit_${match[1]}` : `orbitConstant_${constants.size}`)
+    substituted += step.slice(offset, match.index) + constants.get(expression)
+    offset = calls.lastIndex = end
   }
-  return { iteration: setup ? {...iteration, step} : iteration, setup }
+  if (constants.size === 0) return { iteration, setup: '', declarations: '' }
+  const setup = [...constants].map(([expression, name]) => `${privateScope ? '' : 'let '}${name} = ${expression};`).join('\n')
+  // トラップは複数の軌道処理へ値を渡す。private はシェーダーの呼び出しごとに独立。
+  const declarations = privateScope
+    ? [...constants.values()].map((name) => `var<private> ${name}: vec2f;`).join('\n')
+    : ''
+  return { iteration: { ...iteration, step: substituted + step.slice(offset) }, setup, declarations }
 }
 
 export function wgslIterationStep(iteration, name) {

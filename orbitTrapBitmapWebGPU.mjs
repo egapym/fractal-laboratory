@@ -10,7 +10,7 @@ import {
   COLOR_PATTERN, DEFAULT_ORBIT_TRAP_CYCLES, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, rgbToHsl,
 } from './palette.js'
 import { BAILOUT_SMOOTH, coordinateMask } from './sharedCalculations.mjs'
-import { orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
+import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 
 const WORKGROUP_SIZE_X = 16
 const WORKGROUP_SIZE_Y = 8
@@ -490,7 +490,8 @@ export class OrbitTrapWebGPU {
     return this.pipeline
   }
 
-  _shaderCode(iteration) {
+  _shaderCode(sourceIteration) {
+    const { iteration, setup, declarations } = prepareOrbitIteration(sourceIteration, { privateScope: true, legacyFactorial: false })
     const nextTrapPoint = iteration.seed
       ? `let next = safeNext(z, c, f32(i));
     if (next.z != 0.0 || abs(next.x) >= ${MAX_VALID_VALUE_WGSL}) { break; }
@@ -542,7 +543,8 @@ struct Spec {
 @group(0) @binding(2) var<storage, read> bitmapPixels: array<u32>;
 
 ${iteration.historySize ? orbitHistoryShader(iteration.historySize) : ''}
-${getCustomFunctionWgslHelpers(iteration)}
+${getCustomFunctionWgslHelpers(sourceIteration)}
+${declarations}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 
 fn packRgba(r: u32, g: u32, b: u32, a: u32) -> u32 {
@@ -1416,6 +1418,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if ((spec.extra.z & 8u) != 0u) { z0Ds.y = pixelDs.y; }
       }
       let c = ds2ToVec2(cDs);
+      ${setup}
       let z0 = ds2ToVec2(z0Ds);
 
       var trapValue: f32;
