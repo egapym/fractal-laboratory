@@ -369,6 +369,7 @@ export class BuddhabrotRunner {
       return
     }
     this._finishedWorkers = new Set()
+    this.deepGpuSamples = 0
     this._assignedSamples = this.workers.map((_, i) => base + (i < rem ? 1 : 0))
     this._assignTrajectorySlots(false)
     for (let i = 0; i < this.workers.length; i++) {
@@ -389,6 +390,10 @@ export class BuddhabrotRunner {
         zoom: this.zoom,
         samplingCenter: params.samplingCenter,
         samplingZoom: params.samplingZoom,
+        deepGpu: !!params.gpu,
+        fixedView: params.fixedView,
+        fixedSampling: params.fixedSampling,
+        juliaFixed: params.juliaFixed,
         samplingRadius: params.samplingRadius,
         samplingAspect: params.samplingAspect,
         sampleSeed: params.sampleSeed === undefined ? undefined : getBuddhabrotSampleSeed(params.sampleSeed, i),
@@ -521,6 +526,12 @@ export class BuddhabrotRunner {
     // stop() 後に届いた残りのチャンクを処理しないようにする
     if (!this.running) return
     // worker 側のデバッグログは抑制している
+    if (data.type === 'deepGpu') {
+      const first = this.deepGpuSamples === 0
+      this.deepGpuSamples += data.gpuSamples
+      if (first) this.onProgress({ delta: 0, total: this.samples, deepGpu: true })
+      return
+    }
     if (data.type === 'progress') {
       // worker 側のデバッグログは抑制している
       // worker 側のデバッグログは抑制している

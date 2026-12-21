@@ -241,18 +241,28 @@ export function sampleAxis(start, end, offset, size, frameSize, samples, fixed) 
   )
 }
 
-export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity) {
+export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity, deep = null) {
   const { w, h, maxIter, periodRotation } = task
   const fixed = task.fractalType === 'mandelbrot' && task.requiredPrecision > 58 && !coordinateMask(false, task)
   const scale = task.frameTopLeft[0].scale
   const samples = Math.max(1, task.supersampling || 1)
-  const xs = sampleAxis(task.frameTopLeft[0], task.frameBottomRight[0], task.xOffset, w, task.frameWidth, samples, fixed)
-  const ys = sampleAxis(task.frameTopLeft[1], task.frameBottomRight[1], task.yOffset, h, task.frameHeight, samples, fixed)
+  // 高精度経路はサブピクセル番号から直接座標を復元し、周期判定に必要な末尾だけを保持する。
+  const positions = size => Array.from({ length: size * samples }, (_, i) => (i + (samples > 1 ? 0.5 : 0)) / samples)
+  const xs = deep ? positions(w) : sampleAxis(task.frameTopLeft[0], task.frameBottomRight[0], task.xOffset, w, task.frameWidth, samples, fixed)
+  const ys = deep ? positions(h) : sampleAxis(task.frameTopLeft[1], task.frameBottomRight[1], task.yOffset, h, task.frameHeight, samples, fixed)
   const length = Math.min(maxIter + 1, REPEATS * MAX_ORBIT_PERIOD)
   const first = maxIter + 1 - length
   const real = new Float64Array(length)
   const imag = new Float64Array(length)
-  const trace = fixed
+  const record = (n, zr, zi) => {
+    if (n < first) return
+    real[n - first] = zr
+    imag[n - first] = zi
+  }
+  const trace = deep ? (x, y) => {
+    const result = deep.direct(x, y, null, record)
+    return result[4] ? 0 : result[0] === 2 ? null : -1
+  } : fixed
     ? createFixedSampler(task, scale, (n, zr, zi) => {
       if (n < first) return
       real[n - first] = toNumber(zr, scale)

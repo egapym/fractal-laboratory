@@ -5,6 +5,7 @@
  */
 
 import { compileIterationFunction, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
+import { CustomDeepZoom, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
@@ -128,15 +129,28 @@ export class MandelbrotCustom {
       this.currentFunctionStr = functionStr
       try {
         this.compiledFunction = compileIterationFunction(functionStr)
+        this.deepFormula = functionStr
       } catch (e) {
         ErrorHelpers.logCompileError(e)
         ErrorHelpers.sendError(ErrorHelpers.format(e))
         // 失敗時は既定の Mandelbrot 関数へ戻す
         this.compiledFunction = createDefaultIterationFunction()
+        this.deepFormula = DEFAULT_FUNCTION
       }
     }
 
-    if (task.periodRotation != null) return renderOrbitPeriod(task, this.ctx, this.compiledFunction, SAFE_SENTINEL)
+    const deep = needsCustomDeepZoom(task)
+      ? new CustomDeepZoom({ ...task, iterationFunction: this.deepFormula }, () => this.ctx.shouldStop(task.jobToken))
+      : null
+    const shared = deep?.sharedOrbit()
+    if (shared) return this.uniformOrbit(task, deep, shared)
+    if (task.periodRotation != null) return renderOrbitPeriod(task, this.ctx, this.compiledFunction, SAFE_SENTINEL, deep)
+    if (deep) {
+      if (!task.skipTopLeft && !task.convergenceSupersampling && deep.allInside()) return this.insideTile(task)
+      const result = this.renderDeepSamples(task, (x, y) => deep.sample(x, y))
+      if (task.trapSpec) result.otData = this.deepTraps(task, deep)
+      return result
+    }
 
     // フレーム境界を虚数軸に変換し、反復と履歴はそのまま複素平面で扱う。
     const [left, screenTop] = task.frameTopLeft
@@ -214,6 +228,82 @@ export class MandelbrotCustom {
       zimag: zimag,
       otData: otData,
     }
+  }
+
+  // 全サンプルの軌道が配色の分解能内に収まる場合、軌道の集計を一度で済ませる。
+  uniformOrbit(task, deep, orbit) {
+    const count = task.w * task.h
+    const one = { ...task, w: 1, h: 1, supersampling: 0 }
+    if (task.periodRotation != null) {
+      const sample = renderOrbitPeriod(one, this.ctx, null, Infinity, {
+        direct(_x, _y, _unused, record) {
+          for (let n = 0; n < orbit.length; n++) record(n, orbit[n][0], orbit[n][1])
+          return [2]
+        },
+      })
+      const rgba = new Uint8ClampedArray(count * 4)
+      new Uint32Array(rgba.buffer).fill(new Uint32Array(sample.rgba.buffer)[0])
+      const orbitPeriods = sample.orbitPeriods ? new Uint8Array(count).fill(sample.orbitPeriods[0]) : null
+      return { type: 'answer', task, rgba, orbitPeriods }
+    }
+    let n = 0
+    const trap = this.deepTraps(one, deep, () => () => orbit[++n] ?? [0, 0, true])
+    return { ...this.insideTile(task), otData: new Float32Array(count).fill(trap[0]) }
+  }
+
+  insideTile(task) {
+    const count = task.w * task.h
+    return {
+      type: 'answer', task, values: new Int32Array(count).fill(2), signs: new Int8Array(count),
+      smooth: task.smooth ? new Uint8ClampedArray(count) : null,
+      zreal: new Float32Array(count), zimag: new Float32Array(count),
+    }
+  }
+
+  // 軌道トラップは途中の点が必要なので、BLA で区間を飛ばさず全点を評価する。
+  deepTraps(task, deep, replay = null, rowOffset = 0, columnOffset = 0) {
+    const { w, h, trapSpec, maxIter, supersampling: samples } = task
+    const data = new Float32Array(w * h)
+    const sampleTrap = (x, y) => {
+      const frame = deep.frame(x + columnOffset, y + rowOffset)
+      const next = replay?.(x, y) ?? (() => {
+        if (!(frame.n & 127) && deep.stopped()) return [0, 0, true]
+        const z = deep.evaluate(frame)
+        if (!z) return [0, 0, true]
+        frame.z = z
+        frame.n++
+        return [deep.number(z[0]), deep.number(z[1])]
+      })
+      return calculatePixelOrbitTrap(deep.number(frame.c[0]), deep.number(frame.c[1]),
+        deep.number(frame.z[0]), deep.number(frame.z[1]), next, maxIter, trapSpec, this.escapeRadius, -1)
+    }
+    const sample = samples > 1
+      ? createOrbitTrapSupersampler(trapSpec, { samples, dr: 1, di: 1, sampleTrap })
+      : sampleTrap
+    for (let y = 0; y < h && !deep.stopped(); y++) {
+      for (let x = 0; x < w; x++) data[y*w+x] = sample(x, y)
+    }
+    return data
+  }
+
+  // 深いズームでは画素番号のままサンプルを渡し、既存の補間・符号・色の丸めを共有する。
+  renderDeepSamples(task, sample) {
+    const { w, h, skipTopLeft, supersampling, jobToken } = task
+    const renderer = Object.create(this)
+    renderer.iterate = sample
+    renderer._trapReplay = null
+    renderer.fractalType = 'custom'
+    if (supersampling && task.convergenceSupersampling) {
+      const rgba = renderer.calculateConvergenceColors(task, [0, 0], [w, h])
+      return { type: 'answer', task, rgba }
+    }
+    const values = new Int32Array(w * h)
+    const signs = new Int8Array(w * h)
+    const smooth = task.smooth ? new Uint8ClampedArray(w * h) : null
+    const zreal = new Float32Array(w * h)
+    const zimag = new Float32Array(w * h)
+    renderer.calculate(values, smooth, signs, zreal, zimag, w, h, [0, 0], [w, h], skipTopLeft, supersampling, jobToken)
+    return { type: 'answer', task, values, signs, smooth, zreal, zimag }
   }
 
   calculateConvergenceColors(task, topLeft, bottomRight) {

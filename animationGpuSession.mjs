@@ -181,6 +181,7 @@ export class AnimationGpuSession {
     checkSignal(signal)
     if (failure || this.error) throw failure || this.error
     const result = this.result
+    if (result?.customCpuFallback || result?.customGpuError) throw new Error(result.customGpuError || 'GPU precision limit reached')
     if (!result?.isFinished || result.error) throw new Error(result?.error || 'GPU did not finish the animation frame')
     this.result = null
     return result

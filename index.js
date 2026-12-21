@@ -11,7 +11,7 @@ import { AnimationBuddhabrotSession } from './animationBuddhabrotSession.mjs'
 import { BuddhabrotRunner, createBuddhaRunner, prepareBuddhabrotWorkers } from './buddhabrot.mjs'
 import { BuddhabrotRealtimeRenderer, getBuddhabrotFrameTransform } from './buddhabrotRealtime.mjs'
 import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotContinuous.mjs'
-import { FixedBuddhabrotSamples, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
+import { FixedBuddhabrotSamples, fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { CpuDensityColorMap } from './buddhabrotCpuColorMap.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
@@ -19,7 +19,9 @@ import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
 } from './buddhaPalettes.mjs'
-import { compileIterationFunction, getIterationHistoryRequirements, getQuadraticOrbitVariant, isConvergenceIteration, stepIterationNumber, usesIterationHistory } from './customFunctionParser.mjs'
+import { compileIterationFunction, getIterationHistoryRequirements, MAX_DYNAMIC_HISTORY, getQuadraticOrbitVariant, isConvergenceIteration, stepIterationNumber, usesIterationHistory } from './customFunctionParser.mjs'
+import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
+import { canPerturbOnGpu, canUseDeepOrbits } from './customDeepZoom.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
@@ -65,17 +67,18 @@ function _trapSpecKey(trapSpec) {
 }
 
 let lastDirectGpuFormula
-function supportsGpuIterationFunction(iterationFunction) {
-  if (lastDirectGpuFormula && lastDirectGpuFormula.expression === iterationFunction) return lastDirectGpuFormula.supported
-  let supported = getIterationHistoryRequirements(iterationFunction).supportedOnGpu
+function supportsGpuIterationFunction(iterationFunction, maxIter = 1000) {
+  if (lastDirectGpuFormula && lastDirectGpuFormula.expression === iterationFunction && lastDirectGpuFormula.maxIter === maxIter) return lastDirectGpuFormula.supported
+  const history = getIterationHistoryRequirements(iterationFunction, maxIter)
+  let supported = history.supportedOnGpu
   if (supported) {
     try {
-      compileIterationToWGSL(iterationFunction ?? 'z^2 + c')
+      compileIterationToWGSL(iterationFunction ?? 'z^2 + c', { orbitHistory: !!history.historySize })
     } catch {
       supported = false
     }
   }
-  lastDirectGpuFormula = { expression: iterationFunction, supported }
+  lastDirectGpuFormula = { expression: iterationFunction, maxIter, supported }
   return supported
 }
 
@@ -327,12 +330,9 @@ const DEFAULT_WORKER_COUNT = Math.max(1, navigator.hardwareConcurrency || 4)
 const MIN_PIXEL_SIZE = 1
 const MAX_PIXEL_SIZE = 16
 const MIN_ZOOM = fxp.fromNumber(0.1) // スクロールで 0.1（1/10）まで縮小できる
-const NON_MANDELBROT_CPU_MAX_ZOOM = fxp.fromNumber(1.0e14)
-const NON_MANDELBROT_GPU_MAX_ZOOM = fxp.fromNumber(1.0e5)
 // 通常の倍率では float32 の GPU 直接描画の方が高速。
 // この倍率を超えると細部を保つために Mandelbrot の摂動描画が必要になる。
-const MANDELBROT_DIRECT_GPU_MAX_ZOOM = NON_MANDELBROT_GPU_MAX_ZOOM
-const ORBIT_TRAP_CPU_MAX_ZOOM = fxp.fromNumber(2.2e13)
+const MANDELBROT_DIRECT_GPU_MAX_ZOOM = fxp.fromNumber(1.0e5)
 const ORBIT_MAX_RELIABLE_ZOOM = fxp.fromNumber(1.0e14)
 const IOS_ORBIT_LINE_PATH_MAX_RELIABLE_ZOOM = fxp.fromNumber(1.0e7)
 
@@ -391,30 +391,9 @@ function isOrbitTrapPalette(paletteObj) {
   return !!paletteObj?.trapSpec
 }
 
-function getZoomClampOptionsForPalette(paletteObj, options = {}) {
-  const forceLimit = isOrbitTrapPalette(paletteObj)
-  return {
-    forceLimit,
-    cpuMaxZoom: forceLimit ? ORBIT_TRAP_CPU_MAX_ZOOM : null,
-    includeMinimum: !!options.includeMinimum || forceLimit,
-  }
-}
-
-function getMainZoomLimitForState(fractalType, renderingWithGpu, scale = 60, options = {}) {
-  if (!options.forceLimit && (!fractalType || fractalType === 'mandelbrot')) return null
-  const limit = renderingWithGpu ? NON_MANDELBROT_GPU_MAX_ZOOM : options.cpuMaxZoom || NON_MANDELBROT_CPU_MAX_ZOOM
-  return limit.withScale(scale)
-}
-
-function clampZoomForState(zoom, fractalType, renderingWithGpu, options = {}) {
-  const scale = Number.isFinite(zoom?.scale) ? zoom.scale : 60
-  const limit = getMainZoomLimitForState(fractalType, renderingWithGpu, scale, options)
-  let normalizedZoom = zoom.withScale(scale)
-
-  if (options.includeMinimum) {
-    normalizedZoom = normalizedZoom.max(MIN_ZOOM.withScale(scale))
-  }
-  return limit && normalizedZoom.bigInt > limit.bigInt ? limit : normalizedZoom
+// 参照軌道を共有できない設定でも、倍率を変えずに高精度の Worker へ切り替える。
+function clampZoomForState(zoom, paletteObj) {
+  return isOrbitTrapPalette(paletteObj) ? zoom.max(MIN_ZOOM.withScale(zoom.scale)) : zoom
 }
 
 function shouldUseDirectMandelbrotGpu(renderer) {
@@ -915,13 +894,7 @@ class Mandelbrot {
   }
 
   setZoom(zoom) {
-    const renderingWithGpu = this._willUseGpuForCurrentRender?.() ?? this.useGpu
-    this.zoom = clampZoomForState(
-      zoom,
-      this.fractalType,
-      renderingWithGpu,
-      getZoomClampOptionsForPalette(this.paletteComponent?.palette),
-    )
+    this.zoom = clampZoomForState(zoom, this.paletteComponent?.palette)
     this.viewRevision++
     this._updatePrecision()
   }
@@ -934,29 +907,11 @@ class Mandelbrot {
   }
 
   _canUseCustomGpu() {
-    return this.useGpu && this.fractalType === 'custom' && !this.paletteComponent?.palette?.requiresCpu &&
+    const palette = this.paletteComponent?.palette
+    return this.useGpu && ((this.fractalType === 'custom' && !palette?.requiresCpu) ||
+      (palette?.trapSpec && canUseDeepOrbits(this))) &&
       this._customGpuFallbackJob !== this.jobId && this.mandelbrotCustomGpu?.available &&
-      supportsGpuIterationFunction(this.iterationFunction)
-  }
-
-  applyZoomLimitForRenderMode(renderingWithGpu) {
-    const clampedZoom = clampZoomForState(
-      this.zoom,
-      this.fractalType,
-      renderingWithGpu,
-      getZoomClampOptionsForPalette(this.paletteComponent?.palette),
-    )
-    const currentZoom = this.zoom.withScale(clampedZoom.scale)
-    if (currentZoom.bigInt === clampedZoom.bigInt) return false
-
-    this.zoom = clampedZoom
-    this.viewRevision++
-    this._updatePrecision()
-    return true
-  }
-
-  applyZoomLimitForConfiguredMode() {
-    return this.applyZoomLimitForRenderMode(this._willUseGpuForCurrentRender())
+      supportsGpuIterationFunction(this.iterationFunction, this.max_iter) && canPerturbOnGpu(this)
   }
 
   _updatePrecision() {
@@ -964,7 +919,10 @@ class Mandelbrot {
       this.zoom.multiply(fxp.fromNumber(this.width).withScale(this.zoom.scale)).bits() +
       PRECISION_CONSTANTS.PRECISION_MARGIN
     // 極端なズームでも 1px 分の移動量が 0 に丸められないよう、精度に少し余裕を持たせる
-    if (this.useGpu && !this.paletteComponent.palette.colorsOrbitPeriod) {
+    // 拡大時にタイル分割・GPU 切り替えで画素中心の下位桁が変わらないようにする。
+    if (this.requiredPrecision > 27 && (this.fractalType === 'custom' || this.paletteComponent.palette.requiresCpu)) {
+      this.precision = this.requiredPrecision + 48
+    } else if (this.useGpu && !this.paletteComponent.palette.colorsOrbitPeriod) {
       this.precision = Math.max(PRECISION_CONSTANTS.MIN_GPU_PRECISION, Math.ceil(this.requiredPrecision / 8) * 8)
     } else {
       this.precision = Math.max(PRECISION_CONSTANTS.MIN_CPU_PRECISION, this.requiredPrecision)
@@ -1063,7 +1021,8 @@ class Mandelbrot {
   _canUseOrbitPeriodGpu() {
     return this.useGpu &&
       this.paletteComponent?.palette?.colorsOrbitPeriod &&
-      canRenderOrbitPeriodWebGPU(this) &&
+      this._customGpuFallbackJob !== this.jobId &&
+      (canRenderOrbitPeriodWebGPU(this) || canUseDeepOrbits(this)) &&
       this.mandelbrotCustomGpu?.available
   }
 
@@ -1076,11 +1035,11 @@ class Mandelbrot {
     const isSupportedOrbitTrapPalette = trapSpec && colorPatternId != null
     const hasSupportedTrap = trapSpec?.shape
     const supportedFractal = this.fractalType === 'mandelbrot' || this.fractalType === 'custom'
-    // Orbit Trap 専用経路は float32 で直接反復する。深いズームでは精度を保つため既存の CPU 経路を使う。
-    const precisionOk = !this.requiredPrecision || this.requiredPrecision <= PRECISION_CONSTANTS.MIN_CPU_PRECISION
+    // Orbit Trap 専用経路は float32 で直接反復する。深いズームでは差分計算または CPU 経路を使う。
+    const precisionOk = !this.requiredPrecision || this.requiredPrecision <= 27
     return (
       this.useGpu &&
-      !usesIterationHistory(this.iterationFunction) &&
+      (!usesIterationHistory(this.iterationFunction) || this.max_iter <= MAX_DYNAMIC_HISTORY) &&
       isSupportedOrbitTrapPalette &&
       hasSupportedTrap &&
       supportedFractal &&
@@ -1526,6 +1485,7 @@ class Mandelbrot {
       z0: [z0Real, z0Imag],
       z0Real,
       z0Imag,
+      trapSpec: this.paletteComponent.palette.trapSpec,
       periodRotation,
       periodStyle: this.paletteComponent.palette.periodStyle,
       showPeriodLabels: periodRotation != null && this._showPeriodLabels,
@@ -1561,8 +1521,8 @@ class Mandelbrot {
       return
     }
 
-    if (answer.customGpuError) {
-      console.warn('Direct WebGPU rendering failed:', answer.customGpuError)
+    if (answer.customGpuError || answer.customCpuFallback) {
+      if (answer.customGpuError) console.warn('Direct WebGPU rendering failed:', answer.customGpuError)
       this._customGpuFallbackJob = this.jobId
       this.startNextJob(true)
       return
@@ -1655,9 +1615,10 @@ class Mandelbrot {
     }
     this.jobId++
     this.finalFrameOnly = finalFrameOnly
-    const zoomClamped = this.applyZoomLimitForRenderMode(this._willUseGpuForCurrentRender())
-    if (zoomClamped && this === fractal) {
-      updateCoordinateInputs()
+    const zoom = clampZoomForState(this.zoom, this.paletteComponent.palette)
+    if (zoom.bigInt !== this.zoom.bigInt) {
+      this.setZoom(zoom)
+      if (this === fractal) updateCoordinateInputs()
     }
     this.taskqueue.length = 0
     this.jobLevel = -1
@@ -1860,41 +1821,23 @@ class JuliaRenderer {
   }
 
   /** Julia の固定成分の参照値を更新する */
-  setJuliaC(re, im) {
+  setJuliaC(re, im, center) {
+    this.juliaFixed = center?.map(v => v.toJSON())
     this.juliaCRe = re
     this.juliaCIm = im
   }
 
   setZoom(zoom) {
-    const renderingWithGpu = this._willUseGpuForCurrentRender?.() ?? this.useGpu
-    this.zoom = clampZoomForState(
-      zoom,
-      this.fractalType,
-      renderingWithGpu,
-      getZoomClampOptionsForPalette(this.paletteComponent?.palette, { includeMinimum: true }),
-    )
+    this.zoom = zoom.max(MIN_ZOOM.withScale(zoom.scale))
+    this._updatePrecision()
   }
 
-  _willUseGpuForCurrentRender() {
-    return this.useGpu && (this._canUseOrbitTrapGpu?.() || this._canUseGpu?.())
-  }
-
-  applyZoomLimitForRenderMode(renderingWithGpu) {
-    const clampedZoom = clampZoomForState(
-      this.zoom,
-      this.fractalType,
-      renderingWithGpu,
-      getZoomClampOptionsForPalette(this.paletteComponent?.palette, { includeMinimum: true }),
-    )
-    const currentZoom = this.zoom.withScale(clampedZoom.scale)
-    if (currentZoom.bigInt === clampedZoom.bigInt) return false
-
-    this.zoom = clampedZoom
-    return true
-  }
-
-  applyZoomLimitForConfiguredMode() {
-    return this.applyZoomLimitForRenderMode(this._willUseGpuForCurrentRender())
+  _updatePrecision() {
+    this.requiredPrecision = this.zoom.multiply(fxp.fromNumber(this.width || this.canvas.width, this.zoom.scale)).bits() +
+      PRECISION_CONSTANTS.PRECISION_MARGIN
+    this.precision = Math.max(64, this.requiredPrecision + 48)
+    this.zoom = this.zoom.withScale(this.precision)
+    this.center = this.center.map(value => value.withScale(this.precision))
   }
 
   /** キャンバス座標を複素数 (FxP) へ変換する */
@@ -1938,23 +1881,24 @@ class JuliaRenderer {
     return (
       this.useGpu &&
       this._customGpuFallbackJob !== this.jobId &&
-      ((!this.paletteComponent?.palette?.requiresCpu && supportsGpuIterationFunction(this.iterationFunction)) ||
+      ((!this.paletteComponent?.palette?.requiresCpu && supportsGpuIterationFunction(this.iterationFunction, this.max_iter) && canPerturbOnGpu(this)) ||
         (this.paletteComponent.palette.colorsOrbitPeriod &&
           this._periodGpuFallbackJob !== this.jobId &&
-          canRenderOrbitPeriodWebGPU(this))) &&
+          (canRenderOrbitPeriodWebGPU(this) || canUseDeepOrbits(this))) ||
+        (this.paletteComponent.palette.trapSpec && canUseDeepOrbits(this))) &&
       this.juliaGpu?.available
     )
   }
 
   _canUseOrbitTrapGpu() {
-    if (this._orbitTrapGpuFallbackJob === this.jobId) return false
+    if (this.requiredPrecision > 27 || this._orbitTrapGpuFallbackJob === this.jobId) return false
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
     if (trapSpec?.mode === 'tia') return false
     return (
       this.useGpu &&
-      !usesIterationHistory(this.iterationFunction) &&
+      (!usesIterationHistory(this.iterationFunction) || this.max_iter <= MAX_DYNAMIC_HISTORY) &&
       !!trapSpec &&
       colorPatternId != null &&
       !!trapSpec?.shape &&
@@ -2046,9 +1990,10 @@ class JuliaRenderer {
           showPeriodLabels: screen.last && this._showPeriodLabels,
           maxIter: this.max_iter,
           precision: this.precision,
-          requiredPrecision: 64,
+          requiredPrecision: this.requiredPrecision,
           fractalType: this.fractalType,
           juliaComponents: this.juliaComponents,
+          juliaFixed: this.juliaFixed,
           juliaRe: this.juliaCRe,
           juliaIm: this.juliaCIm,
           iterationFunction: this.iterationFunction,
@@ -2100,13 +2045,14 @@ class JuliaRenderer {
       supersampling: this.supersampling,
       maxIter: this.max_iter,
       precision: this.precision,
-      requiredPrecision: 64,
+      requiredPrecision: this.requiredPrecision,
       fractalType: this.fractalType,
       iterationFunction: this.iterationFunction,
       z0: [z0Real, z0Imag],
       z0Real,
       z0Imag,
       juliaComponents: this.juliaComponents,
+      juliaFixed: this.juliaFixed,
       juliaRe: this.juliaCRe,
       juliaIm: this.juliaCIm,
       escapeRadius: this.escapeRadius,
@@ -2157,13 +2103,15 @@ class JuliaRenderer {
       supersampling: this.supersampling,
       maxIter: this.max_iter,
       precision: this.precision,
-      requiredPrecision: 64,
+      requiredPrecision: this.requiredPrecision,
       fractalType: this.fractalType,
       juliaComponents: this.juliaComponents,
+      juliaFixed: this.juliaFixed,
       juliaRe: this.juliaCRe,
       juliaIm: this.juliaCIm,
       iterationFunction: this.iterationFunction,
       z0: [z0Real, z0Imag],
+      trapSpec: this.paletteComponent.palette.trapSpec,
       periodRotation: this._periodRotation,
       periodStyle: this.paletteComponent.palette.periodStyle,
       showPeriodLabels: this._showPeriodLabels,
@@ -2223,8 +2171,8 @@ class JuliaRenderer {
       return
     }
 
-    if (answer.customGpuError) {
-      console.warn('Julia WebGPU rendering failed:', answer.customGpuError)
+    if (answer.customGpuError || answer.customCpuFallback) {
+      if (answer.customGpuError) console.warn('Julia WebGPU rendering failed:', answer.customGpuError)
       this._customGpuFallbackJob = this.jobId
       this.jobLevel = -1
       this.startNextJob()
@@ -2271,7 +2219,7 @@ class JuliaRenderer {
     if (!this.canvas.width || !this.canvas.height) return
     if (!this.offscreens || this.offscreens.length === 0) this.initOffscreens()
     this.jobId++
-    this.applyZoomLimitForRenderMode(this._willUseGpuForCurrentRender())
+    this._updatePrecision()
     // 実行中ジョブがあれば中断する
     this._revokeJobToken()
     this.taskqueue.length = 0
@@ -3400,7 +3348,7 @@ function applyFixedBuddhaSamples(params, kind, baseline = params) {
     return DOM.buddha.continuous?.checked ? { ...fixed, sampleSeed: undefined } : fixed
   }
   // 固定を有効にしたときに直前の有限描画と同じ座標を使えるよう、固定前から再現可能な元シードを保持する。
-  const { sampleSeed, samplingAspect, convergenceView, ...unlocked } = params
+  const { sampleSeed, samplingAspect, fixedSampling, convergenceView, ...unlocked } = params
   return { ...unlocked, sampleSeed: DOM.buddha.continuous?.checked
     ? undefined : fixedBuddhaSamples.createSeed() }
 }
@@ -3729,7 +3677,7 @@ function syncJuliaRendererSettingsFromMain() {
     _clearPinnedJuliaOrbit()
   }
   renderer.juliaComponents = juliaC.components
-  renderer.setJuliaC(juliaC.re, juliaC.im)
+  renderer.setJuliaC(juliaC.re, juliaC.im, fractal.center)
   return { renderer, juliaC }
 }
 
@@ -3872,6 +3820,7 @@ function drawRealtimeBuddhaFrame(drag, runner, params) {
   const transform = getBuddhabrotFrameTransform(canvas.width, canvas.height, params, {
     center: { x: drag.renderer.center[0].toNumber(), y: drag.renderer.center[1].toNumber() },
     zoom: drag.renderer.zoom.toNumber(),
+    fixedView: fixedBuddhabrotView(drag.renderer),
   })
   display.fillStyle = 'black'
   display.fillRect(0, 0, canvas.width, canvas.height)
@@ -3889,7 +3838,7 @@ function beginRealtimeBuddhaNavigation(canvas, kind) {
   drag.rendering = new BuddhabrotRealtimeRenderer({
     createRunner: async () => {
       const runner = await createBuddhaRunner({
-        useGpu: !!DOM.buddha.gpu?.checked && supportsGpuIterationFunction(lastBuddhaRenderParams.iterationFunction),
+        useGpu: !!DOM.buddha.gpu?.checked && supportsGpuIterationFunction(lastBuddhaRenderParams.iterationFunction, lastBuddhaRenderParams.maxIter),
         workerCount: Math.max(1, DEFAULT_WORKER_COUNT),
         width: 1, height: 1,
         devicePromise: navigationGpuDevicePromise,
@@ -3954,6 +3903,7 @@ function requestRealtimeBuddhaFrame(drag) {
     renderPointBatchSize: syncBuddhaPointBatchSize(),
     center: { x: renderer.center[0].toNumber(), y: renderer.center[1].toNumber() },
     zoom: renderer.zoom.toNumber(),
+    fixedView: fixedBuddhabrotView(renderer),
     ...getBuddhaSamplingRange(renderer, drag.kind),
   }, drag.kind, lastBuddhaRenderParams))
   if (drag.kind === 'main') {
@@ -3979,14 +3929,15 @@ function transformRealtimeBuddhaView(drag, previous, current, factor = 1) {
     renderer.center[1].add(fxp.fromNumber(py - canvas.height / 2, p).divide(oldScale)),
   ]
   renderer.setZoom(oldZoom.multiply(fxp.fromNumber(factor, p)).max(MIN_ZOOM.withScale(p)))
-  const newScale = renderer.zoom.multiply(fxp.fromNumber(canvas.width / 4, p))
+  const precision = renderer.precision
+  const newScale = renderer.zoom.multiply(fxp.fromNumber(canvas.width / 4, precision))
   const center = [
-    anchor[0].subtract(fxp.fromNumber(x - canvas.width / 2, p).divide(newScale)),
-    anchor[1].subtract(fxp.fromNumber(y - canvas.height / 2, p).divide(newScale)),
+    anchor[0].withScale(precision).subtract(fxp.fromNumber(x - canvas.width / 2, precision).divide(newScale)),
+    anchor[1].withScale(precision).subtract(fxp.fromNumber(y - canvas.height / 2, precision).divide(newScale)),
   ]
   if (kind === 'main') renderer.setCenter(center)
   else renderer.center = center
-  const appliedFactor = renderer.zoom.divide(oldZoom).toNumber()
+  const appliedFactor = renderer.zoom.divide(oldZoom.withScale(precision)).toNumber()
   drag.copy.width = canvas.width
   drag.copy.height = canvas.height
   drag.copy.getContext('2d').drawImage(canvas, 0, 0)
@@ -4300,6 +4251,8 @@ function getBuddhaRenderParams(target, { samples, renderDelay, brightness, gamma
       x: targetRenderer.center[0].toNumber ? targetRenderer.center[0].toNumber() : -0.5,
       y: targetRenderer.center[1].toNumber ? targetRenderer.center[1].toNumber() : 0,
     },
+    fixedView: fixedBuddhabrotView(targetRenderer),
+    juliaFixed: targetRenderer.juliaFixed,
     zoom: targetRenderer.zoom.toNumber ? targetRenderer.zoom.toNumber() : 1,
     ...getBuddhaSamplingRange(targetRenderer, target.kind),
     // Buddhabrot 専用 supersampling UI があれば読む
@@ -4344,7 +4297,7 @@ async function startBuddhaRender({
   cancelRealtimeBuddhaDrag()
   const target = getBuddhabrotTargetSnapshot()
   buddhaRenderSettingsSignature = getBuddhaRenderSettingsSignature()
-  const historyGpuSupported = supportsGpuIterationFunction(target.iterationFunction)
+  const historyGpuSupported = supportsGpuIterationFunction(target.iterationFunction, target.renderer.max_iter)
   const targetCanvas = target.canvas
   const targetRenderer = target.renderer
   // 呼び出し時点で Buddhabrot 表示中だったかを覚えておく
@@ -4517,7 +4470,8 @@ async function startBuddhaRender({
 
   // 判定には Buddhabrot 専用 GPU トグルを使い、通常 GPU トグルとは独立させる。
   const gpuEl = document.getElementById('buddha-gpu') || document.getElementById('gpu')
-  const wantGpu = gpuEl ? !!gpuEl.checked : false
+  const needsFixedView = !!fixedBuddhabrotView(targetRenderer) || (DOM.buddha.fixedSamples?.checked && !!fixedBuddhaSamples.views.get(target.kind)?.fixedSampling)
+  const wantGpu = !!gpuEl?.checked && !needsFixedView
   if (!wantGpu && buddhaRunner) {
     const isGpuRunner =
       (buddhaRunner.constructor && buddhaRunner.constructor.name === 'BuddhabrotWebGPU') ||
@@ -4571,6 +4525,9 @@ async function startBuddhaRender({
           try {
             // 完全消去または再実行で無効化済みになったジョブの通知は反映しない。
             if (buddhaRunnerGeneration !== runnerGeneration) return
+            if (data?.deepGpu && buddhaActive && ProgressMonitor.statusOwner === getBuddhabrotProgressMonitor()) {
+              document.getElementById('render-backend').textContent = 'WebGPU + CPU'
+            }
             if (data?.continuous) {
               updateBuddhaContinuousSamples(data.total, data.force)
               return
@@ -5336,13 +5293,15 @@ function stopBuddhabrotForAnimationPlayback() {
 }
 
 function selectAnimationGpu(view, { analysis = false } = {}) {
-  if (!view.useGpu || !supportsGpuIterationFunction(view.iterationFunction)) return null
+  if (!view.useGpu || !supportsGpuIterationFunction(view.iterationFunction, view.max_iter)) return null
   if (!analysis && view._canUseOrbitTrapGpu()) return 'orbit'
-  if (!analysis && view.paletteComponent.palette.requiresCpu) return null
+  if (!analysis && view.paletteComponent.palette.requiresCpu) {
+    return view.paletteComponent.palette.trapSpec && canUseDeepOrbits(view) && view.mandelbrotCustomGpu.available ? 'direct' : null
+  }
   if (view.fractalType === 'mandelbrot') {
     return shouldUseDirectMandelbrotGpu(view) ? 'direct' : view.mandelbrotGpu.available ? 'perturbation' : null
   }
-  return view.fractalType === 'custom' && view.mandelbrotCustomGpu.available ? 'direct' : null
+  return view.fractalType === 'custom' && view.mandelbrotCustomGpu.available && canPerturbOnGpu(view) ? 'direct' : null
 }
 
 function animationAdjustmentError() {
@@ -5560,6 +5519,7 @@ async function playAnimation() {
         width: canvasElement.width, height: canvasElement.height,
         center: { x: fractal.center[0].toNumber(), y: fractal.center[1].toNumber() },
         zoom: fractal.zoom.toNumber(),
+        fixedView: fixedBuddhabrotView(fractal),
       }
       BuddhabrotState.targetKind = 'main'
       buddhaPreservedDisplay = true
@@ -6932,15 +6892,7 @@ function handleJuliaScroll(evt) {
   // ズーム倍率を適用する
   const bigFactor = fxp.fromNumber(factor, p)
   const zoomFx = renderer.zoom.withScale(p)
-  const renderingWithGpu = renderer._willUseGpuForCurrentRender?.() ?? renderer.useGpu
-  const upperBound = getMainZoomLimitForState(
-    renderer.fractalType,
-    renderingWithGpu,
-    p,
-    getZoomClampOptionsForPalette(renderer.paletteComponent?.palette),
-  )
-  const rawZoom = zoomFx.multiply(bigFactor).max(lowerBound)
-  const newZoom = upperBound ? rawZoom.min(upperBound) : rawZoom
+  const newZoom = zoomFx.multiply(bigFactor).max(lowerBound)
   const zoomChanged = newZoom.bigInt !== zoomFx.bigInt
   if (!zoomChanged) {
     evt.preventDefault()
@@ -7083,8 +7035,10 @@ function onJuliaMouseMove(evt) {
     const oh = jOrbitCanvas ? jOrbitCanvas.offsetHeight : jH
     const ax = (px_c / jW) * ow
     const ay = (py_c / jH) * oh
-    const bx = (((juliaPinnedOrbit.re - jCenterX) * scale + jW / 2) / jW) * ow
-    const by = (((juliaPinnedOrbit.im - jCenterY) * scale + jH / 2) / jH) * oh
+    const [bx, by] = renderer.requiredPrecision > 54
+      ? orbitProjection(renderer, renderer.canvas, ow, oh).marker(juliaPinnedOrbit.point)
+      : [(((juliaPinnedOrbit.re - jCenterX) * scale + jW / 2) / jW) * ow,
+         (((juliaPinnedOrbit.im - jCenterY) * scale + jH / 2) / jH) * oh]
     if (juliaCanvasElement)
       juliaCanvasElement.style.cursor = Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2) < 8 ? 'pointer' : ''
   } else {
@@ -7152,12 +7106,12 @@ function applyCoordinates() {
     }
 
     // 高精度文字列パーサーで解釈し、現在の座標系スケールで検証する
-    const currentScale = fractal.center[0].scale
-
+    const zoom = parseDecimalString(zoomStr, fractal.center[0].scale)
+    // 一度に深い倍率を入力しても、中心の下位桁を現在の表示精度で切り捨てない。
+    const currentScale = Math.max(fractal.center[0].scale, (zoom?.bits() ?? 0) + 72)
     const x = parseDecimalString(xStr, currentScale)
     // UI は「上 = 正の虚数」表示のため、内部座標系（上 = 負の虚数）に戻すため符号を反転する。
     const y = parseDecimalString(negateDecimalString(yStr), currentScale)
-    const zoom = parseDecimalString(zoomStr, currentScale)
 
     if (!x || !y || !zoom) {
       alert(t('Invalid coordinate values. Please enter valid numbers.'))
@@ -7172,13 +7126,7 @@ function applyCoordinates() {
 
     // アニメーション用の目標値を準備する
     const targetCenter = [x, y]
-    const targetRenderingWithGpu = fractal._willUseGpuForCurrentRender?.() ?? fractal.useGpu
-    const targetZoom = clampZoomForState(
-      zoom,
-      fractal.fractalType,
-      targetRenderingWithGpu,
-      getZoomClampOptionsForPalette(fractal.paletteComponent?.palette),
-    )
+    const targetZoom = clampZoomForState(zoom, fractal.paletteComponent?.palette)
     const zoomWasClamped = zoom.withScale(targetZoom.scale).bigInt !== targetZoom.bigInt
 
     stopBuddhaForFractalRedraw()
@@ -7432,8 +7380,11 @@ function _canDrawOrbitReliably(renderer = fractal) {
   return true
 }
 
-function _canDrawOrbitReliablyForZoom(zoom) {
-  return _canDrawOrbitReliably({ zoom })
+function _paintFixedOrbit(ctx, renderer, view, point, julia) {
+  const projection = orbitProjection(view, renderer.canvas, ctx.canvas.width, ctx.canvas.height)
+  const [cx, cy] = projection.marker(point)
+  const { orbit, escaped } = fixedOverlayOrbit(renderer, point, projection, _getZ0Inputs(0, 0), _getOrbitBailout(renderer))
+  _paintOrbitOnCtx(ctx, orbit, escaped, projection.screen, null, null, cx, cy, julia, projection.segment)
 }
 
 function _fxpComplexToOrbitCss(reFxp, imFxp, ow, oh, view = null) {
@@ -7554,6 +7505,7 @@ function _paintOrbitOnCtx(
   directCx = null,
   directCy = null,
   compactStartDot = false,
+  segment = null,
 ) {
   const lineColor = escaped ? 'rgba(255, 90, 90, 0.85)' : 'rgba(100, 180, 255, 0.85)'
   const dotColor = escaped ? 'rgba(255, 90, 90, 1)' : 'rgba(100, 180, 255, 1)'
@@ -7563,7 +7515,17 @@ function _paintOrbitOnCtx(
 
   if (orbitMode !== 'dots') {
     ctx.lineWidth = 1.5
-    if (orbitGradientEnabled) {
+    if (segment) {
+      for (let k = 1; k < orbit.length; k++) {
+        const line = segment(orbit[k - 1], orbit[k])
+        if (!line) continue
+        ctx.beginPath()
+        ctx.strokeStyle = orbitGradientEnabled ? _getOrbitGradientColor(k, orbit.length - 1) : lineColor
+        ctx.moveTo(line[0], line[1])
+        ctx.lineTo(line[2], line[3])
+        ctx.stroke()
+      }
+    } else if (orbitGradientEnabled) {
       const gradientTotalIterations = Math.max(1, orbit.length - 1)
       for (let k = 1; k < orbit.length; k++) {
         const [x0, y0] = complexToScreen(orbit[k - 1][0], orbit[k - 1][1])
@@ -7669,7 +7631,10 @@ function drawOrbitOnCanvasAtComplex(cReal, cImag, refPixX = null, refPixY = null
   ctx.clearRect(0, 0, ow, oh)
 
   const orbitView = _getMainOrbitRenderView()
-  if (!_canDrawOrbitReliablyForZoom(orbitView.zoom)) return
+  if (fractal.requiredPrecision > 54 || !_canDrawOrbitReliably(orbitView)) {
+    if (cReFxp && cImFxp) _paintFixedOrbit(ctx, fractal, orbitView, [cReFxp, cImFxp], false)
+    return
+  }
 
   const zoomVal = orbitView.zoom.toNumber ? orbitView.zoom.toNumber() : 1
   const fw = fractal.width,
@@ -7781,7 +7746,7 @@ function _refreshActiveOrbitOverlays() {
   }
   if (orbitDrawEnabled && juliaPinnedOrbit && juliaState?.active) {
     try {
-      drawOrbitOnJuliaCanvasAtComplex(juliaPinnedOrbit.re, juliaPinnedOrbit.im)
+      drawOrbitOnJuliaCanvasAtComplex(juliaPinnedOrbit.re, juliaPinnedOrbit.im, null, null, juliaPinnedOrbit.point)
     } catch (_) {}
   } else if (
     juliaState?.active &&
@@ -7814,7 +7779,7 @@ function clearJuliaOrbitCanvas() {
  * @param refPixX   任意: z0Real に対応する Julia キャンバスの物理ピクセル X
  * @param refPixY   任意: z0Imag に対応する Julia キャンバスの物理ピクセル Y
  */
-function drawOrbitOnJuliaCanvasAtComplex(z0Real, z0Imag, refPixX = null, refPixY = null) {
+function drawOrbitOnJuliaCanvasAtComplex(z0Real, z0Imag, refPixX = null, refPixY = null, point = null) {
   if (!juliaState.active || !juliaState.renderer) return
   const jOrbitCanvas = document.getElementById('julia-orbit-canvas')
   if (!jOrbitCanvas) return
@@ -7829,7 +7794,11 @@ function drawOrbitOnJuliaCanvasAtComplex(z0Real, z0Imag, refPixX = null, refPixY
   ctx.clearRect(0, 0, ow, oh)
 
   const renderer = juliaState.renderer
-  if (!_canDrawOrbitReliably(renderer)) return
+  if (renderer.requiredPrecision > 54 || !_canDrawOrbitReliably(renderer)) {
+    const fixed = point ?? renderer.canvas2complex(refPixX, refPixY)
+    _paintFixedOrbit(ctx, renderer, renderer, fixed, true)
+    return
+  }
 
   const jZoom = renderer.zoom.toNumber ? renderer.zoom.toNumber() : 1
   const jW = renderer.canvas.width,
@@ -7908,7 +7877,7 @@ function _refreshPinnedOrbits() {
   }
   if (orbitDrawEnabled && juliaPinnedOrbit && juliaState?.active) {
     try {
-      drawOrbitOnJuliaCanvasAtComplex(juliaPinnedOrbit.re, juliaPinnedOrbit.im)
+      drawOrbitOnJuliaCanvasAtComplex(juliaPinnedOrbit.re, juliaPinnedOrbit.im, null, null, juliaPinnedOrbit.point)
     } catch (_) {}
   }
 }
@@ -8007,14 +7976,16 @@ function _togglePinnedJuliaOrbitAtClient(clientX, clientY) {
       (((r - jCenterX) * scale + jW / 2) / jW) * ow,
       (((i - jCenterY) * scale + jH / 2) / jH) * oh,
     ]
-    const [ax, ay] = toPx(re, im)
-    const [bx, by] = toPx(juliaPinnedOrbit.re, juliaPinnedOrbit.im)
+    const ax = px * ow / jW, ay = py * oh / jH
+    const [bx, by] = renderer.requiredPrecision > 54
+      ? orbitProjection(renderer, renderer.canvas, ow, oh).marker(juliaPinnedOrbit.point)
+      : toPx(juliaPinnedOrbit.re, juliaPinnedOrbit.im)
     if (Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2) < 8) {
       _clearPinnedJuliaOrbit()
       return
     }
   }
-  juliaPinnedOrbit = { re, im }
+  juliaPinnedOrbit = { re, im, point: renderer.canvas2complex(px, py) }
   try {
     drawOrbitOnJuliaCanvasAtComplex(re, im, px, py)
   } catch (_) {}
@@ -8519,15 +8490,7 @@ function _zoomViewAroundCanvasPoint(center, zoom, factor, x, y, precision = frac
 
   const ptr = _canvas2complexForView(x, y, center, zoomFx, precision)
   const bigFactor = fxp.fromNumber(factor, precision)
-  const rawZoom = zoomFx.multiply(bigFactor).max(lowerBound)
-  const renderingWithGpu = fractal._willUseGpuForCurrentRender?.() ?? fractal.useGpu
-  const upperBound = getMainZoomLimitForState(
-    fractal.fractalType,
-    renderingWithGpu,
-    precision,
-    getZoomClampOptionsForPalette(fractal.paletteComponent?.palette),
-  )
-  const newZoom = upperBound ? rawZoom.min(upperBound) : rawZoom
+  const newZoom = zoomFx.multiply(bigFactor).max(lowerBound)
   const zoomChanged = newZoom.bigInt !== zoomFx.bigInt
   const centerRe = center[0].withScale(precision)
   const centerIm = center[1].withScale(precision)
@@ -9334,7 +9297,7 @@ function initListeners() {
       if (orbitDrawEnabled) {
         if (juliaPinnedOrbit) {
           try {
-            drawOrbitOnJuliaCanvasAtComplex(juliaPinnedOrbit.re, juliaPinnedOrbit.im)
+            drawOrbitOnJuliaCanvasAtComplex(juliaPinnedOrbit.re, juliaPinnedOrbit.im, null, null, juliaPinnedOrbit.point)
           } catch (_) {}
         } else {
           clearJuliaOrbitCanvas()
@@ -9461,15 +9424,7 @@ function initListeners() {
           const lowerBound = MIN_ZOOM.withScale(p)
           const bigFactor = fxp.fromNumber(factor, p)
           const zoomFx = renderer.zoom.withScale(p)
-          const renderingWithGpu = renderer._willUseGpuForCurrentRender?.() ?? renderer.useGpu
-          const upperBound = getMainZoomLimitForState(
-            renderer.fractalType,
-            renderingWithGpu,
-            p,
-            getZoomClampOptionsForPalette(renderer.paletteComponent?.palette),
-          )
-          const rawZoom = zoomFx.multiply(bigFactor).max(lowerBound)
-          const newZoom = upperBound ? rawZoom.min(upperBound) : rawZoom
+          const newZoom = zoomFx.multiply(bigFactor).max(lowerBound)
           const zoomChanged = newZoom.bigInt !== zoomFx.bigInt
           if (!zoomChanged && !hasPan) {
             juliaLastTouchDistance = newTouchDistance
@@ -9894,7 +9849,7 @@ function initListeners() {
   DOM.gpuToggle.addEventListener('change', (event) => {
     fractal.useGpu = event.target.checked
     clearPendingInteractiveRedrawState()
-    fractal.applyZoomLimitForConfiguredMode()
+    fractal._updatePrecision()
     // GPU 描画中は CPU Worker が長時間アイドルになる。iOS ではその間に
     // module Worker が失効することがあるため、CPU へ戻す直前に作り直す。
     // これにより GPU の直前フレームや進捗表示が残り続けるのを防ぐ。
@@ -11283,8 +11238,6 @@ function initFromParams(params) {
     const normalizedFractalParams = normalizeFractalTypeParams(p)
     compileIterationFunction(normalizedFractalParams.iterationFunction)
     applyingSettings = true
-    fractal.setZoom(applyEmbeddedInitialZoomCorrection(fxp.fromJSON(p.zoom)))
-    fractal.setCenter(p.center.map(fxp.fromJSON))
     fractal.label = typeof p.fractalLabel === 'string' && p.fractalLabel ? p.fractalLabel : functionPresets[0].label
     fractal.max_iter = p.max_iter
     if (typeof p.smooth === 'boolean') fractal.smooth = p.smooth
@@ -11358,6 +11311,9 @@ function initFromParams(params) {
       document.getElementById('julia-components').value = 'both'
       syncZ0Controls()
     }
+    // 復元後の式と配色に対応する倍率制限・精度で座標を読み込む。
+    fractal.setZoom(applyEmbeddedInitialZoomCorrection(fxp.fromJSON(p.zoom)))
+    fractal.setCenter(p.center.map(fxp.fromJSON))
     if (p.juliaView && juliaState.renderer) {
       juliaState.renderer.setZoom(fxp.fromJSON(p.juliaView.zoom))
       juliaState.renderer.center = p.juliaView.center.map(fxp.fromJSON)

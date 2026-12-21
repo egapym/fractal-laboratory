@@ -56,6 +56,12 @@ export function getBuddhabrotSampleSeed(seed, stream) {
   return mixBuddhabrotSampleWord((seed >>> 0) + Math.imul(stream + 1, 0x9e3779b9)) || 1
 }
 
+// 構造化クローンと設定保存のどちらでも桁を維持する。
+export function fixedBuddhabrotView(view) {
+  if (!(view.requiredPrecision > 27) || !view.zoom?.toJSON) return undefined
+  return { zoom: view.zoom.toJSON(), center: view.center.map(value => value.toJSON()) }
+}
+
 export class FixedBuddhabrotSamples {
   constructor(createSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]) {
     this.createSeed = createSeed
@@ -72,6 +78,7 @@ export class FixedBuddhabrotSamples {
     if (!this.views.has(kind)) {
       this.views.set(kind, {
         sampleSeed: baseline.sampleSeed ?? this.createSeed(),
+        fixedSampling: baseline.fixedSampling ?? (baseline.samplingCenter ? undefined : baseline.fixedView),
         samplingCenter: { ...(baseline.samplingCenter || baseline.center) },
         samplingZoom: baseline.samplingZoom || baseline.zoom,
         samplingRadius: baseline.samplingRadius,

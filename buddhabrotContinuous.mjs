@@ -66,7 +66,8 @@ export class BuddhabrotContinuousRunner {
       this.runner.onProgress = data => {
         if (!current()) return
         this._syncDensity()
-        this._report(Number(data?.delta) || 0)
+        if (data?.deepGpu) this.onProgress({ ...data, total: this.totalSamples, continuous: true })
+        else this._report(Number(data?.delta) || 0)
       }
       this.runner.onChunk = (chunk, presented) => {
         if (!current()) return

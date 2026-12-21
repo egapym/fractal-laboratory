@@ -6,7 +6,7 @@
 
 import { COMPLEX_FACTORIAL_WGSL } from './complexFactorial.mjs'
 import { COMPLEX_ZETA_WGSL } from './complexZeta.mjs'
-import { getParsedIteration } from './customFunctionParser.mjs'
+import { getParsedIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { FORMULA_WORK_LIMIT, LOWERED_FORM_PATTERN } from './formulaForms.mjs'
 import { createFormulaFormsEmitter, FORMULA_FORMS_WGSL } from './formulaFormsWgsl.mjs'
 
@@ -51,6 +51,26 @@ fn rotateByDirection(value: vec2<f32>, direction: vec2<f32>) -> vec2<f32> {
 ${COMPLEX_FACTORIAL_WGSL}
 ${COMPLEX_ZETA_WGSL}
 `
+
+// サンプルごとに n=0 から上書きする。未計算の点を読まないため配列の再初期化は不要。
+export function orbitHistoryShader(size) {
+  if (!Number.isInteger(size) || size < 1 || size > MAX_DYNAMIC_HISTORY) throw new RangeError('GPU history size')
+  return `
+var<private> orbitHistory: array<vec2f, ${size}>;
+
+fn orbitHistoryAt(index: f32, n: f32) -> vec2f {
+  let step = max(0.0, trunc(index));
+  if (!(step <= n) || (bitcast<u32>(index) & 0x7fffffffu) > 0x7f800000u) { return vec2f(0.0); }
+  return orbitHistory[u32(step)];
+}
+
+fn orbitHistoryDelay(index: f32, n: f32) -> vec2f {
+  let step = max(0.0, trunc(index));
+  if (!(step <= n) || (bitcast<u32>(index) & 0x7fffffffu) > 0x7f800000u) { return vec2f(0.0); }
+  return orbitHistory[u32(n - step)];
+}
+`
+}
 
 export function getCustomFunctionWgslHelpers(iteration) {
   return iteration.helpers
@@ -113,7 +133,7 @@ export function jsExprToWGSL(expr) {
   return jsExprToWGSL_ast(expr)
 }
 
-function parseExprFromString(str) {
+export function parseExprFromString(str) {
   const input = str.trim()
   if (input.length === 0) return null
 
@@ -2198,6 +2218,21 @@ fn withinTolerance(residual: vec2<f32>, tolerance: vec2<f32>) -> bool {
   return dot(a, a) <= dot(b, b);
 }
 `
+
+// c のみを引数にする高コストの関数を軌道ごとにまとめ、ループの外で一度だけ計算する。
+// 遅延評価や収束判定を持つ式の実行順序は変えない。
+export function prepareOrbitIteration(iteration) {
+  if (iteration.helpers || iteration.seed) return { iteration, setup: '' }
+  let step = iteration.step
+  let setup = ''
+  for (const name of ['complexFactorial','complexZeta']) {
+    const expression = name+'(vec2<f32>(c.x, c.y))'
+    if (!step.includes(expression)) continue
+    setup += `let orbit_${name}=${expression};\n`
+    step = step.replaceAll(expression, 'orbit_'+name)
+  }
+  return { iteration: setup ? {...iteration, step} : iteration, setup }
+}
 
 export function wgslIterationStep(iteration, name) {
   const reset = iteration.helpers ? `formulaBudget = ${FORMULA_WORK_LIMIT}; formulaFailed = false;` : ''

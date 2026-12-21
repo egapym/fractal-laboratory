@@ -1,3 +1,4 @@
+import { BuddhabrotRunner } from '../buddhabrot.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
 import { getBuddhaPalette } from '../buddhaPalettes.mjs'
 import { mapBuddhabrotFrame } from '../buddhabrotCpuColorMap.mjs'
@@ -136,5 +137,34 @@ async function checkAppDisplay() {
   return 'app canvas updates during finite GPU rendering; completion and Stop retain image and restore View'
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}` }
+// 通常の Worker から WebGPU に送られ、固定小数点の投影まで完了した標本だけを数える。
+async function checkDeepWorker() {
+  for (const [iterationFunction, mode, fractalType, power = 40] of [
+    ['c', 'antibuddha', 'custom'], ['c+5*n', 'buddha', 'custom'], ['z', 'antibuddha', 'julia-custom'],
+    ['c', 'antibuddha', 'custom', 350],
+  ]) {
+    const scale = Math.ceil(power * Math.log2(10)) + 64, unit = 1n << BigInt(scale)
+    const value = n => ({ bigInt: String(n), scale })
+    const fixedView = { center: [value(unit), value(0n)], zoom: value(unit * 10n ** BigInt(power)) }
+    const options = { ...params, width: 16, height: 12, samples: 256, sampleSeed: 79, maxIter: 3,
+      zoom: 10 ** power, center: { x: 1, y: 0 }, fixedView, iterationFunction, mode, fractalType, workerCount: 1 }
+    const runner = new BuddhabrotRunner(options)
+    try {
+      const render = async gpu => {
+        const done = new Promise(resolve => { runner.onComplete = resolve })
+        await runner.start({ ...options, gpu })
+        await done
+        return channels(runner).map(channel => channel.slice())
+      }
+      const expected = await render(false)
+      const actual = await render(true)
+      assert(runner.deepGpuSamples > 0, 'No deep samples completed on WebGPU')
+      assert(expected.some(channel => channel.filter(Boolean).length > 64), 'Collapsed deep sampling range')
+      assert(expected.every((channel, k) => channel.every((v, i) => v === actual[k][i])), 'Deep density mismatch')
+    } finally { runner.terminate() }
+  }
+  return 'deep Worker GPU and CPU density parity'
+}
+
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

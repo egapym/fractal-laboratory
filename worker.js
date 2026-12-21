@@ -4,6 +4,7 @@
  */
 
 import { functionCache } from './customFunctionParser.mjs'
+import { needsCustomDeepZoom } from './customDeepZoom.mjs'
 import * as fxp from './fxp.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { MandelbrotFloat } from './mandelbrotFloat.mjs'
@@ -66,9 +67,9 @@ async function processTask(message) {
   }
 
   // カスタム系は専用実装を使う
-  // Julia と周期パレットは摂動法の描画経路を通さない。
+  // 高精度の Julia とトラップも共通の固定小数点評価器を使う。
   const implPromise =
-    message.fractalType === 'custom' || message.fractalType === 'julia-custom'
+    message.fractalType === 'custom' || message.fractalType === 'julia-custom' || needsCustomDeepZoom(message)
       ? mandelbrotCustom
       : message.fractalType === 'julia' || message.periodRotation != null
         ? mandelbrotFloat

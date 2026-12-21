@@ -6,6 +6,7 @@
 
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import { compileIterationFunction, isConvergenceIteration } from './customFunctionParser.mjs'
+import { createDeepTrajectory } from './buddhabrotDeepZoom.mjs'
 import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
 import { insideMainBulbs } from './sharedCalculations.mjs'
 import { mixBuddhabrotSampleWord } from './buddhabrotSampling.mjs'
@@ -241,7 +242,9 @@ async function runSampling(opts) {
   const fractalType = opts.fractalType || 'mandelbrot'
   const isJulia = fractalType === 'julia' || fractalType === 'julia-custom'
   const projection = getBuddhabrotProjection(opts.iterationFunction, fractalType)
-  const projectPoints = !projection.identity
+  const deep = opts.fixedView || opts.fixedSampling
+    ? createDeepTrajectory({ ...opts, maxIter, mode, center, zoom }, projection) : null
+  const projectPoints = !deep && !projection.identity
   const { xx, xy, yx, yy, tx, ty } = projection
   // 成分ごとの上限確認は極端に大きい半径でだけ必要。通常は絶対値の二乗の比較で十分に大きい値も除ける。
   const checkComponentLimit = escapeRadiusSq >= 1e40
@@ -296,7 +299,7 @@ async function runSampling(opts) {
   const sampleHeight = sampleBottom - sampleTop
 
   // 取得範囲を固定するとアニメーションの各フレームで採用点を再利用し、不採用点を省ける。投影と配色は毎回行い、容量制限でキャッシュできない軌道は再計算する。
-  const cacheBudget = Math.min(32 * 1024 ** 2, Math.max(0, Number(opts.orbitCacheBytes) || 0))
+  const cacheBudget = deep ? 0 : Math.min(32 * 1024 ** 2, Math.max(0, Number(opts.orbitCacheBytes) || 0))
   const cacheKey = cacheBudget && renderDelay === 0 && Number.isSafeInteger(samples) &&
     samples > 0 && samples <= cacheBudget / 2 && opts.sampleSeed !== undefined
     ? JSON.stringify([cacheBudget, samples, maxIter, sampleLeft, sampleTop, sampleWidth, sampleHeight,
@@ -563,6 +566,36 @@ async function runSampling(opts) {
     return keep ? trajLen : 0
   }
 
+  let gpuDevice, gpu, readOrbit, batchStart = 0, batchEnd = 0, gpuSamples = 0
+  if (deep && opts.deepGpu && renderDelay === 0 && self.navigator?.gpu) {
+    try {
+      const adapter = await self.navigator.gpu.requestAdapter()
+      const device = await adapter?.requestDevice()
+      if (device) {
+        gpuDevice = device
+        gpu = await deep.prepareGpu(device, () => !jobCtx.isActive())
+      }
+    } catch (error) {
+      ErrorHelpers.warn('Buddhabrot GPU', error)
+    }
+  }
+  // 先読みは通常の乱数列の状態を変更しない。ステップ描画へ切り替わっても標本番号を保つ。
+  async function readBatch(start) {
+    batchStart = start
+    batchEnd = Math.min(samples, start + gpu.capacity)
+    try {
+      readOrbit = await gpu.compute(batchEnd-start, i => {
+        const index = start + i
+        const key = mixBuddhabrotSampleWord(Math.floor(index / 0x100000000) ^ seed)
+        const x = mixBuddhabrotSampleWord(index ^ key)
+        return [x / 0x100000000, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 0x100000000]
+      })
+    } catch (error) {
+      ErrorHelpers.warn('Buddhabrot GPU readback', error)
+      gpu.dispose()
+      gpu = readOrbit = null
+    }
+  }
   function drawTrajectory(stepped = false) {
     const sampleIndex = nextSample - 1
     // 上位語の混合は下位語が一周したときだけ更新する。
@@ -587,7 +620,15 @@ async function runSampling(opts) {
     const cachedPoints = orbitCache?.points.get(sampleIndex)
     let trajLen = cachedPoints ? cachedPoints.length / 2 : 0
     if (!cachedPoints) {
-      trajLen = traceOrbit(sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm, cr, ci)
+      if (deep) {
+        trajLen = !stepped && readOrbit ? readOrbit(trajBuf, sampleIndex - batchStart) : null
+        if (trajLen === null) trajLen = deep(trajBuf, randomX, randomY, radius * Math.cos(angle), -radius * Math.sin(angle))
+        else if (++gpuSamples === 1 && jobCtx.isActive()) {
+          postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: 1 })
+        }
+      } else {
+        trajLen = traceOrbit(sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm, cr, ci)
+      }
       if (trajLen === 0) { rememberOrbit(sampleIndex, null); return }
       if (orbitCache && !orbitCache.flags[sampleIndex])
         rememberOrbit(sampleIndex, trajBuf.subarray(0, trajLen * 2))
@@ -633,8 +674,8 @@ async function runSampling(opts) {
       }
       const fx = (displayRe - left) * invWSpan
       const fy = (displayIm - top) * invHSpan
-      const px = Math.floor(fx * width_local)
-      const py = Math.floor(fy * height_local)
+      const px = deep ? pr : Math.floor(fx * width_local)
+      const py = deep ? pi : Math.floor(fy * height_local)
 
       if (px >= 0 && px < chunkW_local && py >= 0 && py < chunkH_local) {
         const idx = py * chunkW_local + px
@@ -695,81 +736,95 @@ async function runSampling(opts) {
   const displayInterval = opts.interactive ? 0 : SAMPLING_CONFIG.FULL_SPEED_DISPLAY_INTERVAL_MS
   let lastDensityFlush = sliceStarted
 
-  while (jobCtx.isActive() && (nextSample < samples || trajectories.length > 0)) {
-    if (renderDelay === 0) {
-      // 即時描画には元の軌道全体の投影処理を使う。
-      if (trajectories.length > 0) {
-        const trajectory = trajectories.shift()
-        while (!trajectory.next().done && jobCtx.isActive()) {}
-      } else {
-        nextSample++
-        drawTrajectory()
-      }
-      completedSamples++
-      // キャッシュで再計算が速くなっても、最初のフレームと同じ Float32 のチャンク境界を保つ。
-      if (orbitCache?.complete && orbitCache.flushes.has(completedSamples)) flushSparse(jobCtx)
-      if (
-        completedSamples % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0 &&
-        Date.now() - sliceStarted >= SAMPLING_CONFIG.COOPERATIVE_TIME_SLICE_MS
-      ) {
-        // 有限描画と連続描画で反復ループと表示間隔を共通にする。
-        // 短いジョブでもループ後に残りを必ず反映する。
-        if (!orbitCache?.complete && Date.now() - lastDensityFlush >= displayInterval) {
-          flushSparse(jobCtx)
-          if (orbitCache) orbitCache.flushes.add(completedSamples)
-          lastDensityFlush = Date.now()
+  try {
+    await drawSamples()
+  } finally {
+    gpu?.dispose()
+    gpuDevice?.destroy()
+  }
+  if (gpuSamples > 1 && jobCtx.isActive()) postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: gpuSamples - 1 })
+
+  async function drawSamples() {
+    while (jobCtx.isActive() && (nextSample < samples || trajectories.length > 0)) {
+      if (renderDelay === 0) {
+        // 即時描画には元の軌道全体の投影処理を使う。
+        if (trajectories.length > 0) {
+          const trajectory = trajectories.shift()
+          while (!trajectory.next().done && jobCtx.isActive()) {}
+        } else {
+          if (gpu && nextSample >= batchEnd) {
+            await readBatch(nextSample)
+            if (!jobCtx.isActive()) break
+          }
+          nextSample++
+          drawTrajectory()
         }
+        completedSamples++
+        // キャッシュで再計算が速くなっても、最初のフレームと同じ Float32 のチャンク境界を保つ。
+        if (orbitCache?.complete && orbitCache.flushes.has(completedSamples)) flushSparse(jobCtx)
+        if (
+          completedSamples % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0 &&
+          Date.now() - sliceStarted >= SAMPLING_CONFIG.COOPERATIVE_TIME_SLICE_MS
+        ) {
+          // 有限描画と連続描画で反復ループと表示間隔を共通にする。
+          // 短いジョブでもループ後に残りを必ず反映する。
+          if (!orbitCache?.complete && Date.now() - lastDensityFlush >= displayInterval) {
+            flushSparse(jobCtx)
+            if (orbitCache) orbitCache.flushes.add(completedSamples)
+            lastDensityFlush = Date.now()
+          }
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          if (jobCtx.shouldStop()) break
+          sliceStarted = Date.now()
+          jobCtx.sendProgress(completedSamples, samples)
+        }
+        continue
+      }
+
+      if (activeSlotCount() === 0) {
+        await new Promise((resolve) => { wakeSlots = resolve })
+        continue
+      }
+
+      // バッチサイズは同時に処理する座標数を指定する。一つの軌道内のステップ数は変えない。
+      // 枠を減らすと余分な軌道は待機し、増やした枠ではステップ0から始める。
+      while (trajectories.length < activeSlotCount() && nextSample < samples && jobCtx.isActive()) {
+        nextSample++
+        const trajectory = drawTrajectory(true)
+        if (trajectory) {
+          trajectory.next()
+          trajectories.push(trajectory)
+        } else completedSamples++
+        if (nextSample % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          if (jobCtx.shouldStop()) break
+          jobCtx.sendProgress(completedSamples, samples)
+        }
+      }
+      if (jobCtx.shouldStop()) break
+      if (renderDelay === 0) continue
+
+      const activeCount = Math.min(trajectories.length, activeSlotCount())
+      const finished = []
+      for (let i = 0; i < activeCount; i++) {
+        const step = trajectories[i].next()
+        if (step.done || step.value === false) finished.push(i)
+      }
+      for (let i = finished.length - 1; i >= 0; i--) trajectories.splice(finished[i], 1)
+      completedSamples += finished.length
+
+      if (flushSparse(jobCtx)) {
+        if (presentationWait) await presentationWait
+        if (jobCtx.shouldStop()) break
+        if (!opts.waitForPresentation) await new Promise((resolve) => setTimeout(resolve, renderDelay))
+        if (jobCtx.shouldStop()) break
+        jobCtx.sendProgress(completedSamples, samples)
+      } else if (++invisibleSteps % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0) {
+        // 非表示や黒い色帯の軌道でも停止と設定変更を受け付ける。
         await new Promise((resolve) => setTimeout(resolve, 0))
         if (jobCtx.shouldStop()) break
-        sliceStarted = Date.now()
         jobCtx.sendProgress(completedSamples, samples)
       }
-      continue
-    }
-
-    if (activeSlotCount() === 0) {
-      await new Promise((resolve) => { wakeSlots = resolve })
-      continue
-    }
-
-    // バッチサイズは同時に処理する座標数を指定する。一つの軌道内のステップ数は変えない。
-    // 枠を減らすと余分な軌道は待機し、増やした枠ではステップ0から始める。
-    while (trajectories.length < activeSlotCount() && nextSample < samples && jobCtx.isActive()) {
-      nextSample++
-      const trajectory = drawTrajectory(true)
-      if (trajectory) {
-        trajectory.next()
-        trajectories.push(trajectory)
-      } else completedSamples++
-      if (nextSample % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        if (jobCtx.shouldStop()) break
-        jobCtx.sendProgress(completedSamples, samples)
-      }
-    }
-    if (jobCtx.shouldStop()) break
-    if (renderDelay === 0) continue
-
-    const activeCount = Math.min(trajectories.length, activeSlotCount())
-    const finished = []
-    for (let i = 0; i < activeCount; i++) {
-      const step = trajectories[i].next()
-      if (step.done || step.value === false) finished.push(i)
-    }
-    for (let i = finished.length - 1; i >= 0; i--) trajectories.splice(finished[i], 1)
-    completedSamples += finished.length
-
-    if (flushSparse(jobCtx)) {
-      if (presentationWait) await presentationWait
-      if (jobCtx.shouldStop()) break
-      if (!opts.waitForPresentation) await new Promise((resolve) => setTimeout(resolve, renderDelay))
-      if (jobCtx.shouldStop()) break
-      jobCtx.sendProgress(completedSamples, samples)
-    } else if (++invisibleSteps % SAMPLING_CONFIG.COOPERATIVE_SAMPLE_INTERVAL === 0) {
-      // 非表示や黒い色帯の軌道でも停止と設定変更を受け付ける。
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      if (jobCtx.shouldStop()) break
-      jobCtx.sendProgress(completedSamples, samples)
     }
   }
 

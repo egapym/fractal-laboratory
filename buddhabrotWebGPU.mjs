@@ -9,7 +9,7 @@ import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGH
 import { MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
-import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
+import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { getBuddhabrotProjection, getBuddhabrotProjectionWGSL } from './buddhabrotProjection.mjs'
 
 let preparedDevice
@@ -239,11 +239,11 @@ export class BuddhabrotWebGPU {
       try {
         const parser = await import('./customFunctionParser.mjs')
         quadratic = parser.isQuadraticIteration(params.iterationFunction)
-        historyRequirements = parser.getIterationHistoryRequirements(params.iterationFunction)
+        historyRequirements = parser.getIterationHistoryRequirements(params.iterationFunction, this.maxIter)
         if (!historyRequirements.supportedOnGpu) {
-          throw new Error('GPU supports zAt()/zDelay() only with static non-negative integer arguments')
+          throw new Error('GPU history exceeds the supported iteration count')
         }
-        customWGSLIteration = compileIterationToWGSL(params.iterationFunction)
+        customWGSLIteration = compileIterationToWGSL(params.iterationFunction, { orbitHistory: !!historyRequirements.historySize })
         customIterationSupported = true
       } catch (e) {
         console.warn('buddhabrotWebGPU: custom iteration -> WGSL compile failed:', e?.message ? e.message : e)
@@ -267,6 +267,7 @@ export class BuddhabrotWebGPU {
       return checkComponentLimit ? `${outsideRadius} || ${invalid}` : outsideRadius
     }
 
+    const prepared = prepareOrbitIteration(customWGSLIteration)
     const historyDeclarations = [
       ...historyRequirements.zAt.map((index) => `    var historyZAt_${index}: vec2<f32> = vec2<f32>(0.0, 0.0);`),
       ...historyRequirements.zDelay
@@ -282,7 +283,7 @@ export class BuddhabrotWebGPU {
         )
         .join('\n')
     const historyInitialize = clearDelayHistory('historyInit')
-    const historyBefore = (counter) =>
+    const historyBefore = (counter) => historyRequirements.historySize ? `orbitHistory[${counter}] = z;` :
       [
         ...historyRequirements.zAt.map((index) => `      if (${counter} == ${index}u) { historyZAt_${index} = z; }`),
         ...historyRequirements.zDelay.map((index) =>
@@ -338,6 +339,7 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
 	    var z = select(vec2<f32>(u.z0x, u.z0y), sample, (vec2u(u.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
 	    // 初期点がすでに脱出していれば、どちらのモードでも密度に加算しない。
     if (${outsideOrbit('z')}) { continue; }
+    ${prepared.setup}
 `
     const escapePass = (limit) => `	    var escaped = false;
 	    var iter: u32 = 0u;
@@ -349,7 +351,7 @@ ${historyInitialize}
       // 一度一時変数へ入れてから妥当性を確認する
       let n = f32(iter);
 ${historyBefore('iter')}
-      ${wgslIterationStep(customWGSLIteration, '_tmp_iter')}
+      ${wgslIterationStep(prepared.iteration, '_tmp_iter')}
       ${customWGSLIteration.seed ? 'if (converged) { escaped = true; break; }' : ''}
 ${historyAfter('iter')}
       if (${outsideOrbit('_tmp_iter')}) {
@@ -449,6 +451,7 @@ fn sampleColor(step: u32) -> vec4<u32> {
   return colorAtStep(step);
 }` : 'fn sampleColor(step: u32) -> vec4<u32> { return colorAtStep(step); }'}
 
+${historyRequirements.historySize ? orbitHistoryShader(historyRequirements.historySize) : ''}
 ${getCustomFunctionWgslHelpers(customWGSLIteration)}
 ${customWGSLIteration.seed ? CONVERGENCE_WGSL : ''}
 
@@ -541,7 +544,7 @@ ${historyReset}
       // 一時変数へ評価してから妥当性を確認する
       let n = f32(oi);
 ${historyBefore('oi')}
-      ${wgslIterationStep(customWGSLIteration, '_tmp_iter')}
+      ${wgslIterationStep(prepared.iteration, '_tmp_iter')}
 ${historyAfter('oi')}
       if (${outsideOrbit('_tmp_iter')}) {
         // 脱出点は密度の累積対象から除く。
@@ -1022,7 +1025,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const request = this._abortPromise
     const isCurrent = () => this.running && this._abortPromise === request
     try {
-      let device = params.gpu ? await this.devicePromise : null
+      let device = params.gpu && !params.fixedView && !params.fixedSampling ? await this.devicePromise : null
       if (!isCurrent()) return
       if (device) {
         // 必要な storage buffer をこの device が束縛できるか確認する

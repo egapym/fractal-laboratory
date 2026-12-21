@@ -1,0 +1,376 @@
+import { fixedFormula } from './customFixedFormula.mjs'
+import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
+import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
+import { buildBla, canShareTrajectory, makeDelta, perturbationProgram, transform } from './customPerturbation.mjs'
+import { FxP, toNumber } from './fxp.mjs'
+import { coordinateMask } from './sharedCalculations.mjs'
+
+// 差分と画素間隔を CPU の倍精度で表現できる範囲。GPU は指数を別に保持する。
+const CPU_DELTA_BITS = 949
+// GPU は f32 に指数を整数で格納する。実際に使える範囲は参照の計算量とメモリにも依存する。
+export const MAX_DELTA_BITS = 2 ** 24 - 1
+
+export function needsCustomDeepZoom(task, gpu = false) {
+  return (
+    (task.fractalType === 'custom' ||
+      task.fractalType === 'julia-custom' ||
+      task.fractalType === 'julia' ||
+      (task.fractalType === 'mandelbrot' && !!task.trapSpec)) &&
+    (!gpu || (!task.trapSpec && task.periodRotation == null)) &&
+    task.requiredPrecision > (gpu ? 27 : 54) &&
+    // 画素間隔がまだ f32 の分解能を超えるときは、特殊関数も含め直接シェーダーを使う。
+    (!gpu || task.requiredPrecision > 30 || !!perturbationProgram(task.iterationFunction)) &&
+    (!task.frameTopLeft ||
+      Math.abs(task.frameBottomRight[0].subtract(task.frameTopLeft[0]).toNumber()) / task.frameWidth <= 2 ** -20)
+  )
+}
+
+// 軌道を使う配色では、通常の専用シェーダーで扱える範囲を超えたら全点を読み戻す。
+export function canUseDeepOrbits(view) {
+  const palette = view.paletteComponent?.palette
+  const period = palette?.colorsOrbitPeriod || view.periodRotation != null
+  const trap = palette?.trapSpec ?? view.trapSpec
+  if (!period && !trap) return false
+  if (!(view.requiredPrecision > (period ? 48 : 27))) return false
+  return supportsDeepFormula(view)
+}
+
+function supportsDeepFormula(view) {
+  const limit = view.max_iter ?? view.maxIter
+  const program = perturbationProgram(view.iterationFunction)
+  return (
+    (!program?.dynamic || limit <= MAX_DYNAMIC_HISTORY) &&
+    view.requiredPrecision <= MAX_DELTA_BITS &&
+    limit <= 100000 &&
+    (!!program || canUseLocalModel(view.iterationFunction, view.requiredPrecision, limit))
+  )
+}
+
+export function canPerturbOnGpu(view) {
+  return !needsCustomDeepZoom(view, true) || supportsDeepFormula(view)
+}
+
+let cachedFormula
+const zero = [0, 0]
+const inside = [2, 0, 0, 0]
+const overflow = (iteration) => [iteration + 4, 1e30, 1e20, 0]
+const limit = 1e20
+// 終点が座標軸に極端に近い場合も、固定小数点の符号を象限判定まで残す。
+const terminal = (number, fixed) =>
+  number === 0 && fixed ? (fixed < 0n ? -Number.MIN_VALUE : Number.MIN_VALUE) : number
+const escaped = (iteration, x, y, point) => [
+  iteration + 4,
+  x * x + y * y,
+  terminal(x, point?.[0]),
+  -terminal(y, point?.[1]),
+]
+
+export class CustomDeepZoom {
+  constructor(task, stopped, gpu = false) {
+    this.task = task
+    this.stopped = stopped
+    this.precision = Math.max(
+      128,
+      (task.precision ?? task.frameTopLeft[0].scale) + 64,
+      ...(task.juliaFixed ?? []).map((v) => v.scale + 32),
+    )
+    this.inverseUnit = this.precision <= 1022 ? 2 ** -this.precision : 0
+    if (
+      !cachedFormula ||
+      cachedFormula.source !== task.iterationFunction ||
+      cachedFormula.precision !== this.precision
+    ) {
+      cachedFormula = {
+        source: task.iterationFunction,
+        precision: this.precision,
+        ...fixedFormula(task.iterationFunction, this.precision),
+      }
+    }
+    const { math, evaluate, convergence } = cachedFormula
+    this.autonomous = isAutonomousIteration(task.iterationFunction)
+    this.quadratic = getQuadraticOrbitVariant(task.iterationFunction)
+    this.evaluate = evaluate
+    this.bailout = convergence ? Infinity : (task.escapeRadius ?? 4) ** 2
+    this.fixedBailout = convergence ? null : math.literal(task.escapeRadius ?? 4) ** 2n
+    this.mask = coordinateMask(task.fractalType === 'julia' || task.fractalType === 'julia-custom', task)
+    this.parameter = task.juliaFixed
+      ? task.juliaFixed.map(
+          (v, i) => new FxP(BigInt(v.bigInt), v.scale).withScale(this.precision).bigInt * (i ? -1n : 1n),
+        )
+      : [task.juliaRe ?? 0, task.juliaIm ?? 0].map(math.literal)
+    this.initial = [task.z0Real ?? task.z0?.[0] ?? 0, task.z0Imag ?? task.z0?.[1] ?? 0].map(math.literal)
+    this.origin = task.frameTopLeft.map((v) => v.withScale(this.precision).bigInt)
+    this.span = task.frameBottomRight.map((v, i) => v.withScale(this.precision).bigInt - this.origin[i])
+    this.origin[1] *= -1n
+    this.span[1] *= -1n
+    this.size = [task.frameWidth, task.frameHeight]
+    this.step = this.span.map((v, i) => this.number(v) / this.size[i])
+    this.bound = Math.hypot(...this.span.map((v) => this.number(v)))
+    this.references = []
+    this.extended = task.requiredPrecision > CPU_DELTA_BITS
+    if (task.directOnly || (this.extended && !gpu)) return
+    if (gpu) {
+      // 固定小数点の段階で小数点を移してから仮数を取り出す。極小値と巨大な倍率の積を作らない。
+      this.allowResume = !task.recordOrbit && task.requiredPrecision <= 72
+      this.exponent = Math.max(0, task.requiredPrecision - 100)
+      this.scaledStep = this.span.map((v, i) => toNumber(v, this.precision - this.exponent) / this.size[i])
+    }
+    this.program =
+      task.periodRotation == null &&
+      !task.trapSpec &&
+      task.requiredPrecision <= MAX_DELTA_BITS &&
+      task.maxIter <= 100000
+        ? perturbationProgram(task.iterationFunction)
+        : null
+    if (gpu && this.program?.dynamic && task.maxIter > MAX_DYNAMIC_HISTORY) this.program = null
+    if (this.program) {
+      this.historySize = this.program.dynamic ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
+      this.delta = makeDelta(this.program)
+      this.addReference(Math.floor(task.w / 2), Math.floor(task.h / 2))
+    } else if (
+      !task.trapSpec &&
+      task.periodRotation == null &&
+      task.requiredPrecision <= MAX_DELTA_BITS &&
+      canUseLocalModel(task.iterationFunction, task.requiredPrecision, task.maxIter)
+    ) {
+      const model = buildLocalModel(this, Math.floor(task.w / 2), Math.floor(task.h / 2))
+      if (model) {
+        this.references.push(model)
+        this.program = localProgram
+      }
+    }
+  }
+
+  // 境界の通過や角度に敏感なトラップは画素ごとに扱う。
+  canReuseColor(task) {
+    const trap = task.trapSpec
+    return (
+      this.bound < 1e-16 &&
+      !task.skipTopLeft &&
+      Number.isFinite(this.bailout) &&
+      (task.periodRotation != null || (trap?.mode === 'distance_closest' && trap.shape === 'ring' && trap.size >= 1e-3))
+    )
+  }
+
+  sharedOrbit() {
+    if (!this.canReuseColor(this.task) || this.task.maxIter > 100000 || this.task.directOnly) return null
+    const program = perturbationProgram(this.task.iterationFunction)
+    if (!program || program.history) return null
+    const orbit = []
+    const result = this.direct(0, 0, orbit)
+    if (result[0] !== 2 || orbit.length !== this.task.maxIter + 1) return null
+    const c = this.frame(0, 0).c.map((v) => this.number(v))
+    return canShareTrajectory(program, orbit, c, this.bound, this.bailout) ? orbit : null
+  }
+
+  number(value) {
+    // 有限な範囲は BigInt のビット長を反復ごとに数えず、2 の冪で変換する。
+    if (this.inverseUnit) {
+      const n = Number(value)
+      if (Number.isFinite(n)) return n * this.inverseUnit
+    }
+    return toNumber(value, this.precision)
+  }
+
+  coordinate(x, y) {
+    // 採用しているサブピクセル中心を整数比で復元し、絶対座標を浮動小数点に丸めない。
+    const denominator = 2 * (this.task.supersampling || 1)
+    return [x + this.task.xOffset, y + this.task.yOffset].map(
+      (p, i) =>
+        this.origin[i] + (this.span[i] * BigInt(Math.round(p * denominator))) / BigInt(this.size[i] * denominator),
+    )
+  }
+
+  frame(x, y) {
+    const point = this.coordinate(x, y)
+    const c = [this.mask & 1 ? this.parameter[0] : point[0], this.mask & 2 ? this.parameter[1] : point[1]]
+    const z = [this.mask & 4 ? point[0] : this.initial[0], this.mask & 8 ? point[1] : this.initial[1]]
+    return { c, z, n: 0, history: [] }
+  }
+
+  direct(x, y, orbit, record) {
+    const frame = this.frame(x, y)
+    if (orbit && this.program?.comparisons) {
+      // 分岐の左右が f32 で同じ数になる場合も、差を先に固定小数点で求めれば向きが残る。
+      orbit.tests = []
+      orbit.testParts = []
+      frame.recordTest = (slot, value) => {
+        orbit.tests[frame.n] ??= []
+        orbit.tests[frame.n][slot] = this.number(value)
+        if (this.exponent == null) return
+        const index = (frame.n * this.program.comparisons + slot) * 2
+        const bits = value === 0n ? 0 : (value < 0n ? -value : value).toString(2).length
+        orbit.testParts[index] = toNumber(value, bits)
+        orbit.testParts[index + 1] = bits - this.precision
+      }
+    }
+    const initial = frame.z
+    let checkpoint = initial
+    let real = this.number(initial[0]),
+      imag = this.number(initial[1])
+    orbit?.push([real, imag])
+    record?.(0, real, imag, initial)
+    if (this.fixedBailout !== null && initial[0] ** 2n + initial[1] ** 2n > this.fixedBailout)
+      return escaped(0, real, imag, initial)
+    for (; frame.n < this.task.maxIter; frame.n++) {
+      if ((frame.n & 127) === 0 && this.stopped()) return inside
+      const next = this.evaluate(frame)
+      if (!next) return [frame.n + 4, 0, real, -imag, true]
+      if (!orbit && !record && this.autonomous) {
+        if (next[0] === checkpoint[0] && next[1] === checkpoint[1]) return inside
+        if ((frame.n & (frame.n + 1)) === 0) checkpoint = next
+      }
+      frame.z = next
+      real = this.number(next[0])
+      imag = this.number(next[1])
+      orbit?.push([real, imag])
+      record?.(frame.n + 1, real, imag, next)
+      if (Math.abs(real) >= limit || Math.abs(imag) >= limit) return overflow(frame.n)
+      if (this.fixedBailout !== null && next[0] ** 2n + next[1] ** 2n > this.fixedBailout)
+        return escaped(frame.n, real, imag, next)
+    }
+    return inside
+  }
+
+  // 選ばれなかった条件式は参照側の比較値がないので、通常の差分から計算する。
+  comparisonData(orbit) {
+    if (!orbit.testParts) return null
+    const data = new Float32Array(Math.max(0, orbit.length - 1) * this.program.comparisons * 2)
+    for (let i = 0; i < data.length; i += 2) {
+      data[i] = orbit.testParts[i] ?? 2
+      data[i + 1] = orbit.testParts[i + 1] ?? 0
+    }
+    return data
+  }
+
+  addReference(x, y, supplemental = false) {
+    const orbit = []
+    const result = this.direct(x, y, orbit)
+    const c = this.frame(x, y).c.map((v) => this.number(v))
+    const bla =
+      this.task.recordOrbit || supplemental
+        ? null
+        : buildBla(this.program, orbit, c, this.extended ? Math.max(this.bound, 1e-240) : this.bound, this.bailout)
+    const reference = { x, y, c, orbit, bla, result }
+    if (supplemental) this.references.splice(1, 0, reference)
+    else this.references.unshift(reference)
+    if (this.references.length > 8) this.references.pop()
+    return result
+  }
+
+  // 先頭 BLA が全反復を覆えば、タイル内で他の画素の差分を展開する必要がない。
+  allInside() {
+    const ref = this.references[0]
+    return (
+      ref?.bla?.length === this.task.maxIter && Math.hypot(...ref.orbit[0]) + 2 * this.bound < Math.sqrt(this.bailout)
+    )
+  }
+
+  sample(x, y) {
+    if (!this.program || this.extended) return this.direct(x, y)
+    for (const reference of this.references) {
+      const result = this.perturb(reference, x, y)
+      if (result) return result
+    }
+    if (this.program.local) return this.direct(x, y)
+    // 主参照の BLA を先に試す。少数の補完用参照には前処理をかけない。
+    return this.addReference(x, y, this.program.parameterQuadratic && this.task.maxIter <= 1024)
+  }
+
+  perturb({ x, y, c, orbit, bla, steps, converged, radius }, px, py) {
+    const dc = [(px - x) * this.step[0], (py - y) * this.step[1]]
+    let dz = [this.mask & 4 ? dc[0] : 0, this.mask & 8 ? dc[1] : 0]
+    if (this.mask & 1) dc[0] = 0
+    if (this.mask & 2) dc[1] = 0
+    const initialX = orbit[0][0] + dz[0],
+      initialY = orbit[0][1] + dz[1]
+    if (initialX * initialX + initialY * initialY >= this.bailout * (1 - 1e-13)) return this.direct(px, py)
+    if (bla?.length) dz = transform(bla.matrix, dz, dc)
+    if (this.quadratic || this.program.parameterQuadratic) {
+      // 二次項をゼロにして定数項の差分だけを評価する。BLA は元の座標差を使う。
+      const offset = this.quadratic ? dc : this.delta(zero, c, zero, dc, 0, orbit)
+      return this.quadraticSample(orbit, bla, dz, dc, px, py, offset)
+    }
+    let separated = 0
+    for (let i = bla?.length ?? 0; i < this.task.maxIter; i++) {
+      if (steps && Math.max(Math.abs(dz[0]), Math.abs(dz[1])) > radius) return null
+      if (i + 1 >= orbit.length) {
+        if (!converged) return null
+        const re = orbit[i][0] + dz[0],
+          im = orbit[i][1] + dz[1]
+        if (Math.min(Math.abs(re), Math.abs(im)) < 1e-14) return null
+        return [i + 4, 0, re, -im, true]
+      }
+      if ((i & 1023) === 0 && this.stopped()) return inside
+      if (bla && !(i & 7)) {
+        const block = bla.blocks[i / 8]
+        if (block && Math.max(Math.abs(dz[0]), Math.abs(dz[1])) <= block.radius) {
+          dz = transform(block.matrix, dz, dc)
+          i += block.length - 1
+          continue
+        }
+      }
+      dz = steps ? transform(steps[i], dz, dc) : this.delta(orbit[i], c, dz, dc, i, orbit)
+      if (steps && Math.max(Math.abs(dz[0]), Math.abs(dz[1])) > radius) return null
+      if (Math.max(Math.abs(dz[0]), Math.abs(dz[1])) > 0.01 && ++separated > 24) return null
+      const [rx, ry] = orbit[i + 1]
+      const real = rx + dz[0],
+        imag = ry + dz[1]
+      const q = real * real + imag * imag
+      if (!Number.isFinite(q) || q < 1e-6 * (rx * rx + ry * ry) || Math.abs(q - this.bailout) < 1e-13 * this.bailout)
+        return null
+      if (Math.abs(real) >= limit || Math.abs(imag) >= limit) return overflow(i)
+      if (q > this.bailout) {
+        if (Math.min(Math.abs(real), Math.abs(imag)) < 1e-12) return this.direct(px, py)
+        return escaped(i, real, imag)
+      }
+    }
+    return inside
+  }
+
+  // 頻出する二次式は差分の演算列を直接展開し、反復中の配列確保を避ける。
+  quadraticSample(orbit, bla, [x, y], dc, px, py, offset) {
+    const folded = this.quadratic?.startsWith('burning_ship')
+    const sign = this.quadratic === 'tricorn' || this.quadratic === 'burning_ship_conjugate' ? -2 : 2
+    // 実軸上の z0=0 は -2 ≦ c ≦ 1/4 の範囲で発散しない。端点も固定小数点で比較する。
+    const realAxis = this.quadratic && !this.mask && !this.initial[0] && !this.initial[1] && !dc[1] && !orbit[1]?.[1]
+    if (realAxis && this.bailout >= 4) {
+      const [cr, ci] = this.coordinate(px, py)
+      const unit = 1n << BigInt(this.precision)
+      if (!ci && cr >= -2n * unit && cr <= unit / 4n) return inside
+    }
+    let separated = 0
+    for (let i = bla?.length ?? 0; i < this.task.maxIter; i++) {
+      if (i + 1 >= orbit.length) return null
+      if (!(i & 1023) && this.stopped()) return inside
+      const block = !(i & 7) && bla?.blocks[i / 8]
+      if (block && Math.max(Math.abs(x), Math.abs(y)) <= block.radius) {
+        ;[x, y] = transform(block.matrix, [x, y], dc)
+        i += block.length - 1
+        continue
+      }
+      const a = orbit[i][0],
+        b = orbit[i][1]
+      const dx = x * (2 * a + x) - y * (2 * b + y)
+      let dy = a * y + (b + y) * x
+      if (folded) {
+        const product = a * b
+        dy = product < 0 ? (product + dy < 0 ? -dy : 2 * product + dy) : product + dy < 0 ? -2 * product - dy : dy
+      }
+      x = dx + offset[0]
+      y = sign * dy + offset[1]
+      if (Math.max(Math.abs(x), Math.abs(y)) > 0.01 && ++separated > 24) return null
+      const rx = orbit[i + 1][0],
+        ry = orbit[i + 1][1]
+      const re = rx + x,
+        im = ry + y
+      const q = re * re + im * im
+      if (!(q >= 1e-6 * (rx * rx + ry * ry)) || Math.abs(q - this.bailout) < 1e-13 * this.bailout) return null
+      if (Math.max(Math.abs(re), Math.abs(im)) >= limit) return overflow(i)
+      if (q > this.bailout) {
+        return escaped(i, re, im)
+      }
+    }
+    return inside
+  }
+}

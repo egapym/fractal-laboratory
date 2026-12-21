@@ -373,7 +373,7 @@ async function run() {
       checks++
     }
 
-    for (const expr of ['z+i', 'c+i', 'z*z+c', '1e21+i', '0.5*i']) {
+    for (const expr of ['z+i', 'c+i', 'z*z+c', '1e21+i', '0.5*i', 'zDelay(n/2)+i']) {
       for (const maxIter of [4, 5]) {
         for (const escapeRadius of [0.25, 4]) {
           for (const smooth of [false, true]) {
@@ -455,6 +455,7 @@ async function run() {
     const vertical = [8, 10, 12, 14].map((y) => y * 32 + 16)
     await density({ mode: 'buddha' }, vertical)
     await density({ iterationFunction: 'Z+I+1e-3*Re(zDelay (02))', mode: 'buddha' }, vertical)
+    await density({ iterationFunction: 'zAt(n)+i', mode: 'buddha' }, vertical)
     await density({ mode: 'antibuddha' }, [])
     await density({ maxIter: 4, mode: 'buddha' }, [])
     await density({ maxIter: 4, mode: 'antibuddha' }, vertical)

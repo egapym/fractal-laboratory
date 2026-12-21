@@ -6,9 +6,12 @@
 
 
 import { getIterationHistoryRequirements, isAutonomousIteration, isConvergenceIteration, isQuadraticIteration } from './customFunctionParser.mjs'
-import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
+import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { CONVERGED_FLAG, MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
+import { renderDeepOrbits } from './customOrbitGpu.mjs'
+import { canUseDeepOrbits, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 
 // ============================================================================
@@ -192,6 +195,23 @@ export class MandelbrotCustomWebGPU {
   }
 
   async calculate(w, h, task) {
+    const deepOrbit = canUseDeepOrbits(task)
+    if (deepOrbit || needsCustomDeepZoom(task, true)) {
+      try {
+        const render = deepOrbit ? renderDeepOrbits : renderCustomDeepGpu
+        const result = await render(await this.devicePromise, task, () => this.shouldStop())
+        if (!this.shouldStop() && result) {
+          this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
+        }
+        return result
+      } catch (error) {
+        const message = ErrorHelpers.format(error)
+        if (!this.shouldStop()) {
+          this.p.onGpuUpdate({ jobToken: task.jobToken, isFinished: true, customGpuError: message })
+        }
+        return { error: message }
+      }
+    }
     if (task.periodRotation != null) {
       try {
         const stopped = () => task.jobToken !== this.newTask
@@ -327,6 +347,7 @@ export class MandelbrotCustomWebGPU {
       params.supersampling,
       params.iterationFunction,
       !!params.convergenceSupersampling,
+      params.max_iter,
     )
     // パイプライン生成に失敗したらエラーを返す
     if (!pipeline) {
@@ -360,8 +381,9 @@ class CustomFractalPipeline {
     this.workgroupSizeY = WORKGROUP_CONFIG.SIZE_Y
   }
 
-  async getPipeline(device, doSmooth, _bailout, supersampling, iterationFunction, colorSamples = false) {
-    const key = `${doSmooth}:${supersampling}:${colorSamples}:${iterationFunction}`
+  async getPipeline(device, doSmooth, _bailout, supersampling, iterationFunction, colorSamples = false, maxIter) {
+    const historyRequirements = getIterationHistoryRequirements(iterationFunction, maxIter)
+    const key = `${historyRequirements.historySize ?? 0}:${doSmooth}:${supersampling}:${colorSamples}:${iterationFunction}`
     if (this.pipelineKey === key && this.pipeline) {
       return this.pipeline
     }
@@ -376,13 +398,12 @@ class CustomFractalPipeline {
       return this.pipeline
     }
 
-    const historyRequirements = getIterationHistoryRequirements(iterationFunction)
     if (!historyRequirements.supportedOnGpu) {
-      throw new Error('GPU supports zAt()/zDelay() only with static non-negative integer arguments')
+      throw new Error('GPU history exceeds the supported iteration count')
     }
 
     // カスタム反復関数を WGSL へ変換する
-    const iteration = compileIterationToWGSL(iterationFunction)
+    const iteration = compileIterationToWGSL(iterationFunction, { orbitHistory: !!historyRequirements.historySize })
 
     const shaderCode = this.generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples,
       isAutonomousIteration(iterationFunction), isQuadraticIteration(iterationFunction))
@@ -484,6 +505,7 @@ class CustomFractalPipeline {
   generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples, detectCycle, quadratic) {
     const ssScale = supersampling > 0 ? supersampling : 1
     const ssSamples = ssScale * ssScale
+    const prepared = prepareOrbitIteration(iteration)
     const historyDeclarations = [
       ...historyRequirements.zAt.map((index) => `  var historyZAt_${index}: vec2<f32> = vec2<f32>(0.0, 0.0);`),
       ...historyRequirements.zDelay
@@ -539,6 +561,7 @@ ${doSmooth ? '@group(0) @binding(2) var<storage, read_write> smoothValues: array
 @group(0) @binding(4) var<storage, read_write> zrealBuffer: array<f32>;
 @group(0) @binding(5) var<storage, read_write> zimagBuffer: array<f32>;
 
+${historyRequirements.historySize ? orbitHistoryShader(historyRequirements.historySize) : ''}
 ${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 ${quadratic ? MAIN_BULBS_WGSL : ''}
@@ -559,6 +582,7 @@ fn iterate(z_init: vec2<f32>, c: vec2<f32>) -> IterResult {
   ${quadratic ? `if (all(z_init == vec2<f32>(0.0)) && spec.bailout >= 4.0 && insideMainBulbs(c)) {
     return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
   }` : ''}
+  ${prepared.setup}
   var z = z_init;
   ${detectCycle ? 'var checkpoint = z_init;' : ''}
   var iter: i32 = -1;
@@ -574,8 +598,8 @@ ${historyInitialize}
 
     // カスタム反復式
     let n = f32(iter);
-${historyBefore}
-    ${wgslIterationStep(iteration, 'z_next')}
+${historyRequirements.historySize ? 'orbitHistory[u32(iter)] = z;' : historyBefore}
+    ${wgslIterationStep(prepared.iteration, 'z_next')}
     ${iteration.seed ? `if (converged) {
       let sameSign = (z.x >= 0.0) == (z.y <= 0.0);
       return IterResult(u32(iter + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, (select(2u, 1u, sameSign) | ${CONVERGED_FLAG}u), z.x, -z.y);

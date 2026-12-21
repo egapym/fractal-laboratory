@@ -1,0 +1,175 @@
+import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
+import { fixedFormula } from './customFixedFormula.mjs'
+import { isAutonomousIteration } from './customFunctionParser.mjs'
+import { createOrbitBatch } from './customOrbitGpu.mjs'
+import { FxP, fromJSON, toNumber } from './fxp.mjs'
+import { coordinateMask } from './sharedCalculations.mjs'
+
+// 取得領域と投影領域は独立している。画素番号が確定するまでは絶対座標を Number に戻さない。
+export function createDeepTrajectory(opts, projection) {
+  const { width, height, maxIter, fixedView, fixedSampling, juliaFixed } = opts
+  const precision =
+    Math.max(128, fixedView?.zoom.scale ?? 0, fixedSampling?.zoom.scale ?? 0, juliaFixed?.[0].scale ?? 0) + 64
+  const { evaluate, math, convergence } = fixedFormula(opts.iterationFunction || 'z^2+c', precision)
+  const autonomous = isAutonomousIteration(opts.iterationFunction || 'z^2+c')
+  const { literal, unit, mul } = math
+  const fixed = (value) => fromJSON(value).withScale(precision).bigInt
+  const center = (view, fallback) => (view ? view.center.map(fixed) : [fallback.x, fallback.y].map(literal))
+  const display = center(fixedView, opts.center)
+  const zoom = fixedView ? fixed(fixedView.zoom) : literal(opts.zoom)
+  const sampling = fixedSampling ?? (opts.samplingCenter ? null : fixedView)
+  const source = center(sampling, opts.samplingCenter ?? opts.center)
+  const sampleZoom = sampling ? fixed(sampling.zoom) : literal(opts.samplingZoom ?? opts.zoom)
+  const half = (2n * unit * unit) / sampleZoom
+  const vertical =
+    opts.samplingAspect === undefined
+      ? (half * BigInt(height)) / BigInt(width)
+      : mul(half, literal(opts.samplingAspect))
+  const isJulia = opts.fractalType === 'julia' || opts.fractalType === 'julia-custom'
+  const mask = coordinateMask(isJulia, opts)
+  const fixedC = juliaFixed
+    ? [fixed(juliaFixed[0]), -fixed(juliaFixed[1])]
+    : [opts.juliaRe ?? 0, opts.juliaIm ?? 0].map(literal)
+  const initial = [opts.z0Real ?? 0, opts.z0Imag ?? 0].map(literal)
+  const radiusSquared = convergence ? null : literal(opts.escapeRadius ?? 4) ** 2n
+  const limit = literal(1e20)
+  const outside = ([x, y]) =>
+    math.abs(x) >= limit || math.abs(y) >= limit || (radiusSquared !== null && x * x + y * y > radiusSquared)
+  const [xx, xy, yx, yy, tx, ty] = [
+    projection.xx,
+    projection.xy,
+    projection.yx,
+    projection.yy,
+    projection.tx,
+    projection.ty,
+  ].map(literal)
+  const span = 4n * unit * unit
+  const scale = zoom * BigInt(width)
+  const shiftX = (span * BigInt(width)) / 2n
+  const shiftY = (span * BigInt(height)) / 2n
+  function project(points, n, [x, y], reference = false) {
+    if (!projection.identity) [x, y] = [mul(xx, x) + mul(xy, y) + tx, mul(yx, x) + mul(yy, y) + ty]
+    const u = shiftX + (x - display[0]) * scale
+    const v = shiftY - (y + display[1]) * scale
+    if (reference) {
+      points[n * 2] = toNumber(u, 2 * precision + 2)
+      points[n * 2 + 1] = toNumber(v, 2 * precision + 2)
+      return
+    }
+    points[n * 2] = u < 0n ? -1 : Number(u / span)
+    points[n * 2 + 1] = v < 0n ? -1 : Number(v / span)
+  }
+
+  function trace(points, randomX, randomY, dx, dy) {
+    const x = source[0] + (opts.samplingRadius ? literal(dx) : mul(half, literal(2 * randomX - 1)))
+    const y = -source[1] + (opts.samplingRadius ? literal(dy) : mul(vertical, literal(1 - 2 * randomY)))
+    const frame = {
+      c: [mask & 1 ? fixedC[0] : x, mask & 2 ? fixedC[1] : y],
+      z: [mask & 4 ? x : initial[0], mask & 8 ? y : initial[1]],
+      n: 0,
+      history: [],
+    }
+    if (outside(frame.z)) return 0
+    let count = 0
+    if (isJulia) project(points, count++, frame.z)
+    for (; frame.n < maxIter; frame.n++) {
+      const z = evaluate(frame)
+      if (!z || outside(z)) return opts.mode === 'antibuddha' ? 0 : count
+      project(points, count++, z)
+      if (autonomous && z[0] === frame.z[0] && z[1] === frame.z[1]) {
+        // 固定点の残りの訪問も同じ回数・順序でヒストグラムへ渡す。
+        if (opts.mode !== 'antibuddha') return 0
+        const end = count + maxIter - frame.n - 1
+        for (; count < end; count++) {
+          points[2 * count] = points[2 * count - 2]
+          points[2 * count + 1] = points[2 * count - 1]
+        }
+        return count
+      }
+      frame.z = z
+    }
+    return opts.mode === 'antibuddha' ? count : 0
+  }
+
+  // 取得範囲の中心からの変位のみを GPU に送り、投影の基準位置を固定小数点で一度だけ求める。
+  trace.prepareGpu = async (device, stopped) => {
+    if (!sampling || opts.samplingRadius || stopped()) return null
+    const requiredPrecision = fromJSON(sampling.zoom).bits() + Math.ceil(Math.log2(width)) + 5
+    if (requiredPrecision > MAX_DELTA_BITS || maxIter > 100000) return null
+    const edge = (sign) => [
+      new FxP(source[0] + sign * half, precision),
+      new FxP(source[1] + sign * vertical, precision),
+    ]
+    const task = {
+      ...opts,
+      iterationFunction: opts.iterationFunction || 'z^2+c',
+      precision: precision - 64,
+      requiredPrecision,
+      w: 2,
+      h: 2,
+      frameWidth: 2,
+      frameHeight: 2,
+      xOffset: 0,
+      yOffset: 0,
+      frameTopLeft: edge(-1n),
+      frameBottomRight: edge(1n),
+      recordOrbit: true,
+    }
+    const deep = new CustomDeepZoom(task, stopped, true)
+    if (!deep.program) return null
+    const reference = new Float64Array(2 * deep.references[0].orbit.length)
+    let recorded = 0
+    const result = deep.direct(1, 1, null, (n, _x, _y, z) => {
+      project(reference, n, z, true)
+      recorded++
+    })
+    if (recorded !== deep.references[0].orbit.length || stopped()) return null
+    const batch = await createOrbitBatch(device, deep, 2 * 1024 ** 2)
+    if (!batch) return null
+    const keep = (result[0] === 2) === (opts.mode === 'antibuddha')
+    const end = recorded - (result[0] !== 2 && !result[4] ? 1 : 0)
+    const pixelScale = toNumber(scale, precision + deep.exponent + 2)
+    const dx = deep.scaledStep[0]
+    const dy = -deep.scaledStep[1]
+    return {
+      dispose: batch.dispose,
+      capacity: batch.capacity,
+      async compute(count, random) {
+        const offsets = new Float32Array(count * 2)
+        for (let i = 0; i < count; i++) {
+          const [x, y] = random(i)
+          offsets[i * 2] = (2 * x - 1) * dx
+          offsets[i * 2 + 1] = (1 - 2 * y) * dy
+        }
+        const data = await batch.compute(offsets)
+        return (points, i) => {
+          if (!data.valid(i)) return null
+          if (!keep) return 0
+          let length = 0
+          for (let n = isJulia ? 0 : 1; n < end; n++) {
+            const x = data.mantissa(i, n, 0),
+              y = data.mantissa(i, n, 1)
+            if (Math.max(Math.abs(x), Math.abs(y)) * pixelScale > 1024) return null
+            const u = reference[2 * n] + (projection.xx * x + projection.xy * y) * pixelScale
+            const v = reference[2 * n + 1] - (projection.yx * x + projection.yy * y) * pixelScale
+            // 画素境界に近い場合は固定小数点で再投影する。
+            if (!Number.isFinite(u + v)) return null
+            if (
+              u >= -1 &&
+              v >= -1 &&
+              u <= width + 1 &&
+              v <= height + 1 &&
+              (Math.abs(u - Math.round(u)) < 0.001 || Math.abs(v - Math.round(v)) < 0.001)
+            )
+              return null
+            points[length * 2] = u < 0 || u >= width ? -1 : Math.floor(u)
+            points[length * 2 + 1] = v < 0 || v >= height ? -1 : Math.floor(v)
+            length++
+          }
+          return length
+        }
+      },
+    }
+  }
+  return trace
+}

@@ -48,7 +48,7 @@ const BITMAP_RGB_SCALE = 2 ** 25
 const BITMAP_RGB_OFFSET = 2 ** 24
 
 export function createOrbitTrapSupersampler(trapSpec, {
-  samples, dr, di, coordinateMask, fixedRe, fixedIm, iterate, maxIter, escapeRadius, imaginaryAxis,
+  samples, dr, di, coordinateMask, fixedRe, fixedIm, iterate, maxIter, escapeRadius, imaginaryAxis, sampleTrap,
 }) {
   const isBitmap = trapSpec.shape === TRAP_SHAPE.BITMAP && trapSpec.mode !== TRAP_MODE.TIA
   const { bitmapData, bitmapWidth, bitmapHeight } = trapSpec
@@ -70,7 +70,7 @@ export function createOrbitTrapSupersampler(trapSpec, {
         const ci = coordinateMask & 2 ? fixedIm : si
         const zr = coordinateMask & 4 ? sr : fixedRe
         const zi = coordinateMask & 8 ? si : fixedIm
-        const value = calculatePixelOrbitTrap(cr, ci, zr, zi, iterate, maxIter, trapSpec, escapeRadius, imaginaryAxis)
+        const value = sampleTrap ? sampleTrap(sr, si) : calculatePixelOrbitTrap(cr, ci, zr, zi, iterate, maxIter, trapSpec, escapeRadius, imaginaryAxis)
         if (isBitmap) {
           const [r, g, b] = sampleBitmapTrapColor(value, bitmapData, bitmapWidth, bitmapHeight, background)
           red += r

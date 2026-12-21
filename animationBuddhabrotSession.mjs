@@ -1,3 +1,4 @@
+import { fixedBuddhabrotView } from './buddhabrotSampling.mjs'
 import { checkSignal, IMAGE_BUDGET } from './animation.mjs'
 import { createBuddhaRunner } from './buddhabrot.mjs'
 import { mapBuddhabrotFrame } from './buddhabrotCpuColorMap.mjs'
@@ -25,8 +26,10 @@ export class AnimationBuddhabrotSession {
       reusePipelines: true,
       center: { x: view.center[0].toNumber(), y: view.center[1].toNumber() },
       zoom: view.zoom.toNumber(),
+      fixedView: fixedBuddhabrotView(view),
       ...this.samplingRange(view),
     }
+    if (!params.fixedView) delete params.fixedView
     // Fixed Samples は乱数シードと元のサンプリング範囲を保持する。
     if (this.params.sampleSeed !== undefined && this.params.samplingAspect !== undefined) {
       for (const key of ['samplingCenter', 'samplingZoom', 'samplingAspect', 'samplingRadius']) params[key] = this.params[key]

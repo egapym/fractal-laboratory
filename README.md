@@ -121,6 +121,22 @@ The app dynamically switches algorithms based on zoom level and resolution.
 
 These thresholds vary with resolution. With z0 fixed at zero and Orbit Trap off, Mandelbrot has no fixed zoom cap. Available memory and computation time limit practical zoom.
 
+### Custom deep zoom
+
+The main view and Julia view preserve pixel coordinates in fixed point at deep zoom. Arithmetic formulas can share a high-precision reference orbit. Forward differentiation builds bivariate linear approximations (BLA) for eligible intervals. Steps that cross folds or denominator clamps are excluded. Remaining steps propagate finite differences, including nonlinear terms. For expressions of the form `z² + g(c)`, the CPU can compute the change in the parameter term once per sample and reuse it throughout the orbit. History reads and conditional branches disable BLA. For supported comparisons, the CPU records the signed distance to the branch threshold in fixed point so the shader can resolve small changes near it.
+
+At ordinary zoom the GPU evaluates custom formulas directly. For escape-time rendering it can switch to perturbation above 27 requested bits when pixel spacing is at most `2^-20`. The threshold depends on resolution. Formulas that require numerical estimation generally stay on the direct shader through 30 bits. WebGPU supports dynamic history indices such as `zDelay(n/2)` up to 2,048 iterations. Longer runs require constant indices and a maximum delay of 1,024. Combining history with operations that lack a difference formula can require CPU rendering at deep zoom.
+
+For other formulas, including convergence tests, the renderer can estimate a local linear map by probing fixed-point evaluations in several directions. It checks branch decisions, convergence steps and variation in slopes. This numerical estimate is separate from automatic differentiation. The renderer probes up to 4,096 steps. Through 72 requested bits, eligible shaders can continue from the current orbit point when the estimate runs out or the trajectory diverges from the reference. Unsupported formulas and uncertain samples use CPU evaluation.
+
+WebGPU supports up to 100,000 iterations on the custom deep path. The CPU builds the fixed-point reference and scales offsets before converting them to floating point. The GPU tracks a separate exponent and renormalizes growing differences, including stored history. This removes the previous 949-bit GPU cutoff. Test cases cover zooms up to `1e500`. Reference cost, memory and numerical stability still limit practical zoom. For escape-time coloring, the GPU combines Smooth and supersampling into one 32-bit result per pixel. Uncertain pixels can retry with up to three additional references before CPU refinement. Convergence coloring retains the terminal coordinates.
+
+Orbit Trap and Orbit Period use intermediate samples. For Orbit Period and closest-distance rings, the renderer can reuse an orbit summary if the entire trajectory stays within a small tolerance. Otherwise the GPU can return batches of trajectories for CPU coloring and period detection. When a reference escapes early, Triangle Inequality Average (TIA) recomputes its longer trajectory on the CPU. The orbit overlay projects and clips segments in fixed point before drawing them on the canvas.
+
+Deep Buddhabrot and Anti-Buddhabrot keep sampling and display coordinates separate. Workers can use WebGPU for rectangular deep sampling at full speed. They project the reference in fixed point once and add the sample offsets in pixel coordinates. Repeated visits to a fixed point retain their multiplicity. Disk sampling, stepped rendering and uncertain pixel assignments use CPU evaluation. The progress display switches to `WebGPU + CPU` when a worker uses a GPU result.
+
+Costs vary with formula complexity, zoom, orbit length and the amount of CPU refinement. The fast path accepts small differences in Smooth shading to reduce CPU refinement. The numerical checks cannot guarantee identical pixels for arbitrary formulas, particularly near discontinuities, singularities and escape boundaries. Animation preparation for ordinary fractals requires a supported GPU path.
+
 ## Main Features
 
 ### Fractal Setup
@@ -129,8 +145,8 @@ These thresholds vary with resolution. With z0 fixed at zero and Orbit Trap off,
 - Julia Set with an independent view reset and a choice of fixed components of `c` (Both, Real Only, or Imaginary Only). Each unfixed component comes from the corresponding coordinate of the initial point.
 - Custom Iteration Function input with local variables, reusable definitions such as `f(x) = x*x;`, finite sums and products, nested iteration, numerical integration, and lazy conditions. Editable presets approximate special functions with the same formula syntax. Use `|x|` for absolute value. The in-app formula help lists signatures and limits.
 - Editable Newton fractal presets, custom convergence criteria, and a Convergence Basins palette
-- Orbit Period palettes color bounded orbits by their detected period. Both support WebGPU for Mandelbrot, Julia, and custom formulas. Quadratic formulas use fixed-point GPU arithmetic. Other formulas use WebGPU to classify clear early escapes or convergence, and CPU Workers to check the remaining pixels at the original precision. Orbit Period (Labels) overlays numbers with Canvas 2D. While zooming or dragging the main view, the previous frame follows the gesture. WebGPU renders the new view with the selected settings when the gesture ends. Deep zooms and unsupported settings use the CPU renderer.
-- Fixed Components of z0 (Both, Real Only, Imaginary Only, None) chooses which initial components come from the inputs. The remaining components come from each pixel or Buddhabrot sample. Only Mandelbrot with both inputs fixed at zero uses perturbation for deep zoom. A variable z0 uses the custom formula zoom limits and the fallback sampling disk for Buddhabrot Initial View.
+- Orbit Period palettes color bounded orbits by their detected period. Both support WebGPU for Mandelbrot, Julia, and custom formulas. Quadratic formulas use fixed-point GPU arithmetic. Other formulas use WebGPU to classify clear early escapes or convergence, and CPU Workers to check the remaining pixels at the original precision. Orbit Period (Labels) overlays numbers with Canvas 2D. While zooming or dragging the main view, the previous frame follows the gesture. WebGPU renders the new view with the selected settings when the gesture ends. At deep zooms the renderer can switch to scaled perturbation or CPU evaluation.
+- Fixed Components of z0 (Both, Real Only, Imaginary Only, None) chooses which initial components come from the inputs. The remaining components come from each pixel or Buddhabrot sample. A variable z0 uses the custom renderer and the fallback sampling disk for Buddhabrot Initial View.
 - Max iterations control
 
 ### Rendering Quality and Display
@@ -411,6 +427,21 @@ node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/bef
 the executable is outside the usual Chrome or Chromium installation locations.
 The browser and adapter type are verified before reporting each GPU run.
 
+Deep zoom cases are opt-in. They use a zoom of `1e45` and default to 256
+iterations. The deep Anti-Buddhabrot case measures trajectory computation
+and projection for 1024 seeded samples of `c` in the current view. It excludes
+histogram accumulation and display. The other deep cases return the data
+used for coloring. The trap and period cases exercise bounded orbits.
+
+```sh
+node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/before" --backend all --cases deep-tricorn,deep-sine,deep-smooth-ss,deep-trap,deep-period,deep-anti-buddhabrot
+```
+
+Use `--cases medium-branch,medium-history,medium-zeta` to test the switch to
+perturbation at `1e6` zoom. On revisions without GPU support for the expression,
+these cases measure the single-thread CPU renderer. Compare wall times and
+check the individual samples for GPU timing availability.
+
 For short render times, increase the work per render:
 
 ```sh
@@ -442,7 +473,8 @@ compositing. Use `--json` for raw samples, first-render timings, case settings,
 and browser information. Use `--list` to find the opt-in `formula-*` cases for
 the special-function presets.
 
-CPU rendering regressions: `node --test test/cpuRenderingTests.mjs`.
+CPU rendering regressions: `node --test test/cpuRenderingTests.mjs test/customDeepZoomTests.mjs`.
+The `gpu-resources` suite compares custom deep zooms against per-sample fixed-point evaluation, including Smooth, supersampling and composited RGBA pixels.
 Initial View domain and Fixed Samples regressions: `node test/buddhabrotSamplingTests.mjs`.
 Open `test/test.html?suite=buddhabrot-adaptive-sampling` to verify on CPU Workers and
 WebGPU that the derived disk recovers trajectories missed by the old fixed disk.

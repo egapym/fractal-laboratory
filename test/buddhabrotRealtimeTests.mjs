@@ -1,4 +1,4 @@
-import { getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
+import { fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
@@ -115,7 +115,7 @@ for (const gpu of [true, false]) {
     for (const zoom of [0.5, 1, 2]) {
       let requested
       const context = {
-        getInitialBuddhabrotSamplingRange,
+        getInitialBuddhabrotSamplingRange, fixedBuddhabrotView,
         document: { getElementById: () => null },
         lastBuddhaRenderParams: { gpu: !gpu, samplingZoom: 1, maxIter: 1000 },
         fractal: { max_iter: 2500 },
@@ -218,3 +218,15 @@ assert.deepEqual(continuousDraws, [1, 3], 'Replace an infinite view without lett
 navigation.cancel()
 assert.equal(continuousViews[1].stopped, true)
 console.log('PASS: continuous navigation replaces old views and coalesces pending coordinates')
+
+// 倍精度では中心座標がどちらも 1 になる。スケールが変わっても 1px の移動を保つ。
+{
+  const view = (scale, offset) => {
+    const unit = 1n << BigInt(scale)
+    const value = n => ({ bigInt: String(n), scale })
+    const zoom = 1n << 130n
+    const delta = offset * unit / (zoom * 256n)
+    return { fixedView: { zoom: value(unit * zoom), center: [value(unit + delta), value(unit - delta)] } }
+  }
+  assert.deepEqual(getBuddhabrotFrameTransform(1024, 768, view(200, 0n), view(201, 1n)), { scale: 1, x: -1, y: 1 })
+}

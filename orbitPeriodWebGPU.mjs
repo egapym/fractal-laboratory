@@ -2,6 +2,7 @@ import { coordinateMask } from './sharedCalculations.mjs'
 import { getQuadraticOrbitVariant, usesIterationHistory } from './customFunctionParser.mjs'
 import { ORBIT_PERIOD_CPU_PIXEL, REPEATS, sampleAxis, TOLERANCE_SQUARED } from './orbitPeriod.mjs'
 import {
+  orbitHistoryShader,
   compileIterationToWGSL,
   CONVERGENCE_WGSL,
   getCustomFunctionWgslHelpers,
@@ -153,25 +154,7 @@ function customIteration(formula, mask) {
   return /* wgsl */ `
 ${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
-${
-  history
-    ? `
-var<private> orbitHistory: array<vec2f, ${EARLY_ITERATIONS + 1}>;
-
-fn orbitHistoryAt(index: f32, n: f32) -> vec2f {
-  let step = max(0.0, trunc(index));
-  if (!(step <= n) || (bitcast<u32>(index) & 0x7fffffffu) > 0x7f800000u) { return vec2f(0.0); }
-  return orbitHistory[u32(step)];
-}
-
-fn orbitHistoryDelay(index: f32, n: f32) -> vec2f {
-  let step = max(0.0, trunc(index));
-  if (!(step <= n) || (bitcast<u32>(index) & 0x7fffffffu) > 0x7f800000u) { return vec2f(0.0); }
-  return orbitHistory[u32(n - step)];
-}
-`
-    : ''
-}
+${history ? orbitHistoryShader(EARLY_ITERATIONS + 1) : ''}
 
 fn periodAt(re: vec2u, im: vec2u) -> u32 {
   let point = bitcast<vec2f>(vec2u(re.x, im.x));

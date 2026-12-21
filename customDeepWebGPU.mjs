@@ -1,0 +1,436 @@
+import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
+import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
+import { MandelbrotCustom } from './mandelbrotCustom.mjs'
+import {
+  CONVERGENCE_WGSL,
+  compileIterationToWGSL,
+  getCustomFunctionWgslHelpers,
+  prepareOrbitIteration,
+  wgslIterationStep,
+} from './wgslCompiler.mjs'
+
+// 差分が十分成長すると GPU 上で絶対座標に戻せる。ここまでの反復を捨てずに続行する。
+function continuation(formula) {
+  const { iteration, setup } = prepareOrbitIteration(compileIterationToWGSL(formula))
+  return `
+${getCustomFunctionWgslHelpers(iteration)}
+${iteration.seed ? CONVERGENCE_WGSL : ''}
+fn resumeOrbit(start:vec2f,c:vec2f,first:u32,limit:u32,bailout:f32)->vec4f {
+  ${setup}
+  var z=start;
+  for(var j=first;j<limit;j++){
+    let n=f32(j);
+    ${wgslIterationStep(iteration, 'nextZ')}
+    ${iteration.seed ? 'if(converged){return vec4f(f32(j+4u),z,-2.0);}' : ''}
+    z=nextZ;
+    let q=dot(z,z);
+    if(!(q<1e30)){return vec4f(-1);}
+    ${iteration.seed ? '' : 'if(q>bailout){return vec4f(f32(j+4u),z,q);}'}
+  }
+  return vec4f(2,0,0,0);
+}`
+}
+const shader = (packed, program, extended, resume) => `
+${resume ? continuation(resume) : ''}
+@group(0) @binding(0) var<storage,read> orbit:array<vec2f>;
+@group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
+@group(0) @binding(2) var<storage,read> params:array<f32>;
+@group(0) @binding(3) var<storage,read> retry:array<u32>;
+var<private> uncertain:bool;
+fn trace(index:u32, subIndex:u32)->vec4f{
+  let samples=u32(params[1]);
+  let width=u32(params[2]);
+  let sub=vec2f(f32(subIndex%samples),f32(subIndex/samples));
+  let xy=vec2f(f32(index%width),f32(index/width)+params[3]);
+  let offset=select(vec2f(0), (sub+0.5)/f32(samples)-params[28],params[29]>0.0);
+  let pixelDelta=(xy-vec2f(params[4],params[5])+offset)*vec2f(params[6],params[7]);
+  var dc=pixelDelta*vec2f(params[24],params[25]);
+  var exponent=params[8];
+  var scale=exp2(min(exponent,120.0));
+  var inv=select(exp2(-exponent),0.0,exponent>120.0);
+  let c=vec2f(params[9],params[10]);
+  let bailout=params[11];
+  let limit=u32(params[12]);
+  var n=u32(params[13]);
+  var d=pixelDelta*vec2f(params[14],params[15]);
+  let initial=orbit[0]+d*inv;
+  // 参照が尽きた点、桁落ちや脱出判定が不確かな点は CPU で再計算する。
+  let failed=vec4f(-1.0);
+  if(dot(initial,initial)>=bailout*0.99999){return failed;}
+  ${boundedIteration(program)}
+  if(n>0u){
+    let vec=vec4f(d,dc);
+    dc*=params[30];
+    d=vec2f(dot(vec,vec4f(params[16],params[17],params[18],params[19])),
+            dot(vec,vec4f(params[20],params[21],params[22],params[23])));
+  }
+  // 差分が大きくなった後も長く滞留する軌道では、丸め誤差の増幅を避ける。
+  var separated=0u;
+  for(;n<limit;n++){
+    if(n+1u>=arrayLength(&orbit)){
+      if(params[27]>0.0){return vec4f(f32(n+4u),d*inv,-1.0);}
+      ${resume ? 'return resumeOrbit(orbit[n]+d*inv,c+dc*inv,n,limit,bailout);' : 'return failed;'}
+    }
+    if(${!program.comparisons} && params[26]==0.0 && n%8u==0u){
+      let k=34u+(n/8u)*10u;
+      if(k<arrayLength(&params) && params[k]>0.0 && max(abs(d.x),abs(d.y))<=params[k+1u]){
+        let vec=vec4f(d,dc);
+        d=vec2f(dot(vec,vec4f(params[k+2u],params[k+3u],params[k+4u],params[k+5u])),
+                dot(vec,vec4f(params[k+6u],params[k+7u],params[k+8u],params[k+9u])));
+        n+=u32(params[k])-1u;
+        continue;
+      }
+    }
+    // 大きな指数を直接 f32 に変換せず、差分が成長した段階で仮数を揃え直す。
+    if(${extended} && exponent>100.0 && max(abs(d.x),abs(d.y))>0x1p48){
+      exponent-=48.0;
+      d*=0x1p-48;
+      dc*=0x1p-48;
+      scale=exp2(min(exponent,120.0));
+      inv=select(exp2(-exponent),0.0,exponent>120.0);
+    }
+    d=delta(orbit[n],c,d,dc,scale,inv,n,exponent);
+    if(uncertain){return failed;}
+    let referencePoint=orbit[n+1u];
+    let offsetZ=d*inv;
+    if(dot(offsetZ,offsetZ)>0.0001){separated++;}
+    // z² + 定数項は反復ごとの演算が少ないので、再計算に移るまでの区間を延ばす。
+    let outsideModel=params[26]>0.0 && !(max(abs(d.x),abs(d.y))*inv<=params[26]);
+    let detached=separated>${program.parameterQuadratic ? 16 : 8}u || outsideModel;
+    ${resume ? '' : 'if(detached){return failed;}'}
+    let point=referencePoint+offsetZ;
+    let q=dot(point,point);
+    if(!(q>=1e-6*dot(referencePoint,referencePoint) && q<1e30) || abs(q-bailout)<0.00001*bailout){return failed;}
+    if(q>bailout){
+      // 差分の実数値が f32 の範囲を下回っても、参照が軸上なら仮数で象限を決められる。
+      let terminal=select(point,sign(d)*1e-30,(referencePoint==vec2f(0.0)) & (point==vec2f(0.0)));
+      return vec4f(f32(n+4u),terminal,q);
+    }
+    ${resume ? 'if(detached){return resumeOrbit(point,c+dc*inv,n+1u,limit,bailout);}' : ''}
+  }
+  return vec4f(2,0,0,0);
+}
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  if(id.x>=u32(params[0])){return;}
+  let count=u32(params[1])*u32(params[1]);
+  ${
+    packed
+      ? `
+  var index=id.x;
+  if(params[31]>0.0){index=retry[id.x];}
+  var total=0u;
+  var light=0.0;
+  var sign=0u;
+  for(var sub=0u;sub<count;sub++){
+    let hit=trace(index,sub);
+    if(hit.x<0.0){results[id.x]=0u;return;}
+    var iter=u32(hit.x);
+    if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
+    if(params[32]>0.0 && iter>=4u && hit.w>1.0){
+      let nu=log2(log2(hit.w))-1.0;
+      iter=u32(max(4.0,f32(iter)+1.0-ceil(nu)));
+      light+=1.0-fract(nu);
+    }
+    total+=iter;
+  }
+  // 反復値 17 bit、象限 2 bit、補間色 8 bit を画素ごとに転送する。
+  results[id.x]=(total/count)|(sign<<17u)|(u32(255.0*light/f32(count))<<19u);`
+      : `
+  results[id.x]=trace(id.x/count,id.x%count);`
+  }
+}`
+
+const pipelines = new WeakMap()
+async function pipelineFor(device, deep, packed, resume) {
+  const { program, historySize, task } = deep
+  const extended = task.requiredPrecision > 200
+  let cache = pipelines.get(device)
+  if (!cache) {
+    cache = new Map()
+    pipelines.set(device, cache)
+  }
+  const key = JSON.stringify([
+    program.local && !resume ? null : task.iterationFunction,
+    packed,
+    extended,
+    historySize,
+    !!resume,
+  ])
+  const cached = cache.get(key)
+  if (cached) {
+    cache.delete(key)
+    cache.set(key, cached)
+    return cached
+  }
+  const module = device.createShaderModule({
+    code: deltaShader(program, historySize, extended) + shader(packed, program, extended, resume),
+  })
+  const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
+  if (cache.size >= 4 && !cache.has(key)) cache.delete(cache.keys().next().value)
+  cache.set(key, pipeline)
+  return pipeline
+}
+
+export async function renderCustomDeepGpu(device, task, stopped) {
+  const deep = new CustomDeepZoom(task, stopped, true)
+  const reference = deep.references[0]
+  if (stopped()) return null
+  if (!reference || task.requiredPrecision > MAX_DELTA_BITS) {
+    if (!task.finalOnly) return { customCpuFallback: true }
+    throw new Error('Custom deep zoom requires CPU precision')
+  }
+  const { w, h } = task
+  const samples = task.supersampling || 1
+  const packed = deep.bailout !== Infinity && !task.convergenceSupersampling && !task.readEscapeZ
+  const stride = packed ? 1 : samples * samples
+  const rowSize = w * stride
+  const rows = Math.min(h, Math.floor(Math.min(524288, 64 * device.limits.maxComputeWorkgroupsPerDimension) / rowSize))
+  if (!rows) throw new Error('Too many samples in a row')
+  const bytes = packed ? 4 : 16
+  const selectPipeline = (resume) => pipelineFor(device, deep, packed, resume)
+  const primary = await selectPipeline(deep.allowResume && deep.program.local ? task.iterationFunction : null)
+  let pipeline = primary
+  const renderer = new MandelbrotCustom({ shouldStop: stopped })
+  renderer.iterate = (x, y) => deep.sample(x, y)
+  const values = new Int32Array(w * h),
+    signs = new Int8Array(w * h)
+  const smooth = task.smooth ? new Uint8ClampedArray(w * h) : null
+  const zreal = packed ? null : new Float32Array(w * h)
+  const zimag = packed ? null : new Float32Array(w * h)
+  const rgba = task.convergenceSupersampling ? new Uint8ClampedArray(4 * w * h) : null
+  const input = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+  const buffers = []
+  function allocate(size, usage) {
+    const buffer = device.createBuffer({ size, usage })
+    buffers.push(buffer)
+    return buffer
+  }
+  try {
+    const capacity = rows * rowSize
+    const output = allocate(capacity * bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
+    const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
+    const retry = allocate(packed ? capacity * 4 : 4, input)
+    let refs, settings
+    function upload(ref) {
+      const params = parameters(deep, ref)
+      const orbit = new Float32Array(ref.orbit.length * 2)
+      for (let i = 0; i < ref.orbit.length; i++) orbit.set(ref.orbit[i], 2 * i)
+      if (!refs || refs.size < orbit.byteLength) refs = allocate(orbit.byteLength, input)
+      if (!settings || settings.size < params.byteLength) settings = allocate(params.byteLength, input)
+      device.queue.writeBuffer(refs, 0, orbit)
+      device.queue.writeBuffer(settings, 0, params)
+      return device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: (packed ? [refs, output, settings, retry] : [refs, output, settings]).map((buffer, binding) => ({
+          binding,
+          resource: {
+            buffer,
+            size: binding === 0 ? orbit.byteLength : binding === 2 ? params.byteLength : buffer.size,
+          },
+        })),
+      })
+    }
+    let group = upload(reference)
+    async function compute(y, count, indices) {
+      device.queue.writeBuffer(settings, 0, new Float32Array([count, samples, w, y]))
+      if (indices) {
+        device.queue.writeBuffer(retry, 0, indices)
+        device.queue.writeBuffer(settings, 31 * 4, new Float32Array([1]))
+      }
+      const encoder = device.createCommandEncoder()
+      const pass = encoder.beginComputePass()
+      pass.setPipeline(pipeline)
+      pass.setBindGroup(0, group)
+      pass.dispatchWorkgroups(Math.ceil(count / 64))
+      pass.end()
+      encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
+      device.queue.submit([encoder.finish()])
+      await read.mapAsync(GPUMapMode.READ, 0, count * bytes)
+      const data = read.getMappedRange(0, count * bytes)
+      return packed ? new Uint32Array(data) : new Float32Array(data)
+    }
+    const scratch = new Float32Array(1)
+    for (let y = 0; y < h; y += rows) {
+      if (stopped()) return null
+      const height = Math.min(rows, h - y)
+      let count = height * rowSize
+      if (!packed) {
+        const result = await compute(y, count)
+        if (stopped()) return null
+        let cursor = 0,
+          repairs = 0
+        if (!task.finalOnly) {
+          for (let j = 0; j < count * 4; j += 4)
+            if (result[j] < 0 && ++repairs > Math.max(4096, count / 4)) return { customCpuFallback: true }
+        }
+        const tile = renderer.renderDeepSamples({ ...task, h: height, skipTopLeft: false }, (x, py) => {
+          const i = cursor
+          cursor += 4
+          const iter = result[i],
+            re = result[i + 1],
+            im = result[i + 2]
+          if (iter < 0) return deep.sample(x, py + y)
+          if (result[i + 3] === -2) return [iter, 0, re, -im, true]
+          if (result[i + 3] === -1) {
+            const point = reference.orbit[iter - 4]
+            return [iter, 0, point[0] + re, -(point[1] + im), true]
+          }
+          return [iter, result[i + 3], re, -im]
+        })
+        read.unmap()
+        if (rgba) rgba.set(tile.rgba, 4 * w * y)
+        else {
+          zreal.set(tile.zreal, w * y)
+          zimag.set(tile.zimag, w * y)
+          values.set(tile.values, w * y)
+          signs.set(tile.signs, w * y)
+          if (smooth) smooth.set(tile.smooth, w * y)
+        }
+        continue
+      }
+      // 未確定画素だけ別の参照軌道で再投入する。既に確定した画素は保持する。
+      let indices = null
+      let resumed = false
+      for (let attempt = 0; ; attempt++) {
+        const result = await compute(y, count, indices)
+        if (stopped()) return null
+        let missing = 0
+        for (let i = 0; i < count; i++) {
+          const pixel = attempt ? indices[i] : i
+          const value = result[i]
+          if (!value) {
+            indices ??= new Uint32Array(count)
+            indices[missing++] = pixel
+            continue
+          }
+          const dest = y * w + pixel
+          values[dest] = value & 0x1ffff
+          signs[dest] = (value >>> 17) & 3
+          if (smooth) smooth[dest] = value >>> 19
+        }
+        read.unmap()
+        if (!missing) break
+        // 同じ領域で失敗が続く場合は、残った画素だけ通常の反復へつなぐ。
+        if (
+          deep.allowResume &&
+          !deep.program.local &&
+          !deep.program.history &&
+          !resumed &&
+          missing * samples * samples >= 2048 &&
+          (attempt >= 1 || missing > count / 4)
+        ) {
+          resumed = true
+          pipeline = await selectPipeline(task.iterationFunction)
+          if (stopped()) return null
+          group = upload(deep.references[0])
+          indices = indices.subarray(0, missing)
+          count = missing
+          continue
+        }
+        // 少数のサンプルなら参照の準備と GPU の再起動より CPU の補完が速い。
+        if (
+          !resumed &&
+          attempt < 3 &&
+          missing * samples * samples >= 4096 &&
+          (attempt === 0 || missing < count * 0.9) &&
+          !deep.program.local
+        ) {
+          const pixel = indices[Math.floor(missing / 2)]
+          deep.addReference(pixel % w, y + Math.floor(pixel / w))
+          if (stopped()) return null
+          group = upload(deep.references[0])
+          indices = indices.subarray(0, missing)
+          count = missing
+          continue
+        }
+        if (missing > Math.max(4096 / (samples * samples), (height * w) / 4) && !task.finalOnly)
+          return { customCpuFallback: true }
+        for (let i = 0; i < missing; i++) {
+          if (!(i & 127) && stopped()) return null
+          const pixel = indices[i]
+          const x = pixel % w,
+            py = y + Math.floor(pixel / w)
+          renderer.calculatePixel(
+            0,
+            1,
+            0,
+            x,
+            1,
+            1,
+            py,
+            values.subarray(y * w + pixel),
+            smooth?.subarray(y * w + pixel),
+            signs.subarray(y * w + pixel),
+            scratch,
+            scratch,
+            task.supersampling,
+          )
+        }
+        break
+      }
+      if (indices && y + rows < h) {
+        pipeline = primary
+        group = upload(reference)
+      }
+    }
+    return rgba ? { rgba } : { values, smooth, signs, zreal, zimag }
+  } finally {
+    for (const buffer of buffers) buffer.destroy()
+  }
+}
+
+function parameters(deep, reference) {
+  const task = deep.task
+  const { bla, c, steps } = reference
+  const exponent = deep.exponent
+  // 巨大な先頭 BLA の係数も、入力と出力の指数を分けて有限に保つ。
+  const matrix = bla?.matrix ?? []
+  const shift = Math.min(exponent, Math.max(0, Math.ceil(Math.log2(Math.max(1, ...matrix.map(Math.abs)))) - 64))
+  const blocks = exponent <= 100 ? bla?.blocks : null
+  const comparisons = deep.comparisonData(reference.orbit)
+  const params = new Float32Array(
+    34 + (comparisons?.length ?? 0) + (blocks?.length ?? 0) * 10 + (steps?.length ?? 0) * 8,
+  )
+  params.set([
+    0,
+    task.supersampling || 1,
+    task.w,
+    0,
+    reference.x,
+    reference.y,
+    deep.scaledStep[0],
+    deep.scaledStep[1],
+    exponent - shift,
+    ...c,
+    deep.bailout === Infinity ? 1e30 : deep.bailout,
+    task.maxIter,
+    bla?.length ?? 0,
+    Number(!!(deep.mask & 4)),
+    Number(!!(deep.mask & 8)),
+    ...matrix.map((v) => v * 2 ** -shift),
+  ])
+  params.set(
+    [
+      Number(!(deep.mask & 1)),
+      Number(!(deep.mask & 2)),
+      reference.radius ?? 0,
+      Number(!!reference.converged),
+      task.convergenceSupersampling ? 0.5 : 0,
+      Number(!!task.supersampling),
+      2 ** -shift,
+      0,
+      Number(!!task.smooth),
+    ],
+    24,
+  )
+  if (comparisons) params.set(comparisons, 34)
+  steps?.forEach((m, i) => {
+    params.set(m, 34 + 8 * i)
+  })
+  blocks?.forEach((b, i) => {
+    params.set([b.length, b.radius * 2 ** (exponent - shift), ...b.matrix], 34 + i * 10)
+  })
+  if (!params.every(Number.isFinite) || !params[6] || !params[7]) throw new Error('Custom offsets outside GPU range')
+  return params
+}

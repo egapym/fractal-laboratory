@@ -1,0 +1,470 @@
+import { getParsedIteration } from './customFunctionParser.mjs'
+import { parseExprFromString } from './wgslCompiler.mjs'
+
+// 検証済みの式だけを実数の演算列に落とす。入力文字列をシェーダーへ埋め込まない。
+let lastFormula
+let lastProgram
+export function perturbationProgram(formula) {
+  if (formula !== lastFormula) {
+    const parsed = getParsedIteration(formula)
+    const program = parsed.seed ? null : lower(parseExprFromString(parsed.step))
+    lastFormula = formula
+    lastProgram = program
+  }
+  return lastProgram
+}
+
+// 反復番号だけで決まる添字には画素別の境界判定が不要。
+export function spatialHistoryIndex(node) {
+  if (node.type === 'ident') return ['cReal', 'cImag', 'zReal', 'zImag', 'z', 'c'].includes(node.name)
+  if (node.name === 'complexZAt' || node.name === 'complexZDelay') return true
+  return (node.args ?? node.items ?? [node.arg, node.left, node.right]).some(
+    (child) => child && spatialHistoryIndex(child),
+  )
+}
+
+function lower(tree) {
+  const ops = []
+  let comparisons = 0
+  const op = (kind, a, b) => ops.push({ kind, a, b }) + 3
+  const constant = (value) => op('const', value)
+  const zero = constant(0)
+  const one = constant(1)
+  const plus = (a, b) => op('+', a, b)
+  const sub = (a, b) => op('-', a, b)
+  const mul = (a, b) => op('*', a, b)
+  const abs = (a) => op('abs', a)
+  const square = ([x, y]) => plus(mul(x, x), mul(y, y))
+  function product([x, y], [u, v]) {
+    return [sub(mul(x, u), mul(y, v)), plus(mul(x, v), mul(y, u))]
+  }
+  function divide(a, [x, y]) {
+    const denominator = op('max', square([x, y]), constant(1e-12))
+    return product(a, [x, sub(zero, y)]).map((i) => op('/', i, denominator))
+  }
+  function power(base, n) {
+    if (!Number.isSafeInteger(n) || Math.abs(n) > 256) return null
+    if (n < 0) return divide([one, zero], power(base, -n))
+    if (n === 0) return [one, zero]
+    if (n === 1) return base
+    const half = power(base, Math.floor(n / 2))
+    const pair = product(half, half)
+    return n % 2 ? product(pair, base) : pair
+  }
+  function trig([x, y], cosine, hyperbolic) {
+    if (hyperbolic) [x, y] = [y, x]
+    const sin = op('sin', x),
+      cos = op('cos', x)
+    const sh = op('sinh', y),
+      ch = op('cosh', y)
+    if (cosine) return [mul(cos, ch), mul(sin, hyperbolic ? sh : sub(zero, sh))]
+    return hyperbolic ? [mul(cos, sh), mul(sin, ch)] : [mul(sin, ch), mul(cos, sh)]
+  }
+  function visit(t) {
+    if (t.type === 'number') return constant(Number(t.value))
+    if (t.type === 'ident' && t.name === 'iterIndex') return op('index')
+    if (t.type === 'ident' && t.name === 'Math.PI') return constant(Math.PI)
+    if (t.type === 'ident' && t.name === 'Math.E') return constant(Math.E)
+    if (t.type === 'ident') return { z: [0, 1], c: [2, 3], zReal: 0, zImag: 1, cReal: 2, cImag: 3 }[t.name] ?? null
+    if (t.type === 'tuple') {
+      const pair = t.items.map(visit)
+      return pair.every(Number.isInteger) ? pair : null
+    }
+    if (t.type === 'unary') {
+      const value = visit(t.arg)
+      return Number.isInteger(value) ? sub(zero, value) : null
+    }
+    if (t.type === 'binary') {
+      const a = visit(t.left),
+        b = visit(t.right)
+      return Number.isInteger(a) && Number.isInteger(b) && ['+', '-', '*'].includes(t.op) ? op(t.op, a, b) : null
+    }
+    if (t.type !== 'call') return null
+    if (t.name === 'complexZAt' || t.name === 'complexZDelay') {
+      const [k, im] = t.args[0].items ?? []
+      const n = Number(k?.value)
+      const kind = t.name === 'complexZAt' ? 'at' : 'delay'
+      if (!Number.isInteger(n) || n < 0 || n > 1024 || Number(im?.value) !== 0) {
+        const index = visit(t.args[0])
+        if (!Array.isArray(index)) return null
+        let step = index[0]
+        if (spatialHistoryIndex(t.args[0])) {
+          const distance = op('test', step, comparisons++)
+          step = op('historyIndex', step, distance)
+        }
+        return [0, 1].map((axis) => op(kind === 'at' ? 'lookup' : 'lag', step, axis))
+      }
+      return [op(kind, n, 0), op(kind, n, 1)]
+    }
+    if (t.name === 'formiflt') {
+      const [lhs, rhs, yes, no] = t.args.map(visit)
+      if (![lhs, rhs, yes, no].every(Array.isArray)) return null
+      const test = op('test', sub(lhs[0], rhs[0]), comparisons++)
+      return yes.map((v, i) => op('choose', test, [v, no[i]]))
+    }
+    const a = visit(t.args[0])
+    if (['Math.sin', 'Math.cos', 'Math.exp', 'Math.sinh', 'Math.cosh'].includes(t.name) && Number.isInteger(a))
+      return op(t.name.slice(5), a)
+    if (t.name === 'abs' && Number.isInteger(a)) return abs(a)
+    if (!Array.isArray(a)) return null
+    switch (t.name) {
+      case 'complexSin':
+        return trig(a, false, false)
+      case 'complexCos':
+        return trig(a, true, false)
+      case 'complexSinh':
+        return trig(a, false, true)
+      case 'complexCosh':
+        return trig(a, true, true)
+      case 'complexTan':
+        return divide(trig(a, false, false), trig(a, true, false))
+      case 'complexTanh':
+        return divide(trig(a, false, true), trig(a, true, true))
+      case 'complexExp': {
+        const r = op('exp', a[0])
+        return [mul(r, op('cos', a[1])), mul(r, op('sin', a[1]))]
+      }
+      case 'complexRe':
+        return a[0]
+      case 'complexIm':
+        return a[1]
+      case 'complexConj':
+        return [a[0], sub(zero, a[1])]
+      case 'complexFract':
+        return a.map((v) => op('fract', v))
+      case 'complexFold':
+        return a.map(abs)
+      case 'complexAbs2':
+        return square(a)
+      case 'complexAbs':
+        return a[1] === zero || (ops[a[1] - 4]?.kind === 'const' && ops[a[1] - 4].a === 0)
+          ? abs(a[0])
+          : op('hypot', a[0], a[1])
+      case 'complexPower':
+        return power(a, Number(t.args[1].value))
+    }
+    if (!t.args[1]) return null
+    const b = visit(t.args[1])
+    if (!Array.isArray(b)) return null
+    switch (t.name) {
+      case 'complexRotate': {
+        const r = op('exp', sub(zero, b[1]))
+        return product(a, [mul(r, op('cos', b[0])), mul(r, op('sin', b[0]))])
+      }
+      case 'complexAdd':
+        return a.map((v, i) => plus(v, b[i]))
+      case 'complexSubtract':
+        return a.map((v, i) => sub(v, b[i]))
+      case 'complexMultiply':
+        return product(a, b)
+      case 'complexDivide':
+        return divide(a, b)
+      case 'complexBoxFold': {
+        const r = abs(b[0])
+        return a.map((v) => sub(sub(abs(plus(v, r)), abs(sub(v, r))), v))
+      }
+      default:
+        return null
+    }
+  }
+  const output = visit(tree)
+  if (!Array.isArray(output) || ops.length > 512) return null
+  const dynamic = ops.some((o) => o.kind === 'lookup' || o.kind === 'lag')
+  const history = dynamic || ops.some((o) => o.kind === 'at' || o.kind === 'delay')
+  // z² + g(c) なら g の差分は反復中に変わらない。履歴・反復番号への依存を除外する。
+  function quadraticTerm(node) {
+    if (node.type === 'ident') return ['z', 'zReal', 'zImag', 'iterIndex'].includes(node.name) ? NaN : 0
+    if (node.type === 'call') {
+      const [a, b] = node.args
+      if (
+        a?.name === 'z' &&
+        ((node.name === 'complexPower' && b.value === '2') || (node.name === 'complexMultiply' && b.name === 'z'))
+      )
+        return 1
+      if (node.name === 'complexAdd') return quadraticTerm(a) + quadraticTerm(b)
+      if (node.name === 'complexSubtract') return quadraticTerm(a) - quadraticTerm(b)
+    }
+    const children = node.args ?? node.items ?? [node.arg, node.left, node.right]
+    return children.every((child) => !child || quadraticTerm(child) === 0) ? 0 : NaN
+  }
+  const parameterQuadratic = !history && quadraticTerm(tree) === 1
+  return { ops, output, history, dynamic, comparisons, parameterQuadratic }
+}
+
+// 参照値と有限差分を同じ演算列で伝播。積の差分には二次項も残す。
+export function makeDelta({ ops, output, history }) {
+  const v = new Float64Array(4 + ops.length)
+  const d = new Float64Array(v.length)
+  const past = history ? [] : null
+  return (z, c, dz, dc, index, orbit) => {
+    if (past) past[index] = dz
+    v[0] = z[0]
+    v[1] = z[1]
+    v[2] = c[0]
+    v[3] = c[1]
+    d[0] = dz[0]
+    d[1] = dz[1]
+    d[2] = dc[0]
+    d[3] = dc[1]
+    for (let k = 0; k < ops.length; k++) {
+      const { kind, a, b } = ops[k]
+      const i = k + 4
+      switch (kind) {
+        case 'test':
+          v[i] = orbit?.tests?.[index]?.[b] ?? v[a]
+          d[i] = d[a]
+          break
+        case 'choose': {
+          const base = v[a] < 0 ? b[0] : b[1]
+          const next = (v[a] === 0 ? d[a] : v[a] + d[a]) < 0 ? b[0] : b[1]
+          v[i] = v[base]
+          d[i] = base === next ? d[base] : v[next] - v[base] + d[next]
+          break
+        }
+        case 'historyIndex': {
+          const nearest = Math.round(v[a])
+          if (nearest > 0 && Math.abs(v[a] - nearest) < 0.25) {
+            const below = v[b] < 0
+            v[i] = nearest - Number(below)
+            // 別の履歴を読むと元の差分式が使えないため、この標本だけ再計算する。
+            d[i] = Math.abs(d[a]) < 0.25 && below === v[b] + d[a] < 0 ? 0 : NaN
+          } else {
+            v[i] = v[a]
+            d[i] = d[a]
+          }
+          break
+        }
+        case 'lookup':
+        case 'lag': {
+          const step = Math.max(0, Math.trunc(v[a]))
+          const n = kind === 'lookup' ? step : index - step
+          v[i] = n >= 0 && n <= index ? (orbit?.[n]?.[b] ?? 0) : 0
+          d[i] = step !== Math.max(0, Math.trunc(v[a] + d[a])) ? NaN : n >= 0 && n <= index ? (past[n]?.[b] ?? 0) : 0
+          break
+        }
+        case 'at':
+        case 'delay': {
+          const n = kind === 'at' ? a : index - a
+          v[i] = n >= 0 && n <= index ? (orbit?.[n]?.[b] ?? 0) : 0
+          d[i] = n >= 0 && n <= index ? (past[n]?.[b] ?? 0) : 0
+          break
+        }
+        case 'index':
+          v[i] = index
+          d[i] = 0
+          break
+        case 'sin':
+        case 'cos':
+        case 'sinh':
+        case 'cosh': {
+          // 和積公式で近接した二つの関数値の引き算を避ける。
+          const half = d[a] * 0.5
+          const mid = v[a] + half
+          v[i] = Math[kind](v[a])
+          if (kind === 'sin') d[i] = 2 * Math.sin(half) * Math.cos(mid)
+          if (kind === 'cos') d[i] = -2 * Math.sin(half) * Math.sin(mid)
+          if (kind === 'sinh') d[i] = 2 * Math.sinh(half) * Math.cosh(mid)
+          if (kind === 'cosh') d[i] = 2 * Math.sinh(half) * Math.sinh(mid)
+          break
+        }
+        case 'exp':
+          v[i] = Math.exp(v[a])
+          d[i] = v[i] * Math.expm1(d[a])
+          break
+        case 'const':
+          v[i] = a
+          d[i] = 0
+          break
+        case '+':
+          v[i] = v[a] + v[b]
+          d[i] = d[a] + d[b]
+          break
+        case '-':
+          v[i] = v[a] - v[b]
+          d[i] = d[a] - d[b]
+          break
+        case '*':
+          v[i] = v[a] * v[b]
+          d[i] = v[a] * d[b] + (v[b] + d[b]) * d[a]
+          break
+        case 'hypot': {
+          // |z + dz| - |z| の分子を有理化する。原点では差分の長さを直接使う。
+          const r = Math.hypot(v[a], v[b])
+          v[i] = r
+          d[i] =
+            r === 0
+              ? Math.hypot(d[a], d[b])
+              : ((2 * v[a] + d[a]) * d[a] + (2 * v[b] + d[b]) * d[b]) / (r + Math.hypot(v[a] + d[a], v[b] + d[b]))
+          break
+        }
+        case 'fract': {
+          const f = v[a] - Math.floor(v[a])
+          v[i] = f
+          const next = f + d[a]
+          const close = Math.min(f, 1 - f, Math.abs(next - Math.round(next))) <= 1e-14
+          d[i] = d[a] && close ? NaN : d[a] - Math.floor(next)
+          break
+        }
+        case 'abs':
+          v[i] = Math.abs(v[a])
+          d[i] = diffAbs(v[a], d[a])
+          break
+        case 'max':
+          v[i] = Math.max(v[a], v[b])
+          d[i] = (d[a] + diffAbs(v[a] - v[b], d[a])) / 2
+          break
+        case '/':
+          v[i] = v[a] / v[b]
+          d[i] = (d[a] - v[i] * d[b]) / (v[b] + d[b])
+          break
+      }
+    }
+    return [d[output[0]], d[output[1]]]
+  }
+}
+
+function diffAbs(x, d) {
+  if (x >= 0) return x + d >= 0 ? d : -2 * x - d
+  return x + d < 0 ? -d : 2 * x + d
+}
+
+// 前進モードの自動微分。各行は実部・虚部に関する偏微分で、共役も扱える。
+// 各中間値の変動幅と一次近似からの剰余を別々に伝播し、相殺を過信しない。
+function jacobian({ ops, output }, z, c, radius, bound, index) {
+  const rows = [...z, ...c].map((value, i) => ({
+    value,
+    gradient: [0, 1, 2, 3].map((j) => Number(i === j)),
+    width: i < 2 ? radius : bound,
+    error: 0,
+  }))
+  for (const { kind, a, b } of ops) {
+    if (kind === 'const' || kind === 'index') {
+      rows.push({ value: kind === 'index' ? index : a, gradient: [0, 0, 0, 0], width: 0, error: 0 })
+      continue
+    }
+    // 分岐がある区間は固定小数点で求めた比較結果を毎回使う。
+    if (kind === 'test') return null
+    const x = rows[a],
+      y = rows[b]
+    let value,
+      dx,
+      dy = 0,
+      remainder = 0
+    if (kind === 'fract') {
+      value = x.value - Math.floor(x.value)
+      if (Math.min(value, 1 - value) <= x.width + 1e-14) return null
+      dx = 1
+    } else if (kind === 'abs' || kind === 'max') {
+      // 折り返し・分母の下限をまたぐ区間には線形近似を適用しない。
+      const threshold = kind === 'abs' ? 0 : y.value
+      if (Math.abs(x.value - threshold) <= x.width) return null
+      dx = x.value > threshold ? 1 : kind === 'abs' ? -1 : 0
+      value = dx ? dx * x.value : threshold
+    } else if (kind === 'hypot') {
+      value = Math.hypot(x.value, y.value)
+      const span = Math.hypot(x.width, y.width)
+      if (value <= span) return null
+      dx = x.value / value
+      dy = y.value / value
+      remainder = (span * span) / (2 * (value - span))
+    } else if (kind === '*') {
+      value = x.value * y.value
+      dx = y.value
+      dy = x.value
+      remainder = x.width * y.width
+    } else if (kind === '/') {
+      if (y.value <= y.width) return null
+      value = x.value / y.value
+      dx = 1 / y.value
+      dy = -value / y.value
+      remainder = ((x.width + Math.abs(value) * y.width) * y.width) / (y.value * (y.value - y.width))
+    } else if (kind === '+' || kind === '-') {
+      dx = 1
+      dy = kind === '+' ? 1 : -1
+      value = x.value + dy * y.value
+    } else {
+      value = Math[kind](x.value)
+      if (kind === 'sin') dx = Math.cos(x.value)
+      if (kind === 'cos') dx = -Math.sin(x.value)
+      if (kind === 'sinh') dx = Math.cosh(x.value)
+      if (kind === 'cosh') dx = Math.sinh(x.value)
+      if (kind === 'exp') dx = value
+      const curvature = kind === 'sin' || kind === 'cos' ? 1 : Math.exp(Math.abs(x.value) + x.width)
+      remainder = 0.5 * curvature * x.width * x.width
+    }
+    rows.push({
+      value,
+      gradient: x.gradient.map((g, i) => dx * g + (dy ? dy * y.gradient[i] : 0)),
+      width: Math.abs(dx) * x.width + (dy ? Math.abs(dy) * y.width : 0) + remainder,
+      error: Math.abs(dx) * x.error + (dy ? Math.abs(dy) * y.error : 0) + remainder,
+    })
+  }
+  const result = output.map((i) => rows[i])
+  const matrix = result.flatMap((row) => row.gradient)
+  return {
+    matrix,
+    error: Math.max(...result.map((row) => row.error)),
+    width: Math.max(...result.map((row) => row.width)),
+  }
+}
+
+function compose(first, second) {
+  return second.map((value, i) => {
+    const k = i % 4,
+      row = i - k
+    return second[row] * first[k] + second[row + 1] * first[k + 4] + (k >= 2 ? value : 0)
+  })
+}
+
+export function transform(m, [x, y], [u, v]) {
+  return [m[0] * x + m[1] * y + m[2] * u + m[3] * v, m[4] * x + m[5] * y + m[6] * u + m[7] * v]
+}
+
+// 一次近似を二分木状に合成し、区間内のどのステップでも未脱出と判断できる範囲を返す。
+function linearBlock(program, orbit, c, bound, bailout, start, inputRadius, maxRadius = 1e-12) {
+  const stack = []
+  let radius = inputRadius,
+    error = 0,
+    length = 0
+  for (let n = start; n < orbit.length - 1; n++) {
+    const next = jacobian(program, orbit[n], c, radius, bound, n)
+    if (!next) break
+    let matrix = next.matrix
+    const gain = Math.max(Math.abs(matrix[0]) + Math.abs(matrix[1]), Math.abs(matrix[4]) + Math.abs(matrix[5]))
+    error = error * gain + next.error
+    radius = Math.max(bound, next.width)
+    const norm = Math.hypot(...orbit[n + 1])
+    if (!(error <= radius * 1e-16 && radius < maxRadius && norm + 2 * radius < Math.sqrt(bailout))) break
+    let size = 1
+    while (stack.at(-1)?.size === size) {
+      matrix = compose(stack.pop().matrix, matrix)
+      size *= 2
+    }
+    stack.push({ size, matrix })
+    length++
+  }
+  if (length < 8) return null
+  const matrix = stack.map((item) => item.matrix).reduce(compose)
+  return matrix.every(Number.isFinite) ? { length, matrix, radius: inputRadius } : null
+}
+
+// 先頭区間は全画素が共有できる。その後も差分が十分小さい点は途中の区間から再開できる。
+export function buildBla(program, orbit, c, bound, bailout) {
+  if (program.history || program.comparisons || !(bound > 0 && bound < 1e-16) || orbit.length < 9) return null
+  const first = linearBlock(program, orbit, c, bound, bailout, 0, bound)
+  const blocks = []
+  const radius = Math.max(bound, 1e-24)
+  for (let i = Math.max(8, Math.ceil((first?.length ?? 0) / 8) * 8); i + 8 < orbit.length; ) {
+    const block = linearBlock(program, orbit, c, bound, bailout, i, radius)
+    if (block) blocks[i / 8] = block
+    i += block ? Math.ceil(block.length / 8) * 8 : 8
+  }
+  return first || blocks.length ? { length: 0, ...first, blocks } : null
+}
+
+// 軌道配色では途中の点も必要。全反復にわたって差分が十分小さい区間だけ共有する。
+export function canShareTrajectory(program, orbit, c, bound, bailout) {
+  if (!program || program.history || !(bound > 0 && bound < 1e-16)) return false
+  if (!(Math.hypot(...orbit[0]) + 2 * bound < Math.sqrt(bailout))) return false
+  return linearBlock(program, orbit, c, bound, bailout, 0, bound, 1e-15)?.length === orbit.length - 1
+}

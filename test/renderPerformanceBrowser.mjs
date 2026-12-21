@@ -23,6 +23,15 @@ export const renderCases = {
   julia: { type: 'julia' },
   'burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c' },
   custom: { type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
+  'medium-branch': { type: 'custom', expression: 'iflt(Re(z),0,z*z+c,z*z-c)', center: { x: 0.4, y: 0.1 }, deep: true, medium: true, optIn: true },
+  'medium-history': { type: 'custom', expression: 'z*z+c+0.1*zDelay(n/2)', center: { x: 0.1, y: 0.4 }, deep: true, medium: true, optIn: true },
+  'medium-zeta': { type: 'custom', expression: 'zeta(c)+z', center: { x: 0.1, y: 0.4 }, deep: true, medium: true, optIn: true },
+  'deep-tricorn': { type: 'custom', expression: 'conj(z)^2+c', center: { x: -2, y: 0 }, deep: true, optIn: true },
+  'deep-sine': { type: 'custom', expression: 'z*z+c+0.1*sin(z)', center: { x: 0.1, y: 0.4 }, deep: true, optIn: true },
+  'deep-smooth-ss': { type: 'custom', expression: 'z^2+2*c', center: { x: 0, y: 0.5 }, deep: true, supersampling: 2, optIn: true },
+  'deep-trap': { type: 'custom', route: 'trap', center: { x: 0.1, y: 0.4 }, deep: true, optIn: true },
+  'deep-anti-buddhabrot': { type: 'custom', expression: 'c', route: 'buddha', mode: 'antibuddha', center: { x: 1, y: 0 }, deep: true, optIn: true },
+  'deep-period': { type: 'custom', route: 'period', center: { x: -1, y: 0 }, deep: true, optIn: true },
   newton: { type: 'custom', preset: 'Newton · Cube Roots of Unity' },
   'newton-orbit-trap': { route: 'trap', type: 'custom', preset: 'Newton · Cube Roots of Unity' },
   'newton-buddhabrot': { route: 'buddha', type: 'custom', preset: 'Newton · Cube Roots of Unity' },
@@ -45,13 +54,13 @@ function settingsFor(spec, cpu, workload, maxIter) {
   const standardSize = !cpu && (!spec.route || spec.route === 'mandelbrot')
   const period = spec.route === 'period'
   // 画角を変えずに画素数を増やすため、ケースごとに縦横比を保つ。
-  const size = Math.round((period ? 50 : standardSize ? 60 : 40) * (buddha ? 1 : Math.sqrt(workload)))
+  const size = Math.round((spec.deep ? 10 : period ? 50 : standardSize ? 60 : 40) * (buddha ? 1 : Math.sqrt(workload)))
   return {
     width: 16 * size,
     height: (period ? 12 : 9) * size,
-    maxIter: maxIter ?? (period ? 1000 : standardSize ? 384 : 256),
+    maxIter: maxIter ?? (spec.deep ? 256 : period ? 1000 : standardSize ? 384 : 256),
     center: spec.center ?? { x: spec.rotateView || (period && spec.type?.startsWith('julia')) ? 0 : -0.5, y: spec.rotateView ? -0.5 : 0 },
-    zoom: 1,
+    zoom: spec.medium ? 1e6 : spec.deep ? 1e45 : 1,
     escapeRadius: 4,
     fractalType: spec.type ?? 'mandelbrot',
     iterationFunction: spec.expression ?? QUADRATIC,
@@ -69,7 +78,7 @@ function settingsFor(spec, cpu, workload, maxIter) {
       },
     } : spec.route === 'trap' ? { trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 } } : {}),
     ...(buddha ? {
-      samples: 100_000 * workload, sampleSeed: SEED, mode: spec.mode ?? 'buddha', buddhaBandMode: 'perPoint',
+      samples: (spec.deep ? 1024 : 100_000) * workload, sampleSeed: SEED, mode: spec.mode ?? 'buddha', buddhaBandMode: 'perPoint',
       paletteName: 'Preset-05', samplingRange: 'current',
     } : {}),
   }
@@ -218,6 +227,43 @@ async function createBuddhabrot(path, settings, device) {
   }
 }
 
+// 深い取得領域の軌道計算・投影だけを比較する。乱数列は Worker と同一にする。
+async function createDeepBuddhabrot(path, settings, device) {
+  const { createDeepTrajectory } = await import(path('buddhabrotDeepZoom.mjs'))
+  const { getBuddhabrotProjection } = await import(path('buddhabrotProjection.mjs'))
+  const { mixBuddhabrotSampleWord: mix } = await import(path('buddhabrotSampling.mjs'))
+  const scale = 216, unit = 1n << BigInt(scale)
+  const value = x => ({ bigInt: String(x * unit), scale })
+  const fixedView = { center: [value(1n), value(0n)], zoom: value(10n ** 45n) }
+  const trace = createDeepTrajectory({ ...settings, fixedView }, getBuddhabrotProjection(settings.iterationFunction))
+  const key = mix(settings.sampleSeed)
+  const random = i => {
+    const x = mix(i ^ key)
+    return [x / 2**32, mix(key ^ x ^ 0x9e3779b9) / 2**32]
+  }
+  const points = new Int32Array(2 * (settings.maxIter + 1))
+  const batch = device && await trace.prepareGpu(device, () => false)
+  if (device && !batch) throw new Error('Missing WebGPU trajectory batch')
+  return {
+    async render() {
+      let hits = 0, accepted = 0
+      for (let start = 0; start < settings.samples;) {
+        const count = Math.min(settings.samples - start, batch?.capacity ?? settings.samples)
+        const project = batch && await batch.compute(count, i => random(start + i))
+        for (let i = 0; i < count; i++) {
+          let length = project?.(points, i)
+          if (length == null) length = trace(points, ...random(start + i))
+          else accepted++
+          hits += length
+        }
+        start += count
+      }
+      if (hits !== settings.samples * settings.maxIter || (device && !accepted)) throw new Error('Missing projected samples')
+    },
+    close: () => batch?.dispose(),
+  }
+}
+
 async function createRenderer(variant, spec, settings, device) {
   const path = (name) => '/' + variant + '/' + name
   if (spec.preset) {
@@ -225,6 +271,7 @@ async function createRenderer(variant, spec, settings, device) {
     const { expr } = functionPresets.find(({ label }) => label === spec.preset)
     settings = { ...settings, iterationFunction: expr }
   }
+  if (spec.route === 'buddha' && spec.deep) return createDeepBuddhabrot(path, settings, device)
   if (spec.route === 'buddha') return createBuddhabrot(path, settings, device)
 
   const fxp = await import(path('fxp.mjs'))
@@ -240,6 +287,33 @@ async function createRenderer(variant, spec, settings, device) {
     frameBottomRight: framePoint(center.x + halfWidth, center.y + halfHeight),
     precision: 80, skipTopLeft: false,
     finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset), z0: [0, 0],
+  }
+  if (spec.deep) {
+    // 角の座標を先に Number へ丸めると表示範囲が消えるため、固定小数点で加減する。
+    const precision = 216
+    const unit = 1n << BigInt(precision)
+    const half = 2n * unit / 10n ** (spec.medium ? 6n : 45n)
+    const edge = sign => [
+      new fxp.FxP(BigInt(center.x * 10) * unit / 10n + sign * half, precision),
+      new fxp.FxP(-BigInt(center.y * 10) * unit / 10n + sign * half * BigInt(height) / BigInt(width), precision),
+    ]
+    Object.assign(task, { frameTopLeft: edge(-1n), frameBottomRight: edge(1n), precision, requiredPrecision: spec.medium ? 32 : 162 })
+    if (spec.route === 'period') Object.assign(task, { periodRotation: 0, showPeriodLabels: true })
+    // 旧版で未対応の式はその版の CPU 描画を計測し、GPU 時間と混同しない。
+    const usesGpu = !!device && (!spec.medium || (await import(path('customDeepZoom.mjs'))).canPerturbOnGpu(task))
+    const cpu = usesGpu ? null : new (await import(path('mandelbrotCustom.mjs'))).MandelbrotCustom({ shouldStop: () => false })
+    const gpu = usesGpu && (spec.route
+      ? (await import(path('customOrbitGpu.mjs'))).renderDeepOrbits
+      : (await import(path('customDeepWebGPU.mjs'))).renderCustomDeepGpu)
+    return {
+      usesGpu,
+      async render() {
+        const result = usesGpu ? await gpu(device, task, () => false) : await cpu.process(task)
+        const channel = spec.route === 'period' ? 'orbitPeriods' : spec.route === 'trap' ? 'otData' : 'values'
+        if (result?.[channel]?.length !== width * height) throw new Error('Missing deep render channel: ' + channel)
+      },
+      close() {},
+    }
   }
   if (spec.route === 'period') {
     const url = path('orbitPeriodWebGPU.mjs')

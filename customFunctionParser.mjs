@@ -65,6 +65,7 @@ const MAX_FORMULA_LENGTH = 2048
 const MAX_FORMULA_PROGRAM_LENGTH = 4096
 const MAX_FORMULA_DEPTH = 64
 const MAX_GPU_HISTORY_DELAY = 1024
+export const MAX_DYNAMIC_HISTORY = 2048
 
 const complexAdd = (a, b) => [a[0] + b[0], a[1] + b[1]]
 const complexSubtract = (a, b) => [a[0] - b[0], a[1] - b[1]]
@@ -453,6 +454,7 @@ function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
       const imaginary = read(depth + 1)
       expect(']')
       if (real.constant !== undefined && imaginary.constant !== undefined) return constant([real.constant, imaginary.constant])
+      if (real === formulaValues.get('cReal') && imaginary === formulaValues.get('cImag')) return formulaValues.get('c')
       const pair = (frame) => [real(frame), imaginary(frame)]
       if (imaginary.constant === 0) pair.real = real
       return pair
@@ -514,12 +516,64 @@ function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
     if (operation.length === 1) {
       expect(')')
       if (left.constant !== undefined) return constant(operation(left.constant))
+      // c だけに依存する高価な関数は、同じ画素の反復中に一度だけ求める。
+      if (left === formulaValues.get('c') && (name === 'complexZeta' || name === 'complexFactorial')) {
+        let x, y, result
+        return (frame) => {
+          if (!Object.is(x, frame.c[0]) || !Object.is(y, frame.c[1])) {
+            result = operation(frame.c)
+            x = frame.c[0]
+            y = frame.c[1]
+          }
+          return [result[0], result[1]]
+        }
+      }
+      if (left === formulaValues.get('z')) return (frame) => operation(frame.z)
       return (frame) => operation(left(frame))
     }
     expect(',')
     const right = read(depth + 1)
     expect(')')
     if (left.constant !== undefined && right.constant !== undefined) return constant(operation(left.constant, right.constant))
+    // 二次項と定数項を一つの演算にまとめ、中間複素数の割り当てを省く。
+    if ((name === 'complexMultiply' && left === right && left === formulaValues.get('z')) ||
+        (name === 'complexPower' && left === formulaValues.get('z') && right.constant === 2)) {
+      return Object.assign((frame) => complexMultiply(frame.z, frame.z), { squareZ: true })
+    }
+    if (left.squareZ && (name === 'complexAdd' || name === 'complexSubtract')) {
+      const sign = name === 'complexAdd' ? 1 : -1
+      const plusC = right === formulaValues.get('c') && sign === 1
+      const sum = (frame) => {
+        const x = frame.z[0], y = frame.z[1]
+        const v = right(frame)
+        return [x*x - y*y + sign * v[0], 2*x*y + sign * v[1]]
+      }
+      return Object.assign(sum, { plusC })
+    }
+    if (left.plusC && (name === 'complexAdd' || name === 'complexSubtract')) {
+      const sign = name === 'complexAdd' ? 1 : -1
+      if (right.scaled) {
+        const { k, operand } = right.scaled
+        return (frame) => {
+          const x = frame.z[0], y = frame.z[1]
+          const v = operand(frame)
+          return [x*x - y*y + frame.c[0] + sign*(k*v[0] - 0*v[1]), 2*x*y + frame.c[1] + sign*(k*v[1] + 0*v[0])]
+        }
+      }
+      return (frame) => {
+        const x = frame.z[0], y = frame.z[1]
+        const v = right(frame)
+        return [x*x - y*y + frame.c[0] + sign*v[0], 2*x*y + frame.c[1] + sign*v[1]]
+      }
+    }
+    if (name === 'complexMultiply' && left.constant?.[1] === 0) {
+      const k = left.constant[0]
+      const product = (frame) => {
+        const v = right(frame)
+        return [k*v[0] - 0*v[1], k*v[1] + 0*v[0]]
+      }
+      return Object.assign(product, { scaled: { k, operand: right } })
+    }
     if (name === 'complexMultiply' && left === right) {
       return (frame) => {
         const value = left(frame)
@@ -630,8 +684,8 @@ export function usesIterationHistory(functionStr) {
   return /\b(?:zAt|zDelay|delayZ)\s*\(/i.test(functionStr || '')
 }
 
-/** GPU で確保する軌道履歴を抽出する。GPU は静的な非負整数の添字だけを扱う。 */
-export function getIterationHistoryRequirements(functionStr) {
+/** GPU で確保する軌道履歴を抽出する。反復上限が分かるときは動的な添字も判定する。 */
+export function getIterationHistoryRequirements(functionStr, maxIter) {
   const requirements = { zAt: [], zDelay: [], supportedOnGpu: true }
   const callPattern = /\b(zAt|zDelay|delayZ)\s*\(([^)]*)\)/gi
   let match
@@ -649,6 +703,10 @@ export function getIterationHistoryRequirements(functionStr) {
     }
     const target = isDelay ? requirements.zDelay : requirements.zAt
     if (!target.includes(index)) target.push(index)
+  }
+  // 添字が実行時に決まる場合は、現在の反復までの全点をスレッド別に保存する。
+  if (!requirements.supportedOnGpu && Number.isInteger(maxIter) && maxIter > 0 && maxIter <= MAX_DYNAMIC_HISTORY) {
+    return { zAt: [], zDelay: [], supportedOnGpu: true, historySize: 2 ** Math.ceil(Math.log2(maxIter)) }
   }
   requirements.zAt.sort((a, b) => a - b)
   requirements.zDelay.sort((a, b) => a - b)

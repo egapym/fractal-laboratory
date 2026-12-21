@@ -1,0 +1,313 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { CustomDeepZoom, canPerturbOnGpu, needsCustomDeepZoom } from '../customDeepZoom.mjs'
+import { fixedFormula } from '../customFixedFormula.mjs'
+import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
+import { makeDelta, perturbationProgram } from '../customPerturbation.mjs'
+import { functionPresets } from '../functionPresets.mjs'
+import { FxP } from '../fxp.mjs'
+import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+
+const context = { shouldStop: () => false }
+const renderer = new MandelbrotCustom(context)
+const precision = 224
+const unit = 1n << 224n
+function scene(iterationFunction, x, y, zoom = 45) {
+  const half = (2n * unit) / 10n ** BigInt(zoom)
+  const corner = (sign) => [
+    new FxP((BigInt(x * 100) * unit) / 100n + sign * half, precision),
+    new FxP((-BigInt(y * 100) * unit) / 100n + sign * half, precision),
+  ]
+  return {
+    fractalType: 'custom',
+    iterationFunction,
+    w: 8,
+    h: 8,
+    frameWidth: 8,
+    frameHeight: 8,
+    xOffset: 0,
+    yOffset: 0,
+    precision,
+    frameTopLeft: corner(-1n),
+    frameBottomRight: corner(1n),
+    requiredPrecision: Math.ceil(zoom * Math.log2(10)) + 8,
+    smooth: true,
+    supersampling: 0,
+    maxIter: 192,
+    escapeRadius: 4,
+  }
+}
+
+test('深いズームで全プリセットの高精度評価が通常の反復規約に従う', async () => {
+  for (const { expr } of functionPresets) {
+    const { evaluate, math } = fixedFormula(expr, precision)
+    const fn = compileIterationFunction(expr)
+    const frame = { z: [0.3, 0.2].map(math.literal), c: [0.1, 0.4].map(math.literal), history: [] }
+    const history = { z: [] }
+    for (const n of [0, 1, 2]) {
+      frame.n = n
+      const expected = fn(0.3, 0.2, 0.1, 0.4, n, history)
+      const actual = evaluate(frame)
+      if (expected[2]) assert.equal(actual, null, expr)
+      else
+        for (let i = 0; i < 2; i++) {
+          const value = Number(actual[i]) / Number(unit)
+          assert.ok(
+            Math.abs(value - expected[i]) < 1e-9 * Math.max(1, Math.abs(expected[i])),
+            `${expr} ${value} ${expected[i]}`,
+          )
+        }
+    }
+    const task = { ...scene(expr, 0.1, 0.4), w: 2, h: 2, maxIter: 3 }
+    const result = await renderer.process(task)
+    assert.ok(
+      result.values.every((v) => v >= 2),
+      expr,
+    )
+  }
+})
+
+test('自動生成した摂動と一次近似を高精度の画素別反復と比較する', async () => {
+  for (const [formula, x, y] of [
+    ['z^2+2*c', 0, 0.5],
+    ['conj(z)^2+c', -2, 0],
+    ['z*z+c*c-1', 0, 1],
+    ['z^3+3*z+c', 0, 0],
+    ['(|Re(z)| - i*|Im(z)|)^2 + c', -2, 0],
+    ['z*z+c/(1+abs2(z))', 0, 1],
+    ['sin(z)+c', 0.3, 0.1],
+  ]) {
+    for (const [smooth, supersampling] of [
+      [true, 0],
+      [false, 0],
+      [true, 2],
+    ]) {
+      const task = { ...scene(formula, x, y), smooth, supersampling }
+      const deep = new CustomDeepZoom(task, context.shouldStop)
+      assert.ok(deep.program, formula)
+      if (!formula.includes('Re(')) assert.ok(deep.references[0].bla?.length >= 8, formula)
+      const expected = renderer.renderDeepSamples(task, (px, py) => deep.direct(px, py))
+      const actual = await renderer.process(task)
+      for (const key of ['values', 'signs', 'smooth']) assert.deepEqual(actual[key], expected[key], `${formula} ${key}`)
+    }
+  }
+})
+
+test('分岐と履歴式の固定小数点計算で Float64 以下の画素差を保持する', async () => {
+  const task = scene('iflt(Re(c), 1, 5, zDelay(1))', 1, 0)
+  assert.equal(canPerturbOnGpu({ ...task, max_iter: 192 }), true)
+  const result = await renderer.process(task)
+  assert.deepEqual(Array.from(result.values.slice(0, 8)), [4, 4, 4, 4, 2, 2, 2, 2])
+  assert.equal(needsCustomDeepZoom({ ...task, requiredPrecision: 25 }), false)
+  for (const option of [{ trapSpec: {} }, { periodRotation: 0 }, { fractalType: 'julia-custom' }]) {
+    assert.equal(needsCustomDeepZoom({ ...task, ...option }), true)
+  }
+})
+
+test('参照点が先に発散した後は別の参照点で続行する', () => {
+  const task = scene('z^2+2*c', -1, 0, 24)
+  const deep = new CustomDeepZoom(task, context.shouldStop)
+  deep.references.length = 0
+  deep.addReference(0, 4)
+  assert.ok(deep.references[0].orbit.length < task.maxIter)
+  assert.deepEqual(deep.sample(4, 4), [2, 0, 0, 0])
+  assert.equal(deep.references.length, 2)
+})
+
+test('自動生成した非線形差分を全対応プリセットの通常計算と照合する', () => {
+  const z = [0.32, -0.41],
+    c = [-0.14, 0.27],
+    dz = [-0.55, 0.12],
+    dc = [0.13, -0.1]
+  for (const { expr } of functionPresets) {
+    const program = perturbationProgram(expr)
+    if (!program) continue
+    const fn = compileIterationFunction(expr)
+    const initial = [...fn(...z, ...c, 3)]
+    const expected = fn(z[0] + dz[0], z[1] + dz[1], c[0] + dc[0], c[1] + dc[1], 3)
+    const delta = makeDelta(program)(z, c, dz, dc, 3)
+    for (let i = 0; i < 2; i++)
+      assert.ok(
+        Math.abs(initial[i] + delta[i] - expected[i]) < 1e-9 * Math.max(1, Math.abs(expected[i]), Math.abs(initial[i])),
+        expr,
+      )
+  }
+})
+
+test('折り返し後に BLA を再開し、サブタイルの画素位置と初期値を維持する', async () => {
+  const task = { ...scene('fold(z)^2+c', 0.2, 0.1), maxIter: 64 }
+  const deep = new CustomDeepZoom(task, context.shouldStop)
+  assert.equal(deep.references[0].bla.length, 0)
+  assert.ok(deep.references[0].bla.blocks[1].length >= 8)
+  for (const z0Components of ['both', 'real', 'imag', 'none']) {
+    const tile = { ...scene('z^2+2*c', 0, 0.5), z0Components, xOffset: 3, yOffset: 1, w: 4, h: 6, supersampling: 2 }
+    const direct = new CustomDeepZoom(tile, context.shouldStop)
+    const expected = renderer.renderDeepSamples(tile, (x, y) => direct.direct(x, y))
+    const actual = await renderer.process(tile)
+    for (const key of ['values', 'signs', 'smooth']) assert.deepEqual(actual[key], expected[key])
+  }
+})
+
+test('倍精度の指数範囲外の画素差も固定小数点で保持する', async () => {
+  const precision = 1300
+  const unit = 1n << 1300n
+  const half = unit / 10n ** 350n
+  const edge = (sign) => [new FxP(unit + sign * half, precision), new FxP(sign * half, precision)]
+  const task = {
+    ...scene('iflt(Re(c),1,5,0)', 1, 0),
+    precision,
+    requiredPrecision: 1170,
+    frameTopLeft: edge(-1n),
+    frameBottomRight: edge(1n),
+  }
+  const result = await renderer.process(task)
+  assert.deepEqual(Array.from(result.values.slice(0, 8)), [4, 4, 4, 4, 2, 2, 2, 2])
+})
+
+test('Julia の固定成分は主画像の下位ビットを保ち、未固定成分は画素座標に従う', async () => {
+  const juliaFixed = [new FxP(unit - 1n, precision), new FxP(-unit, precision)].map((v) => v.toJSON())
+  for (const juliaComponents of ['both', 'real', 'imag']) {
+    const task = { ...scene('iflt(Re(c),1,5,0)', 1, 0), fractalType: 'julia-custom', juliaFixed, juliaComponents }
+    const deep = new CustomDeepZoom(task, context.shouldStop)
+    const { c, z } = deep.frame(4, 4)
+    assert.equal(c[1], juliaComponents === 'real' ? z[1] : 1n << BigInt(deep.precision))
+    const { values } = await renderer.process(task)
+    assert.deepEqual(
+      Array.from(values.slice(0, 8)),
+      juliaComponents === 'imag' ? [4, 4, 4, 4, 2, 2, 2, 2] : Array(8).fill(4),
+    )
+  }
+})
+
+test('軌道トラップと周期ラベルに分岐前後の画素差を反映する', async () => {
+  const task = { ...scene('iflt(Re(c),1,5,0.25)', 1, 0), maxIter: 64, supersampling: 2 }
+  const trapSpec = { mode: 'distance_closest', shape: 'ring', size: 0.5 }
+  const { otData } = await renderer.process({ ...task, trapSpec })
+  assert.notEqual(otData[3], otData[4])
+  const { orbitPeriods } = await renderer.process({ ...task, periodRotation: 0, showPeriodLabels: true })
+  assert.deepEqual(Array.from(orbitPeriods.slice(0, 8)), [0, 0, 0, 0, 1, 1, 1, 1])
+})
+
+test('履歴と分岐を差分として扱い、条件をまたぐ区間の BLA を無効にする', () => {
+  const task = scene('z^2+c+0.1*zDelay(1)+0.01*zAt(2)', 0.1, 0.4)
+  const deep = new CustomDeepZoom(task, context.shouldStop)
+  assert.ok(deep.program.history)
+  assert.ok(!deep.references[0].bla?.length)
+  assert.deepEqual(deep.sample(3, 4), deep.direct(3, 4))
+  const branch = new CustomDeepZoom(scene('iflt(Re(c),1,5,0)', 1, 0), context.shouldStop)
+  assert.equal(branch.program.comparisons, 1)
+  assert.equal(branch.references[0].bla, null)
+  assert.notEqual(branch.sample(3, 4)[0], branch.sample(4, 4)[0])
+  assert.equal(canPerturbOnGpu({ ...task, requiredPrecision: 512 }), true)
+  assert.equal(canPerturbOnGpu({ ...task, requiredPrecision: 1500 }), true)
+})
+
+test('深いズームの軌道表示で画面を横切る線・ピン・Julia の位置を保つ', () => {
+  const zoom = new FxP(unit << 150n, precision)
+  const center = [new FxP(unit, precision), new FxP(0n, precision)]
+  const point = [new FxP(unit + (unit >> 156n), precision), new FxP(unit >> 156n, precision)]
+  const view = { zoom, center }
+  const projection = orbitProjection(view, { width: 1024, height: 512 }, 512, 256)
+  assert.deepEqual(projection.marker(point), [258, 130])
+  const far = 1n << 1200n
+  assert.deepEqual(projection.segment([-far, -far], [far, far]), [-8, -8, 264, 264])
+  assert.equal(projection.segment([far, 0n], [far, 1n]), null)
+  for (const fractalType of ['custom', 'julia-custom']) {
+    const renderer = { fractalType, iterationFunction: fractalType === 'custom' ? 'c' : 'z', max_iter: 4 }
+    const { orbit, escaped } = fixedOverlayOrbit(renderer, point, projection, [0, 0], 16)
+    assert.equal(escaped, false)
+    assert.deepEqual(projection.screen(...orbit[1]), [258, 130])
+  }
+})
+
+test('軌道が十分近いときだけ集計を共有し、画素ごとの高精度計算に一致する', async () => {
+  const trapSpec = { mode: 'distance_closest', shape: 'ring', size: 0.5 }
+  for (const mode of [{ trapSpec }, { periodRotation: 0, showPeriodLabels: true }]) {
+    const task = { ...scene('z*z+c', -1, 0), ...mode, supersampling: 2, maxIter: 64 }
+    const deep = new CustomDeepZoom(task, context.shouldStop)
+    assert.equal(deep.sharedOrbit().length, 65)
+    const actual = await renderer.process(task)
+    const expected = await renderer.process({ ...task, directOnly: true })
+    for (const key of mode.trapSpec ? ['values', 'signs', 'smooth', 'otData'] : ['rgba', 'orbitPeriods']) {
+      assert.deepEqual(actual[key], expected[key], key)
+    }
+    const boundary = new CustomDeepZoom({ ...scene('z*z+c', -2, 0), ...mode }, context.shouldStop)
+    assert.equal(boundary.sharedOrbit(), null)
+  }
+})
+
+test('局所モデルは高い反復上限でも早期に脱出する式を受け付ける', () => {
+  const task = { ...scene('exp(z)+c', 2, 0), maxIter: 100000 }
+  assert.ok(canPerturbOnGpu(task))
+  const deep = new CustomDeepZoom(task, context.shouldStop)
+  assert.ok(deep.references[0].orbit.length < 10)
+  assert.equal(deep.sample(1, 1)[0], deep.direct(1, 1)[0])
+})
+
+test('二次式と実数倍の合成で中間値と返却済みの結果を保持する', () => {
+  const fn = compileIterationFunction('z*z+c-0.1*sin(z)')
+  const a = fn(0.375, -0.75, 1, -1, 1)
+  const b = fn(0, 1, 0, 0, 2)
+  assert.deepEqual(a, [
+    0.375 ** 2 - 0.75 ** 2 + 1 - 0.1 * Math.sin(0.375) * Math.cosh(-0.75),
+    -2 * 0.375 * 0.75 - 1 - 0.1 * Math.cos(0.375) * Math.sinh(-0.75),
+  ])
+  assert.deepEqual(b, [-1, -0.1 * Math.sinh(1)])
+})
+
+test('二次式の定数項は z、反復番号、履歴に依存する場合は固定しない', () => {
+  for (const formula of ['z^2+2*c', 'z*z+c*c-1', 'z^2+sin(c)']) {
+    assert.equal(perturbationProgram(formula).parameterQuadratic, true, formula)
+  }
+  for (const formula of ['z^2+2*z', 'z^2+sin(n*c)', 'z^2+c+zDelay(1)', 'z^2+sin(z)']) {
+    assert.equal(perturbationProgram(formula).parameterQuadratic, false, formula)
+  }
+})
+
+test('動的な履歴と入れ子の分岐で高精度の直接評価に一致する', async () => {
+  for (const formula of ['z*z+c+0.1*zDelay(n/2)', 'zAt(n-1)+c', 'iflt(Re(c),1,iflt(Im(c),0,5,6),0)']) {
+    const task = { ...scene(formula, 1, 0), maxIter: 32 }
+    const deep = new CustomDeepZoom(task, context.shouldStop, true)
+    assert.ok(deep.program)
+    const expected = await renderer.process({ ...task, directOnly: true })
+    const actual = await renderer.process(task)
+    for (const key of ['values', 'signs', 'smooth']) assert.deepEqual(actual[key], expected[key], formula)
+    if (deep.program.dynamic) assert.equal(canPerturbOnGpu({ ...task, maxIter: 2049 }), false)
+  }
+})
+
+test('参照点の実部が丸めで分岐境界に重なる場合も比較値を保持する', () => {
+  const task = scene('iflt(Re(c),1,5,0)', 1, 0)
+  const deep = new CustomDeepZoom(task, context.shouldStop)
+  deep.references.length = 0
+  deep.addReference(3, 4)
+  for (let x = 0; x < 8; x++) assert.equal(deep.sample(x, 4)[0], deep.direct(x, 4)[0])
+})
+
+test('動的な添字が整数の直前にある参照でも切り捨て先を保持する', () => {
+  const task = scene('5*zAt(Re(c))+c', 1, 0)
+  const deep = new CustomDeepZoom(task, context.shouldStop)
+  deep.references.length = 0
+  deep.addReference(3, 4)
+  assert.notEqual(deep.direct(3, 4)[0], deep.direct(4, 4)[0])
+  for (let x = 0; x < 8; x++) assert.equal(deep.sample(x, 4)[0], deep.direct(x, 4)[0])
+})
+
+test('浮動小数点範囲を超えるズームで GPU 用の画素間隔を正規化する', () => {
+  const precision = 1750,
+    unit = 1n << 1750n,
+    span = unit / 10n ** 500n
+  const edge = (sign) => [new FxP(sign * span, precision), new FxP(sign * span, precision)]
+  const task = {
+    ...scene('z^2+2*c', 0, 0),
+    precision,
+    requiredPrecision: 1680,
+    frameTopLeft: edge(-1n),
+    frameBottomRight: edge(1n),
+  }
+  const deep = new CustomDeepZoom(task, context.shouldStop, true)
+  assert.equal(deep.step[0], 0)
+  assert.ok(Math.fround(deep.scaledStep[0]) > 0 && Math.fround(deep.scaledStep[1]) < 0)
+  assert.equal(new CustomDeepZoom(task, context.shouldStop).references.length, 0)
+})

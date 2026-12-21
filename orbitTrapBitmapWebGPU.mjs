@@ -4,12 +4,13 @@
  * 反復、Orbit Trap のサンプリング、最終 RGBA の配色を GPU で行う。既存の CPU 描画を基準実装とフォールバックに使う。
  */
 
+import { usesIterationHistory } from './customFunctionParser.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import {
   COLOR_PATTERN, DEFAULT_ORBIT_TRAP_CYCLES, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, rgbToHsl,
 } from './palette.js'
 import { BAILOUT_SMOOTH, coordinateMask } from './sharedCalculations.mjs'
-import { compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
+import { orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 
 const WORKGROUP_SIZE_X = 16
 const WORKGROUP_SIZE_Y = 8
@@ -190,10 +191,12 @@ export class OrbitTrapWebGPU {
 
     const trapSpec = task.trapSpec
 
+    const orbitHistory = usesIterationHistory(task.iterationFunction)
     const iteration =
       task.fractalType === 'custom' || task.fractalType === 'julia-custom'
-        ? compileIterationToWGSL(task.iterationFunction || 'z^2 + c')
+        ? compileIterationToWGSL(task.iterationFunction || 'z^2 + c', { orbitHistory })
         : { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
+    if (orbitHistory) iteration.historySize = 2 ** Math.ceil(Math.log2(task.maxIter))
     const pipeline = await this._getPipeline(device, iteration)
     const bitmapBuffer = this._ensureBitmapBuffer(device, trapSpec)
     const resources = this._ensureOutputResources(device, task.w, task.h, bitmapBuffer)
@@ -504,6 +507,7 @@ struct Spec {
 @group(0) @binding(1) var<storage, read_write> outPixels: array<u32>;
 @group(0) @binding(2) var<storage, read> bitmapPixels: array<u32>;
 
+${iteration.historySize ? orbitHistoryShader(iteration.historySize) : ''}
 ${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 
@@ -552,6 +556,7 @@ fn hslToRgb(h: f32, s: f32, l: f32) -> u32 {
 }
 
 fn safeNext(z: vec2<f32>, c: vec2<f32>, n: f32) -> ${iteration.seed ? 'vec3<f32>' : 'vec2<f32>'} {
+  ${iteration.historySize ? 'orbitHistory[u32(n)] = z;' : ''}
   ${wgslIterationStep(iteration, 'z_next')}
   let valid = (z_next.x == z_next.x) && (z_next.y == z_next.y) &&
     abs(z_next.x) < ${MAX_VALID_VALUE_WGSL} && abs(z_next.y) < ${MAX_VALID_VALUE_WGSL};

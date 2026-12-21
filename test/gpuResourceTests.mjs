@@ -1,3 +1,9 @@
+import { renderDeepOrbits } from '../customOrbitGpu.mjs'
+import { functionPresets } from '../functionPresets.mjs'
+import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { CustomDeepZoom } from '../customDeepZoom.mjs'
+import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
+import { getPalette, initPallet } from '../palette.js'
 import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
 import { WorkerContext } from '../workerContext.mjs'
@@ -11,6 +17,146 @@ const equal = (a, b) => {
     if (a[name] === null && b[name] === null) continue
     assert(a[name]?.length === b[name]?.length, `${name}: length`)
     assert(a[name].every((value, i) => Object.is(value, b[name][i])), `${name}: changed output`)
+  }
+}
+
+async function checkCustomDeepZoom(device) {
+  const w = 32, h = 24, precision = 176
+  const unit = 1n << BigInt(precision)
+  const half = 2n * unit / 10n ** 45n
+  const stopped = () => false
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const palette = getPalette('blue_gold')
+  const lookup = initPallet(palette, 20, 0, 0, 256)
+  // 最終描画と同様に補間色を合成し、量子化を含めて比較する。
+  function image(result) {
+    const base = new ImageData(w, h), overlay = new ImageData(w, h)
+    palette.renderPixels(base.data, overlay.data, result.values, result.smooth, result.signs, lookup, !!result.smooth)
+    const ctx = new OffscreenCanvas(w, h).getContext('2d')
+    ctx.putImageData(base, 0, 0)
+    if (result.smooth) {
+      const colors = new OffscreenCanvas(w, h)
+      colors.getContext('2d').putImageData(overlay, 0, 0)
+      ctx.drawImage(colors, 0, 0)
+    }
+    return ctx.getImageData(0, 0, w, h).data
+  }
+  for (const [iterationFunction, re, im, smooth, supersampling] of [
+    ['z^2+2*c', 0n, unit / 2n, true, 2],
+    ['conj(z)^2+c', -2n * unit, 0n, false, 0],
+    ['(|Re(z)| - i*|Im(z)|)^2 + c', -2n * unit, 0n, true, 0],
+    ['cos(z)+c', 2n * unit, unit, true, 0],
+    ['sin(z)*(1+|z|)+c', 0n, unit, true, 0],
+  ]) {
+    const edge = sign => [new fxp.FxP(re + sign * half, precision), new fxp.FxP(-im + sign * half * 3n / 4n, precision)]
+    const task = { w, h, frameWidth: w, frameHeight: h, xOffset: 0, yOffset: 0,
+      frameTopLeft: edge(-1n), frameBottomRight: edge(1n), precision, requiredPrecision: 162,
+      iterationFunction, fractalType: 'custom', smooth, supersampling, maxIter: 256, escapeRadius: 4 }
+    if (supersampling === 2) {
+      // 初期値を判定境界に置いて全サンプルの再計算を要求し、次の描画でも同じデバイスを使う。
+      let dispatches = 0
+      const counted = new Proxy(device, {
+        get(target, key) {
+          const value = Reflect.get(target, key, target)
+          if (key === 'createCommandEncoder') return (...args) => {
+            dispatches++
+            return value.apply(target, args)
+          }
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      const fallback = await renderCustomDeepGpu(counted, { ...task, z0Real: 4, supersampling: 4 }, stopped)
+      assert(dispatches >= 2 && dispatches <= 4, 'Expected bounded GPU reference retries')
+      assert(fallback.customCpuFallback, 'Expected CPU refinement of the whole frame')
+      const cancelled = await renderCustomDeepGpu(device, task, () => true)
+      assert(cancelled === null, 'Cancelled deep render returned an image')
+    }
+    const deep = new CustomDeepZoom(task, stopped)
+    const expected = cpu.renderDeepSamples(task, (x, y) => deep.direct(x, y))
+    if (iterationFunction === 'cos(z)+c') {
+      const full = await renderCustomDeepGpu(device, { ...task, readEscapeZ: true }, stopped)
+      assert(full.zreal?.length === w*h && full.zimag?.length === w*h, 'Missing terminal coordinates')
+    }
+    const pixels = image(expected)
+    for (const actual of [await cpu.process(task), await renderCustomDeepGpu(device, task, stopped)]) {
+      for (const key of ['values', 'smooth', 'signs']) {
+        if (!expected[key]) assert(!actual[key], key)
+        else assert(expected[key].every((v, i) => v === actual[key][i]), iterationFunction + ' ' + key)
+      }
+      assert(image(actual).every((v, i) => v === pixels[i]), iterationFunction + ' RGBA')
+    }
+  }
+  const edge = sign => [new fxp.FxP(unit / 10n + sign * half, precision), new fxp.FxP(-2n * unit / 5n + sign * half, precision)]
+  const scene = { w: 2, h: 2, frameWidth: 2, frameHeight: 2, xOffset: 0, yOffset: 0,
+    frameTopLeft: edge(-1n), frameBottomRight: edge(1n), precision, requiredPrecision: 162,
+    fractalType: 'custom', smooth: true, supersampling: 2, maxIter: 16, escapeRadius: 4 }
+  // f32 の指数範囲を超える画素差と、長い BLA の後に差分が成長する経路を比較する。
+  for (const iterationFunction of ['z^3+3*z+c', 'conj(z)^2+c']) {
+    const precision = 544, unit = 1n << 544n
+    const half = 2n * unit / 10n ** 150n
+    const center = iterationFunction.startsWith('conj') ? -2n * unit : 0n
+    const edge = sign => [new fxp.FxP(center + sign * half, precision), new fxp.FxP(sign * half, precision)]
+    const task = { ...scene, iterationFunction, w: 10, h: 8, frameWidth: 10, frameHeight: 8,
+      precision, requiredPrecision: 512, frameTopLeft: edge(-1n), frameBottomRight: edge(1n), maxIter: 510 }
+    const deep = new CustomDeepZoom(task, stopped)
+    const expected = cpu.renderDeepSamples(task, (x, y) => deep.direct(x, y))
+    const actual = await renderCustomDeepGpu(device, task, stopped)
+    for (const key of ['values', 'signs', 'smooth']) {
+      assert(expected[key].every((v, i) => v === actual[key]?.[i]), iterationFunction + ' 512 bits ' + key)
+    }
+  }
+  // 旧上限を超える座標でも、中心を挟む画素を区別して GPU が実際に計算する。
+  for (const power of [6, 45, 350]) {
+    const precision = Math.ceil(power * Math.log2(10)) + 68, unit = 1n << BigInt(precision)
+    const half = 2n * unit / 10n ** BigInt(power)
+    const edge = sign => [new fxp.FxP(unit + sign * half, precision), new fxp.FxP(sign * half, precision)]
+    for (const iterationFunction of ['iflt(Re(c),1,iflt(Im(c),0,5,6),0)', 'zAt(n)+c+0.1*zDelay(n/2)', '5*zAt(Re(c))+c']) {
+      const task = { ...scene, iterationFunction, w: 8, h: 6, frameWidth: 8, frameHeight: 6,
+        precision, requiredPrecision: precision - 51, frameTopLeft: edge(-1n), frameBottomRight: edge(1n),
+        supersampling: 0, maxIter: 32 }
+      const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+      const expected = cpu.renderDeepSamples(task, (x, y) => deep.direct(x, y))
+      const actual = await renderCustomDeepGpu(device, task, stopped)
+      assert(actual.values && !actual.customCpuFallback, 'Unexpected CPU fallback at 1e' + power)
+      for (const key of ['values', 'signs', 'smooth']) {
+        assert(expected[key].every((v, i) => v === actual[key]?.[i]), iterationFunction + ' 1e' + power + ' ' + key)
+      }
+    }
+  }
+  // 特殊関数を含む中間倍率の経路も、全画面を CPU に戻さず描く。
+  for (const iterationFunction of ['zeta(c)+z', '0.5*(z+0.5)!+c', 'converge(z+c,z-(z^3-1)/(3*z^2),z^3-1,1e-5)']) {
+    const corner = sign => [new fxp.FxP(unit/10n + sign*unit/500000n, precision), new fxp.FxP(-2n*unit/5n + sign*unit/500000n, precision)]
+    const task = { ...scene, w: 80, h: 64, frameWidth: 80, frameHeight: 64,
+      iterationFunction, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), maxIter: 64,
+      requiredPrecision: 32, supersampling: 0 }
+    const actual = await renderCustomDeepGpu(device, task, stopped)
+    assert(actual.values?.length === task.w * task.h, iterationFunction + ' missing medium zoom result')
+    const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+    for (const [x, y] of [[0, 0], [40, 32], [79, 63]]) {
+      const expected = deep.direct(x, y)
+      assert((actual.values[y*task.w+x] === 2) === (expected[0] === 2), iterationFunction + ' classification')
+    }
+  }
+  for (const { expr } of functionPresets) {
+    const task = { ...scene, iterationFunction: expr }
+    const deep = new CustomDeepZoom(task, stopped)
+    const expected = cpu.renderDeepSamples(task, (x, y) => deep.direct(x, y))
+    const result = await renderCustomDeepGpu(device, task, stopped)
+    for (const key of ['values', 'signs', 'smooth']) {
+      assert(expected[key].every((v, i) => v === result[key]?.[i]), expr + ' ' + key)
+    }
+  }
+  const trapSpec = { mode: 'distance_closest', shape: 'ring', size: 0.5 }
+  for (const fractalType of ['custom', 'julia-custom']) {
+    for (const mode of [{ trapSpec }, { trapSpec: { mode: 'tia' } }, { periodRotation: 0, showPeriodLabels: true }]) {
+      const task = { ...scene, ...mode, fractalType, iterationFunction: 'z^2+c', juliaRe: -1, maxIter: 96 }
+      const expected = await cpu.process({ ...task, directOnly: true })
+      const result = await renderDeepOrbits(device, task, stopped)
+      for (const key of mode.trapSpec ? ['values', 'signs', 'smooth', 'otData'] : ['rgba', 'orbitPeriods']) {
+        assert(expected[key].every((v, i) => v === result[key]?.[i]), fractalType + ' ' + key)
+      }
+      assert(await renderDeepOrbits(device, task, () => true) === null, 'Cancelled orbit returned an image')
+    }
   }
 }
 
@@ -161,6 +307,7 @@ async function run() {
     for (const variant of [
       {},
       { iterationFunction: 'z*z + c + 0.2*zDelay(5)', supersampling: 2 },
+      { iterationFunction: 'z*z + c + 0.2*zDelay(n/2)', supersampling: 2 },
       { isJulia: true, juliaC: [-0.7, 0.2] },
     ]) for (const doSmooth of [true, false]) {
       const selectedParams = { ...params, ...variant, doSmooth }
@@ -219,10 +366,11 @@ async function run() {
     await checkMandelbrotReuse()
     await checkReferenceBoundaryAndFinalReadback()
     await checkPerturbationShaderParity(device)
+    await checkCustomDeepZoom(device)
     await checkCustomShaderParity(device)
     await device.queue.onSubmittedWorkDone()
     assert(errors.length === 0, errors.join('\n'))
-    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity (160 cases)'
+    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity (160 cases), custom deep zoom and composited RGBA'
   } finally {
     renderer.pipeline.dispose()
   }

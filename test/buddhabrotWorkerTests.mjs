@@ -1,3 +1,4 @@
+import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
@@ -61,6 +62,7 @@ async function sample(options = {}, delay = 0, onYield = null, pointBatchSize = 
     compileIterationFunction,
     isConvergenceIteration,
     getBuddhabrotProjection,
+    createDeepTrajectory,
     insideMainBulbs,
     mixBuddhabrotSampleWord,
     DEFAULT_RENDER_POINT_BATCH_SIZE,
@@ -445,3 +447,23 @@ for (const [buddhaBandMode, iterationFunction, mode, expected] of [
   equalDensity(blackStepped, blackGradient, true)
 }
 console.log('PASS: gradient midpoints, endpoints, final band, both band modes and disabled compatibility')
+
+// 各サンプルが c へ着地する式。表示域と取得域は固定小数点で独立に動かせる。
+{
+  const scale = 192
+  const unit = 1n << BigInt(scale)
+  const value = n => ({ scale, bigInt: String(n) })
+  const fixedView = { center: [value(unit), value(0n)], zoom: value(unit * 10n ** 40n) }
+  const opts = { width: 16, height: 12, zoom: 1e40, center: { x: 1, y: 0 }, fixedView,
+    iterationFunction: 'c', z0Real: 0, samples: 256, sampleSeed: 79, maxIter: 3 }
+  const result = await sample(opts)
+  assert.ok(result.hits.size > 64, 'Deep samples collapsed to one pixel')
+  const moved = await sample({ ...opts, fixedSampling: fixedView, fixedView: {
+    ...fixedView, center: [value(unit + unit / 10n ** 38n), value(0n)],
+  } })
+  assert.equal(moved.hits.size, 0)
+  const escaped = await sample({ ...opts, mode: 'buddha', iterationFunction: 'c + 5*n' })
+  assert.ok(escaped.hits.size > 64)
+  const julia = await sample({ ...opts, fractalType: 'julia-custom', iterationFunction: 'z' })
+  assert.ok(julia.hits.size > 64)
+}

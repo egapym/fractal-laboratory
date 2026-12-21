@@ -390,10 +390,9 @@
               <output for="canvas-scale fullres" id="canvas-resolution" class="form-text"></output>
             </div>
             <div id="fractal-type-zoom-help" class="form-text">
-              With z0 fixed at zero and Orbit Trap off, Mandelbrot has no fixed zoom limit. Available memory and computation time determine how far you can zoom.
+              Deep zoom is available for Mandelbrot, custom formulas, Julia, Orbit Trap, Orbit Period and Buddhabrot.
               <br />
-              Other formulas support up to 10<sup>14</sup>× on CPU or
-              10<sup>5</sup>× on WebGPU.
+              High-precision rendering may use the CPU even when GPU rendering is enabled. Complex formulas can take longer.
             </div>
             <h2>Formula</h2>
             <div class="component-fields">
@@ -1116,9 +1115,9 @@
 	                      <td><code>z*z + c + 0.2*zDelay(5)</code></td>
 	                    </tr>
 	                    <tr>
-                        <td colspan="3" class="small text-muted" data-copy="history-webgpu">Direct WebGPU rendering supports constant non-negative
-                          integers for <code>k</code>, up to 1024 for <code>zDelay(k)</code>. When the GPU path cannot evaluate a valid history expression,
-                          rendering uses the CPU.</td>
+                        <td colspan="3" class="small text-muted" data-copy="history-webgpu">WebGPU supports dynamic indices such as <code>zDelay(n/2)</code> for up to 2,048 iterations.
+                          Longer runs require non-negative integer constants, with a maximum of 1,024 for <code>zDelay(k)</code>.
+                          Other valid history expressions use CPU rendering.</td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>i</code></td>
