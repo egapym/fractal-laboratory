@@ -202,7 +202,7 @@ test('Orbit Period CPU fast paths match the compiled iteration when refining GPU
 })
 
 test('Orbit Period only shares conjugate rows when the full sampling grid and formula allow it', () => {
-  for (const iterationFunction of ['sin(z)+c', 'cos(z)+c', 'tan(z)^2+c', 'exp((z^2*Im(z)))+c']) {
+  for (const iterationFunction of ['sin(z)+c', 'cos(z)+c', 'tan(z)^2+c', 'exp((z^2*Im(z)))+c', 'conj(z)^2+c']) {
     const iterate = compileIterationFunction(iterationFunction)
     for (const supersampling of [0, 2]) {
       for (const settings of [

@@ -264,7 +264,7 @@ export function sampleAxis(start, end, offset, size, frameSize, samples, fixed) 
 
 // 共役を保つ式に限り、固定する虚部が 0 または両方とも画素座標の場合に行を共用する。
 export function canMirrorPeriodRows(task, variant) {
-  if (variant !== 'sin' && variant !== 'cos' && variant !== 'tan_squared') return false
+  if (variant !== 'sin' && variant !== 'cos' && variant !== 'tan_squared' && variant !== 'tricorn') return false
   const isJulia = task.fractalType === 'julia-custom'
   const mask = coordinateMask(isJulia, task)
   const fixedImag = (isJulia ? task.juliaIm : task.z0Imag) ?? 0

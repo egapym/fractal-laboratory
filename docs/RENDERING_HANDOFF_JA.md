@@ -1,10 +1,35 @@
 # カスタム関数の高速描画 引き継ぎメモ
 
-2026-12-22 追試。Orbit Period の Exponential は、誤差の拡大が CPU 補正の主因だった。**補正は 265,278 → 108,858 画素、800×600 の完了時間は 321.5 → 265.6 ms**。同条件の通常 Mandelbrot の周期表示は 19.9 ms。未確定画素を近似で埋めず、CPU 補正は残している。次は末尾が周期 9 以上の軌道と、128 回で判定できない境界を補正理由別に切り分ける。
+2026-12-22 第 2 追試。Orbit Period の Tricorn と Newton（立方根）で CPU に戻す画素を減らした。三角式・Exponential の CPU 補正と、深い倍率・履歴式・軌道配色の未対応経路は引き続き課題。全条件での同速は未達。
 
 目標は、カスタム式でも通常 Mandelbrot に近い速度で、通常描画、Julia、Orbit Trap、Orbit Period、Buddhabrot とその派生モードを深い倍率まで使えるようにすること。速度を優先する。非発散領域の誤判定、未完了フレーム、CPU への意図しない切り替えは独立に検査し、Smooth や最終色の差も記録する。任意の式・座標・モードでの同速や完全一致は未達。
 
-## 今回の変更と検証（基準 `275ebeb`）
+## 第 2 追試の変更と検証（基準 `3e2cb7f`）
+
+- **Tricorn**：各サブピクセルが共役になる行を固定小数点 GPU で共用する。Worker が使う倍精度座標も厳密に共役なときだけ補正後の結果をコピーし、丸めで倍精度が異なる行は個別に補正する。非対称 Julia で共役を仮定しない。
+- **折り返し二次式・Tricorn**：8 回を過ぎて脱出した画素は、固定小数点の丸めと二乗で拡大する誤差を追い、脱出が明白な場合だけ GPU で確定する。脱出が曖昧な画素と確定できない周期は CPU に残す。通常 Mandelbrot と深い倍率には適用しない。SwiftShader の折り返し式も従来の補正を維持する。
+- **Newton（立方根）**：同じプリセット式だけ、最大 48 回の収束判定を GPU に残す。複素微分で誤差を上から追い、誤差込みの残差が閾値を下回ったときだけ周期 0 とする。極や反復上限で確かめられない画素は CPU に戻す。他の収束式、通常配色には適用しない。
+
+Apple M5（Chrome 159.0.8154.110 / Metal）で 800×600、最大 1000 反復、2 ウォームアップ対・9 計測対。時間は読み戻しと CPU 補正を含む中央値。画素数は同じ条件の実測例で、共用して描画しない対称行は数えない。
+
+| ケース | 描画完了（ms） | CPU 補正画素 |
+| --- | ---: | ---: |
+| Newton（立方根） | 109.7 → 33.8 | 222,969 → 14,480 |
+| Tricorn | 58.9 → 38.1 | 36,716 → 3,175 |
+| Tricorn・2×2 SS | 172.1 → 103.0 | 38,286 → 5,757 |
+| Tricorn・Julia | 33.5 → 11.9 | 7,160 → 0 |
+| Burning Ship | 75.6 → 71.5 | 49,750 → 31,879 |
+| Burning Ship・2×2 SS | 212.5 → 212.3 | 50,912 → 35,910 |
+| 通常 Mandelbrot | 17.9 → 18.3 | — |
+
+- **大画面・別バックエンド**：1600×1200 の実 GPU は Tricorn・2×2 SS が 548.1 → 349.6 ms、Newton が 211.5 → 78.6 ms（5 対）。SwiftShader の同じ小画面では Tricorn が 106.8 → 72.8 ms、Newton が 116.7 → 39.8 ms、Burning Ship が 200.8 → 199.3 ms（5 対）。他の実 GPU・OS は未測定。
+- **画像**：正負・部分固定の Julia、Newton の極付近・反復上限 8、Burning Ship と虚部のみ折り返す式を含む 13 画面・3,122,478 画素。全画素の RGBA・周期配列は旧 GPU 版と倍精度 CPU の両方に一致。Newton の極近傍では今回の GPU 判定でもすべて CPU 補正。SwiftShader の 5 画面も両参照と全画素一致。実アプリでは Tricorn、Newton、Burning Ship の周期配色を開き、ホイール操作後も WebGPU の投入と Canvas 更新を確認。画面のラベル有無、Worker 返却、中断は別の回帰テストで扱う。
+- **不採用**：固定小数点の完全一致周期スキップは Burning Ship・2×2 SS で 213.9 → 213.5 ms にとどまった。ゼータの対数表は Newton・ゼータ零点で 86.2 → 121.5 ms に退行。Sine / Cosine の周期候補 8 までの拡張と Exponential の誤差追跡半径の拡張は GPU 時間を増やした。折り返し式・Newton の CPU 補正帯の細分化でも実用上の改善は得られなかった。
+- **再現**：`node test/renderPerformanceBenchmark.mjs --baseline 3e2cb7f --backend native --cases newton-period-labels,tricorn-period-labels,tricorn-period-supersampled,julia-tricorn-period-labels,burning-ship-period-labels,burning-ship-period-supersampled,orbit-period-labels --rounds 9 --warmup 2`。大画面は `--workload 4 --rounds 5`。条件と比較の詳細は[第 2 追試の記録](benchmarks/rendering-orbit-period-2026-12-22.json)。
+
+## 第 1 追試の変更と検証（基準 `275ebeb`）
+
+2026-12-22 追試。Orbit Period の Exponential は、誤差の拡大が CPU 補正の主因だった。**補正は 265,278 → 108,858 画素、800×600 の完了時間は 321.5 → 265.6 ms**。同条件の通常 Mandelbrot の周期表示は 19.9 ms。未確定画素を近似で埋めず、CPU 補正は残している。次は末尾が周期 9 以上の軌道と、128 回で判定できない境界を補正理由別に切り分ける。
 
 - **通常配色・Julia**：三角・指数関数を使う自律式だけ、GPU が軌道のチェックポイントとのビット完全一致を毎反復調べる。反復番号・履歴に依存する式、収束式、標準二次式の扱いは変更しない。通常描画の二乗を極形式から積へ広く置き換える試行は、境界の内外が変化したため不採用。
 - **Orbit Period**：Exponential の実 2×2 微分を合成し、誤差の向きと二次の剰余を追う。周期 1〜8 は、脱出半径内で一周の写像が縮み、末尾の 3 周までに許容誤差へ収まり、別の短周期と区別できる場合のみ GPU で確定。それ以外は CPU へ戻す。4 式共通で、次の点が誤差込みでも脱出していればその場で確定。特殊化した式の CPU 補正は帯を小分けして待ち時間を抑える。
@@ -37,7 +62,7 @@ node --test test/cpuRenderingTests.mjs test/complexIterationTests.mjs test/custo
 
 | ローカルテスト | 確認する内容 |
 | --- | --- |
-| [WebGPU 描画診断](http://localhost:3030/test/test.html?suite=gpu-rendering-diagnostics) | 高倍率 3 画面の標本、実 GPU の高倍率二次式 1 画面全体、6 条件の周期と色、補正画素数。最後に PASS と JSON が出るまで待つ |
+| [WebGPU 描画診断](http://localhost:3030/test/test.html?suite=gpu-rendering-diagnostics) | 高倍率 3 画面の標本、実 GPU の高倍率二次式 1 画面全体、12 条件の周期と色、補正画素数。最後に PASS と JSON が出るまで待つ |
 | [GPU resources](http://localhost:3030/test/test.html?suite=gpu-resources) | 深い倍率の小画面全画素、合成 RGBA、履歴参照、バッファの再利用・解放、読み戻し失敗からの復旧 |
 | [Orbit Period 比較](http://localhost:3030/test/orbitPeriodGpuBrowserTests.html) | プリセット、Julia、履歴、SS、キャンセル、Worker の貸出・返却。標準画面と式別の差分を確認 |
 | [反復式](http://localhost:3030/test/complexIterationBrowserTests.html) | CPU と WGSL の評価、脱出、軌道、反復番号と履歴に依存する式 |

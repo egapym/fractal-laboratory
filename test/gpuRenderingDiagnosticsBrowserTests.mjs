@@ -80,9 +80,8 @@ async function checkScaledQuadratic(device) {
 }
 
 async function checkPeriod(device, iterationFunction, julia = false, options = {}) {
-  const { w = 800, h = 600, ...overrides } = options
-  const center = julia ? 0 : -0.5
-  const point = sign => [fromNumber(center + sign * 2, 80), fromNumber(sign * 1.5, 80)]
+  const { w = 800, h = 600, center = [julia ? 0 : -0.5, 0], zoom = 1, expectCpuNearPole = false, ...overrides } = options
+  const point = sign => [fromNumber(center[0] + sign * 2 / zoom, 80), fromNumber(center[1] + sign * 1.5 / zoom, 80)]
   const task = {
     ...common, w, h, frameWidth: w, frameHeight: h, frameTopLeft: point(-1), frameBottomRight: point(1),
     fractalType: julia ? 'julia-custom' : 'custom', juliaRe: -0.5, juliaIm: 0,
@@ -128,7 +127,8 @@ async function checkPeriod(device, iterationFunction, julia = false, options = {
           throw new Error(`${iterationFunction} Julia=${julia} labels=${showPeriodLabels}: ${key} mismatch at index ${i}`)
         }
       }
-      if (marked >= w * h) throw new Error(iterationFunction + ': entire frame sent to CPU')
+      if (!expectCpuNearPole && marked >= w * h) throw new Error(iterationFunction + ': entire frame sent to CPU')
+      if (expectCpuNearPole && !marked) throw new Error(iterationFunction + ': pole did not trigger CPU refinement')
       counts.push({ marked, reasons })
     }
   } finally {
@@ -193,6 +193,19 @@ try {
   // 非対称 Julia、複数標本、残り反復の少ない場合は周期の推定をそのまま採用できない。
   await check(report.period, () => checkPeriod(device, 'exp((z^2*Im(z))) + c', true,
     { w: 95, h: 63, supersampling: 2, juliaRe: -0.7, juliaIm: 0.23, maxIter: 32 }))
+  // 対称行は GPU で共用するが、片側だけに渡す倍精度補正とサブピクセル順は保持する。
+  await check(report.period, () => checkPeriod(device, 'conj(z)^2+c', false,
+    { w: 217, h: 161, supersampling: 2, maxIter: 256 }))
+  await check(report.period, () => checkPeriod(device, 'conj(z)^2+c', true,
+    { w: 95, h: 63, juliaIm: 0.23, maxIter: 65 }))
+  await check(report.period, () => checkPeriod(device, '(|Re(z)| - i*|Im(z)|)^2+c', false,
+    { w: 217, h: 161, center: [-0.5, 0.5], supersampling: 2, maxIter: 257 }))
+  const newton = functionPresets.find(entry => entry.label === 'Newton · Cube Roots of Unity').expr
+  await check(report.period, () => checkPeriod(device, newton, false, { w: 217, h: 161, maxIter: 256 }))
+  await check(report.period, () => checkPeriod(device, newton, false,
+    { w: 95, h: 63, center: [-0.02, 0.01], zoom: 91, supersampling: 2, maxIter: 8, expectCpuNearPole: true }))
+  await check(report.period, () => checkPeriod(device, newton, true,
+    { w: 95, h: 63, juliaIm: 0.23, juliaComponents: 'imag', maxIter: 48 }))
   result.textContent = 'PASS\n' + JSON.stringify(report, null, 2)
 } catch (error) {
   result.textContent = 'FAIL: ' + error.stack + '\n' + JSON.stringify(report, null, 2)

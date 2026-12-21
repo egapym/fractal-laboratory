@@ -15,6 +15,8 @@ export const renderCases = {
   'burning-ship-period-labels': { route: 'period', type: 'custom', preset: 'Burning Ship', center: { x: -0.5, y: -0.5 } },
   'burning-ship-period-supersampled': { route: 'period', type: 'custom', preset: 'Burning Ship', center: { x: -0.5, y: -0.5 }, supersampling: 2 },
   'tricorn-period-labels': { route: 'period', type: 'custom', preset: 'Tricorn' },
+  'tricorn-period-supersampled': { route: 'period', type: 'custom', preset: 'Tricorn', supersampling: 2, optIn: true },
+  'julia-tricorn-period-labels': { route: 'period', type: 'julia-custom', preset: 'Tricorn', optIn: true },
   'period-size-mandelbrot': { periodSize: true, route: 'mandelbrot', optIn: true },
   'period-size-direct': { periodSize: true, optIn: true },
   'period-size-sine': { periodSize: true, type: 'custom', expression: 'sin(z)+c', optIn: true },

@@ -53,9 +53,14 @@ struct Params {
 
 `
 
-function fixedIteration(variant, mask) {
+function fixedIteration(variant, mask, hardware) {
   const verifyBoundary = variant !== 'mandelbrot'
+  // SwiftShader では折り返し式の誤差追跡より、従来の CPU 補正が速い。
+  const certifyLateEscape = verifyBoundary && (hardware || variant === 'tricorn')
   const foldImag = variant === 'fold_imag_conjugate'
+  const escaped = certifyLateEscape
+    ? `if (n <= ${EARLY_ITERATIONS}u) { return 0u; } return certifiedEscape(zr, zi, uncertainty, radius);`
+    : verifyBoundary ? `return select(0u, ${NEEDS_CPU}u, n > ${EARLY_ITERATIONS}u);` : 'return 0u;'
   return /* wgsl */ `
 // 48 ビットの小数部を持つ符号付き固定小数点。下位・上位の順に格納する。
 fn add(a: vec2u, b: vec2u) -> vec2u {
@@ -109,6 +114,16 @@ fn distance(a: vec2u, b: vec2u) -> f32 {
   return f32(delta.y) * 0x1p-16 + f32(delta.x) * 0x1p-48;
 }
 
+${certifyLateEscape ? `
+fn positiveFloat(a: vec2u) -> f32 {
+  return f32(a.y) * 0x1p-16 + f32(a.x) * 0x1p-48;
+}
+fn certifiedEscape(zr: vec2u, zi: vec2u, width: f32, radius: f32) -> u32 {
+  let mag = length(vec2f(positiveFloat(magnitude(zr)), positiveFloat(magnitude(zi))));
+  return select(${BOUNDARY}u, 0u, mag - radius > width + 1e-5 * (1.0 + mag));
+}
+` : ''}
+
 fn periodAt(re: vec2u, im: vec2u) -> u32 {
   var zr = ${mask & 4 ? 're' : 'params.z0.xy'};
   var zi = ${mask & 8 ? 'im' : 'params.z0.zw'};
@@ -117,17 +132,28 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
   let length = min(params.maxIter + 1u, ${TAIL_LENGTH}u);
   let first = params.maxIter + 1u - length;
   var tail: array<vec4u, ${TAIL_LENGTH}>;
+  ${certifyLateEscape ? 'var uncertainty = 8e-12; let radius = positiveFloat(params.radius);' : ''}
   for (var n = 0u; n <= params.maxIter; n++) {
     if (greater(magnitude(zr), params.radius) || greater(magnitude(zi), params.radius)) {
-      return ${verifyBoundary ? `select(0u, ${NEEDS_CPU}u, n > ${EARLY_ITERATIONS}u)` : '0u'};
+      ${escaped}
     }
     let rr = mul(zr, zr);
     let ii = mul(zi, zi);
-    if (greater(add(rr, ii), params.bailout)) {
-      return ${verifyBoundary ? `select(0u, ${NEEDS_CPU}u, n > ${EARLY_ITERATIONS}u)` : '0u'};
+    let norm = add(rr, ii);
+    if (greater(norm, params.bailout)) {
+      ${escaped}
     }
     if (n >= first) { tail[n - first] = vec4u(zr, zi); }
     if (n == params.maxIter) { break; }
+    ${certifyLateEscape ? `
+    // 折り返し・共役は距離を拡大しない。二乗の誤差を桁丸めと一緒に伝播する。
+    // CPU がすでに脱出した場合も、必要なのは脱出時刻ではなく最終的な内外だけ。
+    // 下位桁を切った誤差を加え、平方根の接線で 2|z| を上から見積もる。
+    let q = f32(norm.y) * 0x1p-16 + 0.00002;
+    let slope = min(2.0 * radius, min(1.0 + q, min(2.0 + 0.5*q, 4.0 + 0.25*q)));
+    uncertainty = min(uncertainty, 2.0 * radius + 1e-4);
+    uncertainty = (slope + uncertainty + 1e-4) * uncertainty + 8e-12;
+    ` : ''}
     let ri = ${variant?.startsWith('burning_ship') ? 'mul(magnitude(zr), magnitude(zi))' : foldImag ? 'mul(zr, magnitude(zi))' : 'mul(zr, zi)'};
     let doubled = add(ri, ri);
     zr = add(add(rr, neg(ii)), cr);
@@ -224,7 +250,41 @@ fn certifyReturn(jac: mat2x2f, variation: f32, radius: f32, gap: f32, error: f32
 }
 `
 
+const NEWTON_CUBIC = 'converge(z+c,(2/3)*z+1/(3*z^2),z^3-1,1e-5)'
+const NEWTON_LIMIT = 48
+const isCubicNewton = (formula) => formula.replace(/\s/g, '') === NEWTON_CUBIC
+
+function cubicNewtonIteration(mask) {
+  return /* wgsl */ `
+fn periodAt(re: vec2u, im: vec2u) -> u32 {
+  let point = bitcast<vec2f>(vec2u(re.x, im.x));
+  let fixedPoint = bitcast<vec2f>(params.z0.xz);
+  // 初期化式 z+c の後から反復を始める。CPU と同じく最終反復位置では収束を検査しない。
+  let c = vec2f(${mask & 1 ? 'fixedPoint.x' : 'point.x'}, ${mask & 2 ? 'fixedPoint.y' : 'point.y'});
+  let z0 = vec2f(${mask & 4 ? 'point.x' : 'fixedPoint.x'}, ${mask & 8 ? 'point.y' : 'fixedPoint.y'});
+  var z = z0 + c;
+  var width = 1e-6 * (1.0 + length(z0) + length(c));
+  for (var n=1u; n<min(params.maxIter, ${NEWTON_LIMIT + 1}u); n++) {
+    let mag = length(z);
+    let low = mag - width;
+    let high = mag + width;
+    if (!(low > 0.03125 && high < 32.0 && width < 0.005)) { return ${UNCERTAINTY}u; }
+    let square = vec2f(z.x*z.x-z.y*z.y, 2.0*z.x*z.y);
+    let cube = vec2f(z.x*square.x-z.y*square.y, z.x*square.y+z.y*square.x);
+    let residual = length(cube-vec2f(1.0,0.0)) + 5e-7*(1.0+high*high*high) + 3.0*high*high*width;
+    if (residual < 1e-5) { return 1u; }
+    // N'(z) = (2/3)(z³−1)/z³。円板が極に近ければ上で補正へ戻す。
+    let rate = (2.0/3.0)*residual/(low*low*low);
+    width = width * rate * 1.00001 + 4e-7*(1.0+high+1.0/(low*low));
+    z = (2.0/3.0)*z + vec2f(square.x,-square.y)/(3.0*dot(square,square));
+  }
+  return ${LIMIT}u;
+}
+`
+}
+
 function customIteration(formula, mask, hardware) {
+  if (isCubicNewton(formula)) return cubicNewtonIteration(mask)
   const periodFunction = getPeriodFunction(formula)
   const expFormula = periodFunction === 'exp_square_imag'
   const exponential = expFormula && hardware
@@ -423,7 +483,7 @@ function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns) 
   if (!cache.has(key)) {
     const info = device.adapterInfo
     const hardware = !info?.isFallbackAdapter && !/swiftshader/i.test(info?.architecture ?? '')
-    const iteration = variant ? fixedIteration(variant, mask) : customIteration(formula, mask, hardware)
+    const iteration = variant ? fixedIteration(variant, mask, hardware) : customIteration(formula, mask, hardware)
     const module = device.createShaderModule({
       code: shaderBindings + iteration + colorShader(mirrorRows, sparseColumns),
       label: 'Orbit Period',
@@ -476,8 +536,12 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
       ? planPeriodRows(axes, w, h, samples, conjugate)
       : null
   const periodFunction = isCustom ? getPeriodFunction(formula) : null
-  const mirrorCustom = canMirrorPeriodRows(task, periodFunction)
-  if (mirrorCustom) rowPlan = planPeriodRows(axes, w, h, samples, true, ys)
+  const mirrorCustom = canMirrorPeriodRows(task, periodFunction ?? variant)
+  if (mirrorCustom) rowPlan = planPeriodRows(axes, w, h, samples, true, variant === 'tricorn' ? null : ys)
+  // Tricorn は GPU の固定小数点では共役でも、入力の倍精度が違えば CPU 補正を共有しない。
+  const mirrorRefinement = mirrorCustom && rowPlan
+    ? rowPlan.mirrors.map((target, i) => target >= 0 && oppositePeriodRow(ys, rowPlan.rows[i], target, samples))
+    : null
   const renderHeight = rowPlan?.rows.length ?? h
   const pipeline = await getPipeline(
     device,
@@ -493,7 +557,8 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     return r | (g << 8) | (b << 16)
   })
   // 反復回数とサンプル数に合わせて分割し、停止時には次の描画命令を送らない。
-  const steps = variant ? task.maxIter : Math.min(task.maxIter, periodFunction ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS)
+  const steps = variant ? task.maxIter : Math.min(task.maxIter,
+    isCubicNewton(formula) ? NEWTON_LIMIT : periodFunction ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS)
   const rows = Math.min(
     renderHeight,
     Math.max(
@@ -595,7 +660,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
           if (row < sparseStart) {
             const rendered = pixels.subarray(i * rowBytes, (i + 1) * rowBytes)
             rgba.set(rendered, rows[row] * rowBytes)
-            if (!mirrorCustom && !columns && mirrors[row] >= 0) rgba.set(rendered, mirrors[row] * rowBytes)
+            if (!mirrorRefinement?.[row] && !columns && mirrors[row] >= 0) rgba.set(rendered, mirrors[row] * rowBytes)
           } else {
             const offset = rows[row] * w
             for (let x = 0; x < columns.length; x++) words[offset + columns[x]] = renderedWords[i * w + x]
@@ -651,9 +716,9 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   const result = needsCpu
     ? await refineOnCpu(task, rgba, orbitPeriods, markedRows, needsCpu, shouldStop, borrowWorker)
     : { rgba, orbitPeriods }
-  if (result && mirrorCustom && rowPlan) {
+  if (result && mirrorRefinement) {
     rowPlan.mirrors.forEach((target, i) => {
-      if (target < 0) return
+      if (!mirrorRefinement[i]) return
       const start = rowPlan.rows[i] * w
       rgba.copyWithin(target * w * 4, start * 4, (start + w) * 4)
       orbitPeriods?.copyWithin(target * w, start, start + w)
