@@ -3,7 +3,7 @@ import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
 import * as fxp from '../fxp.mjs'
 
 // 決定的な時計と GPU パスのデータで実際の制御処理を検証する。
-// 実際のバッファのマッピングとシェーダーの一致は gpuResourceTests.html で検証する。
+// 実際のバッファのマッピングとシェーダーの一致は test.html?suite=gpu-resources で検証する。
 const task = {
   w: 2, h: 1, frameWidth: 2, frameHeight: 1, xOffset: 0, yOffset: 0,
   frameTopLeft: [fxp.fromNumber(-2), fxp.fromNumber(-1)],

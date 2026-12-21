@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Fractal Laboratory browser tests</title>
+  </head>
+  <body>
+    <main id="test-index">
+      <h1>Browser tests</h1>
+      <p>Select a suite to run it. WebGPU suites require a compatible browser.</p>
+      <h2>Settings and navigation</h2>
+      <ul>
+        <li><a href="?suite=settings-layout" data-module="./settingsLayoutBrowserTests.mjs">Settings layout regression tests</a></li>
+        <li><a href="?suite=canvas-resolution" data-module="./canvasResolutionBrowserTests.mjs">Canvas resolution controls</a></li>
+        <li><a href="?suite=canvas-redraw" data-module="./redrawCanvasBrowserTests.mjs">Canvas redraw regression tests</a></li>
+        <li><a href="?suite=julia-toggle" data-module="./juliaToggleBrowserTests.mjs">Julia toggle rendering regression tests</a></li>
+      </ul>
+      <h2>Animation</h2>
+      <ul>
+        <li><a href="?suite=animation" data-module="./animationBrowserTests.mjs">Animation GPU and storage tests</a></li>
+        <li><a href="?suite=buddhabrot-animation" data-module="./animationBuddhabrotBrowserTests.mjs">Buddhabrot animation regression</a></li>
+      </ul>
+      <h2>Buddhabrot</h2>
+      <ul>
+        <li><a href="?suite=buddhabrot-adaptive-sampling" data-module="./buddhabrotAdaptiveSamplingBrowserTests.mjs">Buddhabrot adaptive sampling tests</a></li>
+        <li><a href="?suite=buddhabrot-convergence" data-module="./buddhabrotConvergenceTests.mjs">Buddhabrot full-orbit regression</a></li>
+        <li><a href="?suite=buddhabrot-disk" data-module="./buddhabrotDiskBrowserTests.mjs">Buddhabrot disk sampling tests</a></li>
+        <li><a href="?suite=buddhabrot-gpu-preview" data-module="./buddhabrotGpuPreviewBrowserTests.mjs">Buddhabrot GPU finite previews</a></li>
+        <li><a href="?suite=buddhabrot-orbit" data-module="./buddhabrotOrbitBrowserTests.mjs">Buddhabrot Orbit navigation regression</a></li>
+        <li><a href="?suite=buddhabrot-palette" data-module="./buddhabrotPaletteBrowserTests.mjs">Buddhabrot palette gradient regression</a></li>
+        <li><a href="?suite=buddhabrot-view" data-module="./buddhabrotViewBrowserTests.mjs">Buddhabrot View restoration regression</a></li>
+      </ul>
+      <h2>Rendering and resources</h2>
+      <ul>
+        <li><a href="?suite=cpu-worker" data-module="./cpuWorkerTests.mjs">CPU Worker regression tests</a></li>
+        <li><a href="?suite=gpu-resources" data-module="./gpuResourceTests.mjs">GPU resource regression tests</a></li>
+      </ul>
+      <h2>Specialized regression pages</h2>
+      <ul>
+        <li><a href="./complexIterationBrowserTests.html">Complex iteration CPU / WebGPU comparisons</a></li>
+        <li><a href="./orbitPeriodGpuBrowserTests.html">Orbit Period WebGPU comparison</a></li>
+        <li><a href="./orbitPinBrowserTests.html">Pinned Orbit zoom regression</a></li>
+      </ul>
+      <h2>Benchmarks and GPU diagnostics</h2>
+      <ul>
+        <li><a href="./animationPreparePerformanceBrowserTests.html">Animation Prepare performance and parity</a></li>
+        <li><a href="./buddhabrotGpuFunctionsBrowserTests.html">Buddhabrot GPU function parity</a></li>
+        <li><a href="./buddhabrotPerformanceBrowserTests.html">Buddhabrot GPU performance comparison</a></li>
+      </ul>
+    </main>
+    <p id="test-back" hidden><a href="./test.html">All browser tests</a></p>
+    <pre id="result" hidden></pre>
+    <script type="module">
+      const suite = new URLSearchParams(location.search).get('suite')
+      if (suite !== null) {
+        // URLから任意のモジュールは読み込まず、一覧に載せた項目だけを実行する。
+        const entries = document.querySelectorAll('a[data-module]')
+        const entry = [...entries].find((link) => link.getAttribute('href') === '?suite=' + suite)
+        const result = document.getElementById('result')
+        result.hidden = false
+        if (!entry) {
+          result.textContent = 'Unknown suite. Select a test from the list.'
+        } else {
+          document.getElementById('test-index').hidden = true
+          document.getElementById('test-back').hidden = false
+          document.title = entry.textContent + ' | Fractal Laboratory'
+          result.textContent = 'Running…'
+          result.setAttribute('aria-busy', 'true')
+          try {
+            await import(entry.dataset.module)
+          } catch (error) {
+            if (result.textContent === 'Running…') result.textContent = 'FAIL: ' + (error.stack || error)
+            console.error(error)
+          } finally {
+            result.removeAttribute('aria-busy')
+          }
+        }
+      }
+    </script>
+  </body>
+</html>

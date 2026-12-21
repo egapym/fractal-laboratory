@@ -343,8 +343,8 @@ without reducing quality. Temporary frames are deleted on invalidation; abandone
 sessions are cleaned on the next visit without deleting another tab's active data.
 
 Animation checks: `node --test test/animationTests.mjs test/animationBuddhabrotTests.mjs test/buddhabrotAnimationCacheTests.mjs`. With the local server
-running, open `test/animationBrowserTests.html`, `test/animationBuddhabrotBrowserTests.html`
-and `test/gpuResourceTests.html`
+running, open `test/test.html?suite=animation`, `test/test.html?suite=buddhabrot-animation`
+and `test/test.html?suite=gpu-resources`
 in a WebGPU-capable browser for GPU and storage integration tests.
 
 ### Coordinates and Diagnostics
@@ -444,7 +444,7 @@ the special-function presets.
 
 CPU rendering regressions: `node --test test/cpuRenderingTests.mjs`.
 Initial View domain and Fixed Samples regressions: `node test/buddhabrotSamplingTests.mjs`.
-Open `test/buddhabrotAdaptiveSamplingBrowserTests.html` to verify on CPU Workers and
+Open `test/test.html?suite=buddhabrot-adaptive-sampling` to verify on CPU Workers and
 WebGPU that the derived disk recovers trajectories missed by the old fixed disk.
 Complex formula and escape-rule regressions: `node --test test/complexIterationTests.mjs`.
 Open `test/complexIterationBrowserTests.html` for CPU/WebGPU formula forms,
@@ -458,7 +458,7 @@ at `(z-b)/a`. This aligns rotations, translations and scaling such as `c*i`,
 `c+i` and `2*c`. Iteration and escape tests retain the original coordinates.
 Julia and nonlinear, mixed or singular parameter terms retain raw orbit coordinates.
 Run `node --test test/buddhabrotProjectionTests.mjs` for projection regressions.
-With the local server running, open `test/cpuWorkerTests.html` for Worker batch,
+With the local server running, open `test/test.html?suite=cpu-worker` for Worker batch,
 bitmap-cache update, cancellation and subsequent-job checks.
 
 Buddhabrot CPU checks: `node test/buddhabrotWorkerTests.mjs`,
@@ -474,9 +474,11 @@ and `BUDDHA_BENCH_REPEATS` (default 3). `BUDDHA_BENCH_CASES` filters case names
 with a regular expression. Reference/current runs alternate to reduce timing bias.
 These times exclude browser canvas coloring.
 For seeded WebGPU parity across the formula presets, run
-`python3 test/buildBuddhabrotGpuPrototypes.py` and open
+`python3 test/buildBuddhabrotGpuParityReference.py` and open
 `test/buddhabrotGpuFunctionsBrowserTests.html`. The reference uses the renderer
 from before finite previews, with the same projection and palette semantics.
+The old GPU prototype profiler was used for the historical experiments under
+`docs/benchmarks`; use the current-renderer benchmarks for new measurements.
 Open `test/buddhabrotPerformanceBrowserTests.html` for fixed-seed GPU timing
 (seven measured runs after two warmups). It uses GPU timestamps when supported,
 and reports end-to-end sampling/readback time separately. An optional
@@ -492,7 +494,8 @@ readbacks in finite renders. For example, use
 Immediate CPU sampling yields at sample checkpoints when its 8 ms time slice
 expires; delayed rendering still advances each active trajectory once per Delay.
 
-Browser-based tests are available under the `test/` directory.
+The browser test index groups the regression suites and links to the standalone
+comparison pages and benchmarks. Select one suite to run it.
 
 1. Start the local server:
 
@@ -506,7 +509,7 @@ node server.js
 http://localhost:3030/test/test.html
 ```
 
-For `test/settingsLayoutBrowserTests.html`, keep the test tab focused so the browser
+For `test/test.html?suite=settings-layout`, keep the test tab focused so the browser
 emits the input focus events used to simulate the mobile keyboard. In headless
 Chromium with CDP, use `Page.bringToFront` and `Emulation.setFocusEmulationEnabled`
 with `enabled: true` before running the page.
@@ -528,7 +531,7 @@ GPL-3.0. See [LICENSE](LICENSE) for details.
 GPU resource regression tests require a WebGPU-capable browser and the local server:
 
 ```text
-http://localhost:3030/test/gpuResourceTests.html
+http://localhost:3030/test/test.html?suite=gpu-resources
 ```
 
 They cover buffer reuse, output stability after setting changes, odd image sizes,

@@ -1,4 +1,4 @@
-// 比較元の生成には python3 test/buildBuddhabrotGpuPrototypes.py を使う。
+// 比較元の生成には python3 test/buildBuddhabrotGpuParityReference.py を使う。
 // 有限描画にプレビューを追加する前の描画処理と、モード・Julia・色帯の組み合わせごとに同じサンプル列で比較する。比較先は ?reference= で指定できる。
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
 import { isConvergenceIteration } from '../customFunctionParser.mjs'
@@ -15,7 +15,7 @@ try {
   const url = new URL(reference, location.href)
   assert(url.origin === location.origin, 'Reference must be a local module')
   const { BuddhabrotWebGPU: Before } = await import(url.href).catch((cause) => {
-    throw new Error(`Could not load ${reference}. Generate the default reference with python3 test/buildBuddhabrotGpuPrototypes.py.`, { cause })
+    throw new Error(`Could not load ${reference}. Generate the default reference with python3 test/buildBuddhabrotGpuParityReference.py.`, { cause })
   })
   const runners = [new Before({ devicePromise: Promise.resolve(device) }), new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) })]
   const passed = [], skipped = []
