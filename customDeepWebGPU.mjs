@@ -254,6 +254,15 @@ export async function renderCustomDeepGpu(device, task, stopped) {
   const selectPipeline = (resume) => pipelineFor(device, deep, packed, resume, null, tiledHistory)
   const fixed = fixedQuadratic(deep, hardware && packed && samples === 2)
   const compactFixed = fixed?.digits === 9
+  // 折り返し帯で通常の摂動が多数失敗し、長い桁演算に切り替わる場合だけ使う。
+  // 130 ビットに収まる区間は先に GPU で判定し、不確かな画素は元の桁数で再計算する。
+  const checkedFixed =
+    packed && samples === 1 && fixed?.variant === 'fold_imag_conjugate' &&
+    task.fractalType === 'custom' && !deep.mask && !deep.initial.some(Boolean) &&
+    deep.bailout >= 4 && fixed.digits > 11 &&
+    task.requiredPrecision >= 70 && task.requiredPrecision <= 95 && task.maxIter >= 128
+      ? { ...fixed, digits: 11, checked: true }
+      : null
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
   const primary = await selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
   let pipeline = primary
@@ -295,12 +304,12 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
     }
     let group = upload(reference)
-    let fixedActive = false
-    async function switchToFixed() {
-      pipeline = await pipelineFor(device, deep, packed, null, fixed)
+    let activeFixed = null
+    async function switchToFixed(format = fixed) {
+      pipeline = await pipelineFor(device, deep, packed, null, format)
       if (stopped()) return
-      group = upload(reference, quadraticAxes(deep, fixed))
-      fixedActive = true
+      group = upload(reference, quadraticAxes(deep, format))
+      activeFixed = format
     }
     async function compute(y, count, indices) {
       device.queue.writeBuffer(settings, 0, new Float32Array([count, samples, w, y]))
@@ -312,7 +321,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
-      const parallel = fixedActive && fixed.multiple !== 1 && packed && samples === 2 ? 4 : 1
+      const parallel = activeFixed && fixed.multiple !== 1 && packed && samples === 2 ? 4 : 1
       pass.dispatchWorkgroups(Math.ceil(Math.min(count, lanes) * parallel / 64))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
@@ -329,7 +338,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       if (!packed) {
         let result = await compute(y, count)
         if (stopped()) return null
-        if (fixed && !fixedActive && result.some((v, i) => i % 4 === 0 && v < 0)) {
+        if (fixed && !activeFixed && result.some((v, i) => i % 4 === 0 && v < 0)) {
           read.unmap()
           await switchToFixed()
           if (stopped()) return null
@@ -369,13 +378,28 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       }
       // 未確定画素だけ別の参照軌道で再投入する。既に確定した画素は保持する。
       let indices = null
+      // 中心付近の長い軌道が画面を代表しないときだけ、小さい投入で再計算の必要性を調べる。
+      if (checkedFixed && count >= 32768 && reference.orbit.length >= task.maxIter / 2) {
+        const pilot = Uint32Array.from({ length: 64 }, (_, i) =>
+          Math.floor((Math.floor(i / 8) + 0.5) * height / 8) * w + Math.floor((i % 8 + 0.5) * w / 8))
+        const probe = await compute(y, pilot.length, pilot)
+        if (stopped()) return null
+        const uncertain = probe.every((value) => !value)
+        read.unmap()
+        if (uncertain) {
+          await switchToFixed(checkedFixed)
+          if (stopped()) return null
+        } else device.queue.writeBuffer(settings, 31 * 4, new Float32Array([0]))
+      }
       let resumed = false
       for (let attempt = 0; ; attempt++) {
         const result = await compute(y, count, indices)
         if (stopped()) return null
         let missing = 0
+        // 全画面の結果から補正リストを作る場合も、入力の並びを途中で変えない。
+        const request = indices
         for (let i = 0; i < count; i++) {
-          const pixel = indices && attempt ? indices[i] : i
+          const pixel = request ? request[i] : i
           const value = result[i]
           if (!value) {
             indices ??= new Uint32Array(count)
@@ -389,10 +413,17 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         }
         read.unmap()
         if (!missing) break
-        // 未確定画素が少なくても、非発散域では画素ごとの参照再構築が高くつく。
-        // 104 ビット版は少数でも GPU で補正する。桁数が多い場合は転送と乗算のコストを考慮する。
-        if (fixed && !fixedActive && (compactFixed || missing * samples * samples >= 1024 || missing > count / 4)) {
+        // 省桁で保証できなかった画素は元の桁数へ戻す。
+        if (activeFixed?.checked) {
           await switchToFixed()
+          if (stopped()) return null
+          indices = indices.subarray(0, missing)
+          count = missing
+          continue
+        }
+        // 104 ビット版は少数でも GPU で補正する。桁数が多い場合は転送と乗算のコストを考慮する。
+        if (fixed && !activeFixed && (compactFixed || missing * samples * samples >= 1024 || missing > count / 4)) {
+          await switchToFixed(missing >= 4096 ? checkedFixed ?? fixed : fixed)
           if (stopped()) return null
           if (fixed.multiple === 1 && missing > count / (compactFixed ? 2 : 16)) {
             indices = null
@@ -423,7 +454,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         // 少数のサンプルなら参照の準備と GPU の再起動より CPU の補完が速い。
         if (
           !resumed &&
-          !fixedActive &&
+          !activeFixed &&
           attempt < 3 &&
           missing * samples * samples >= 4096 &&
           (attempt === 0 || missing < count * 0.9) &&
@@ -462,8 +493,8 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         }
         break
       }
-      if (indices && y + rows < h) {
-        fixedActive = false
+      if ((indices || activeFixed?.checked) && y + rows < h) {
+        activeFixed = null
         pipeline = primary
         group = upload(reference)
       }

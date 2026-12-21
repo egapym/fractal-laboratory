@@ -52,7 +52,7 @@ export function quadraticAxes(deep, { digits }) {
   return axes
 }
 
-export function quadraticShader({ digits, variant, mask, multiple = 1 }, record = false) {
+export function quadraticShader({ digits, variant, mask, multiple = 1, checked = false }, record = false) {
   const indices = Array.from({ length: digits }, (_, k) => k)
   const foldImag = variant === 'fold_imag_conjugate'
   const fold = foldImag || variant.startsWith('burning_ship')
@@ -65,11 +65,23 @@ export function quadraticShader({ digits, variant, mask, multiple = 1 }, record 
   }
   // 前の反復の符号は、上位桁がゼロなら最初の非ゼロ桁から求める。
   const head = `vec2f(z0)+(vec2f(z1)+vec2f(z2)*0x1p-13)*0x1p-13`
+  // 省桁版は丸め誤差を画素ごとに追う。初期座標と各複素積の差を含め、短い版と
+  // 本来の桁数の軌道の間を囲う。絶対値による折り返しは距離を拡大しない。
+  // 桁の単位そのものは f32 の非正規数なので、誤差上限の 128 倍を直接リテラルにする。
+  const rounding = `0x1p-${bits * (digits - 1) - 7}`
   lines.push(`var point=${head};
+    ${checked ? `var error=${rounding};
+    let failed=vec4f(-1);
+    let initialQ=dot(point,point);
+    var magnitude=sqrt(initialQ);
+    if(abs(initialQ-params[11])<=1e-6*max(1.0,initialQ)){return failed;}` : ''}
     ${record ? 'savePoint(0u,point);' : ''}
     ${multiple === 1 ? '' : 'if(abs(dot(point,point)-params[11])<=1e-5*params[11]){return vec4f(-1);}'}
     if(dot(point,point)>params[11]){return vec4f(4,point,dot(point,point));}
-    for(var n=0u;n<u32(params[12]);n++){`)
+    for(var n=0u;n<u32(params[12]);n++){
+    ${checked ? `// 下位桁の積の切り捨て、繰り上げ、座標の差に余裕を持たせる。
+    error=(2.0*magnitude+1e-5+error)*error+${rounding};
+    if(!(error<1e-4)){return failed;}` : ''}`)
   if (fold) {
     lines.push('var leading=z0;')
     for (const k of indices.slice(1)) lines.push(`leading=select(leading,z${k},leading==vec2i(0));`)
@@ -93,7 +105,18 @@ export function quadraticShader({ digits, variant, mask, multiple = 1 }, record 
     ${record ? 'savePoint(n+1u,point);' : ''}
     let q=dot(point,point);
     ${multiple === 1 ? '' : 'if(abs(q-params[11])<=1e-5*params[11] || (q>params[11] && any(abs(point)<vec2f(1e-13)))){return vec4f(-1);}'}
-    if(q>params[11]){return vec4f(f32(n+4u),point,q);}
+    ${checked ? `magnitude=sqrt(q);
+    let qError=(4.0*magnitude+2.0*error)*error+1e-6*max(1.0,q);
+    if(abs(q-params[11])<=qError){return failed;}
+    if(q>params[11]){
+      if(min(abs(point.x),abs(point.y))<=error+1e-6){return failed;}
+      if(params[32]>0.0 && q>1.0){
+        let low=log2(log2(q-qError))-1.0;
+        let high=log2(log2(q+qError))-1.0;
+        if(ceil(low)!=ceil(high) || u32(255.0*(1.0-fract(low)))!=u32(255.0*(1.0-fract(high)))){return failed;}
+      }
+      return vec4f(f32(n+4u),point,q);
+    }` : 'if(q>params[11]){return vec4f(f32(n+4u),point,q);}'}
     }
     return vec4f(2,0,0,0);`)
   return `

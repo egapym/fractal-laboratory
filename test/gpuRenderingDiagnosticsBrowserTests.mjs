@@ -10,7 +10,7 @@ import { encodeSettings } from '../settingsState.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 const result = document.getElementById('result')
-const views = ['deep-fold-imag', 'deep-fold-inside', 'deep-burning-ship']
+const views = ['deep-fold-imag', 'deep-fold-inside', 'deep-burning-ship', 'deep-fold-permalink']
 const stopped = () => false
 const common = {
   xOffset: 0, yOffset: 0, maxIter: 1000, escapeRadius: 4, smooth: true, supersampling: 0,
@@ -20,14 +20,14 @@ const common = {
 async function checkDeepZoom(device, name) {
   const spec = renderCases[name]
   const ship = name === 'deep-burning-ship'
-  const w = ship ? 1024 : 1012
-  const h = ship ? 640 : 636
+  const [w, h] = spec.viewportSize ?? (ship ? [1024, 640] : [1012, 636])
   const task = {
     ...common, w, h, frameWidth: w, frameHeight: h, iterationFunction: spec.expression,
     ...fixedZoomFrame(spec, w, h, FxP), readEscapeZ: false,
   }
   const gpu = await renderCustomDeepGpu(device, task, stopped)
-  if (gpu?.customCpuFallback || gpu?.values?.length !== w * h) throw new Error(name + ': missing GPU frame')
+  if (gpu?.customCpuFallback || gpu?.values?.length !== w * h || gpu.values.includes(0))
+    throw new Error(name + ': missing GPU frame or pixels')
 
   // 全画面の等間隔の標本に加え、以前縦縞が出た範囲を密に調べる。
   const points = []
@@ -36,7 +36,7 @@ async function checkDeepZoom(device, name) {
       for (let x = 400; x < 632; x += 4) points.push(y * w + x)
     }
   }
-  for (let i = 0; i < w * h; i += 349) points.push(i)
+  for (let i = 0; i < w * h; i += spec.viewportSize ? 79 : 349) points.push(i)
   const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
   const cpu = new MandelbrotCustom({ shouldStop: stopped })
   const expected = cpu.renderDeepSamples({ ...task, w: points.length, h: 1 }, i =>

@@ -2,6 +2,18 @@ const QUADRATIC = 'z*z+c'
 const SEED = 0x1badb002
 const QUERY_CAPACITY = 2048
 
+// 1174×936 のビューで Canvas Scale 50% にしたとき、UI が生成する原寸タスク。
+const FOLD_PERMALINK = {
+  deep: true, optIn: true, viewportSize: [377, 440],
+  fixedCenter: ['-2483089053600670858024081753640618445518', '7695794010052624730880538919912972066542'],
+  fixedScale: 133, fixedZoom: '18653753129858154942295601459465689474366708899711693744903609',
+  viewportFrame: {
+    precision: 132, requiredPrecision: 84,
+    topLeft: ["-1241544526800335429018397297351533086497","3847897005026312365432850825914739348802"],
+    bottomRight: ["-1241544526800335429005684456289085359021","3847897005026312365447688093998232717740"],
+  },
+}
+
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
   'mandelbrot-direct': {},
@@ -51,6 +63,8 @@ export const renderCases = {
   'deep-fold-inside': { type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c', deep: true, optIn: true,
     fixedCenter: ['-303406421815276121215380696', '905390769672494241204208111'], fixedScale: 90,
     fixedZoom: '263065934005544714012537121814993432' },
+  'deep-fold-permalink': { ...FOLD_PERMALINK, type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c' },
+  'deep-fold-permalink-mandelbrot': { ...FOLD_PERMALINK, route: 'mandelbrot' },
   'deep-burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c', deep: true, optIn: true,
     fixedCenter: ['-4707305793869401297105611545301504986', '-93804078832300246994209757403861620'], fixedScale: 121,
     fixedZoom: '813082245154623842945682061024066273280000000000000000' },
@@ -121,8 +135,8 @@ function settingsFor(spec, cpu, workload, maxIter) {
   // 画角を変えずに画素数を増やすため、ケースごとに縦横比を保つ。
   const size = Math.round((spec.deep ? 10 : periodSize ? 50 : standardSize ? 60 : 40) * (buddha ? 1 : Math.sqrt(workload)))
   return {
-    width: 16 * size,
-    height: (periodSize ? 12 : 9) * size,
+    width: spec.viewportSize ? Math.round(spec.viewportSize[0] * Math.sqrt(workload)) : 16 * size,
+    height: spec.viewportSize ? Math.round(spec.viewportSize[1] * Math.sqrt(workload)) : (periodSize ? 12 : 9) * size,
     maxIter: maxIter ?? (spec.fixedCenter ? 1000 : spec.deep ? 256 : periodSize ? 1000 : standardSize ? 384 : 256),
     center: spec.fixedCenter
       ? { x: Number(spec.fixedCenter[0]) / 2**spec.fixedScale, y: -Number(spec.fixedCenter[1]) / 2**spec.fixedScale }
@@ -333,6 +347,11 @@ async function createDeepBuddhabrot(path, settings, device) {
 
 // 計測と原寸の画素検査で同じ固定小数点座標を使う。縮小時も元の精度と 48 ビットの余裕を保つ。
 export function fixedZoomFrame(spec, width, height, FxP) {
+  if (spec.viewportSize?.[0] === width && spec.viewportSize?.[1] === height) {
+    const { precision, requiredPrecision, topLeft, bottomRight } = spec.viewportFrame
+    const corner = (point) => point.map((v) => new FxP(BigInt(v), precision))
+    return { frameTopLeft: corner(topLeft), frameBottomRight: corner(bottomRight), precision, requiredPrecision }
+  }
   const precision = spec.fixedScale
   const span = (2n << BigInt(2 * precision)) / BigInt(spec.fixedZoom)
   const corner = sign => spec.fixedCenter.map((v, i) =>
@@ -359,11 +378,10 @@ async function createRenderer(variant, spec, settings, device) {
     precision: 80, skipTopLeft: false,
     finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset && /\bconverge\s*\(/i.test(settings.iterationFunction)), z0: [0, 0],
   }
-  if (spec.deep) {
+  if (spec.fixedCenter) Object.assign(task, fixedZoomFrame(spec, width, height, fxp.FxP))
+  if (spec.deep && spec.route !== 'mandelbrot') {
     // 角の座標を先に Number へ丸めると表示範囲が消えるため、固定小数点で加減する。
-    if (spec.fixedCenter) {
-      Object.assign(task, fixedZoomFrame(spec, width, height, fxp.FxP))
-    } else {
+    if (!spec.fixedCenter) {
       const precision = 216
       const unit = 1n << BigInt(precision)
       const half = 2n * unit / 10n ** BigInt(spec.zoomPower ?? (spec.medium ? 6 : 45))
