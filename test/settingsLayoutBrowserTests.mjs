@@ -27,10 +27,10 @@ async function checkSettings(width, height, url) {
     const visibleJumps = () => [...navigation.querySelectorAll('button')].filter((button) => button.offsetHeight)
     const jumps = visibleJumps()
     const style = frame.contentWindow.getComputedStyle
-    const actionSpacing = style(get('applyCoords')).marginTop
+    const actionSpacing = get('applyCoords').getBoundingClientRect().top - get('coordZoom').getBoundingClientRect().bottom
     const toolbarStyle = style(doc.querySelector('.settings-toolbar'))
-    assert(toolbarStyle.paddingTop === actionSpacing && toolbarStyle.paddingBottom === actionSpacing,
-      'Uneven toolbar spacing')
+    assert(Math.abs(parseFloat(toolbarStyle.paddingTop) - actionSpacing) < 0.1 &&
+      Math.abs(parseFloat(toolbarStyle.paddingBottom) - actionSpacing) < 0.1, 'Uneven toolbar spacing')
     function checkShortcutSpacing() {
       const shortcuts = visibleJumps()
       for (const button of shortcuts) {
@@ -61,6 +61,37 @@ async function checkSettings(width, height, url) {
     const canvas = get('mandelbrot-canvas')
     const image = canvas.toDataURL()
     const rect = (id) => get(id).getBoundingClientRect()
+    assert(!scroll.querySelector('hr') && style(navigation).borderTopWidth === '0px' &&
+      style(navigation).borderBottomWidth === '0px' &&
+      style(doc.querySelector('.settings-status')).borderTopWidth === '0px',
+      'Settings separators should appear only between main sections')
+    const sectionDividers = [...scroll.querySelectorAll(':scope > section + section')]
+    assert(sectionDividers.length === 5 &&
+      sectionDividers.every((section) => style(section).borderTopWidth === '1px' &&
+        style(section).borderTopColor === style(get('panel-navigate')).borderTopColor),
+      'Settings section dividers should match Navigate')
+    const subheadings = [...scroll.querySelectorAll(':scope > section > h2:not(:first-of-type), #buddhabrot-controls > h2')]
+    assert(subheadings.length === 3 &&
+      subheadings.every((heading) => style(heading).borderTopWidth === '0px'),
+      'Settings subheadings should not have dividers')
+    const same = (a, b) => Math.abs(a - b) < 0.1
+    const sectionInset = rect('fractalType').left
+    for (const id of ['iterationFunction', 'max-iterations', 'canvas-scale', 'anim-speed', 'buddha-render', 'reset']) {
+      assert(same(rect(id).left, sectionInset), 'Settings content does not share its left edge: ' + id)
+    }
+    for (const [a, b] of [['coordX', 'coordY'], ['coordY', 'coordZoom']]) {
+      assert(same(rect(a).left, rect(b).left) && same(rect(b).top - rect(a).bottom, actionSpacing),
+        'Coordinate field alignment or spacing changed: ' + b)
+    }
+    const assertPair = (a, b) => {
+      const first = rect(a)
+      const second = rect(b)
+      assert(first.width > 0 && second.width > 0 && same(first.width, second.width) &&
+        same(first.bottom, second.bottom) && same(second.left - first.right, actionSpacing),
+        'Uneven field pair: ' + a + ' / ' + b)
+    }
+    assertPair('buddha-iterations', 'buddha-palette')
+    assertPair('buddhaMode', 'buddha-bandmode')
     const common = ['fractalType', 'max-iterations', 'z0-real', 'z0-imag', 'julia-toggle', 'resetPosition', 'save-image']
     const header = doc.querySelector('.settings-toolbar')
     assert(rect('iterationFunction').top >= rect('fractalType').bottom &&
@@ -196,7 +227,7 @@ async function checkSettings(width, height, url) {
       doc.querySelector('.settings-common').getBoundingClientRect().bottom - rect('resetPosition').bottom,
       apply.top - rect('coordZoom').bottom,
       rect('animation-panel').top - apply.bottom,
-      resetAll.top - scroll.querySelector(':scope > hr').getBoundingClientRect().bottom,
+      resetAll.top - rect('panel-trap').bottom,
       get('reset').parentElement.getBoundingClientRect().bottom - resetAll.bottom,
     ]
     assert(spacing >= 6 && gaps.every((gap) => Math.abs(gap - spacing) < 0.1), 'Uneven button spacing')
@@ -275,6 +306,16 @@ async function checkSettings(width, height, url) {
     get('trap-enabled').click()
     assert(Math.abs(rect('trap-enabled').top - switchTop) <= 1, 'Trap switch moved')
     assert(get('orbit-trap-panel').offsetHeight > 0, 'Custom trap hidden')
+    assertPair('ot-mode', 'ot-shape')
+    const initialShape = get('ot-shape').value
+    edit(get('ot-shape'), 'triangle', 'change')
+    assertPair('ot-size', 'ot-angle')
+    edit(get('ot-shape'), initialShape, 'change')
+    get('trap-editor').open = true
+    const trapEditor = rect('trap-editor')
+    assert(trapEditor.height > 0 && get('trap-editor').scrollWidth === get('trap-editor').clientWidth,
+      'Open trap editor overflowed')
+    get('trap-editor').open = false
     const mode = get('ot-mode').value
     edit(get('ot-mode'), 'distance_farthest', 'change')
     get('ot-reset').click()

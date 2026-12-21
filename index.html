@@ -250,7 +250,7 @@
         <div class="settings-scroll" tabindex="0">
           <section id="panel-explore" tabindex="-1">
             <!-- Julia モードで設定内に表示する Mandelbrot のプレビュー -->
-            <div id="julia-mb-preview-wrap" tabindex="-1" class="mb-2 row" hidden>
+            <div id="julia-mb-preview-wrap" tabindex="-1" class="row" hidden>
               <div class="col col-sm-12" id="julia-mb-preview-col">
                 <label class="col-form-label py-0" style="font-size: 0.82em; opacity: 0.7">Fractal View</label>
                 <!-- 全画面の Julia モードでは #mandelbrot-canvas-wrap をここに移す。 -->
@@ -459,7 +459,7 @@
                   <button
                     type="button"
                     id="reset-palette-density"
-                    class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                    class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                     title="Reset density"
                   >
                     ↺
@@ -491,7 +491,7 @@
                   <button
                     type="button"
                     id="reset-palette-rotate"
-                    class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                    class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                     title="Reset rotation"
                   >
                     ↺
@@ -523,12 +523,12 @@
           </section>
           <section id="panel-navigate" tabindex="-1">
             <h2>Navigate</h2>
-          <div>
-            <div class="mb-2 row align-items-center settings-coordinate-row">
-              <div class="col col-sm-2">
+          <div class="settings-field-stack">
+            <div class="settings-coordinate-row">
+              <div>
                 <label for="coordX">X（Real）</label>
               </div>
-              <div class="col col-sm-10">
+              <div>
                 <input
                   type="text"
                   id="coordX"
@@ -538,11 +538,11 @@
                 />
               </div>
             </div>
-            <div class="mb-2 row align-items-center settings-coordinate-row">
-              <div class="col col-sm-2">
+            <div class="settings-coordinate-row">
+              <div>
                 <label for="coordY">Y（Imaginary）</label>
               </div>
-              <div class="col col-sm-10">
+              <div>
                 <input
                   type="text"
                   id="coordY"
@@ -552,11 +552,11 @@
                 />
               </div>
             </div>
-            <div class="row align-items-center settings-coordinate-row">
-              <div class="col col-sm-2">
+            <div class="settings-coordinate-row">
+              <div>
                 <label for="coordZoom">Zoom</label>
               </div>
-              <div class="col col-sm-10">
+              <div>
                 <input
                   type="text"
                   id="coordZoom"
@@ -573,50 +573,54 @@
           </div>
           </section>
           <section id="animation-panel" tabindex="-1">
-            <div class="d-flex align-items-center">
+            <div class="settings-section-heading">
               <h2 class="m-0">Animation Settings</h2>
-              <button id="anim-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+              <button id="anim-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                 aria-label="Reset animation settings" title="Reset animation settings">↺</button>
             </div>
-            <div id="anim-controls" class="mt-2">
-              <label for="anim-speed" class="form-label mb-0 animation-range-label">
-                <span>Zoom speed</span><output id="anim-speed-value" class="animation-range-value">0.15</output>
-              </label>
-              <input id="anim-speed" type="range" class="form-range" min="0.03" max="0.60" step="0.01" value="0.15" />
-              <label for="anim-fps" class="form-label mb-0 animation-range-label">
-                <span>Frame rate</span><output id="anim-fps-value" class="animation-range-value">30 fps</output>
-              </label>
-              <input id="anim-fps" type="range" class="form-range" min="15" max="60" step="1" value="30" />
-              <div class="form-check form-switch mb-2">
+            <div id="anim-controls" class="settings-field-stack">
+              <div class="settings-range-field">
+                <label for="anim-speed" class="form-label mb-0 animation-range-label">
+                  <span>Zoom speed</span><output id="anim-speed-value" class="animation-range-value">0.15</output>
+                </label>
+                <input id="anim-speed" type="range" class="form-range" min="0.03" max="0.60" step="0.01" value="0.15" />
+              </div>
+              <div class="settings-range-field">
+                <label for="anim-fps" class="form-label mb-0 animation-range-label">
+                  <span>Frame rate</span><output id="anim-fps-value" class="animation-range-value">30 fps</output>
+                </label>
+                <input id="anim-fps" type="range" class="form-range" min="15" max="60" step="1" value="30" />
+              </div>
+              <div class="form-check form-switch">
                 <input id="anim-auto-adjust" class="form-check-input" type="checkbox" role="switch" aria-controls="anim-iteration-settings" />
                 <label class="form-check-label" for="anim-auto-adjust">Auto adjust iterations &amp; density</label>
               </div>
-              <div id="anim-iteration-settings" class="d-none mb-2">
+              <div id="anim-iteration-settings" class="d-none">
                 <label for="anim-min-iterations" class="form-label mb-1">Minimum iterations</label>
                 <input id="anim-min-iterations" type="number" class="form-control form-control-sm" min="1" step="1" placeholder="1000" aria-describedby="anim-iteration-help" />
                 <div id="anim-iteration-help" class="form-text">Empty: 1000. Maximum: target Max iterations. Density: analyzed starting value to target.</div>
               </div>
-              <div class="d-flex gap-1 mb-2">
+              <div class="settings-action-row">
                 <button id="anim-prepare" type="button" class="btn btn-primary btn-sm flex-fill">Prepare</button>
                 <button id="anim-play" type="button" class="btn btn-success btn-sm flex-fill" disabled>Play</button>
               </div>
-              <div id="anim-progress-row" class="d-none d-flex align-items-center gap-2">
+              <div id="anim-progress-row" class="d-none settings-action-row">
                 <progress id="anim-progress" class="flex-grow-1" max="100" value="0" aria-label="Animation preparation progress"></progress>
                 <output id="anim-progress-value">0%</output>
               </div>
-              <div id="anim-status" class="small mt-1" role="status" aria-live="polite"></div>
             </div>
+            <div id="anim-status" class="small" role="status" aria-live="polite"></div>
           </section>
           <section id="panel-buddha" tabindex="-1">
-            <div class="d-flex align-items-center">
+            <div class="settings-section-heading">
               <h2 class="m-0">Buddhabrot</h2>
-              <button id="buddha-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+              <button id="buddha-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                 aria-label="Reset Buddhabrot settings" title="Reset Buddhabrot settings">↺</button>
             </div>
           <!-- Buddhabrot の操作項目 -->
-          <div id="buddhabrot-section" class="mt-2">
-            <div id="buddhabrot-controls" class="mb-2 g-1">
-              <div class="mb-2 row">
+          <div id="buddhabrot-section">
+            <div id="buddhabrot-controls" class="settings-field-stack">
+              <div class="row">
                 <div class="col-12 action-col action-col--render">
                   <button
                     id="buddha-render"
@@ -627,7 +631,7 @@
                   </button>
                 </div>
               </div>
-              <div class="mb-2 row">
+              <div class="row">
                 <div class="col-12">
                   <div class="settings-grid buddha-switches">
                     <div>
@@ -671,8 +675,8 @@
                   </div>
                 </div>
                 <div class="col-12">
-                  <div class="d-flex align-items-end gap-3">
-                    <div style="flex: 1">
+                  <div class="settings-field-pair">
+                    <div>
                       <label for="buddha-iterations" class="col-form-label py-0 d-block">Samples</label>
                       <input
                         id="buddha-iterations"
@@ -683,7 +687,7 @@
                         title="Total number of orbit samples for Buddhabrot rendering. More samples = higher quality but longer render time"
                       />
                     </div>
-                    <div style="flex: 1">
+                    <div>
                       <label for="buddha-palette" class="col-form-label py-0 d-block">Palette</label>
                       <select
                         id="buddha-palette"
@@ -696,17 +700,17 @@
                   </div>
                 </div>
               </div>
-              <div id="buddha-custom-panel" class="d-none border rounded p-2 mb-2 settings-outline-panel">
-                <div class="palette-panel-heading mb-1 fw-semibold d-flex align-items-center">
+              <div id="buddha-custom-panel" class="d-none border rounded settings-outline-panel settings-field-stack">
+                <div class="palette-panel-heading fw-semibold settings-action-row">
                   <span>Colors</span>
-                  <button id="buddha-colors-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2" aria-label="Reset Buddhabrot colors" title="Reset colors">↺</button>
+                  <button id="buddha-colors-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset" aria-label="Reset Buddhabrot colors" title="Reset colors">↺</button>
                 </div>
                 <div id="buddha-custom-colors" class="palette-color-fields"></div>
               </div>
-              <div class="mb-2 row">
+              <div class="row">
                 <div class="col-12">
-                  <div class="d-flex align-items-end gap-3">
-                    <div style="flex: 1">
+                  <div class="settings-field-pair">
+                    <div>
                       <label for="buddhaMode" class="col-form-label py-0 d-block">Buddhabrot Mode</label>
                       <select
                         id="buddhaMode"
@@ -717,7 +721,7 @@
                         <option value="antibuddha">Anti-Buddhabrot</option>
                       </select>
                     </div>
-                    <div style="flex: 1">
+                    <div>
                       <label for="buddha-bandmode" class="col-form-label py-0 d-block">Band Mode</label>
                       <select
                         id="buddha-bandmode"
@@ -731,8 +735,8 @@
                   </div>
                 </div>
                 <div class="col-12">
-                  <div class="d-flex align-items-end gap-3">
-                    <div style="flex: 1">
+                  <div class="settings-field-pair">
+                    <div>
                       <label for="buddha-sampling-range" class="col-form-label py-0 d-block">Sampling Range</label>
                       <select
                         id="buddha-sampling-range"
@@ -743,9 +747,9 @@
                         <option value="initial">Initial View</option>
                       </select>
                     </div>
-                    <div style="flex: 1">
+                    <div>
                       <label for="buddha-fixed-samples" class="col-form-label py-0 d-block">Fixed Samples</label>
-                      <div class="d-flex align-items-center gap-2 py-1">
+                      <div class="settings-action-row py-1">
                         <div class="form-check form-switch m-0">
                           <input id="buddha-fixed-samples" class="form-check-input" type="checkbox" role="switch"
                             title="Available with Continuous OFF: lock the previous render's sampled coordinates while panning or zooming. Render Buddhabrot reuses the seed. Use Regenerate seed to choose a new one." />
@@ -760,14 +764,14 @@
                 </div>
               </div>
               <h2>Tone adjustments</h2>
-              <div class="mb-2 row settings-sliders">
+              <div class="row settings-sliders">
                 <div class="col col-sm-6">
                   <div class="d-flex align-items-center">
                     <label for="buddha-brightness" class="col-form-label py-0">Buddhabrot Brightness: <span id="buddha-brightness-value" class="buddha-value">1.0</span></label>
                     <button
                       type="button"
                       id="reset-buddha-brightness"
-                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                       title="Reset brightness"
                     >
                       ↺
@@ -790,7 +794,7 @@
                     <button
                       type="button"
                       id="reset-buddha-gamma"
-                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                       title="Reset gamma"
                     >
                       ↺
@@ -808,7 +812,7 @@
                   />
                 </div>
               </div>
-              <div class="mb-2 row settings-sliders">
+              <div class="row settings-sliders">
                 <div class="col-6">
                   <div class="d-flex align-items-center">
                     <label for="buddha-point-batch-size" class="col-form-label py-0"
@@ -817,7 +821,7 @@
                     <button
                       type="button"
                       id="reset-buddha-point-batch-size"
-                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                       title="Reset points per batch"
                     >
                       ↺
@@ -842,7 +846,7 @@
                     <button
                       type="button"
                       id="reset-buddha-draw-speed"
-                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+                      class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                       title="Reset render slowdown"
                     >
                       ↺
@@ -865,19 +869,19 @@
           <!-- /#buddhabrot-section -->
           </section>
           <section id="panel-trap" tabindex="-1">
-            <div class="d-flex align-items-center mb-2">
+            <div class="settings-section-heading">
               <h2 class="m-0"><label for="trap-enabled">Orbit Trap</label></h2>
-              <button id="ot-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset ms-2"
+              <button id="ot-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                 aria-label="Reset Orbit Trap settings" title="Reset Orbit Trap settings">↺</button>
               <div class="form-check form-switch ms-auto mb-0">
                 <input id="trap-enabled" type="checkbox" role="switch" class="form-check-input" />
               </div>
             </div>
             <p class="form-text">Color orbits by their distance to a shape. Turn off to restore the previous palette.</p>
-<div id="orbit-trap-panel" class="d-none mb-2">
-  <div id="trap-presets" class="editor-actions mb-2" role="group" aria-label="Orbit Trap"></div>
+<div id="orbit-trap-panel" class="d-none settings-field-stack">
+  <div id="trap-presets" class="editor-actions" role="group" aria-label="Orbit Trap"></div>
   <!-- 行1: Mode / Shape -->
-  <div class="mb-2 row g-2" id="ot-primary-controls-row">
+  <div class="row align-items-end" id="ot-primary-controls-row">
     <div class="col-6">
       <label for="ot-mode" class="col-form-label py-0" style="font-size:0.8em">Mode</label>
       <select id="ot-mode" class="form-select form-select-sm py-0" title="Choose the orbit trap mode">
@@ -905,7 +909,7 @@
   </div>
 
   <!-- 行2: Size / Angle -->
-  <div class="mb-2 row g-2" id="ot-secondary-controls-row">
+  <div class="row align-items-end" id="ot-secondary-controls-row">
     <div class="col-6" id="ot-size-group">
       <label for="ot-size" class="col-form-label py-0" style="font-size:0.8em">Size</label>
       <input id="ot-size" type="number" class="form-control form-control-sm py-0" value="0.5" step="0.1" min="0"
@@ -919,7 +923,7 @@
   </div>
 
   <!-- 行3: Center X / Y -->
-  <div class="mb-2 row g-2" id="ot-center-group">
+  <div class="row align-items-end" id="ot-center-group">
     <div class="col-6">
       <label for="ot-tx" class="col-form-label py-0" style="font-size:0.8em">Center X</label>
       <input id="ot-tx" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
@@ -933,7 +937,7 @@
   </div>
 
   <!-- 行4: Threshold / Start Iter (DISTANCE_FARTHEST / DISTANCE_AVERAGE / CAPTURE_FIRST) -->
-  <div class="mb-2 row g-2" id="ot-threshold-group">
+  <div class="row align-items-end" id="ot-threshold-group">
     <div class="col-6">
       <label for="ot-threshold" class="col-form-label py-0" style="font-size:0.8em">Threshold</label>
       <input id="ot-threshold" type="number" class="form-control form-control-sm py-0" value="0.5" step="0.05" min="0"
@@ -947,7 +951,7 @@
   </div>
 
   <!-- 行5: N-th Step (CAPTURE_STEP のみ表示) -->
-  <div class="mb-2 row g-2 d-none" id="ot-step-group">
+  <div class="row align-items-end d-none" id="ot-step-group">
     <div class="col-6">
       <label for="ot-capture-step" class="col-form-label py-0" style="font-size:0.8em">N-th Step</label>
       <input id="ot-capture-step" type="number" class="form-control form-control-sm py-0" value="1" step="1" min="1"
@@ -956,12 +960,12 @@
   </div>
 
   <!-- 行6: Bitmap画像選択 (BITMAP のみ表示) -->
-  <div class="mb-2 row g-2 d-none" id="ot-bitmap-group">
+  <div class="row align-items-end d-none" id="ot-bitmap-group">
     <div class="col-12">
       <label for="ot-bitmap-file" class="col-form-label py-0 d-block" style="font-size:0.8em">
         Bitmap Image
       </label>
-      <div class="d-flex align-items-center gap-2">
+      <div class="settings-action-row">
         <input id="ot-bitmap-file" type="file" class="form-control form-control-sm py-0" accept="image/*"
           title="Choose an image to map onto the rectangular orbit trap" />
         <canvas id="ot-bitmap-preview" width="40" height="40" class="border rounded d-none"
@@ -975,8 +979,8 @@
   </div>
   <details id="trap-editor" class="palette-editor">
     <summary>Palette editor</summary>
-    <div class="mb-2">
-      <div id="ot-pattern-settings" class="mb-2">
+    <div class="settings-field-stack">
+      <div id="ot-pattern-settings">
         <div class="palette-color-fields align-items-end d-none" data-orbit-color-pattern="cosine_rgb">
           <div class="orbit-trap-cycle-field">
             <label for="ot-cosine-rgb-cycles">Cycles</label>
@@ -995,7 +999,7 @@
           <div id="ot-tia-colors" class="palette-color-fields"></div>
         </div>
       </div>
-      <div class="palette-color-fields flex-column align-items-start gap-1">
+      <div class="palette-color-fields flex-column align-items-start">
         <div id="ot-bitmap-bg-color-group" class="d-none">
           <label for="ot-bitmap-bg-color">Background</label>
           <input id="ot-bitmap-bg-color" type="color" class="form-control form-control-color form-control-sm p-1"
@@ -1009,7 +1013,6 @@
 </div>
 <!-- /orbit-trap-panel -->
           </section>
-            <hr class="mb-0" />
             <div class="settings-reset">
               <button
                 id="reset"

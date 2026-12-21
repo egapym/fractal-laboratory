@@ -196,9 +196,12 @@ html.embedded-mode #mandelbrot-canvas {
   white-space: pre-wrap;
 }
 
-/* 設定欄全体を少しだけコンパクトに見せる */
+/* 狭い画面ですでに使っている余白を設定欄全体の基準にする。 */
 #settings {
-  --action-spacing: .65rem;
+  --settings-label-gap: .25rem;
+  --settings-gap: .375rem;
+  --settings-inset: .625rem;
+  --settings-editor-inset: .5rem;
   display: flex;
   flex-direction: column;
   flex: none;
@@ -217,12 +220,8 @@ html.embedded-mode #mandelbrot-canvas {
   display: flex;
   align-items: center;
   flex: none;
-  gap: .5rem;
-  padding: .65rem .85rem;
-}
-
-.settings-toolbar {
-  padding-block: var(--action-spacing);
+  gap: var(--settings-gap);
+  padding: var(--settings-gap) var(--settings-inset);
 }
 
 #settings #fractalType {
@@ -280,8 +279,8 @@ html.embedded-mode #mandelbrot-canvas {
 
 .settings-common, .settings-grid {
   display: grid;
-  column-gap: .65rem;
-  row-gap: .25rem;
+  column-gap: var(--settings-gap);
+  row-gap: var(--settings-label-gap);
   grid-template-columns: minmax(0, 1fr) minmax(7rem, 1.35fr) minmax(0, 1.45fr);
 }
 
@@ -292,27 +291,30 @@ html.embedded-mode #mandelbrot-canvas {
 .settings-common {
   flex: none;
   grid-template-columns: 1fr 1.65fr;
-  padding: 0 .85rem var(--action-spacing);
+  padding: 0 var(--settings-inset) var(--settings-gap);
 }
 
 .settings-common > #resetPosition {
   grid-column: 1 / -1;
   /* グリッドの行間を含めて、ボタンの上下の余白をそろえる。 */
-  margin-top: calc(var(--action-spacing) - .25rem);
+  margin-top: calc(var(--settings-gap) - var(--settings-label-gap));
 }
 
-#panel-navigate {
-  padding-bottom: var(--action-spacing);
+.settings-field-stack {
+  display: grid;
+  gap: var(--settings-gap);
 }
 
-#applyCoords {
-  display: block;
-  margin-top: var(--action-spacing);
+.settings-section-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--settings-gap);
+  margin-block-end: var(--settings-gap);
 }
 
 .settings-reset {
   display: flex;
-  padding-block: var(--action-spacing);
+  padding-block: var(--settings-gap);
 }
 
 /* 同じ段のラベルが折り返しても、入力欄とスイッチの中心線を合わせる。 */
@@ -338,7 +340,6 @@ html.embedded-mode #mandelbrot-canvas {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   background: var(--bs-tertiary-bg);
-  border-block: 1px solid var(--bs-border-color);
 }
 
 .settings-jumps button {
@@ -411,12 +412,18 @@ html.embedded-mode #mandelbrot-canvas {
   min-height: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  padding-inline: .85rem;
+  padding-inline: var(--settings-inset);
 }
 
 .settings-scroll > section {
-  padding-block: .85rem;
+  padding-block: var(--settings-gap);
   outline: none;
+}
+
+/* 見出しの前後だけ余白を足し、入力欄同士の間隔は変えない。 */
+.settings-scroll > section > :is(h2, .settings-section-heading),
+#buddhabrot-controls > h2 {
+  padding-block: .25rem;
 }
 
 .settings-scroll > section:focus-visible h2:first-of-type {
@@ -436,8 +443,8 @@ html.embedded-mode #mandelbrot-canvas {
 .canvas-size-setting {
   display: grid;
   justify-items: start;
-  gap: .25rem;
-  margin-top: .5rem;
+  gap: var(--settings-label-gap);
+  margin-block-start: var(--settings-gap);
 }
 
 .canvas-size-setting .form-select {
@@ -459,6 +466,7 @@ html.embedded-mode #mandelbrot-canvas {
 .settings-sliders > div > div:first-child {
   align-self: stretch;
   justify-content: space-between;
+  gap: var(--settings-label-gap);
 }
 
 #buddhabrot-controls .buddha-value {
@@ -466,7 +474,7 @@ html.embedded-mode #mandelbrot-canvas {
   font-variant-numeric: tabular-nums;
 }
 
-#buddhabrot-controls .d-flex:has(> #buddha-regenerate-seed) {
+#buddhabrot-controls .settings-action-row:has(> #buddha-regenerate-seed) {
   min-height: 2.15rem;
 }
 
@@ -482,7 +490,7 @@ html.embedded-mode #mandelbrot-canvas {
 #settings h2 {
   font-size: .94rem;
   font-weight: 630;
-  margin: 1.25rem 0 .75rem;
+  margin: var(--settings-editor-inset) 0 var(--settings-gap);
 }
 
 #settings h2:first-child {
@@ -490,8 +498,9 @@ html.embedded-mode #mandelbrot-canvas {
 }
 
 #settings .row {
-  --bs-gutter-x: .75rem;
-  row-gap: .5rem;
+  --bs-gutter-x: var(--settings-gap);
+  --bs-gutter-y: 0;
+  row-gap: var(--settings-gap);
 }
 
 #settings .d-flex > div {
@@ -500,7 +509,7 @@ html.embedded-mode #mandelbrot-canvas {
 
 #settings .col-form-label {
   width: auto;
-  margin-bottom: .25rem;
+  margin-bottom: var(--settings-label-gap);
 }
 
 #settings .form-control:not([type=color]), #settings .form-select {
@@ -512,7 +521,6 @@ html.embedded-mode #mandelbrot-canvas {
 }
 
 .settings-status {
-  border-top: 1px solid var(--bs-border-color);
   background: var(--bs-tertiary-bg);
   font-size: .8rem;
   min-height: 1.75rem;
@@ -559,14 +567,8 @@ html.embedded-mode #mandelbrot-canvas {
   }
 }
 
-#settings .mb-2 {
-  margin-bottom: .85rem !important;
-}
-
-/* 設定欄内の区切り線も詰める */
-#settings hr {
-  margin-top: 0.5rem;
-  margin-bottom: 0.5rem;
+.settings-scroll > hr {
+  margin: 0;
 }
 
 /* トグルとラベルを縦中央でそろえる */
@@ -575,7 +577,7 @@ html.embedded-mode #mandelbrot-canvas {
   align-items: center;
   min-height: 0;
   padding-left: 0;
-  gap: 4px;
+  gap: var(--settings-label-gap);
 }
 
 #settings .form-check.form-switch .form-check-input {
@@ -786,10 +788,6 @@ kbd {
 }
 
 @media (max-width: 959px) {
-  #quick-formula, .settings-common, .settings-toolbar, .settings-scroll, .settings-status {
-    padding-inline: .625rem;
-  }
-
   #settings #fractalType {
     padding-inline: .375rem 1.4rem;
     background-position: right .25rem center;
@@ -801,12 +799,7 @@ kbd {
   }
 
   .settings-common, .settings-grid {
-    column-gap: .4rem;
     font-size: .8rem;
-  }
-
-  #settings {
-    --action-spacing: .375rem;
   }
 
 }
@@ -994,6 +987,10 @@ kbd {
   flex: none;
 }
 
+#julia-mb-preview-wrap {
+  margin-block-end: var(--settings-gap);
+}
+
 /* 高さが足りないときは数式も一緒にスクロールし、共通操作だけを固定する。 */
 @container settings (max-height: 540px) {
   .settings-body {
@@ -1007,7 +1004,7 @@ kbd {
     position: sticky;
     top: 0;
     z-index: 3;
-    padding-top: .25rem;
+    padding-top: var(--settings-label-gap);
     background: var(--bs-body-bg);
   }
 
@@ -1112,7 +1109,7 @@ kbd {
   }
 
   #julia-mb-preview-col {
-    padding: .5rem .625rem 0;
+    padding: var(--settings-gap) var(--settings-inset) 0;
   }
 
   /* 画面が低い場合もプレビュー全体を操作できるようにする。 */
@@ -1124,18 +1121,18 @@ kbd {
 
 #quick-formula {
   flex: none;
-  padding: 0 .85rem .65rem;
+  padding: 0 var(--settings-inset) var(--settings-gap);
 }
 
 #quick-formula > button {
-  margin-top: .35rem;
+  margin-block-start: var(--settings-label-gap);
 }
 
 .component-fields {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: .65rem;
+  gap: var(--settings-gap);
 }
 
 .component-fields > div {
@@ -1148,17 +1145,17 @@ kbd {
   background: var(--bs-primary-bg-subtle) !important;
 }
 
-#panel-trap h2, #panel-trap h3, #custom-heading {
+#settings h3 {
   font-size: 1rem;
   font-weight: 600;
-  margin: 0;
+  margin: 0 0 var(--settings-gap);
 }
 
 .swatches {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.8rem), 1fr));
-  gap: .375rem;
-  margin-bottom: .75rem;
+  gap: var(--settings-gap);
+  margin-block-end: var(--settings-gap);
 }
 
 .swatches button {
@@ -1177,7 +1174,7 @@ kbd {
 }
 
 .swatches canvas {
-  margin-bottom: .25rem;
+  margin-block-end: var(--settings-label-gap);
   display: block;
   width: 100%;
   height: 1.5rem;
@@ -1190,7 +1187,6 @@ kbd {
 
 #palette-previews {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-bottom: .375rem;
 }
 
 #palette-previews canvas {
@@ -1206,13 +1202,13 @@ kbd {
 }
 
 #editing-name {
-  margin-inline-start: .5rem;
+  margin-inline-start: var(--settings-label-gap);
   font-weight: normal;
 }
 
 .palette-editor {
-  margin-block: .65rem;
-  padding: .6rem;
+  margin-block: var(--settings-gap);
+  padding: var(--settings-editor-inset);
   border: 1px solid var(--bs-border-color);
   border-radius: .45rem;
 }
@@ -1222,14 +1218,19 @@ kbd {
   cursor: pointer;
 }
 
-.palette-editor[open] summary, #panel-trap h3, #custom-heading {
-  margin-bottom: .6rem;
+.palette-editor[open] summary {
+  margin-block-end: var(--settings-gap);
+}
+
+.settings-field-stack > :is(.palette-editor, .editor-actions),
+#ot-color-pattern-group .swatches {
+  margin-block: 0;
 }
 
 #palette-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
-  gap: .5rem;
+  gap: var(--settings-gap);
   font-size: .85rem;
 }
 
@@ -1250,13 +1251,13 @@ kbd {
   display: block;
   width: 100%;
   border-radius: .4rem;
-  margin-block: .65rem;
+  margin-block: var(--settings-gap);
 }
 
 #rgb-channels, .editor-actions {
   display: flex;
-  gap: .375rem;
-  margin-block: .6rem;
+  gap: var(--settings-gap);
+  margin-block: var(--settings-gap);
   flex-wrap: wrap;
 }
 
@@ -1291,8 +1292,8 @@ kbd {
   display: grid;
   grid-template-columns: minmax(6rem, 35%) minmax(0, 1fr) 4.6rem;
   align-items: center;
-  gap: .45rem;
-  margin-block: .6rem;
+  gap: var(--settings-gap);
+  margin-block: var(--settings-gap);
   font-size: .8125rem;
 }
 
@@ -1302,6 +1303,7 @@ kbd {
 
 .color-adjustments > div {
   justify-content: space-between;
+  gap: var(--settings-label-gap);
 }
 
 #settings .editor-actions .btn {
@@ -1318,6 +1320,7 @@ kbd {
 
 /* 共通の設定背景が見えるようにパネルを透明にし、枠線にアクセント色を使う。 */
 .settings-outline-panel {
+  padding: var(--settings-editor-inset);
   background: transparent !important;
   border-width: 1px !important;
   border-style: solid !important;
@@ -1331,11 +1334,12 @@ kbd {
 .palette-color-fields {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--settings-gap);
 }
 
 .palette-color-fields label {
   display: block;
+  margin-block-end: var(--settings-label-gap);
   font-size: 0.8em;
 }
 
@@ -1347,10 +1351,45 @@ kbd {
   width: 5rem;
 }
 
+.settings-action-row {
+  display: flex;
+  align-items: center;
+  gap: var(--settings-gap);
+}
+
+.settings-field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--settings-gap);
+  align-items: end;
+}
+
+.settings-range-field {
+  display: grid;
+  gap: var(--settings-label-gap);
+}
+
+#anim-controls > .form-check,
+#anim-controls > .settings-range-field .form-range {
+  margin-block-end: 0;
+}
+
+#anim-status:not(:empty) {
+  margin-block-start: var(--settings-gap);
+}
+
+#panel-trap > .form-text {
+  margin: 0 0 var(--settings-gap);
+}
+
+#buddhabrot-controls > h2 {
+  margin: var(--settings-label-gap) 0 0;
+}
+
 #animation-panel .animation-range-label {
   display: flex;
   align-items: baseline;
-  gap: 0.25rem;
+  gap: var(--settings-label-gap);
 }
 
 #animation-panel .animation-range-value {
@@ -1480,8 +1519,8 @@ kbd {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.5rem;
-  margin-block: 0.35rem;
+  gap: var(--settings-label-gap) var(--settings-gap);
+  margin-block: var(--settings-label-gap);
   padding: 0.2rem 0.45rem;
   border-inline-start: 2px solid currentColor;
   font-size: 0.85rem;
@@ -1613,13 +1652,11 @@ kbd {
   }
 }
 
-#settings .settings-coordinate-row {
+.settings-coordinate-row {
   display: grid;
-  grid-template-columns: 7.25rem minmax(0, 1fr);
-}
-
-#settings .settings-coordinate-row > div {
-  width: auto;
+  grid-template-columns: calc(7.25rem - var(--settings-gap)) minmax(0, 1fr);
+  gap: var(--settings-gap);
+  align-items: center;
 }
 
 /* ============================================================
