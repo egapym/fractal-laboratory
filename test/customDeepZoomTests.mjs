@@ -5,6 +5,7 @@ import { fixedFormula } from '../customFixedFormula.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
 import { makeDelta, perturbationProgram } from '../customPerturbation.mjs'
+import { fixedQuadratic, quadraticAxes } from '../customQuadraticGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
@@ -273,7 +274,15 @@ test('動的な履歴と入れ子の分岐で高精度の直接評価に一致�
     const expected = await renderer.process({ ...task, directOnly: true })
     const actual = await renderer.process(task)
     for (const key of ['values', 'signs', 'smooth']) assert.deepEqual(actual[key], expected[key], formula)
-    if (deep.program.dynamic) assert.equal(canPerturbOnGpu({ ...task, maxIter: 2049 }), false)
+    if (deep.program.dynamic) {
+      for (const maxIter of [2048, 2049, 3000]) {
+        const long = { ...task, maxIter }
+        assert.ok(canPerturbOnGpu(long))
+        const gpu = new CustomDeepZoom(long, context.shouldStop, true)
+        assert.equal(gpu.bufferedHistory, maxIter > 2048)
+        assert.equal(gpu.historySize, maxIter > 2048 ? 0 : 2048)
+      }
+    }
   }
 })
 
@@ -310,4 +319,57 @@ test('浮動小数点範囲を超えるズームで GPU 用の画素間隔を正
   assert.equal(deep.step[0], 0)
   assert.ok(Math.fround(deep.scaledStep[0]) > 0 && Math.fround(deep.scaledStep[1]) < 0)
   assert.equal(new CustomDeepZoom(task, context.shouldStop).references.length, 0)
+})
+
+test('虚部だけを折り返す二次式は実部の符号と軸をまたいだ差分を維持する', () => {
+  const formula = '(Re(z) - i*|Im(z)|)^2 + c'
+  const iterate = compileIterationFunction(formula)
+  for (const x of [-1, 1]) {
+    for (const y of [-0.5, 0.5]) assert.deepEqual([...iterate(x, y, 0, 0)], [0.75, -x])
+  }
+  const task = { ...scene(formula, -1.9, 0, 7), precision: 87, requiredPrecision: 39, maxIter: 60 }
+  const deep = new CustomDeepZoom(task, context.shouldStop)
+  assert.equal(fixedQuadratic(deep).digits, 9)
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const actual = deep.sample(x, y)
+      const expected = deep.direct(x, y)
+      assert.equal(actual[0], expected[0])
+      assert.ok(Math.abs(actual[3] - expected[3]) < 1e-8)
+    }
+  }
+})
+
+test('GPU の継続計算を 72 ビットで止めず、固定小数点の各桁からサブピクセルを復元できる', () => {
+  for (const requiredPrecision of [72, 73, 90, 140, 200, 300, 1200]) {
+    const task = { ...scene('(|Re(z)| - i*|Im(z)|)^2 + c', -1.77, 0.03), requiredPrecision, supersampling: 2 }
+    const deep = new CustomDeepZoom(task, context.shouldStop, true)
+    assert.ok(deep.allowResume)
+    const fixed = fixedQuadratic(deep)
+    if (requiredPrecision > 225) {
+      assert.equal(fixed, null)
+      continue
+    }
+    assert.equal(fixed.variant, 'burning_ship_conjugate')
+    const axes = quadraticAxes(deep, fixed)
+    const digits = fixed.digits
+    for (const axis of [0, 1]) {
+      for (let i = 0; i < 16; i++) {
+        const offset = (4 + axis * 16 + i) * digits
+        const value = axes.slice(offset, offset + digits).reduce((a, b) => (a << 13n) + BigInt(b), 0n)
+        const sample = (i + 0.5) / 2
+        assert.equal(value, deep.coordinate(sample, sample)[axis] >> BigInt(deep.precision - 13 * (digits - 1)))
+      }
+    }
+  }
+})
+
+test('特殊関数の参照が周期的なら 4096 反復を超えても局所モデルを使う', () => {
+  const task = { ...scene('z+arg(1+c)', 0, 0), maxIter: 5000 }
+  const deep = new CustomDeepZoom(task, context.shouldStop, true)
+  const reference = deep.references[0]
+  assert.equal(reference.orbit.length, 5001)
+  assert.equal(reference.steps[1], reference.steps[4999])
+  assert.notEqual(reference.steps[0], reference.steps[1])
+  assert.equal(deep.sample(1, 2)[0], deep.direct(1, 2)[0])
 })

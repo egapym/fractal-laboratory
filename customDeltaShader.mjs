@@ -1,5 +1,10 @@
 // 入力差分の指数を移動し、積の二次項だけ逆倍率を掛ける。係数は CPU の参照軌道から渡す。
-export function deltaShader({ ops, output, local, dynamic, comparisons }, historySize, extended = false) {
+export function deltaShader(
+  { ops, output, local, dynamic, comparisons },
+  historySize,
+  extended = false,
+  resume = false,
+) {
   if (local)
     return `
     fn delta(z:vec2f,c:vec2f,d:vec2f,dc:vec2f,scale:f32,inv:f32,n:u32,exponent:f32)->vec2f{
@@ -22,15 +27,26 @@ export function deltaShader({ ops, output, local, dynamic, comparisons }, histor
     storage.push(`var<private> past:array<${type},${length}>;`)
     save.push(`past[n%${length}u]=${stored};`)
   }
+  // 同じ反復番号の履歴を隣接させ、隣り合うスレッドの書き込みを連続させる。
+  const pastIndex = (n) => (historySize ? n : `lane+${n}*lanes`)
   if (dynamic) {
-    storage.push(`var<private> dynamicPast:array<${type},${historySize}>;`)
-    save.push(`dynamicPast[n]=${stored};`)
+    storage.push(
+      historySize
+        ? `var<private> dynamicPast:array<${type},${historySize}>;`
+        : `@group(0) @binding(4) var<storage,read_write> dynamicPast:array<${type}>;
+        var<private> lane:u32;
+        var<private> lanes:u32;`,
+    )
+    save.push(`dynamicPast[${pastIndex('n')}]=${stored};`)
   }
+  // 再開後は同じ履歴領域に絶対座標を格納する。それ以前の点だけ保存時の指数で復元する。
+  const direct = []
   const lines = ops.map(({ kind, a, b }, k) => {
     const i = k + 4
-    let value, delta
+    let value, delta, actual
     switch (kind) {
       case 'test':
+        direct.push(`let v${i}=v${a};`)
         return `let testIndex${i}=34u+2u*(n*${comparisons}u+${b}u);
           let part${i}=params[testIndex${i}];
           let shift${i}=clamp(params[testIndex${i}+1u]+exponent,-120.0,120.0);
@@ -38,6 +54,7 @@ export function deltaShader({ ops, output, local, dynamic, comparisons }, histor
           let d${i}=d${a};`
       case 'choose': {
         const [yes, no] = b
+        direct.push(`let v${i}=select(v${no},v${yes},v${a}<0.0);`)
         return `let base${i}=v${a}<0.0;
           let take${i}=v${a}+d${a}<0.0;
           let v${i}=select(v${no},v${yes},base${i});
@@ -46,6 +63,7 @@ export function deltaShader({ ops, output, local, dynamic, comparisons }, histor
           let d${i}=select(d${no},d${yes},take${i})+change${i}*scale;`
       }
       case 'historyIndex':
+        direct.push(`let v${i}=v${a};`)
         // 最寄りの整数の左右を、座標に足し戻さず拡大した差分同士で比較する。
         return `let nearest${i}=round(v${a});
           let near${i}=nearest${i}>0.0 && abs(v${a}-nearest${i})<0.25;
@@ -55,16 +73,21 @@ export function deltaShader({ ops, output, local, dynamic, comparisons }, histor
           let d${i}=select(d${a},0.0,near${i});`
       case 'lookup':
       case 'lag':
+        direct.push(`let step${i}=max(0.0,trunc(v${a}));
+          let k${i}=${kind === 'lookup' ? '' : 'n-'}u32(min(f32(n),step${i}));
+          let v${i}=select(0.0,restorePoint(dynamicPast[${pastIndex(`k${i}`)}],k${i},first,inv)[${b}],step${i}<=f32(n));`)
         return `let step${i}=max(0.0,trunc(v${a}));
           if(step${i}!=max(0.0,trunc(v${a}+d${a}*inv))){uncertain=true;}
           let k${i}=${kind === 'lookup' ? '' : 'n-'}u32(min(f32(n),step${i}));
           let v${i}=select(0.0,orbit[k${i}][${b}],step${i}<=f32(n));
-          let d${i}=select(0.0,${read(`dynamicPast[k${i}]`, b)},step${i}<=f32(n));`
+          let d${i}=select(0.0,${read(`dynamicPast[${pastIndex(`k${i}`)}]`, b)},step${i}<=f32(n));`
       case 'at':
+        actual = `select(0.0,restorePoint(at${a},${a}u,first,inv)[${b}],n>=${a}u)`
         value = `select(0.0,orbit[min(n,${a}u)][${b}],n>=${a}u)`
         delta = `select(0.0,${read(`at${a}`, b)},n>=${a}u)`
         break
       case 'delay':
+        actual = `select(0.0,restorePoint(past[(n-${a}u)%${length}u],n-${a}u,first,inv)[${b}],n>=${a}u)`
         value = `select(0.0,orbit[max(n,${a}u)-${a}u][${b}],n>=${a}u)`
         delta = `select(0.0,${read(`past[(n-${a}u)%${length}u]`, b)},n>=${a}u)`
         break
@@ -113,10 +136,36 @@ export function deltaShader({ ops, output, local, dynamic, comparisons }, histor
         else if (kind === '/') delta = `(d${a} - v${i} * d${b}) / (v${b} + d${b} * inv)`
         else delta = `d${a} ${kind} d${b}`
     }
+    direct.push(`let v${i}:f32=${actual ?? value};`)
     return `let v${i}: f32 = ${value}; let d${i}: f32 = ${delta};`
   })
   return `
     ${storage.join('\n')}
+    ${
+      resume
+        ? `
+    fn restorePoint(saved:${type},index:u32,first:u32,inv:f32)->vec2f{
+      if(index>=first){return saved.xy;}
+      return orbit[index]+saved.xy*${extended ? 'exp2(-saved.z)' : 'inv'};
+    }
+    fn resumeOrbit(start:vec2f,c:vec2f,first:u32,limit:u32,bailout:f32,inv:f32)->vec4f{
+      var z=start;
+      let v2=c.x;let v3=c.y;
+      let exponent=0.0;
+      for(var n=first;n<limit;n++){
+        let d=z;
+        let v0=z.x;let v1=z.y;
+        ${save.join('\n')}
+        ${direct.join('\n')}
+        z=vec2f(v${output[0]},v${output[1]});
+        let q=dot(z,z);
+        if(!(q<1e30)){return vec4f(-1);}
+        if(q>bailout){return vec4f(f32(n+4u),z,q);}
+      }
+      return vec4f(2,0,0,0);
+    }`
+        : ''
+    }
     fn diffFract(x:f32,d:f32,scale:f32,inv:f32)->f32{
       let next=x+d*inv;
       if(d!=0.0 && min(min(x,1.0-x),abs(next-round(next)))<0.000001){uncertain=true;}

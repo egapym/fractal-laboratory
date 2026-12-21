@@ -117,7 +117,10 @@ function createFloatSampler(task, iterate, sentinel, first, real, imag) {
   if (burningShipFactor) return createBurningShipSampler(task, first, real, imag, burningShipFactor)
   const tricorn = variant === 'tricorn'
   const sine = variant === 'sin'
-  const evaluate = tricorn || sine ? null : iterate
+  const cosine = variant === 'cos'
+  const tangent = variant === 'tan_squared'
+  const exponential = variant === 'exp_square_imag'
+  const evaluate = tricorn || sine || cosine || tangent || exponential ? null : iterate
   // 非周期の境界軌道が多い式は、比較の負荷を加えずに反復する。
   const skipRepeated = !tricorn && iterate.autonomous === true && task.maxIter >= 64
   const checkStride = task.periodGpuRgba ? 1 : 8
@@ -176,7 +179,7 @@ function createFloatSampler(task, iterate, sentinel, first, real, imag) {
         const cross = zr * -zi
         zi = cross + cross + ci
         zr = rr - ii + cr
-      } else if (sine) {
+      } else if (sine || cosine || tangent) {
         // 片方の成分が先に収束しても、その成分の三角・双曲線関数の値を再利用できる。
         if (zr !== lastRe || (zr === 0 && !Object.is(zr, lastRe))) {
           lastRe = zr
@@ -188,8 +191,26 @@ function createFloatSampler(task, iterate, sentinel, first, real, imag) {
           sinhIm = Math.sinh(zi)
           coshIm = Math.cosh(zi)
         }
-        zr = sinRe * coshIm + cr
-        zi = cosRe * sinhIm + ci
+        if (sine) {
+          zr = sinRe * coshIm + cr
+          zi = cosRe * sinhIm + ci
+        } else if (cosine) {
+          zr = cosRe * coshIm + cr
+          zi = -sinRe * sinhIm + ci
+        } else {
+          // sin と cos の値を共有し、式評価器と同じ順に除算してから二乗する。
+          const a = sinRe * coshIm, b = cosRe * sinhIm
+          const x = cosRe * coshIm, y = -sinRe * sinhIm
+          const denom = Math.max(x * x + y * y, 1e-12)
+          const u = (a * x + b * y) / denom, v = (b * x - a * y) / denom
+          zr = u * u - v * v + cr
+          zi = u * v + v * u + ci
+        }
+      } else if (exponential) {
+        const phase = (zr * zi + zi * zr) * zi
+        const scale = Math.exp((rr - ii) * zi)
+        zr = scale * Math.cos(phase) + cr
+        zi = scale * Math.sin(phase) + ci
       } else if (evaluate) {
         const result = evaluate(zr, zi, cr, ci, n, history)
         if (result[2]) return 0
@@ -241,6 +262,23 @@ export function sampleAxis(start, end, offset, size, frameSize, samples, fixed) 
   )
 }
 
+// 共役を保つ式に限り、固定する虚部が 0 または両方とも画素座標の場合に行を共用する。
+export function canMirrorPeriodRows(task, variant) {
+  if (variant !== 'sin' && variant !== 'cos' && variant !== 'tan_squared') return false
+  const isJulia = task.fractalType === 'julia-custom'
+  const mask = coordinateMask(isJulia, task)
+  const fixedImag = (isJulia ? task.juliaIm : task.z0Imag) ?? 0
+  return fixedImag === 0 || (!(mask & 2) && !!(mask & 8))
+}
+
+// GPU 転送前の倍精度で全サブピクセルが対称な場合だけ、CPU 補正後の色と周期も一致する。
+export function oppositePeriodRow(ys, y, opposite, samples) {
+  for (let i = 0; i < samples; i++) {
+    if (ys[y * samples + i] !== -ys[(opposite + 1) * samples - i - 1]) return false
+  }
+  return true
+}
+
 export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity, deep = null) {
   const { w, h, maxIter, periodRotation } = task
   const fixed = task.fractalType === 'mandelbrot' && task.requiredPrecision > 58 && !coordinateMask(false, task)
@@ -279,8 +317,16 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
   const rgba = task.periodGpuRgba ?? new Uint8ClampedArray(w * h * 4)
   const orbitPeriods = task.showPeriodLabels ? task.periodGpuLabels ?? new Uint8Array(w * h) : null
   const sampleCount = samples * samples
+  // GPU 補正中は行のコピーを GPU 側のタイル結合に任せ、未計算の行を読まない。
+  const mirror = !deep && !fixed && !task.periodGpuRgba && canMirrorPeriodRows(task, iterate?.orbitVariant)
   for (let y = 0; y < h; y++) {
     if (ctx.shouldStop(task.jobToken)) break
+    const opposite = h - y - (samples > 1 ? 1 : 0)
+    if (mirror && opposite < y && oppositePeriodRow(ys, y, opposite, samples)) {
+      rgba.copyWithin(y * w * 4, opposite * w * 4, (opposite + 1) * w * 4)
+      orbitPeriods?.copyWithin(y * w, opposite * w, (opposite + 1) * w)
+      continue
+    }
     for (let x = 0; x < w; x++) {
       const offset = (y * w + x) * 4
       if (task.periodGpuRgba && rgba[offset + 3] !== ORBIT_PERIOD_CPU_PIXEL) continue

@@ -39,7 +39,6 @@ function supportsDeepFormula(view) {
   const limit = view.max_iter ?? view.maxIter
   const program = perturbationProgram(view.iterationFunction)
   return (
-    (!program?.dynamic || limit <= MAX_DYNAMIC_HISTORY) &&
     view.requiredPrecision <= MAX_DELTA_BITS &&
     limit <= 100000 &&
     (!!program || canUseLocalModel(view.iterationFunction, view.requiredPrecision, limit))
@@ -111,7 +110,7 @@ export class CustomDeepZoom {
     if (task.directOnly || (this.extended && !gpu)) return
     if (gpu) {
       // 固定小数点の段階で小数点を移してから仮数を取り出す。極小値と巨大な倍率の積を作らない。
-      this.allowResume = !task.recordOrbit && task.requiredPrecision <= 72
+      this.allowResume = !task.recordOrbit
       this.exponent = Math.max(0, task.requiredPrecision - 100)
       this.scaledStep = this.span.map((v, i) => toNumber(v, this.precision - this.exponent) / this.size[i])
     }
@@ -122,9 +121,10 @@ export class CustomDeepZoom {
       task.maxIter <= 100000
         ? perturbationProgram(task.iterationFunction)
         : null
-    if (gpu && this.program?.dynamic && task.maxIter > MAX_DYNAMIC_HISTORY) this.program = null
     if (this.program) {
-      this.historySize = this.program.dynamic ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
+      // 長い履歴はシェーダーの private 配列から共有バッファへ切り替える。
+      this.bufferedHistory = gpu && this.program.dynamic && task.maxIter > MAX_DYNAMIC_HISTORY
+      this.historySize = this.program.dynamic && !this.bufferedHistory ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
       this.delta = makeDelta(this.program)
       this.addReference(Math.floor(task.w / 2), Math.floor(task.h / 2))
     } else if (
@@ -331,7 +331,8 @@ export class CustomDeepZoom {
   // 頻出する二次式は差分の演算列を直接展開し、反復中の配列確保を避ける。
   quadraticSample(orbit, bla, [x, y], dc, px, py, offset) {
     const folded = this.quadratic?.startsWith('burning_ship')
-    const sign = this.quadratic === 'tricorn' || this.quadratic === 'burning_ship_conjugate' ? -2 : 2
+    const foldImag = this.quadratic === 'fold_imag_conjugate'
+    const sign = foldImag || this.quadratic === 'tricorn' || this.quadratic === 'burning_ship_conjugate' ? -2 : 2
     // 実軸上の z0=0 は -2 ≦ c ≦ 1/4 の範囲で発散しない。端点も固定小数点で比較する。
     const realAxis = this.quadratic && !this.mask && !this.initial[0] && !this.initial[1] && !dc[1] && !orbit[1]?.[1]
     if (realAxis && this.bailout >= 4) {
@@ -353,7 +354,11 @@ export class CustomDeepZoom {
         b = orbit[i][1]
       const dx = x * (2 * a + x) - y * (2 * b + y)
       let dy = a * y + (b + y) * x
-      if (folded) {
+      if (foldImag) {
+        // 虚部だけ折り返す式では実部の符号を残し、軸をまたぐときだけ差分を補正する。
+        const delta = b < 0 ? (b + y < 0 ? -y : 2 * b + y) : b + y < 0 ? -2 * b - y : y
+        dy = a * delta + Math.abs(b + y) * x
+      } else if (folded) {
         const product = a * b
         dy = product < 0 ? (product + dy < 0 ? -dy : 2 * product + dy) : product + dy < 0 ? -2 * product - dy : dy
       }

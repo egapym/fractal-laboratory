@@ -5,7 +5,7 @@
  */
 
 
-import { getIterationHistoryRequirements, isAutonomousIteration, isConvergenceIteration, isQuadraticIteration } from './customFunctionParser.mjs'
+import { getIterationHistoryRequirements, isAutonomousStep, isConvergenceIteration, isQuadraticIteration } from './customFunctionParser.mjs'
 import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { CONVERGED_FLAG, MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
@@ -340,6 +340,9 @@ export class MandelbrotCustomWebGPU {
 
   async renderDirect(params) {
     const device = await this.devicePromise
+    // 反復値 21 ビット、象限・収束フラグ 3 ビット、Smooth 8 ビット。大きな上限は従来の配列を使う。
+    const packed = params.readEscapeZ === false && !params.convergenceSupersampling &&
+      params.max_iter <= 0x1fffff - 256 // Smooth の補正と標本の加算時の丸めに余裕を持たせる
     const pipeline = await this.pipeline.getPipeline(
       device,
       params.doSmooth,
@@ -348,6 +351,7 @@ export class MandelbrotCustomWebGPU {
       params.iterationFunction,
       !!params.convergenceSupersampling,
       params.max_iter,
+      packed,
     )
     // パイプライン生成に失敗したらエラーを返す
     if (!pipeline) {
@@ -358,7 +362,7 @@ export class MandelbrotCustomWebGPU {
 
     // 行方向の座標を描画開始時に変換し、シェーダーでは複素平面のまま反復する。
     const ddi0 = isConvergenceIteration(params.iterationFunction) ? params.ddi0 : 0 - params.ddi0
-    const result = await this.pipeline.run({ ...params, refi: 0 - params.refi, ddi0, ddi: 0 - params.ddi })
+    const result = await this.pipeline.run({ ...params, packed, refi: 0 - params.refi, ddi0, ddi: 0 - params.ddi })
     await this.pipeline.finish()
     return result
   }
@@ -381,9 +385,13 @@ class CustomFractalPipeline {
     this.workgroupSizeY = WORKGROUP_CONFIG.SIZE_Y
   }
 
-  async getPipeline(device, doSmooth, _bailout, supersampling, iterationFunction, colorSamples = false, maxIter) {
+  async getPipeline(device, doSmooth, _bailout, supersampling, iterationFunction, colorSamples = false, maxIter, packed = false) {
+    // 収束式では反復数の近い画素を小さな矩形にまとめ、長い軌道を待つ時間を抑える。
+    const convergence = isConvergenceIteration(iterationFunction)
+    this.workgroupSizeX = convergence ? 8 : WORKGROUP_CONFIG.SIZE_X
+    this.workgroupSizeY = convergence ? 4 : WORKGROUP_CONFIG.SIZE_Y
     const historyRequirements = getIterationHistoryRequirements(iterationFunction, maxIter)
-    const key = `${historyRequirements.historySize ?? 0}:${doSmooth}:${supersampling}:${colorSamples}:${iterationFunction}`
+    const key = `${historyRequirements.historySize ?? 0}:${doSmooth}:${supersampling}:${colorSamples}:${packed}:${iterationFunction}`
     if (this.pipelineKey === key && this.pipeline) {
       return this.pipeline
     }
@@ -406,7 +414,7 @@ class CustomFractalPipeline {
     const iteration = compileIterationToWGSL(iterationFunction, { orbitHistory: !!historyRequirements.historySize })
 
     const shaderCode = this.generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples,
-      isAutonomousIteration(iterationFunction), isQuadraticIteration(iterationFunction))
+      isAutonomousStep(iterationFunction), isQuadraticIteration(iterationFunction), packed)
 
     try {
       const shaderModule = device.createShaderModule({
@@ -436,33 +444,11 @@ class CustomFractalPipeline {
         },
       ]
 
-      // 平滑化が有効なときだけバッファのバインディングを追加する。
-      if (doSmooth) {
-        bindGroupLayoutEntries.push({
-          binding: 2,
-          visibility: GPUShaderStage.COMPUTE,
-          buffer: { type: 'storage' },
-        })
+      if (!packed && !colorSamples) {
+        for (const binding of doSmooth ? [2, 3, 4, 5] : [3, 4, 5]) {
+          bindGroupLayoutEntries.push({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } })
+        }
       }
-
-      // グリッドパレット用に符号バッファを常に用意する。
-      bindGroupLayoutEntries.push({
-        binding: 3,
-        visibility: GPUShaderStage.COMPUTE,
-        buffer: { type: 'storage' },
-      })
-      // z の実部バッファ
-      bindGroupLayoutEntries.push({
-        binding: 4,
-        visibility: GPUShaderStage.COMPUTE,
-        buffer: { type: 'storage' },
-      })
-      // z の虚部バッファ
-      bindGroupLayoutEntries.push({
-        binding: 5,
-        visibility: GPUShaderStage.COMPUTE,
-        buffer: { type: 'storage' },
-      })
 
       const bindGroupLayout = device.createBindGroupLayout({
         entries: bindGroupLayoutEntries,
@@ -502,7 +488,7 @@ class CustomFractalPipeline {
     }
   }
 
-  generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples, detectCycle, quadratic) {
+  generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples, detectCycle, quadratic, packed) {
     const ssScale = supersampling > 0 ? supersampling : 1
     const ssSamples = ssScale * ssScale
     const prepared = prepareOrbitIteration(iteration)
@@ -556,10 +542,12 @@ struct Spec {
 
 @group(0) @binding(0) var<uniform> spec: Spec;
 @group(0) @binding(1) var<storage, read_write> values: array<i32>;
+${packed || colorSamples ? '' : `
 ${doSmooth ? '@group(0) @binding(2) var<storage, read_write> smoothValues: array<u32>;' : ''}
 @group(0) @binding(3) var<storage, read_write> signsBuffer: array<u32>;
 @group(0) @binding(4) var<storage, read_write> zrealBuffer: array<f32>;
 @group(0) @binding(5) var<storage, read_write> zimagBuffer: array<f32>;
+`}
 
 ${historyRequirements.historySize ? orbitHistoryShader(historyRequirements.historySize) : ''}
 ${getCustomFunctionWgslHelpers(iteration)}
@@ -617,6 +605,11 @@ ${historyAfter}
       break;
     }
 
+    ${detectCycle && iteration.seed ? `if (iter == 0) {
+      checkpoint = z_next;
+    } else if (all(bitcast<vec2u>(z_next) == bitcast<vec2u>(z))) {
+      return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
+    }` : ''}
     ${detectCycle ? `if ((iter & 15) == 15) {
       if (all(bitcast<vec2<u32>>(z_next) == bitcast<vec2<u32>>(checkpoint))) {
         return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
@@ -723,11 +716,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   values[idx] = bitcast<i32>(rgb.r | (rgb.g << 8u) | (rgb.b << 16u) | 0xff000000u);
   ` : `
   let avg_iter = total_iter / ${ssSamples}.0;
+  ${packed ? `values[idx] = bitcast<i32>(u32(round(avg_iter)) | (capturedSign << 21u)
+    ${doSmooth ? `| (u32(round(total_smooth / ${ssSamples}.0)) << 24u)` : ''});` : `
   values[idx] = i32(round(avg_iter));
   ${doSmooth ? `smoothValues[idx] = u32(round(total_smooth / ${ssSamples}.0));` : ''}
   signsBuffer[idx] = capturedSign;
   zrealBuffer[idx] = capturedZr;
   zimagBuffer[idx] = capturedZi;
+  `}
   `}
   `
       : `
@@ -739,11 +735,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 	  let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, (vec2u(spec.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
 
   let result = iterate(z0, c);
+  ${packed ? 'values[idx] = bitcast<i32>(result.iterVal | (result.signVal << 21u) | (result.smoothVal << 24u));' : `
   values[idx] = i32(result.iterVal);
   ${doSmooth ? 'smoothValues[idx] = result.smoothVal;' : ''}
   signsBuffer[idx] = result.signVal;
   zrealBuffer[idx] = result.escZr;
   zimagBuffer[idx] = result.escZi;
+  `}
   `
   }
 }
@@ -761,7 +759,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const h = params.h
 
     const colorSamples = !!params.convergenceSupersampling
-    const resources = this.getResources(device, w * h, params.doSmooth, params.readEscapeZ !== false, colorSamples)
+    const resources = this.getResources(device, w * h, params.doSmooth, params.readEscapeZ !== false, colorSamples, params.packed)
     const { specBuffer, valuesBuffer, smoothBuffer, signsBuffer, zrealBuffer, zimagBuffer, readBuffers } = resources
     const specData = new ArrayBuffer(SHADER_CONSTANTS.SPEC_SIZE)
     const specView = new DataView(specData)
@@ -811,13 +809,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       { binding: 1, resource: { buffer: valuesBuffer } },
     ]
 
-    if (params.doSmooth) {
-      bindGroupEntries.push({ binding: 2, resource: { buffer: smoothBuffer } })
+    if (smoothBuffer) bindGroupEntries.push({ binding: 2, resource: { buffer: smoothBuffer } })
+    if (signsBuffer) {
+      bindGroupEntries.push({ binding: 3, resource: { buffer: signsBuffer } })
+      bindGroupEntries.push({ binding: 4, resource: { buffer: zrealBuffer } })
+      bindGroupEntries.push({ binding: 5, resource: { buffer: zimagBuffer } })
     }
-
-    bindGroupEntries.push({ binding: 3, resource: { buffer: signsBuffer } })
-    bindGroupEntries.push({ binding: 4, resource: { buffer: zrealBuffer } })
-    bindGroupEntries.push({ binding: 5, resource: { buffer: zimagBuffer } })
 
     if (resources.layout !== this.bindGroupLayout) {
       resources.bindGroup = device.createBindGroup({ layout: this.bindGroupLayout, entries: bindGroupEntries })
@@ -836,7 +833,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       // 全チャンネルを一度にマッピングする。型付きビューのために各区間を8バイト境界にそろえる。
       const { stride, byteSize } = resources
       const outputs = [valuesBuffer]
-      if (!colorSamples) {
+      if (signsBuffer) {
         outputs.push(signsBuffer)
         if (resources.readEscapeZ) outputs.push(zrealBuffer, zimagBuffer)
         if (params.doSmooth) outputs.push(smoothBuffer)
@@ -860,6 +857,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         new Type(mapped.length === 1 ? mapped[0] : mapped[index], mapped.length === 1 ? index * stride : 0, count)
       // ステージングバッファはマッピング解除後に再利用するため、返す配列は独立させる。
       if (colorSamples) return { rgba: new Uint8ClampedArray(channel(Uint32Array, 0).slice().buffer) }
+      if (params.packed) {
+        const data = channel(Uint32Array, 0)
+        const values = new Int32Array(count)
+        const signs = new Int8Array(count)
+        const smooth = params.doSmooth ? new Uint8ClampedArray(count) : null
+        for (let i = 0; i < count; i++) {
+          const word = data[i]
+          values[i] = word & 0x1fffff
+          signs[i] = (word >>> 21) & 7
+          if (smooth) smooth[i] = word >>> 24
+        }
+        return { values, smooth, signs, zreal: null, zimag: null }
+      }
       const values = new Int32Array(channel(Int32Array, 0))
       const signsData = channel(Uint32Array, 1)
       const signs = new Int8Array(count)
@@ -882,16 +892,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  getResources(device, count, doSmooth, readEscapeZ = true, colorSamples = false) {
+  getResources(device, count, doSmooth, readEscapeZ = true, colorSamples = false, packed = false) {
     if (this.resources?.device === device && this.resources.count === count &&
       this.resources.doSmooth === doSmooth && this.resources.readEscapeZ === readEscapeZ &&
-      this.resources.colorSamples === colorSamples) {
+      this.resources.colorSamples === colorSamples && this.resources.packed === packed) {
       return this.resources
     }
     this.disposeResources()
     const byteSize = count * 4
     const stride = Math.ceil(byteSize / 8) * 8
-    const resources = { device, count, doSmooth, readEscapeZ, colorSamples, byteSize, stride }
+    const resources = { device, count, doSmooth, readEscapeZ, colorSamples, packed, byteSize, stride }
     this.resources = resources
     try {
       resources.specBuffer = BufferHelpers.createBuffer(
@@ -899,11 +909,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         SHADER_CONSTANTS.SPEC_SIZE,
         GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       )
-      for (const name of ['valuesBuffer', 'signsBuffer', 'zrealBuffer', 'zimagBuffer']) {
-        resources[name] = BufferHelpers.createStorageBuffer(device, byteSize)
+      resources.valuesBuffer = BufferHelpers.createStorageBuffer(device, byteSize)
+      if (!packed && !colorSamples) {
+        for (const name of ['signsBuffer', 'zrealBuffer', 'zimagBuffer']) {
+          resources[name] = BufferHelpers.createStorageBuffer(device, byteSize)
+        }
+        if (doSmooth) resources.smoothBuffer = BufferHelpers.createStorageBuffer(device, byteSize)
       }
-      if (doSmooth) resources.smoothBuffer = BufferHelpers.createStorageBuffer(device, byteSize)
-      const channels = colorSamples ? 1 : 2 + (readEscapeZ ? 2 : 0) + (doSmooth ? 1 : 0)
+      const channels = colorSamples || packed ? 1 : 2 + (readEscapeZ ? 2 : 0) + (doSmooth ? 1 : 0)
       const combinedSize = stride * channels
       // 全チャンネルの合計がデバイスのバッファ上限を超える場合も大画像を描画できるようにする。
       resources.readBuffers = []

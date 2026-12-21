@@ -37,7 +37,7 @@ function parseOptions() {
       'node test/renderPerformanceBenchmark.mjs [--baseline REV | --baseline-snapshot DIR] [--backend cpu|native|swift|all]\n' +
       '  [--cases NAME,NAME] [--workload N] [--max-iter N] [--rounds N] [--warmup N] [--timeout SECONDS] [--json] [--list]\n' +
       'node test/renderPerformanceBenchmark.mjs --save-baseline DIR\n' +
-      'Defaults: HEAD, native, all cases, 7 measured pairs, 2 warmup pairs, 600 seconds per backend.\n' +
+      'Defaults: HEAD, native, non-opt-in cases, 7 measured pairs, 2 warmup pairs, 600 seconds per backend.\n' +
       '--workload 1–16 (default 1): multiplies pixel count or Buddhabrot samples per render.\n' +
       'Set CHROME_BIN to override Chrome/Chromium discovery.',
     )

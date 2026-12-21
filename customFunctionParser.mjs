@@ -743,8 +743,11 @@ const patternMap = new Map([
   ['fold(z)*fold(z)+c', 'burning_ship'],
   ['(|re(z)|-i*|im(z)|)^2+c', 'burning_ship_conjugate'],
   ['conj(fold(z))^2+c', 'burning_ship_conjugate'],
+  ['(re(z)-i*|im(z)|)^2+c', 'fold_imag_conjugate'],
   ['sin(z)+c', 'sin'],
   ['cos(z)+c', 'cos'],
+  ['tan(z)^2+c', 'tan_squared'],
+  ['exp((z^2*im(z)))+c', 'exp_square_imag'],
   ['exp(z)+c', 'exp'],
   ['conj(z)+c', 'conj'],
 ])
@@ -769,7 +772,7 @@ export function compileIterationFunction(functionStr) {
     )
   compiled.isQuadratic = isQuadraticIteration(normalized)
   compiled.autonomous = isAutonomousIteration(expr)
-  compiled.orbitVariant = getQuadraticOrbitVariant(normalized) ?? (normalized === 'sin(z)+c' ? 'sin' : null)
+  compiled.orbitVariant = getQuadraticOrbitVariant(normalized) ?? getPeriodFunction(normalized)
   if (functionCache.size >= CACHE_CONFIG.MAX_SIZE) {
     functionCache.delete(functionCache.keys().next().value)
   }
@@ -781,17 +784,37 @@ export function isQuadraticIteration(expr) {
   return typeof expr === 'string' && patternMap.get(expr.toLowerCase().replace(/\s+/g, '')) === 'mandelbrot'
 }
 
+// 周期の判定で CPU と GPU が共通の式だけを最適化する。
+export function getPeriodFunction(expr) {
+  const pattern = patternMap.get((expr ?? '').toLowerCase().replace(/\s+/g, ''))
+  switch (pattern) {
+    case 'sin':
+    case 'cos':
+    case 'tan_squared':
+    case 'exp_square_imag':
+      return pattern
+    default:
+      return null
+  }
+}
+
 export function getQuadraticOrbitVariant(expr) {
   const normalized = (expr ?? '').toLowerCase().replace(/\s+/g, '')
   const pattern = patternMap.get(normalized)
   if (pattern === 'mandelbrot' || pattern === 'burning_ship' || pattern === 'burning_ship_conjugate') return pattern
+  if (pattern === 'fold_imag_conjugate') return pattern
   if (normalized === 'conj(z)^2+c') return 'tricorn'
   return null
 }
 
 // 同じ z と c だけで次の値が決まる式に限り、軌道の完全一致から未脱出を確定できる。
 export function isAutonomousIteration(expr) {
-  return !/\bn\b/i.test(expr) && !usesIterationHistory(expr) && !isConvergenceIteration(expr)
+  return isAutonomousStep(expr) && !isConvergenceIteration(expr)
+}
+
+// converge でも初回の seed を処理した後は、同じ入力なら同じ次の点と収束判定を返す。
+export function isAutonomousStep(expr) {
+  return !/\bn\b/i.test(expr) && !usesIterationHistory(expr)
 }
 
 export function isConvergenceIteration(expr) {
@@ -1499,12 +1522,14 @@ function matchAndCompilePattern(normalized) {
 
     case 'burning_ship':
     case 'burning_ship_conjugate':
+    case 'fold_imag_conjugate':
       return (() => {
         const _p = [new Float64Array(2), new Float64Array(2)]
-        const imagFactor = patternType === 'burning_ship_conjugate' ? -2 : 2
+        const imagFactor = patternType === 'burning_ship' ? 2 : -2
+        const foldReal = patternType !== 'fold_imag_conjugate'
         let _pi = 0
         return (zReal, zImag, cReal, cImag) => {
-          const ar = Math.abs(zReal)
+          const ar = foldReal ? Math.abs(zReal) : zReal
           const ai = Math.abs(zImag)
           _pi = (_pi + 1) % _p.length
           const out = _p[_pi]

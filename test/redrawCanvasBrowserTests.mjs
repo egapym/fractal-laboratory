@@ -123,6 +123,35 @@ try {
     if (gpu && gpuSubmissions === submissionsBefore) throw new Error(`${label}: no WebGPU work was submitted`)
     if (retained) passed.push(`PASS: ${label} (${gpu ? 'WebGPU' : 'CPU'})`)
   }
+  if (gpu) {
+    // カスタム式は操作中も最終品質。ホイール停止時の再描画と、配色前の計測終了を検出する。
+    const bounds = canvas.getBoundingClientRect()
+    const context = canvas.getContext('2d')
+    const draw = context.drawImage
+    const before = gpuSubmissions
+    const start = win.performance.now()
+    canvas.dispatchEvent(new win.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -80,
+      clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }))
+    let finishedEarly = false
+    let drawnAt = 0
+    context.drawImage = function (...args) {
+      finishedEarly ||= rendered()
+      draw.apply(this, args)
+      drawnAt = win.performance.now()
+    }
+    try {
+      await waitFor(() => drawnAt && rendered() && gpuSubmissions > before, 'Custom wheel zoom did not finish')
+      const submissions = gpuSubmissions
+      await new Promise(resolve => setTimeout(resolve, 250))
+      if (submissions !== gpuSubmissions) throw new Error('Duplicate custom wheel render')
+      if (finishedEarly || Math.abs(parseInt(renderTime.textContent, 10) - (drawnAt - start)) > 25) {
+        throw new Error('Render time does not include the canvas update')
+      }
+      passed.push('PASS: Custom wheel zoom and Render time (WebGPU)')
+    } finally {
+      context.drawImage = draw
+    }
+  }
   if (replacedEarly.length) throw new Error(`The previous canvas image was replaced before a render result: ${replacedEarly.join(', ')}`)
   result.textContent = passed.join('\n')
 } catch (error) {

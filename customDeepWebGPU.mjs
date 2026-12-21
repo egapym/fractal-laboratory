@@ -1,5 +1,6 @@
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
+import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import {
   CONVERGENCE_WGSL,
@@ -15,7 +16,7 @@ function continuation(formula) {
   return `
 ${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
-fn resumeOrbit(start:vec2f,c:vec2f,first:u32,limit:u32,bailout:f32)->vec4f {
+fn resumeOrbit(start:vec2f,c:vec2f,first:u32,limit:u32,bailout:f32,inv:f32)->vec4f {
   ${setup}
   var z=start;
   for(var j=first;j<limit;j++){
@@ -30,12 +31,9 @@ fn resumeOrbit(start:vec2f,c:vec2f,first:u32,limit:u32,bailout:f32)->vec4f {
   return vec4f(2,0,0,0);
 }`
 }
-const shader = (packed, program, extended, resume) => `
-${resume ? continuation(resume) : ''}
+const shader = (program, extended, resume) => `
+${resume && program.local ? continuation(resume) : ''}
 @group(0) @binding(0) var<storage,read> orbit:array<vec2f>;
-@group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
-@group(0) @binding(2) var<storage,read> params:array<f32>;
-@group(0) @binding(3) var<storage,read> retry:array<u32>;
 var<private> uncertain:bool;
 fn trace(index:u32, subIndex:u32)->vec4f{
   let samples=u32(params[1]);
@@ -69,7 +67,7 @@ fn trace(index:u32, subIndex:u32)->vec4f{
   for(;n<limit;n++){
     if(n+1u>=arrayLength(&orbit)){
       if(params[27]>0.0){return vec4f(f32(n+4u),d*inv,-1.0);}
-      ${resume ? 'return resumeOrbit(orbit[n]+d*inv,c+dc*inv,n,limit,bailout);' : 'return failed;'}
+      ${resume ? 'return resumeOrbit(orbit[n]+d*inv,c+dc*inv,n,limit,bailout,inv);' : 'return failed;'}
     }
     if(${!program.comparisons} && params[26]==0.0 && n%8u==0u){
       let k=34u+(n/8u)*10u;
@@ -106,25 +104,28 @@ fn trace(index:u32, subIndex:u32)->vec4f{
       let terminal=select(point,sign(d)*1e-30,(referencePoint==vec2f(0.0)) & (point==vec2f(0.0)));
       return vec4f(f32(n+4u),terminal,q);
     }
-    ${resume ? 'if(detached){return resumeOrbit(point,c+dc*inv,n+1u,limit,bailout);}' : ''}
+    ${resume ? 'if(detached){return resumeOrbit(point,c+dc*inv,n+1u,limit,bailout,inv);}' : ''}
   }
   return vec4f(2,0,0,0);
 }
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id:vec3u){
-  if(id.x>=u32(params[0])){return;}
+`
+const entryPoint = (packed, buffered) => `
+@group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
+@group(0) @binding(2) var<storage,read> params:array<f32>;
+@group(0) @binding(3) var<storage,read> retry:array<u32>;
+fn pixel(thread:u32){
   let count=u32(params[1])*u32(params[1]);
   ${
     packed
       ? `
-  var index=id.x;
-  if(params[31]>0.0){index=retry[id.x];}
+  var index=thread;
+  if(params[31]>0.0){index=retry[thread];}
   var total=0u;
   var light=0.0;
   var sign=0u;
   for(var sub=0u;sub<count;sub++){
     let hit=trace(index,sub);
-    if(hit.x<0.0){results[id.x]=0u;return;}
+    if(hit.x<0.0){results[thread]=0u;return;}
     var iter=u32(hit.x);
     if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
     if(params[32]>0.0 && iter>=4u && hit.w>1.0){
@@ -135,14 +136,30 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     total+=iter;
   }
   // 反復値 17 bit、象限 2 bit、補間色 8 bit を画素ごとに転送する。
-  results[id.x]=(total/count)|(sign<<17u)|(u32(255.0*light/f32(count))<<19u);`
+  results[thread]=(total/count)|(sign<<17u)|(u32(255.0*light/f32(count))<<19u);`
       : `
-  results[id.x]=trace(id.x/count,id.x%count);`
+  results[thread]=trace(thread/count,thread%count);`
+  }
+}
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  if(id.x>=u32(params[0])){return;}
+  ${
+    buffered
+      ? `
+    lanes=arrayLength(&dynamicPast)/u32(params[12]);
+    lane=id.x;
+    if(lane>=lanes){return;}
+    for(var index=lane;index<u32(params[0]);index+=lanes){
+      uncertain=false;
+      pixel(index);
+    }`
+      : 'pixel(id.x);'
   }
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, packed, resume) {
+async function pipelineFor(device, deep, packed, resume, fixed) {
   const { program, historySize, task } = deep
   const extended = task.requiredPrecision > 200
   let cache = pipelines.get(device)
@@ -150,13 +167,11 @@ async function pipelineFor(device, deep, packed, resume) {
     cache = new Map()
     pipelines.set(device, cache)
   }
-  const key = JSON.stringify([
-    program.local && !resume ? null : task.iterationFunction,
-    packed,
-    extended,
-    historySize,
-    !!resume,
-  ])
+  const key = JSON.stringify(
+    fixed
+      ? [fixed, packed]
+      : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume],
+  )
   const cached = cache.get(key)
   if (cached) {
     cache.delete(key)
@@ -164,7 +179,11 @@ async function pipelineFor(device, deep, packed, resume) {
     return cached
   }
   const module = device.createShaderModule({
-    code: deltaShader(program, historySize, extended) + shader(packed, program, extended, resume),
+    code:
+      (fixed
+        ? quadraticShader(fixed)
+        : deltaShader(program, historySize, extended, !!resume) + shader(program, extended, resume)) +
+      entryPoint(packed, deep.bufferedHistory),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   if (cache.size >= 4 && !cache.has(key)) cache.delete(cache.keys().next().value)
@@ -185,11 +204,28 @@ export async function renderCustomDeepGpu(device, task, stopped) {
   const packed = deep.bailout !== Infinity && !task.convergenceSupersampling && !task.readEscapeZ
   const stride = packed ? 1 : samples * samples
   const rowSize = w * stride
-  const rows = Math.min(h, Math.floor(Math.min(524288, 64 * device.limits.maxComputeWorkgroupsPerDimension) / rowSize))
+  // 長い履歴の GPU メモリはスレッド間で分割し、標本間で再利用する。分割描画の間で中断できるようにする。
+  const historyBytes = task.maxIter * (task.requiredPrecision > 200 ? 16 : 8)
+  const available = deep.bufferedHistory
+    ? Math.floor(
+        Math.min(64 * 1024 ** 2, device.limits.maxBufferSize, device.limits.maxStorageBufferBindingSize) / historyBytes,
+      )
+    : Infinity
+  if (!available) throw new RangeError('Orbit history exceeds GPU buffer limit')
+  const rows = Math.min(
+    h,
+    Math.floor(
+      Math.min(524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, Math.max(rowSize, available * 16)) /
+        rowSize,
+    ),
+  )
   if (!rows) throw new Error('Too many samples in a row')
   const bytes = packed ? 4 : 16
   const selectPipeline = (resume) => pipelineFor(device, deep, packed, resume)
-  const primary = await selectPipeline(deep.allowResume && deep.program.local ? task.iterationFunction : null)
+  const fixed = fixedQuadratic(deep)
+  const compactFixed = fixed?.digits === 9
+  const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
+  const primary = await selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
   let pipeline = primary
   const renderer = new MandelbrotCustom({ shouldStop: stopped })
   renderer.iterate = (x, y) => deep.sample(x, y)
@@ -211,27 +247,34 @@ export async function renderCustomDeepGpu(device, task, stopped) {
     const output = allocate(capacity * bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const retry = allocate(packed ? capacity * 4 : 4, input)
+    const lanes = Math.min(capacity, available)
+    const history = deep.bufferedHistory ? allocate(historyBytes * lanes, GPUBufferUsage.STORAGE) : null
     let refs, settings
-    function upload(ref) {
+    function upload(ref, axes) {
       const params = parameters(deep, ref)
-      const orbit = new Float32Array(ref.orbit.length * 2)
-      for (let i = 0; i < ref.orbit.length; i++) orbit.set(ref.orbit[i], 2 * i)
+      const orbit = axes ?? new Float32Array(ref.orbit.length * 2)
+      if (!axes) for (let i = 0; i < ref.orbit.length; i++) orbit.set(ref.orbit[i], 2 * i)
       if (!refs || refs.size < orbit.byteLength) refs = allocate(orbit.byteLength, input)
       if (!settings || settings.size < params.byteLength) settings = allocate(params.byteLength, input)
       device.queue.writeBuffer(refs, 0, orbit)
       device.queue.writeBuffer(settings, 0, params)
-      return device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: (packed ? [refs, output, settings, retry] : [refs, output, settings]).map((buffer, binding) => ({
-          binding,
-          resource: {
-            buffer,
-            size: binding === 0 ? orbit.byteLength : binding === 2 ? params.byteLength : buffer.size,
-          },
-        })),
-      })
+      const entries = [
+        { binding: 0, resource: { buffer: refs, size: orbit.byteLength } },
+        { binding: 1, resource: { buffer: output } },
+        { binding: 2, resource: { buffer: settings, size: params.byteLength } },
+      ]
+      if (packed) entries.push({ binding: 3, resource: { buffer: retry } })
+      if (history) entries.push({ binding: 4, resource: { buffer: history } })
+      return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
     }
     let group = upload(reference)
+    let fixedActive = false
+    async function switchToFixed() {
+      pipeline = await pipelineFor(device, deep, packed, null, fixed)
+      if (stopped()) return
+      group = upload(reference, quadraticAxes(deep, fixed))
+      fixedActive = true
+    }
     async function compute(y, count, indices) {
       device.queue.writeBuffer(settings, 0, new Float32Array([count, samples, w, y]))
       if (indices) {
@@ -242,7 +285,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
-      pass.dispatchWorkgroups(Math.ceil(count / 64))
+      pass.dispatchWorkgroups(Math.ceil(Math.min(count, lanes) / 64))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
       device.queue.submit([encoder.finish()])
@@ -256,8 +299,15 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       const height = Math.min(rows, h - y)
       let count = height * rowSize
       if (!packed) {
-        const result = await compute(y, count)
+        let result = await compute(y, count)
         if (stopped()) return null
+        if (fixed && !fixedActive && result.some((v, i) => i % 4 === 0 && v < 0)) {
+          read.unmap()
+          await switchToFixed()
+          if (stopped()) return null
+          result = await compute(y, count)
+          if (stopped()) return null
+        }
         let cursor = 0,
           repairs = 0
         if (!task.finalOnly) {
@@ -297,7 +347,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         if (stopped()) return null
         let missing = 0
         for (let i = 0; i < count; i++) {
-          const pixel = attempt ? indices[i] : i
+          const pixel = indices && attempt ? indices[i] : i
           const value = result[i]
           if (!value) {
             indices ??= new Uint32Array(count)
@@ -311,13 +361,27 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         }
         read.unmap()
         if (!missing) break
+        // 未確定画素が少なくても、非発散域では画素ごとの参照再構築が高くつく。
+        // 104 ビット版は少数でも GPU で補正する。桁数が多い場合は転送と乗算のコストを考慮する。
+        if (fixed && !fixedActive && (compactFixed || missing * samples * samples >= 1024 || missing > count / 4)) {
+          await switchToFixed()
+          if (stopped()) return null
+          if (missing > count / (compactFixed ? 2 : 16)) {
+            indices = null
+            count = height * rowSize
+          } else {
+            indices = indices.subarray(0, missing)
+            count = missing
+          }
+          continue
+        }
         // 同じ領域で失敗が続く場合は、残った画素だけ通常の反復へつなぐ。
         if (
           deep.allowResume &&
-          !deep.program.local &&
-          !deep.program.history &&
+          !continueFirst &&
+          !fixed &&
           !resumed &&
-          missing * samples * samples >= 2048 &&
+          missing * samples * samples >= 256 &&
           (attempt >= 1 || missing > count / 4)
         ) {
           resumed = true
@@ -370,6 +434,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         break
       }
       if (indices && y + rows < h) {
+        fixedActive = false
         pipeline = primary
         group = upload(reference)
       }

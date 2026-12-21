@@ -1,6 +1,8 @@
 import { coordinateMask } from './sharedCalculations.mjs'
-import { getQuadraticOrbitVariant, usesIterationHistory } from './customFunctionParser.mjs'
-import { ORBIT_PERIOD_CPU_PIXEL, REPEATS, sampleAxis, TOLERANCE_SQUARED } from './orbitPeriod.mjs'
+import { getPeriodFunction, getQuadraticOrbitVariant, usesIterationHistory } from './customFunctionParser.mjs'
+import {
+  canMirrorPeriodRows, oppositePeriodRow, ORBIT_PERIOD_CPU_PIXEL, REPEATS, sampleAxis, TOLERANCE_SQUARED,
+} from './orbitPeriod.mjs'
 import {
   orbitHistoryShader,
   compileIterationToWGSL,
@@ -18,6 +20,7 @@ export const ORBIT_PERIOD_GPU_FRACTION_BITS = 48
 export const ORBIT_PERIOD_GPU_MAX_ESCAPE_RADIUS = 64
 const pipelines = new WeakMap()
 const EARLY_ITERATIONS = 8
+const CONTRACTION_ITERATIONS = 128
 const NEEDS_CPU = 255
 const MAX_READBACK_TILES = 4
 const READBACK_BATCH_BYTES = 8 * 1024 * 1024
@@ -46,6 +49,7 @@ struct Params {
 
 function fixedIteration(variant, mask) {
   const verifyBoundary = variant !== 'mandelbrot'
+  const foldImag = variant === 'fold_imag_conjugate'
   return /* wgsl */ `
 // 48 ビットの小数部を持つ符号付き固定小数点。下位・上位の順に格納する。
 fn add(a: vec2u, b: vec2u) -> vec2u {
@@ -118,10 +122,10 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
     }
     if (n >= first) { tail[n - first] = vec4u(zr, zi); }
     if (n == params.maxIter) { break; }
-    let ri = ${variant?.startsWith('burning_ship') ? 'mul(magnitude(zr), magnitude(zi))' : 'mul(zr, zi)'};
+    let ri = ${variant?.startsWith('burning_ship') ? 'mul(magnitude(zr), magnitude(zi))' : foldImag ? 'mul(zr, magnitude(zi))' : 'mul(zr, zi)'};
     let doubled = add(ri, ri);
     zr = add(add(rr, neg(ii)), cr);
-    zi = add(${variant === 'tricorn' || variant === 'burning_ship_conjugate' ? 'neg(doubled)' : 'doubled'}, ci);
+    zi = add(${foldImag || variant === 'tricorn' || variant === 'burning_ship_conjugate' ? 'neg(doubled)' : 'doubled'}, ci);
   }
   let maxPeriod = length / ${REPEATS}u;
   for (var period = 1u; period <= maxPeriod; period++) {
@@ -145,7 +149,36 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
 `
 }
 
+// 近くの軌道が縮む式では GPU で周期 1〜4 を推定する。導関数だけでは
+// 判定できないので、半径 r の円板内での導関数の上限も見積もる。
+function contractionBound(formula) {
+  const normalized = getPeriodFunction(formula)
+  switch (normalized) {
+    case 'sin':
+    case 'cos':
+      // 加法定理より |f'(z+h)| ≦ |f'(z)| cosh(r) + |f(z)| sinh(r)。
+      return `let slope = length(vec2f(${normalized === 'sin' ? 'cos' : 'sin'}(z.x), sinh(z.y)));
+        let rate = slope * 1.00002 + length(image) * 1.001 * r;`
+    case 'tan_squared':
+      // tan の加法定理で極を避け、2 tan(z) (1 + tan²(z)) の変化を抑える。
+      return `if (length(vec2f(cos(z.x),sinh(z.y))) < 0.01) { return ${NEEDS_CPU}u; }
+        let t = sqrt(length(image));
+        let d = length(vec2f(1,0) + image);
+        if (t * r >= 0.5) { return ${NEEDS_CPU}u; }
+        let shift = d * 1.001 * r / (1.0 - t * 1.001 * r);
+        let rate = 2.0 * (t + shift) * (d + shift * (2.0 * t + shift));`
+    case 'exp_square_imag':
+      // exp(z² Im(z)) は非正則なので実 2 変数の微分の作用素ノルムで評価する。
+      return `let radius = length(z) + r;
+        let slope = radius * (radius + 2.0 * (abs(z.y) + r));
+        let rate = length(image) * exp(slope * r) * slope;`
+    default:
+      return ''
+  }
+}
+
 function customIteration(formula, mask) {
+  const bound = contractionBound(formula)
   const history = usesIterationHistory(formula)
   const iteration = compileIterationToWGSL(formula, { orbitHistory: history })
   const step = iteration.seed
@@ -162,25 +195,58 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
   let c = vec2f(${mask & 1 ? 'fixedPoint.x' : 'point.x'}, ${mask & 2 ? 'fixedPoint.y' : 'point.y'});
   var z = vec2f(${mask & 4 ? 'point.x' : 'fixedPoint.x'}, ${mask & 8 ? 'point.y' : 'fixedPoint.y'});
   let bailout = bitcast<f32>(params.bailout.x);
-  let limit = min(params.maxIter, ${EARLY_ITERATIONS}u);
+  let limit = min(params.maxIter, ${bound ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS}u);
+  ${bound ? 'var uncertainty = 1e-6 * (1.0 + length(z)); var recent:array<vec4f,4>;' : ''}
   for (var iter = 0; iter <= i32(limit); iter++) {
     // GPU の丸めで周期が変わりやすい軌道や、特異点に近い軌道は CPU で再評価する。
     let bits = bitcast<vec2u>(z);
     if (any((bits & vec2u(0x7f800000u)) == vec2u(0x7f800000u)) ||
         any(abs(z) >= vec2f(1e10))) { return ${NEEDS_CPU}u; }
-    ${
-      iteration.seed
-        ? ''
-        : `let norm = dot(z, z);
+    ${bound ? `if (length(z) - uncertainty > sqrt(bailout)) { return 0u; }
+    if (length(z) + uncertainty >= sqrt(bailout) || length(z) > 4.0) { return ${NEEDS_CPU}u; }` :
+    iteration.seed ? '' : `let norm = dot(z, z);
     if (norm > bailout) {
       return select(${NEEDS_CPU}u, 0u, norm > bailout * 1.5 + 1e-5);
-    }`
-    }
+    }`}
     if (iter == i32(limit)) { break; }
     let n = f32(iter);
 ${history ? '    orbitHistory[u32(iter)] = z;' : ''}
     ${step}
     ${iteration.seed ? 'if (converged) { return 1u; }' : ''}
+    ${bound ? `
+    // 単精度の丸めを含む誤差の目安を伝播し、半径 r に収まらない場合は CPU へ戻す。
+    let r = 0.005;
+    let image = z_next - c;
+    ${bound}
+    let roundoff = 2e-6 * (1.0 + length(c) + length(image));
+    uncertainty = rate * uncertainty + roundoff;
+    if (!(uncertainty < r)) { return ${NEEDS_CPU}u; }
+    // 直近の候補を順に調べ、円板が一周後に自身の内部へ戻るときだけ採用する。
+    let index = u32(iter);
+    recent[index & 3u] = vec4f(z,rate,roundoff);
+    for (var p = 1u; p <= min(index + 1u, 4u); p++) {
+      let start = index + 1u - p;
+      let anchor = recent[start & 3u].xy;
+      let gap = length(z_next - anchor);
+      if (gap >= r || params.maxIter <= index + ${REPEATS}u * p) { continue; }
+      var width = r;
+      var factor = 1.0;
+      for (var j = start; j <= index; j++) {
+        let step = recent[j & 3u];
+        // 短い周期との区別と、脱出円・微分の評価範囲の両方に余裕が必要。
+        if (width > r || length(step.xy) + width >= sqrt(bailout) ||
+            (j != start && length(step.xy - anchor) <= 2.01 * r)) {
+          width = r;
+          break;
+        }
+        width = width * step.z + step.w;
+        factor *= step.z;
+      }
+      // 末尾の 3 周より前に 2r * exp(-16) < 1e-8 まで縮むことを要求する。
+      let cycles = (params.maxIter - index) / p - ${REPEATS}u;
+      if (width + gap < r && (1.0 - factor) * f32(cycles) > 16.0) { return p + 1u; }
+    }
+    ` : ''}
     z = z_next;
   }
   return ${NEEDS_CPU}u;
@@ -296,10 +362,13 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   const mask = coordinateMask(isJulia, task)
   const conjugate = (task.juliaIm ?? 0) === 0
   // 両成分を固定した場合だけ z と -z で同じ c を使い、1反復で一致する。周期判定の末尾に初期点が入る場合は共用できない。
-  const rowPlan =
+  let rowPlan =
     (mask & 3) === 3 && variant === 'mandelbrot' && (conjugate || task.maxIter >= TAIL_LENGTH)
-      ? planJuliaRows(axes, w, h, samples, conjugate)
+      ? planPeriodRows(axes, w, h, samples, conjugate)
       : null
+  const periodFunction = isCustom ? getPeriodFunction(formula) : null
+  const mirrorCustom = canMirrorPeriodRows(task, periodFunction)
+  if (mirrorCustom) rowPlan = planPeriodRows(axes, w, h, samples, true, ys)
   const renderHeight = rowPlan?.rows.length ?? h
   const pipeline = await getPipeline(
     device,
@@ -315,11 +384,12 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     return r | (g << 8) | (b << 16)
   })
   // 反復回数とサンプル数に合わせて分割し、停止時には次の描画命令を送らない。
+  const steps = variant ? task.maxIter : Math.min(task.maxIter, periodFunction ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS)
   const rows = Math.min(
     renderHeight,
     Math.max(
       1,
-      Math.floor(32_000_000 / (w * samples ** 2 * (variant ? task.maxIter : Math.min(task.maxIter, EARLY_ITERATIONS)))),
+      Math.floor(32_000_000 / (w * samples ** 2 * steps)),
     ),
   )
   const byteSize = w * rows * 4
@@ -416,7 +486,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
           if (row < sparseStart) {
             const rendered = pixels.subarray(i * rowBytes, (i + 1) * rowBytes)
             rgba.set(rendered, rows[row] * rowBytes)
-            if (!columns && mirrors[row] >= 0) rgba.set(rendered, mirrors[row] * rowBytes)
+            if (!mirrorCustom && !columns && mirrors[row] >= 0) rgba.set(rendered, mirrors[row] * rowBytes)
           } else {
             const offset = rows[row] * w
             for (let x = 0; x < columns.length; x++) words[offset + columns[x]] = renderedWords[i * w + x]
@@ -469,9 +539,18 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
       }
     }
   }
-  return needsCpu
-    ? refineOnCpu(task, rgba, orbitPeriods, markedRows, needsCpu, shouldStop, borrowWorker)
+  const result = needsCpu
+    ? await refineOnCpu(task, rgba, orbitPeriods, markedRows, needsCpu, shouldStop, borrowWorker)
     : { rgba, orbitPeriods }
+  if (result && mirrorCustom && rowPlan) {
+    rowPlan.mirrors.forEach((target, i) => {
+      if (target < 0) return
+      const start = rowPlan.rows[i] * w
+      rgba.copyWithin(target * w * 4, start * 4, (start + w) * 4)
+      orbitPeriods?.copyWithin(target * w, start, start + w)
+    })
+  }
+  return result
 }
 
 function oppositeJuliaSample(axes, start, index, candidate, samples) {
@@ -486,7 +565,11 @@ function oppositeJuliaSample(axes, start, index, candidate, samples) {
   return true
 }
 
-function planJuliaRows(axes, width, height, samples, conjugate) {
+function planPeriodRows(axes, width, height, samples, conjugate, ys) {
+  function oppositeRow(y, opposite) {
+    if (!ys) return oppositeJuliaSample(axes, width * samples, y, opposite, samples)
+    return oppositePeriodRow(ys, y, opposite, samples)
+  }
   const rows = []
   const mirrors = []
   const covered = new Uint8Array(height)
@@ -494,7 +577,7 @@ function planJuliaRows(axes, width, height, samples, conjugate) {
   for (let y = 0; y < height; y++) {
     if (covered[y]) continue
     const opposite = lastOpposite - y
-    const paired = opposite > y && opposite < height && oppositeJuliaSample(axes, width * samples, y, opposite, samples)
+    const paired = opposite > y && opposite < height && oppositeRow(y, opposite)
     rows.push(y)
     mirrors.push(paired ? opposite : -1)
     if (paired) covered[opposite] = 1
@@ -535,7 +618,9 @@ function writeFloat(target, offset, value) {
 async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop, borrowWorker) {
   const { w, h } = task
   const samples = Math.max(1, task.supersampling || 1)
-  const workerCount = Math.min(h, navigator.hardwareConcurrency || 4, Math.ceil((markedPixels * samples ** 2) / 12_000))
+  // GPU で短周期を除いた後の画素は長い反復が多いため、少数でもワーカーに分散する。
+  const pixelsPerWorker = getPeriodFunction(task.iterationFunction) ? 3000 : 12_000
+  const workerCount = Math.min(h, navigator.hardwareConcurrency || 4, Math.ceil((markedPixels * samples ** 2) / pixelsPerWorker))
   // 密度を目安に小分けし、各ワーカーが計算を終えた順に次の帯を受け取る。
   const slices = workerCount * 3
   const bounds = [markedRows.findIndex((count) => count > 0)]

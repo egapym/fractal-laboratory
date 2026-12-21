@@ -4,7 +4,7 @@
  * 反復、Orbit Trap のサンプリング、最終 RGBA の配色を GPU で行う。既存の CPU 描画を基準実装とフォールバックに使う。
  */
 
-import { usesIterationHistory } from './customFunctionParser.mjs'
+import { isAutonomousStep, usesIterationHistory } from './customFunctionParser.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import {
   COLOR_PATTERN, DEFAULT_ORBIT_TRAP_CYCLES, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, rgbToHsl,
@@ -196,6 +196,7 @@ export class OrbitTrapWebGPU {
       task.fractalType === 'custom' || task.fractalType === 'julia-custom'
         ? compileIterationToWGSL(task.iterationFunction || 'z^2 + c', { orbitHistory })
         : { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
+    iteration.detectCycle = isAutonomousStep(task.iterationFunction)
     if (orbitHistory) iteration.historySize = 2 ** Math.ceil(Math.log2(task.maxIter))
     const pipeline = await this._getPipeline(device, iteration)
     const bitmapBuffer = this._ensureBitmapBuffer(device, trapSpec)
@@ -676,6 +677,7 @@ fn computeIterValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
   var z = zInit;
   var zq = dot(z, z);
   var iter = -1;
+  ${iteration.detectCycle ? 'var checkpoint = zInit;' : ''}
 
   loop {
     ${iteration.seed ? '' : `if (zq > spec.trap0.y) {
@@ -694,6 +696,13 @@ fn computeIterValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
       break;
     }
     z = next.xy;` : 'z = safeNext(z, c, f32(iter));'}
+    ${iteration.detectCycle ? `
+    // 最初の seed は周期に含めず、完全一致した軌道の脱出判定だけを省略する。
+    ${iteration.seed ? 'if (iter == 0) { checkpoint = z; }' : ''}
+    if ((iter & 15) == 15) {
+      if (all(bitcast<vec2u>(z) == bitcast<vec2u>(checkpoint))) { return 2.0; }
+      if ((iter & (iter + 1)) == 0) { checkpoint = z; }
+    }` : ''}
     if (spec.extra.w == 0u && iter - 1 == i32(spec.dims.z)) {
       return 2.0;
     }
@@ -1371,7 +1380,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           trapValue = computeTrapValueMandelbrotDs(z0Ds, cDs);
         }
       } else {
-        totalIter = totalIter + computeIterValue(z0, c);
+        let value = computeIterValue(z0, c);
+        // 単一標本の内部色はトラップ値に依存しない。複数標本では混色するので全軌道をたどる。
+        if (ssScale == 1u && value <= 3.0) {
+          totalIter = value;
+          continue;
+        }
+        totalIter = totalIter + value;
         if (spec.dims.w == 5u) {
           trapValue = computeTiaValue(z0, c);
         } else {

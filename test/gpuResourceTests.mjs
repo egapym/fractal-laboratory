@@ -146,6 +146,76 @@ async function checkCustomDeepZoom(device) {
       assert(expected[key].every((v, i) => v === result[key]?.[i]), expr + ' ' + key)
     }
   }
+  // 虚部だけを折り返す式。単精度の絶対座標で反復を再開すると非発散域に縦縞が生じる。
+  // 元の画角と、非発散画素が大部分を占める拡大先で高精度の直接計算と照合する。
+  for (const [precision, x, y, zoom, width] of [
+    [87, -37925802726909515151922587n, 113173847219368349693697288n, 3662778792569409234897085146163170n, 96],
+    [90, -303406421815276121215380696n, 905390769672494241204208111n, 263065934005544714012537121814993432n, 48],
+  ]) {
+    const height = width * 5 / 8
+    const span = (2n << BigInt(2 * precision)) / zoom
+    const corner = sign => [new fxp.FxP(x + sign * span, precision), new fxp.FxP(y + sign * (span * 5n / 8n), precision)]
+    const task = { ...scene, w: width, h: height, frameWidth: width, frameHeight: height, precision,
+      requiredPrecision: precision - 48, iterationFunction: '(Re(z) - i*|Im(z)|)^2 + c',
+      maxIter: 1000, supersampling: 0, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+    const deep = new CustomDeepZoom(task, stopped)
+    const expected = cpu.renderDeepSamples(task, (px, py) => deep.direct(px, py))
+    const actual = await renderCustomDeepGpu(device, task, stopped)
+    assert(!actual.customCpuFallback && actual.values?.length === width * height, 'Fold Im: CPU fallback')
+    for (const key of ['values', 'signs', 'smooth']) {
+      assert(expected[key].every((v, i) => Math.abs(v - actual[key][i]) <= (key === 'smooth' ? 1 : 0)),
+        'Fold Im ' + precision + ' ' + key)
+    }
+  }
+  // 参照が 102 で脱出し、それ以降も滞留する画素が多い Burning Ship の境界。
+  // 旧実装は画面全体を CPU へ戻していた。直接計算で反復値と象限、Smooth の差を検証する。
+  {
+    const center = [-4707305793869401297105611545301504986n, -93804078832300246994209757403861620n]
+    const span = (2n << 242n) / 813082245154623842945682061024066273280000000000000000n
+    const corner = sign => center.map((v, i) => new fxp.FxP(v + sign * (i ? span * 2n / 3n : span), 121))
+    const task = { ...scene, w: 96, h: 64, frameWidth: 96, frameHeight: 64, precision: 121, requiredPrecision: 73,
+      iterationFunction: '(|Re(z)| - i*|Im(z)|)^2 + c', maxIter: 1000, smooth: true, supersampling: 0,
+      frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+    const deep = new CustomDeepZoom(task, stopped)
+    const expected = cpu.renderDeepSamples(task, (x, y) => deep.direct(x, y))
+    const actual = await renderCustomDeepGpu(device, task, stopped)
+    assert(!actual.customCpuFallback && actual.values?.length === task.w * task.h, 'Burning Ship 73 bits: CPU fallback')
+    for (const key of ['values', 'signs']) {
+      assert(expected[key].every((v, i) => v === actual[key][i]), 'Burning Ship 73 bits: ' + key)
+    }
+    assert(expected.smooth.every((v, i) => Math.abs(v - actual.smooth[i]) <= 1), 'Burning Ship 73 bits: Smooth')
+    const small = { ...task, w: 24, h: 16, frameWidth: 24, frameHeight: 16 }
+    for (const mode of [{ periodRotation: 0, showPeriodLabels: true },
+      { trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 } }, { trapSpec: { mode: 'tia' } }]) {
+      const orbitTask = { ...small, ...mode }
+      const gpu = await renderDeepOrbits(device, orbitTask, stopped)
+      const direct = await cpu.process({ ...orbitTask, directOnly: true })
+      for (const key of mode.trapSpec ? ['otData', 'values', 'signs'] : ['rgba', 'orbitPeriods']) {
+        // TIA は単精度で読み戻した途中座標全体の総和を使う。
+        const tolerance = key !== 'otData' ? 0 : mode.trapSpec.mode === 'tia' ? 1e-5 : 1e-6
+        assert(direct[key].every((v, i) => Math.abs(v - gpu[key]?.[i]) <= tolerance),
+          'Burning Ship orbit ' + key)
+      }
+    }
+  }
+  // 長い動的履歴でも、GPU の作業領域を再利用した次の画素に前の軌道を混ぜない。
+  {
+    const task = { ...scene, w: 80, h: 64, frameWidth: 80, frameHeight: 64,
+      iterationFunction: 'z*z+c+0.1*zDelay(n/2)', maxIter: 3000, supersampling: 0,
+      frameTopLeft: [new fxp.FxP(unit-half, precision),new fxp.FxP(-half, precision)],
+      frameBottomRight: [new fxp.FxP(unit+half, precision),new fxp.FxP(half, precision)] }
+    const deep = new CustomDeepZoom(task, stopped)
+    const expected = cpu.renderDeepSamples(task, (x, y) => deep.direct(x, y))
+    const actual = await renderCustomDeepGpu(device, task, stopped)
+    assert(expected.values.every((v, i) => v === actual.values?.[i]), 'Buffered history')
+    const orbit = await renderDeepOrbits(device, { ...task, periodRotation: 0, showPeriodLabels: true }, stopped)
+    assert(orbit.orbitPeriods?.length === task.w * task.h, 'Buffered orbit history')
+    // 設定値だけでなく、実際に 2049 番目の点を参照する。
+    const late = { ...task, w: 8, h: 6, frameWidth: 8, frameHeight: 6, smooth: false,
+      iterationFunction: 'iflt(n,2050,c,5*zAt(n-1))' }
+    const delayed = await renderCustomDeepGpu(device, late, stopped)
+    assert(delayed.values?.length === 48 && delayed.values.every(v => v === 2054), 'Late history lookup')
+  }
   const trapSpec = { mode: 'distance_closest', shape: 'ring', size: 0.5 }
   for (const fractalType of ['custom', 'julia-custom']) {
     for (const mode of [{ trapSpec }, { trapSpec: { mode: 'tia' } }, { periodRotation: 0, showPeriodLabels: true }]) {
@@ -309,6 +379,7 @@ async function run() {
       { iterationFunction: 'z*z + c + 0.2*zDelay(5)', supersampling: 2 },
       { iterationFunction: 'z*z + c + 0.2*zDelay(n/2)', supersampling: 2 },
       { isJulia: true, juliaC: [-0.7, 0.2] },
+      { iterationFunction: 'converge(z+c,z/2,z,0.01)', supersampling: 2 },
     ]) for (const doSmooth of [true, false]) {
       const selectedParams = { ...params, ...variant, doSmooth }
       const full = await renderer.renderDirect(selectedParams)
@@ -319,7 +390,9 @@ async function run() {
       }
       assert(reduced.zreal === null && reduced.zimag === null, 'Direct readback returned escape channels')
       const reducedResources = renderer.pipeline.resources
-      assert(reducedResources.readBuffers[0].size === reducedResources.stride * (doSmooth ? 3 : 2), 'Readback size was not reduced')
+      assert(reducedResources.packed && reducedResources.readBuffers[0].size === reducedResources.stride, 'One word per pixel')
+      assert(!reducedResources.signsBuffer && !reducedResources.smoothBuffer &&
+        !reducedResources.zrealBuffer && !reducedResources.zimagBuffer, 'Unexpected storage for packed results')
       await renderer.renderDirect({ ...selectedParams, readEscapeZ: false })
       assert(renderer.pipeline.resources === reducedResources, 'Reduced readback did not reuse resources')
     }
@@ -349,8 +422,13 @@ async function run() {
     equal(reference, await renderer.renderDirect(params))
     assert(renderer.pipeline.resources.readBuffers.length === 5, 'Large readback must split at device limit')
     const reducedLimited = await renderer.renderDirect({ ...params, readEscapeZ: false })
-    assert(renderer.pipeline.resources.readBuffers.length === 3, 'Reduced large readback must split into three channels')
+    assert(renderer.pipeline.resources.readBuffers.length === 1, 'Packed readback must fit a single channel')
     assert(reference.values.every((value, i) => value === reducedLimited.values[i]), 'Split reduced readback changed values')
+    // 21 ビットに収まらない上限では反復値を切り詰めず、従来の分割読み戻しを使う。
+    const wide = await renderer.renderDirect({ ...params, iterationFunction: '5', max_iter: 2 ** 22,
+      bailout: 16, readEscapeZ: false, doSmooth: true })
+    assert(!renderer.pipeline.resources.packed && renderer.pipeline.resources.readBuffers.length === 3, 'Wide readback')
+    assert(wide.values.every(v => v === 4), 'Wide iterations')
     renderer.pipeline.devicePromise = Promise.resolve(device)
     equal(reference, await renderer.renderDirect(params))
 

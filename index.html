@@ -1115,8 +1115,8 @@
 	                      <td><code>z*z + c + 0.2*zDelay(5)</code></td>
 	                    </tr>
 	                    <tr>
-                        <td colspan="3" class="small text-muted" data-copy="history-webgpu">WebGPU supports dynamic indices such as <code>zDelay(n/2)</code> for up to 2,048 iterations.
-                          Longer runs require non-negative integer constants, with a maximum of 1,024 for <code>zDelay(k)</code>.
+                        <td colspan="3" class="small text-muted" data-copy="history-webgpu">Direct WebGPU rendering supports dynamic indices such as <code>zDelay(n/2)</code> for up to 2,048 iterations.
+                          Longer direct runs require constant indices with a maximum delay of 1,024. Deep zoom can use longer dynamic histories for supported formulas.
                           Other valid history expressions use CPU rendering.</td>
 	                    </tr>
 	                    <tr>

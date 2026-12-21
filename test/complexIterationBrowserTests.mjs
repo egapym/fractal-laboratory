@@ -104,6 +104,46 @@ async function run() {
     assert(periodGpu?.rgba?.every((component, i) => component === periodCpu.rgba[i]), 'Special function Orbit Period colors differ')
     checks++
 
+    // 実部の符号を残す式で、-1 ± 0.125i の周期を区別する。
+    const folded = { ...shipTask, iterationFunction: '(Re(z) - i*|Im(z)|)^2 + c',
+      frameTopLeft: [fxp.fromNumber(-1), fxp.fromNumber(-0.125)],
+      frameBottomRight: [fxp.fromNumber(-1), fxp.fromNumber(0.375)],
+      trapSpec: null, periodRotation: 0, showPeriodLabels: true }
+    const foldedCpu = await new MandelbrotCustom(context).process(folded)
+    const foldedGpu = await renderOrbitPeriodWebGPU(device, folded)
+    assert(foldedCpu.orbitPeriods[0] !== foldedCpu.orbitPeriods[1], 'Fold Im: expected asymmetric orbits')
+    assert(foldedGpu?.orbitPeriods?.every((v, i) => v === foldedCpu.orbitPeriods[i]), 'Fold Im: Orbit Period differs')
+    checks++
+
+    // 短周期、CPU 補正、上下の共役対称性、Julia の非対称な固定値をまとめて照合する。
+    for (const iterationFunction of ['sin(z)+c', 'cos(z)+c', 'tan(z)^2+c', 'exp((z^2*Im(z)))+c']) {
+      for (const [fractalType, supersampling, juliaIm, showPeriodLabels] of [
+        ['custom', 0, 0, true], ['custom', 2, 0, false], ['julia-custom', 0, 0.2, true],
+      ]) {
+        const task = { ...periodTask, trapSpec: null, iterationFunction, fractalType, supersampling,
+          showPeriodLabels, juliaRe: -0.5, juliaIm, maxIter: 512, w: 41, h: 32, frameWidth: 41, frameHeight: 32,
+          frameTopLeft: [fxp.fromNumber(-2), fxp.fromNumber(-1.5)],
+          frameBottomRight: [fxp.fromNumber(2), fxp.fromNumber(1.5)] }
+        const cpu = await new MandelbrotCustom(context).process(task)
+        const actual = await renderOrbitPeriodWebGPU(device, task)
+        assert(actual.rgba.every((v, i) => v === cpu.rgba[i]), iterationFunction + ' period colors')
+        assert(showPeriodLabels ? actual.orbitPeriods.every((v, i) => v === cpu.orbitPeriods[i]) :
+          !actual.orbitPeriods, iterationFunction + ' period labels')
+        checks++
+      }
+    }
+
+    // 収束式の初回と n を含むステップで、状態が同じでも反復を打ち切らない。
+    for (const iterationFunction of ['converge(z,z,20-n,0.01)', 'converge(z,z/2,z,0.01)']) {
+      const task = { ...shipTask, iterationFunction, z0: [0, 0], maxIter: 48 }
+      gpu.iterationFunction = iterationFunction
+      const expected = await new MandelbrotCustom(context).process(task)
+      const actual = await gpu.calculate(1, 2, task)
+      const trapped = await trap.render(task)
+      assert(expected.values.every((v,i) => v === actual.values[i] && v === trapped.rgba[i * 4]), 'Convergence repeated state')
+      checks++
+    }
+
     // 画素の座標は 0.75 + 0.5i。各モードの初期値を直接指定した結果と比較する。
     for (const [z0Components, z0Real, z0Imag] of [['real', -0.25, 0.5], ['imag', 0.75, -0.125], ['none', 0.75, 0.5]]) {
       const point = [fxp.fromNumber(0.75), fxp.fromNumber(-0.5)]

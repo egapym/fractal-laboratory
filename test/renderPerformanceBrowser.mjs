@@ -15,6 +15,13 @@ export const renderCases = {
   'burning-ship-period-labels': { route: 'period', type: 'custom', preset: 'Burning Ship', center: { x: -0.5, y: -0.5 } },
   'burning-ship-period-supersampled': { route: 'period', type: 'custom', preset: 'Burning Ship', center: { x: -0.5, y: -0.5 }, supersampling: 2 },
   'tricorn-period-labels': { route: 'period', type: 'custom', preset: 'Tricorn' },
+  'period-size-direct': { periodSize: true, optIn: true },
+  'period-size-sine': { periodSize: true, type: 'custom', expression: 'sin(z)+c', optIn: true },
+  'sine-period': { route: 'period', type: 'custom', preset: 'Sine', labels: false, optIn: true },
+  'sine-trap': { route: 'trap', type: 'custom', preset: 'Sine', optIn: true },
+  'sine-buddhabrot': { route: 'buddha', type: 'custom', preset: 'Sine', optIn: true },
+  'sine-anti-buddhabrot': { route: 'buddha', type: 'custom', preset: 'Sine', mode: 'antibuddha', optIn: true },
+  'sine-direct': { type: 'custom', expression: 'sin(z)+c', optIn: true },
   'custom-period-labels': { route: 'period', type: 'custom', preset: 'Sine' },
   'cosine-period-labels': { route: 'period', type: 'custom', preset: 'Cosine' },
   'tangent-period-labels': { route: 'period', type: 'custom', preset: 'Tangent' },
@@ -26,6 +33,15 @@ export const renderCases = {
   'medium-branch': { type: 'custom', expression: 'iflt(Re(z),0,z*z+c,z*z-c)', center: { x: 0.4, y: 0.1 }, deep: true, medium: true, optIn: true },
   'medium-history': { type: 'custom', expression: 'z*z+c+0.1*zDelay(n/2)', center: { x: 0.1, y: 0.4 }, deep: true, medium: true, optIn: true },
   'medium-zeta': { type: 'custom', expression: 'zeta(c)+z', center: { x: 0.1, y: 0.4 }, deep: true, medium: true, optIn: true },
+  'deep-fold-imag': { type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c', deep: true, optIn: true,
+    fixedCenter: ['-37925802726909515151922587', '113173847219368349693697288'], fixedScale: 87,
+    fixedZoom: '3662778792569409234897085146163170' },
+  'deep-fold-inside': { type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c', deep: true, optIn: true,
+    fixedCenter: ['-303406421815276121215380696', '905390769672494241204208111'], fixedScale: 90,
+    fixedZoom: '263065934005544714012537121814993432' },
+  'deep-burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c', deep: true, optIn: true,
+    fixedCenter: ['-4707305793869401297105611545301504986', '-93804078832300246994209757403861620'], fixedScale: 121,
+    fixedZoom: '813082245154623842945682061024066273280000000000000000' },
   'deep-tricorn': { type: 'custom', expression: 'conj(z)^2+c', center: { x: -2, y: 0 }, deep: true, optIn: true },
   'deep-sine': { type: 'custom', expression: 'z*z+c+0.1*sin(z)', center: { x: 0.1, y: 0.4 }, deep: true, optIn: true },
   'deep-smooth-ss': { type: 'custom', expression: 'z^2+2*c', center: { x: 0, y: 0.5 }, deep: true, supersampling: 2, optIn: true },
@@ -53,14 +69,17 @@ function settingsFor(spec, cpu, workload, maxIter) {
   const buddha = spec.route === 'buddha'
   const standardSize = !cpu && (!spec.route || spec.route === 'mandelbrot')
   const period = spec.route === 'period'
+  const periodSize = period || spec.periodSize
   // 画角を変えずに画素数を増やすため、ケースごとに縦横比を保つ。
-  const size = Math.round((spec.deep ? 10 : period ? 50 : standardSize ? 60 : 40) * (buddha ? 1 : Math.sqrt(workload)))
+  const size = Math.round((spec.deep ? 10 : periodSize ? 50 : standardSize ? 60 : 40) * (buddha ? 1 : Math.sqrt(workload)))
   return {
     width: 16 * size,
-    height: (period ? 12 : 9) * size,
-    maxIter: maxIter ?? (spec.deep ? 256 : period ? 1000 : standardSize ? 384 : 256),
-    center: spec.center ?? { x: spec.rotateView || (period && spec.type?.startsWith('julia')) ? 0 : -0.5, y: spec.rotateView ? -0.5 : 0 },
-    zoom: spec.medium ? 1e6 : spec.deep ? 1e45 : 1,
+    height: (periodSize ? 12 : 9) * size,
+    maxIter: maxIter ?? (spec.fixedCenter ? 1000 : spec.deep ? 256 : periodSize ? 1000 : standardSize ? 384 : 256),
+    center: spec.fixedCenter
+      ? { x: Number(spec.fixedCenter[0]) / 2**spec.fixedScale, y: -Number(spec.fixedCenter[1]) / 2**spec.fixedScale }
+      : spec.center ?? { x: spec.rotateView || (period && spec.type?.startsWith('julia')) ? 0 : -0.5, y: spec.rotateView ? -0.5 : 0 },
+    zoom: spec.fixedZoom ? Number(spec.fixedZoom) / 2**spec.fixedScale : spec.medium ? 1e6 : spec.deep ? 1e45 : 1,
     escapeRadius: 4,
     fractalType: spec.type ?? 'mandelbrot',
     iterationFunction: spec.expression ?? QUADRATIC,
@@ -264,13 +283,17 @@ async function createDeepBuddhabrot(path, settings, device) {
   }
 }
 
+// 計測と原寸の画素検査で同じ固定小数点座標を使う。縮小時も元の精度と 48 ビットの余裕を保つ。
+export function fixedZoomFrame(spec, width, height, FxP) {
+  const precision = spec.fixedScale
+  const span = (2n << BigInt(2 * precision)) / BigInt(spec.fixedZoom)
+  const corner = sign => spec.fixedCenter.map((v, i) =>
+    new FxP(BigInt(v) + sign * (i ? span * BigInt(height) / BigInt(width) : span), precision))
+  return { frameTopLeft: corner(-1n), frameBottomRight: corner(1n), precision, requiredPrecision: precision - 48 }
+}
+
 async function createRenderer(variant, spec, settings, device) {
   const path = (name) => '/' + variant + '/' + name
-  if (spec.preset) {
-    const { functionPresets } = await import(path('functionPresets.mjs'))
-    const { expr } = functionPresets.find(({ label }) => label === spec.preset)
-    settings = { ...settings, iterationFunction: expr }
-  }
   if (spec.route === 'buddha' && spec.deep) return createDeepBuddhabrot(path, settings, device)
   if (spec.route === 'buddha') return createBuddhabrot(path, settings, device)
 
@@ -286,18 +309,22 @@ async function createRenderer(variant, spec, settings, device) {
     frameTopLeft: framePoint(center.x - halfWidth, center.y - halfHeight),
     frameBottomRight: framePoint(center.x + halfWidth, center.y + halfHeight),
     precision: 80, skipTopLeft: false,
-    finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset), z0: [0, 0],
+    finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset && /\bconverge\s*\(/i.test(settings.iterationFunction)), z0: [0, 0],
   }
   if (spec.deep) {
     // 角の座標を先に Number へ丸めると表示範囲が消えるため、固定小数点で加減する。
-    const precision = 216
-    const unit = 1n << BigInt(precision)
-    const half = 2n * unit / 10n ** (spec.medium ? 6n : 45n)
-    const edge = sign => [
-      new fxp.FxP(BigInt(center.x * 10) * unit / 10n + sign * half, precision),
-      new fxp.FxP(-BigInt(center.y * 10) * unit / 10n + sign * half * BigInt(height) / BigInt(width), precision),
-    ]
-    Object.assign(task, { frameTopLeft: edge(-1n), frameBottomRight: edge(1n), precision, requiredPrecision: spec.medium ? 32 : 162 })
+    if (spec.fixedCenter) {
+      Object.assign(task, fixedZoomFrame(spec, width, height, fxp.FxP))
+    } else {
+      const precision = 216
+      const unit = 1n << BigInt(precision)
+      const half = 2n * unit / 10n ** (spec.medium ? 6n : 45n)
+      const edge = sign => [
+        new fxp.FxP(BigInt(center.x * 10) * unit / 10n + sign * half, precision),
+        new fxp.FxP(-BigInt(center.y * 10) * unit / 10n + sign * half * BigInt(height) / BigInt(width), precision),
+      ]
+      Object.assign(task, { frameTopLeft: edge(-1n), frameBottomRight: edge(1n), precision, requiredPrecision: spec.medium ? 32 : 162 })
+    }
     if (spec.route === 'period') Object.assign(task, { periodRotation: 0, showPeriodLabels: true })
     // 旧版で未対応の式はその版の CPU 描画を計測し、GPU 時間と混同しない。
     const usesGpu = !!device && (!spec.medium || (await import(path('customDeepZoom.mjs'))).canPerturbOnGpu(task))
@@ -413,8 +440,17 @@ async function compareCase(name, config, timer) {
   const settings = settingsFor(spec, config.backend === 'cpu', config.workload, config.maxIter)
   const renderers = []
   try {
+    // プリセットも実際に使った式を計測結果に残す。版によって異なる場合は両方を記録する。
     for (const variant of ['before', 'after']) {
-      renderers.push(await createRenderer(variant, spec, settings, timer.device))
+      if (spec.preset) {
+        const { functionPresets } = await import('/' + variant + '/functionPresets.mjs')
+        const { expr } = functionPresets.find(({ label }) => label === spec.preset)
+        if (variant === 'after' && settings.iterationFunction !== expr) {
+          settings.beforeIterationFunction = settings.iterationFunction
+        }
+        settings.iterationFunction = expr
+      }
+      renderers.push(await createRenderer(variant, spec, { ...settings }, timer.device))
     }
     let first
     const samples = []

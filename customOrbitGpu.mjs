@@ -1,11 +1,14 @@
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { deltaShader } from './customDeltaShader.mjs'
+import { compileIterationFunction } from './customFunctionParser.mjs'
+import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
-import { renderOrbitPeriod } from './orbitPeriod.mjs'
+import { REPEATS, renderOrbitPeriod } from './orbitPeriod.mjs'
+import { MAX_ORBIT_PERIOD } from './palette.js'
 
 // 途中の軌道が必要なモードは BLA を使わず、全反復の差分を一定のメモリ量で読み戻す。
 // 参照から離れた標本、脱出境界付近、差分が浮動小数点で扱えない標本は再計算する。
-const shader = `
+const shader = (buffered) => `
 @group(0) @binding(0) var<storage,read> orbit:array<vec2f>;
 @group(0) @binding(1) var<storage,read> params:array<f32>;
 @group(0) @binding(2) var<storage,read> inputs:array<vec2f>;
@@ -15,6 +18,7 @@ var<private> uncertain:bool;
 fn main(@builtin(global_invocation_id) id:vec3u){
   if(id.x>=arrayLength(&inputs)){return;}
   let size=arrayLength(&orbit);
+  ${buffered ? 'lane=id.x;lanes=arrayLength(&dynamicPast)/size;' : ''}
   let compact=params[10]>0.0;
   let base=id.x*select(size+1u,1u,compact);
   outputData[base]=vec2f(0);
@@ -35,10 +39,36 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   }
   outputData[base]=vec2f(1);
 }`
+// 途中の点が必要なときも、参照から分離した二次軌道を固定小数点で最後まで進める。
+// 先頭に脱出情報を残し、周期判定には必要な末尾だけを転送する。
+function fixedOrbitShader(fixed) {
+  return (
+    quadraticShader(fixed, true) +
+    `
+    @group(0) @binding(1) var<storage,read> params:array<f32>;
+    @group(0) @binding(2) var<storage,read_write> outputData:array<vec2f>;
+    var<private> base:u32;
+    fn savePoint(n:u32,point:vec2f){
+      let first=u32(params[4]);
+      if(n>=first){outputData[base+2u+n-first]=point;}
+    }
+    @compute @workgroup_size(64)
+    fn main(@builtin(global_invocation_id) id:vec3u){
+      if(id.x>=u32(params[0])){return;}
+      let samples=u32(params[1])*u32(params[1]);
+      base=id.x*u32(params[5]);
+      let result=trace(u32(params[6])+id.x/samples,id.x%samples);
+      outputData[base]=result.xw;
+      outputData[base+1u]=result.yz;
+    }`
+  )
+}
+
 const pipelines = new WeakMap()
+const fixedPipelines = new WeakMap()
 
 // 一度に保持する軌道を制限し、停止後にマップ中のバッファを残さない。
-export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, compact = false) {
+export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, compact = false, fixed = null) {
   const ref = deep.references[0]
   if (!ref || deep.task.requiredPrecision > MAX_DELTA_BITS || deep.stopped()) return null
   const { orbit, c, steps } = ref
@@ -64,18 +94,44 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
     params.set(m, 34 + i * 8)
   })
   if (!params.every(Number.isFinite)) return null
-  const stride = compact ? 2 : 2 * (orbit.length + 1)
-  const capacity = Math.min(65536, Math.floor(maxBytes / (4 * stride)))
+  const first = fixed?.period ? Math.max(0, deep.task.maxIter + 1 - REPEATS * MAX_ORBIT_PERIOD) : 0
+  const stride = fixed ? 2 * (deep.task.maxIter + 3 - first) : compact ? 2 : 2 * (orbit.length + 1)
+  if (fixed) {
+    params.set([
+      0,
+      deep.task.supersampling || 1,
+      deep.task.w,
+      0,
+      first,
+      stride / 2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      deep.bailout,
+      deep.task.maxIter,
+    ])
+  }
+  // 軌道の読み戻しを省く場合も、履歴の保持に必要な容量で同時実行数を制限する。
+  const historyBytes = deep.bufferedHistory ? 8 * orbit.length : 0
+  const capacity = Math.min(65536, Math.floor(maxBytes / Math.max(4 * stride, historyBytes)))
   if (!capacity) return null
-  let cached = pipelines.get(device)
-  if (cached?.program !== deep.program || cached.historySize !== deep.historySize) {
-    const module = device.createShaderModule({ code: deltaShader(deep.program, deep.historySize) + shader })
+  const cache = fixed ? fixedPipelines : pipelines
+  const program = fixed ? JSON.stringify(fixed) : deep.program
+  let cached = cache.get(device)
+  if (cached?.program !== program || cached.historySize !== deep.historySize) {
+    const module = device.createShaderModule({
+      code: fixed
+        ? fixedOrbitShader(fixed)
+        : deltaShader(deep.program, deep.historySize) + shader(deep.bufferedHistory),
+    })
     const pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
       compute: { module, entryPoint: 'main' },
     })
-    cached = { program: deep.program, historySize: deep.historySize, pipeline }
-    pipelines.set(device, cached)
+    cached = { program, historySize: deep.historySize, pipeline }
+    cache.set(device, cached)
   }
   const { pipeline } = cached
   const buffers = []
@@ -89,21 +145,30 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
   }
   try {
     const input = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-    const refs = allocate(orbit.length * 8, input)
+    const source = fixed ? quadraticAxes(deep, fixed) : new Float32Array(orbit.flat())
+    const refs = allocate(source.byteLength, input)
     const settings = allocate(params.byteLength, input)
-    device.queue.writeBuffer(refs, 0, new Float32Array(orbit.flat()))
+    device.queue.writeBuffer(refs, 0, source)
     device.queue.writeBuffer(settings, 0, params)
-    const starts = allocate(capacity * 8, input)
+    const history = historyBytes ? allocate(capacity * historyBytes, GPUBufferUsage.STORAGE) : null
+    const starts = fixed ? null : allocate(capacity * 8, input)
     const output = allocate(capacity * stride * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
-    async function compute(offsets) {
-      const count = offsets.length / 2
+    async function compute(offsets, start = 0, count = offsets.length / 2) {
       if (!count || count > capacity) throw new RangeError('Invalid orbit batch size')
       const size = count * stride * 4
-      device.queue.writeBuffer(starts, 0, offsets)
+      if (fixed) {
+        params[0] = count
+        params[3] = Math.floor(start / deep.task.w)
+        params[6] = start % deep.task.w
+        device.queue.writeBuffer(settings, 0, params)
+      } else device.queue.writeBuffer(starts, 0, offsets)
       const group = device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
-        entries: [refs, settings, starts, output].map((buffer, binding) => ({
+        entries: (fixed
+          ? [refs, settings, output]
+          : [refs, settings, starts, output, ...(history ? [history] : [])]
+        ).map((buffer, binding) => ({
           binding,
           resource: { buffer, size: buffer === starts ? offsets.byteLength : buffer.size },
         })),
@@ -119,6 +184,19 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
       await read.mapAsync(GPUMapMode.READ, 0, size)
       try {
         const data = new Float32Array(read.getMappedRange(0, size)).slice()
+        if (fixed)
+          return {
+            first,
+            valid: () => true,
+            point: (i, n) => {
+              const k = i * stride + 4 + (n - first) * 2
+              return [data[k], data[k + 1]]
+            },
+            result: (i) => {
+              const k = i * stride
+              return [data[k], data[k + 1], data[k + 2], -data[k + 3]]
+            },
+          }
         return {
           valid: (i) => data[i * stride] === 1,
           mantissa: (i, n, k) => data[i * stride + 2 + n * 2 + k],
@@ -141,7 +219,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   // 全点が参照に十分近ければ軌道そのものの転送を省く。外れた場合は通常の軌道バッチで再試行する。
   const compact =
     allowCompact && deep.canReuseColor(task) && ref?.result[0] === 2 && ref.orbit.length === task.maxIter + 1
-  const batch = await createOrbitBatch(device, deep, undefined, compact)
+  let batch = await createOrbitBatch(device, deep, undefined, compact)
   if (stopped()) {
     batch?.dispose()
     return null
@@ -151,8 +229,14 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const { w, h } = task
   const samples = task.supersampling || 1
   const stride = samples * samples
-  const pixels = Math.floor(batch.capacity / stride)
+  let pixels = Math.floor(batch.capacity / stride)
+  let fixed = false
   const period = task.periodRotation != null
+  // TIA の大きい脱出半径まで、二次式は GPU の最終点から残りの反復だけ進められる。
+  const tiaTail =
+    task.trapSpec?.mode === 'tia' && deep.quadratic && deep.bailout >= 16
+      ? compileIterationFunction(task.iterationFunction)
+      : null
   const renderer = new MandelbrotCustom({ shouldStop: stopped })
   renderer.escapeRadius = deep.bailout === Infinity ? Infinity : (task.escapeRadius ?? 4)
   const out = compact
@@ -175,15 +259,16 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
       const width = Math.min(w - left, pixels)
       const height = width === w ? Math.min(Math.floor(pixels / w), h - y) : 1
       const count = height * width * stride
-      const offsets = new Float32Array(count * 2)
-      for (let i = 0; i < count; i++) {
-        const pixel = Math.floor(i / stride)
-        const dx = samples > 1 ? ((i % samples) + 0.5) / samples : 0
-        const dy = samples > 1 ? ((Math.floor(i / samples) % samples) + 0.5) / samples : 0
-        offsets[2 * i] = ((pixel % width) + left + dx - ref.x) * deep.scaledStep[0]
-        offsets[2 * i + 1] = (Math.floor(pixel / width) + y + dy - ref.y) * deep.scaledStep[1]
-      }
-      const data = await batch.compute(offsets)
+      const offsets = fixed ? null : new Float32Array(count * 2)
+      if (!fixed)
+        for (let i = 0; i < count; i++) {
+          const pixel = Math.floor(i / stride)
+          const dx = samples > 1 ? ((i % samples) + 0.5) / samples : 0
+          const dy = samples > 1 ? ((Math.floor(i / samples) % samples) + 0.5) / samples : 0
+          offsets[2 * i] = ((pixel % width) + left + dx - ref.x) * deep.scaledStep[0]
+          offsets[2 * i + 1] = (Math.floor(pixel / width) + y + dy - ref.y) * deep.scaledStep[1]
+        }
+      const data = await batch.compute(offsets, start, count)
       if (stopped()) return null
       let needsCpu = 0
       for (let i = 0; i < count; i++) if (!data.valid(i)) needsCpu++
@@ -192,14 +277,34 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
         start += width * height
         continue
       }
-      if (needsCpu > count / 4 && !task.finalOnly) return fallback
-      const point = (i, n) => [ref.orbit[n][0] + data.offset(i, n, 0), ref.orbit[n][1] + data.offset(i, n, 1)]
+      if (needsCpu > count / 4) {
+        const config = fixedQuadratic(deep)
+        if (config) {
+          const next = await createOrbitBatch(device, deep, undefined, false, { ...config, period })
+          if (next && next.capacity >= stride) {
+            batch.dispose()
+            batch = next
+            pixels = Math.floor(batch.capacity / stride)
+            fixed = true
+            continue
+          }
+          next?.dispose()
+        }
+        if (!task.finalOnly) return fallback
+      }
+      const point =
+        data.point ?? ((i, n) => [ref.orbit[n][0] + data.offset(i, n, 0), ref.orbit[n][1] + data.offset(i, n, 1)])
       const tile = { ...task, w: width, h: height, skipTopLeft: false }
       let cursor = 0
       function sample(x, py, _unused, callback) {
         const record = period ? callback : null
         const i = cursor++
         if (!data.valid(i)) return deep.direct(x + left, py + y, null, record)
+        if (fixed) {
+          const result = data.result(i)
+          if (record && result[0] === 2) for (let n = data.first; n <= task.maxIter; n++) record(n, ...point(i, n))
+          return result
+        }
         if (record && ref.result[0] === 2) for (let n = 0; n < ref.orbit.length; n++) record(n, ...point(i, n))
         if (ref.result[0] === 2 || ref.result[4]) return ref.result
         const [re, im] = point(i, ref.orbit.length - 1)
@@ -217,9 +322,13 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
         const shortTia = task.trapSpec?.mode === 'tia' && ref.result[0] !== 2 && !ref.result[4]
         const replay = () => {
           const i = cursor++
-          if (shortTia || !data.valid(i)) return null
+          if (!data.valid(i)) return null
+          const escapeValue = fixed ? data.result(i)[0] : 0
+          const extend = fixed ? task.trapSpec?.mode === 'tia' && escapeValue !== 2 : shortTia
+          if (extend && !tiaTail) return null
+          const end = fixed ? (escapeValue === 2 ? task.maxIter : escapeValue - 3) : ref.orbit.length - 1
           let n = 0
-          return () => (++n < ref.orbit.length ? point(i, n) : [0, 0, true])
+          return (zr, zi, cr, ci) => (++n <= end ? point(i, n) : extend ? tiaTail(zr, zi, cr, ci) : [0, 0, true])
         }
         out.otData.set(renderer.deepTraps(tile, deep, replay, y, left), start)
       }

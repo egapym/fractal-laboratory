@@ -181,7 +181,8 @@ test('Orbit Period CPU rendering and GPU refinement preserve repeated and non-au
 })
 
 test('Orbit Period CPU fast paths match the compiled iteration when refining GPU pixels', () => {
-  for (const iterationFunction of ['(|Re(z)| - i*|Im(z)|)^2 + c', 'fold(z)^2+c', 'conj(z)^2+c', 'sin(z)+c']) {
+  for (const iterationFunction of ['(|Re(z)| - i*|Im(z)|)^2 + c', 'fold(z)^2+c', 'conj(z)^2+c', 'sin(z)+c',
+    'cos(z)+c', 'tan(z)^2+c', 'exp((z^2*Im(z)))+c']) {
     const iterate = compileIterationFunction(iterationFunction)
     const task = {
       ...periodTask(-1.72, 0.03), fractalType: 'custom', iterationFunction, maxIter: 1000,
@@ -197,6 +198,29 @@ test('Orbit Period CPU fast paths match the compiled iteration when refining GPU
     }, context, iterate, 1e20)
     assert.deepEqual(refined.rgba, cpu.rgba)
     assert.deepEqual(refined.orbitPeriods, cpu.orbitPeriods)
+  }
+})
+
+test('Orbit Period only shares conjugate rows when the full sampling grid and formula allow it', () => {
+  for (const iterationFunction of ['sin(z)+c', 'cos(z)+c', 'tan(z)^2+c', 'exp((z^2*Im(z)))+c']) {
+    const iterate = compileIterationFunction(iterationFunction)
+    for (const supersampling of [0, 2]) {
+      for (const settings of [
+        {}, { z0Imag: 0.25 }, { yOffset: 1, h: 7 },
+        { fractalType: 'julia-custom', juliaIm: 0 }, { fractalType: 'julia-custom', juliaIm: 0.5 },
+      ]) {
+        const task = {
+          ...baseTask, fractalType: 'custom', iterationFunction, maxIter: 100, h: 8, frameHeight: 8,
+          frameTopLeft: [fxp.fromNumber(-1), fxp.fromNumber(-1)],
+          frameBottomRight: [fxp.fromNumber(1), fxp.fromNumber(1)],
+          z0Real: 0, z0Imag: 0, supersampling, showPeriodLabels: true, ...settings,
+        }
+        const expected = renderOrbitPeriod(task, context, (...args) => iterate(...args), 1e20)
+        const actual = renderOrbitPeriod(task, context, iterate, 1e20)
+        assert.deepEqual(actual.rgba, expected.rgba)
+        assert.deepEqual(actual.orbitPeriods, expected.orbitPeriods)
+      }
+    }
   }
 })
 

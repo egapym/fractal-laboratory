@@ -21,7 +21,7 @@ import {
 } from './buddhaPalettes.mjs'
 import { compileIterationFunction, getIterationHistoryRequirements, MAX_DYNAMIC_HISTORY, getQuadraticOrbitVariant, isConvergenceIteration, stepIterationNumber, usesIterationHistory } from './customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
-import { canPerturbOnGpu, canUseDeepOrbits } from './customDeepZoom.mjs'
+import { canPerturbOnGpu, canUseDeepOrbits, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
@@ -80,6 +80,13 @@ function supportsGpuIterationFunction(iterationFunction, maxIter = 1000) {
   }
   lastDirectGpuFormula = { expression: iterationFunction, maxIter, supported }
   return supported
+}
+
+// 深いズームの差分シェーダーは通常描画のスレッド別配列より長い履歴を扱える。
+function supportsCustomGpuView(view) {
+  return canPerturbOnGpu(view) &&
+    (supportsGpuIterationFunction(view.iterationFunction, view.max_iter) ||
+      (view.max_iter > MAX_DYNAMIC_HISTORY && usesIterationHistory(view.iterationFunction) && needsCustomDeepZoom(view, true)))
 }
 
 function getCpuTileSize(view, supersampling) {
@@ -911,7 +918,7 @@ class Mandelbrot {
     return this.useGpu && ((this.fractalType === 'custom' && !palette?.requiresCpu) ||
       (palette?.trapSpec && canUseDeepOrbits(this))) &&
       this._customGpuFallbackJob !== this.jobId && this.mandelbrotCustomGpu?.available &&
-      supportsGpuIterationFunction(this.iterationFunction, this.max_iter) && canPerturbOnGpu(this)
+      supportsCustomGpuView(this)
   }
 
   _updatePrecision() {
@@ -1114,7 +1121,7 @@ class Mandelbrot {
         const colsPerTask = tileSize === -1 ? w : tileSize
         totalTasks += Math.ceil(h / rowsPerTask) * Math.ceil(w / colsPerTask)
       }
-      this.progress.start(totalTasks)
+      this.progress.start(totalTasks, { startedAt: this.jobStartTime })
     }
 
     this._revokeJobToken()
@@ -1330,7 +1337,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h, { backend: 'WebGPU' })
+    this.progress.start(w * h, { backend: 'WebGPU', startedAt: this.jobStartTime })
     const frameTopLeft = this.canvas2complex(0, 0)
     const roundup = (value) => Math.ceil(value / screen.scale) * screen.scale
     const frameBottomRight = this.canvas2complex(roundup(this.width), roundup(this.height))
@@ -1392,7 +1399,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h, { backend: 'WebGPU' })
+    this.progress.start(w * h, { backend: 'WebGPU', startedAt: this.jobStartTime })
     const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}`
     const frameTopLeft = this.canvas2complex(0, 0)
     // 幅や高さがピクセルサイズで割り切れない場合に備えて切り上げる
@@ -1445,7 +1452,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h, { backend: 'WebGPU' })
+    this.progress.start(w * h, { backend: 'WebGPU', startedAt: this.jobStartTime })
     // 先行計算していた paramHash は廃止済み
     const frameTopLeft = this.canvas2complex(0, 0)
     const roundup = (value) => Math.ceil(value / screen.scale) * screen.scale
@@ -1549,13 +1556,13 @@ class Mandelbrot {
       return
     }
     if (answer.rgba) {
+      screen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
       if (answer.isFinished) {
         this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
       } else {
         const progress = Math.round((this.progress.tasks - this.progress.done) / 2)
         this.progress.update(progress)
       }
-      screen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
       if (
         !this.permalinkUpdated &&
         (answer.isFinished || Date.now() > this.jobStartTime + ANIMATION_CONSTANTS.REDRAW_COOLDOWN)
@@ -1583,6 +1590,8 @@ class Mandelbrot {
     // Orbit trapデータを格納 (GPU結果)
     if (answer.otData) screen.otData.set(answer.otData)
 
+    // 配色とメインキャンバスへの転送も描画時間に含める。
+    screen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
     if (answer.isFinished) {
       // 完了時は進捗を確実に 100% にする
       this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
@@ -1592,7 +1601,6 @@ class Mandelbrot {
       this.progress.update(progress)
     }
 
-    screen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
     reapplyPendingInteractiveTransform()
 
     if (
@@ -1604,7 +1612,7 @@ class Mandelbrot {
     }
   }
 
-  async render(resetCaches, { finalFrameOnly = false } = {}) {
+  async render(resetCaches, { finalFrameOnly = false, startedAt = Date.now() } = {}) {
     if (this === fractal && preparedAnimation) {
       if (preparedAnimation.busy || animationUiPending) {
         if (animationInvalidation) animationRedrawAfterStop = true
@@ -1622,7 +1630,7 @@ class Mandelbrot {
     }
     this.taskqueue.length = 0
     this.jobLevel = -1
-    this.jobStartTime = Date.now()
+    this.jobStartTime = startedAt
     this.permalinkUpdated = false
     // 新しいフレームは Permalink や別の直接再描画から届くことがある。
     this._convergenceSupersampling = palette.getConvergenceSupersampling(
@@ -1881,7 +1889,7 @@ class JuliaRenderer {
     return (
       this.useGpu &&
       this._customGpuFallbackJob !== this.jobId &&
-      ((!this.paletteComponent?.palette?.requiresCpu && supportsGpuIterationFunction(this.iterationFunction, this.max_iter) && canPerturbOnGpu(this)) ||
+      ((!this.paletteComponent?.palette?.requiresCpu && supportsCustomGpuView(this)) ||
         (this.paletteComponent.palette.colorsOrbitPeriod &&
           this._periodGpuFallbackJob !== this.jobId &&
           (canRenderOrbitPeriodWebGPU(this) || canUseDeepOrbits(this))) ||
@@ -2370,7 +2378,7 @@ class ProgressMonitor {
     this.canvas.style.display = 'none'
   }
 
-  start(tasks, { timeElementId = this.timeElementId, backend = 'CPU', continuous = false } = {}) {
+  start(tasks, { timeElementId = this.timeElementId, backend = 'CPU', continuous = false, startedAt } = {}) {
     this.continuous = continuous
     if (timeElementId) {
       ProgressMonitor.statusOwner = this
@@ -2381,7 +2389,7 @@ class ProgressMonitor {
     this.done = 0
     this.completed = false
     this.lastUpdate = Date.now()
-    this.startTime = this.lastUpdate
+    this.startTime = startedAt ?? this.lastUpdate
     this.finishedAt = null
     this._cancelPendingShow()
     this._draw(0)
@@ -5293,7 +5301,7 @@ function stopBuddhabrotForAnimationPlayback() {
 }
 
 function selectAnimationGpu(view, { analysis = false } = {}) {
-  if (!view.useGpu || !supportsGpuIterationFunction(view.iterationFunction, view.max_iter)) return null
+  if (!view.useGpu || !supportsCustomGpuView(view)) return null
   if (!analysis && view._canUseOrbitTrapGpu()) return 'orbit'
   if (!analysis && view.paletteComponent.palette.requiresCpu) {
     return view.paletteComponent.palette.trapSpec && canUseDeepOrbits(view) && view.mandelbrotCustomGpu.available ? 'direct' : null
@@ -6078,7 +6086,7 @@ function refreshCoordinateGrid() {
  * @async
  * @param {boolean} resetCaches - アルゴリズムのキャッシュを初期化するか
  * @param {number} cooldown - 再描画前に待つ任意のミリ秒
- * @param {{finalFrameOnly?: boolean}} options - 完成画像だけを反映する場合に指定する
+ * @param {{finalFrameOnly?: boolean, startedAt?: number}} options - 完成画像だけの反映と計測開始時刻を指定する
  */
 async function redraw(resetCaches, cooldown, options) {
   if (resetCaches) stopBuddhaForFractalRedraw()
@@ -6346,6 +6354,7 @@ let gpuInteractiveRedrawTimer = null
 let gpuInteractiveFinalizeTimer = null
 let gpuInteractiveRedrawPending = false
 let gpuInteractiveNeedsFinalRedraw = false
+let gpuInteractiveRequestedAt
 let lastGpuInteractiveRedrawAt = 0
 let pendingInteractivePanDx = 0
 let pendingInteractivePanDy = 0
@@ -6611,6 +6620,7 @@ function clearPendingInteractiveRedrawState() {
   }
   gpuInteractiveRedrawPending = false
   gpuInteractiveNeedsFinalRedraw = false
+  gpuInteractiveRequestedAt = undefined
   pendingInteractivePinchView = null
   pendingInteractivePanDx = 0
   pendingInteractivePanDy = 0
@@ -6698,7 +6708,10 @@ function startGpuInteractiveRedrawNow(options = {}) {
     clearPendingInteractiveRedrawState()
     return
   }
-  const finalRedraw = options.final === true
+  // 通常のカスタム式は操作中も同じ解像度・反復数で計算する。入力が増えない限り、
+  // ホイール停止時に実行中の計算を中断して同じ画像を作り直す必要はない。
+  const finalRedraw = options.final === true ||
+    (fractal.fractalType === 'custom' && !fractal.paletteComponent.palette.requiresCpu)
   if (pendingInteractivePinchView) {
     fractal.setZoom(pendingInteractivePinchView.zoom)
     fractal.setCenter(pendingInteractivePinchView.center)
@@ -6713,10 +6726,12 @@ function startGpuInteractiveRedrawNow(options = {}) {
   fractal.interactiveGpuRedraw = !finalRedraw
   gpuInteractiveNeedsFinalRedraw = !finalRedraw
   cancelActiveMainRender()
-  redraw(false, 0)
+  redraw(false, 0, { startedAt: gpuInteractiveRequestedAt })
 }
 
 function scheduleGpuInteractiveRedraw() {
+  // 最後に要求された画面の待ち時間を、先行ジョブやタイマーによる待機も含めて測る。
+  gpuInteractiveRequestedAt = Date.now()
   // 新しい操作で、ホイール停止時の完了処理を取り消す。ホイール入力の場合はこの関数から戻った直後に改めて予約する。
   if (gpuInteractiveFinalizeTimer != null) {
     clearTimeout(gpuInteractiveFinalizeTimer)

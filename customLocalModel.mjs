@@ -66,9 +66,28 @@ export function buildLocalModel(deep, x, y) {
   const orbit = [frame.z.map((v) => deep.number(v))]
   const steps = []
   let converged = false
+  let checkpoint, checkpointIndex
   for (; frame.n < deep.task.maxIter; frame.n++) {
     // 設定上限が大きくても、早く脱出・収束する式は GPU に渡せる。
-    if (frame.n >= 4096 || deep.stopped()) return null
+    if (deep.stopped()) return null
+    // 固定小数点で周期が確定した自律系は、その周期のヤコビ行列も再利用できる。
+    // 初回だけ変数マスクが異なるため、周期の起点は 1 反復目以降に置く。
+    if (deep.autonomous && frame.n > 0) {
+      if (checkpoint && frame.z[0] === checkpoint[0] && frame.z[1] === checkpoint[1]) {
+        const period = frame.n - checkpointIndex
+        while (steps.length < deep.task.maxIter) {
+          const i = steps.length - period
+          steps.push(steps[i])
+          orbit.push(orbit[i + 1])
+        }
+        break
+      }
+      if ((frame.n & (frame.n + 1)) === 0) {
+        checkpoint = frame.z
+        checkpointIndex = frame.n
+      }
+    }
+    if (frame.n >= 4096) return null
     frame.path = ''
     const next = deep.evaluate(frame)
     if (next?.some((v) => Math.abs(deep.number(v)) >= 1e19)) return null
