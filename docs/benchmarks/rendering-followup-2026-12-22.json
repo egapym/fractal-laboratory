@@ -1,0 +1,649 @@
+{
+  "date": "2026-12-22",
+  "baseline": {
+    "kind": "snapshot",
+    "head": "275ebebca7591da4d01ba41d84c60b478b16eb3e",
+    "dirty": false
+  },
+  "machine": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M5"
+  },
+  "chrome": "Chrome/159.0.8154.110",
+  "notes": [
+    "Paired clean snapshot at baseline.head vs local renderer. The same current benchmark harness drives both module trees; compile-first and warmup pairs are excluded.",
+    "Wall includes GPU submission/readback and CPU refinement. GPU is timestamp-query duration only. Times are medians; delta is median(after/before) minus one, not the ratio of median times. Short or three-pair cases are smoke measurements.",
+    "Core and coverage span all 56 registered cases. Direct, period and software rows measure their final implementations. For deep-smooth-ss, native-deep-final supersedes all earlier entries; other deep-repeat entries are controls.",
+    "Case and geometry selection are defined by test/renderPerformanceBrowser.mjs. Fixed-point presets use the exact integer geometry in fixedViews, not the approximate display coordinates. Settings below override settingsDefaults. Rows use caseName@4 only when workload=4.",
+    "Rerun with node test/renderPerformanceBenchmark.mjs --baseline 275ebeb --backend <backend> --rounds <pairs> --warmup <warmupPairs> --workload <workload> --cases <comma-separated caseName list>. Compare within a run; clocks and scheduling differ between runs.",
+    "These are sampled views on one Mac, not a guarantee of identical output or speed for arbitrary formulas, viewport, device or zoom."
+  ],
+  "settingsDefaults": {
+    "escapeRadius": 4,
+    "z0Real": 0,
+    "z0Imag": 0,
+    "juliaRe": -0.7,
+    "juliaIm": 0,
+    "smooth": true,
+    "supersampling": 0
+  },
+  "fixedViews": {
+    "deep-fold-imag": {
+      "fixedCenter": [
+        "-37925802726909515151922587",
+        "113173847219368349693697288"
+      ],
+      "fixedZoom": "3662778792569409234897085146163170",
+      "fixedScale": 87
+    },
+    "deep-fold-inside": {
+      "fixedCenter": [
+        "-303406421815276121215380696",
+        "905390769672494241204208111"
+      ],
+      "fixedZoom": "263065934005544714012537121814993432",
+      "fixedScale": 90
+    },
+    "deep-burning-ship": {
+      "fixedCenter": [
+        "-4707305793869401297105611545301504986",
+        "-93804078832300246994209757403861620"
+      ],
+      "fixedZoom": "813082245154623842945682061024066273280000000000000000",
+      "fixedScale": 121
+    }
+  },
+  "registeredNativeCases": 56,
+  "settings": {
+    "anti-buddhabrot": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c", "samples": 100000, "sampleSeed": 464367618, "mode": "antibuddha", "buddhaBandMode": "perPoint", "paletteName": "Preset-05", "samplingRange": "current"},
+    "buddhabrot": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c", "samples": 100000, "sampleSeed": 464367618, "mode": "buddha", "buddhaBandMode": "perPoint", "paletteName": "Preset-05", "samplingRange": "current"},
+    "burning-ship": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "(|Re(z)| - i*|Im(z)|)^2 + c"},
+    "burning-ship-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": -0.5}, "zoom": 1, "fractalType": "custom", "iterationFunction": "(|Re(z)| - i*|Im(z)|)^2 + c"},
+    "burning-ship-period-supersampled": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": -0.5}, "zoom": 1, "fractalType": "custom", "iterationFunction": "(|Re(z)| - i*|Im(z)|)^2 + c", "supersampling": 2},
+    "cosine-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "cos(z) + c"},
+    "custom": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "z*z + c + 0.1*sin(z)"},
+    "custom-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "sin(z) + c"},
+    "custom@4": {"width": 1920, "height": 1080, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "z*z + c + 0.1*sin(z)"},
+    "deep-anti-buddhabrot": {"width": 160, "height": 90, "maxIter": 256, "center": {"x": 1, "y": 0}, "zoom": 1e+45, "fractalType": "custom", "iterationFunction": "c", "samples": 1024, "sampleSeed": 464367618, "mode": "antibuddha", "buddhaBandMode": "perPoint", "paletteName": "Preset-05", "samplingRange": "current"},
+    "deep-burning-ship": {"width": 160, "height": 90, "maxIter": 1000, "center": {"x": -1.7706916378516815, "y": 0.035285172720466385}, "zoom": 305847547498612030, "fractalType": "custom", "iterationFunction": "(|Re(z)| - i*|Im(z)|)^2 + c"},
+    "deep-fold-imag": {"width": 160, "height": 90, "maxIter": 1000, "center": {"x": -0.24508975571258046, "y": -0.7313688458429678}, "zoom": 23670153.16627971, "fractalType": "custom", "iterationFunction": "(Re(z) - i*|Im(z)|)^2 + c"},
+    "deep-fold-inside": {"width": 160, "height": 90, "maxIter": 1000, "center": {"x": -0.24508975571258046, "y": -0.7313688393140146}, "zoom": 212502969.17240316, "fractalType": "custom", "iterationFunction": "(Re(z) - i*|Im(z)|)^2 + c"},
+    "deep-period": {"width": 160, "height": 120, "maxIter": 256, "center": {"x": -1, "y": 0}, "zoom": 1e+45, "fractalType": "custom", "iterationFunction": "z*z+c"},
+    "deep-sine": {"width": 160, "height": 90, "maxIter": 256, "center": {"x": 0.1, "y": 0.4}, "zoom": 1e+45, "fractalType": "custom", "iterationFunction": "z*z+c+0.1*sin(z)"},
+    "deep-smooth-ss": {"width": 160, "height": 90, "maxIter": 256, "center": {"x": 0, "y": 0.5}, "zoom": 1e+45, "fractalType": "custom", "iterationFunction": "z^2+2*c", "supersampling": 2},
+    "deep-trap": {"width": 160, "height": 90, "maxIter": 256, "center": {"x": 0.1, "y": 0.4}, "zoom": 1e+45, "fractalType": "custom", "iterationFunction": "z*z+c", "trapSpec": {"mode": "distance_closest", "shape": "ring", "size": 0.5}},
+    "deep-tricorn": {"width": 160, "height": 90, "maxIter": 256, "center": {"x": -2, "y": 0}, "zoom": 1e+45, "fractalType": "custom", "iterationFunction": "conj(z)^2+c"},
+    "exponential-direct": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "exp((z^2*Im(z))) + c"},
+    "exponential-direct@4": {"width": 1600, "height": 1200, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "exp((z^2*Im(z))) + c"},
+    "exponential-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "exp((z^2*Im(z))) + c"},
+    "formula-bessel-newton": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "j(x) = iflt(abs2(x),64,series(k,-x*x/4,22,1/(k*(k+0))),def(a,j,(0-(2*j-1)^2)/(8*j),\nlet(w,iflt(Re(x),0,-x,x), r,1/w, t,w-pi*0.25, q,-r*r, sqrt(2*r/pi)*(cos(t)*series(k,q,8,a(2*k-1)*a(2*k)) - sin(t)*a(1)*r*series(k,q,7,a(2*k)*a(2*k+1))))));\nh(x) = iflt(abs2(x),64,x/2*series(k,-x*x/4,22,1/(k*(k+1))),def(a,j,(4-(2*j-1)^2)/(8*j),\nlet(w,iflt(Re(x),0,-x,x), r,1/w, t,w-pi*0.75, q,-r*r, iflt(Re(x),0,-1,1)*sqrt(2*r/pi)*(cos(t)*series(k,q,8,a(2*k-1)*a(2*k)) - sin(t)*a(1)*r*series(k,q,7,a(2*k)*a(2*k+1))))));\nconverge(z+c,res,j(z),z+res/h(z),1e-5)"},
+    "formula-zeta": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -3, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "zeta(c) + z"},
+    "formula-zeta-high": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": 0.5, "y": -79}, "zoom": 1, "fractalType": "custom", "iterationFunction": "zeta(c) + z"},
+    "formula-zeta-newton": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": 0.5, "y": -17.5}, "zoom": 1, "fractalType": "custom", "iterationFunction": "slope(s) = (zeta(s+0.002)-zeta(s-0.002))/0.004;\nconverge(z+c,res,zeta(z),z-res/slope(z),2e-5)"},
+    "julia": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "julia", "iterationFunction": "z*z+c"},
+    "julia-buddhabrot": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "julia", "iterationFunction": "z*z+c", "samples": 100000, "sampleSeed": 464367618, "mode": "buddha", "buddhaBandMode": "perPoint", "paletteName": "Preset-05", "samplingRange": "current"},
+    "julia-custom-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": 0, "y": 0}, "zoom": 1, "fractalType": "julia-custom", "iterationFunction": "sin(z) + c", "juliaRe": -0.5},
+    "julia-period-complex-c": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": 0, "y": 0}, "zoom": 1, "fractalType": "julia", "iterationFunction": "z*z+c", "juliaIm": 0.23},
+    "julia-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": 0, "y": 0}, "zoom": 1, "fractalType": "julia", "iterationFunction": "z*z+c"},
+    "julia-period-supersampled": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": 0, "y": 0}, "zoom": 1, "fractalType": "julia", "iterationFunction": "z*z+c", "supersampling": 2},
+    "mandelbrot": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c"},
+    "mandelbrot-direct": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c"},
+    "medium-branch": {"width": 160, "height": 90, "maxIter": 256, "center": {"x": 0.4, "y": 0.1}, "zoom": 1000000, "fractalType": "custom", "iterationFunction": "iflt(Re(z),0,z*z+c,z*z-c)"},
+    "medium-history": {"width": 160, "height": 90, "maxIter": 256, "center": {"x": 0.1, "y": 0.4}, "zoom": 1000000, "fractalType": "custom", "iterationFunction": "z*z+c+0.1*zDelay(n/2)"},
+    "medium-zeta": {"width": 160, "height": 90, "maxIter": 256, "center": {"x": 0.1, "y": 0.4}, "zoom": 1000000, "fractalType": "custom", "iterationFunction": "zeta(c)+z"},
+    "newton": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)"},
+    "newton-buddhabrot": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)", "samples": 100000, "sampleSeed": 464367618, "mode": "buddha", "buddhaBandMode": "perPoint", "paletteName": "Preset-05", "samplingRange": "current"},
+    "newton-orbit-trap": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)", "trapSpec": {"mode": "distance_closest", "shape": "ring", "size": 0.5}},
+    "newton-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)"},
+    "orbit-period": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c"},
+    "orbit-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c"},
+    "orbit-period-supersampled": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c", "supersampling": 2},
+    "orbit-trap": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "z*z + c + 0.1*sin(z)", "trapSpec": {"mode": "distance_closest", "shape": "ring", "size": 0.5}},
+    "orbit-trap-bitmap": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c", "supersampling": 2, "trapSpec": {"mode": "distance_closest", "shape": "bitmap", "size": 1, "bitmapWidth": 2, "bitmapHeight": 2, "bitmapData": {"0": 255, "1": 0, "2": 0, "3": 255, "4": 0, "5": 255, "6": 0, "7": 128, "8": 0, "9": 0, "10": 255, "11": 255, "12": 0, "13": 0, "14": 0, "15": 0}}},
+    "period-size-direct": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c"},
+    "period-size-direct@4": {"width": 1600, "height": 1200, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c"},
+    "period-size-mandelbrot": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "mandelbrot", "iterationFunction": "z*z+c"},
+    "period-size-sine": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "sin(z)+c"},
+    "period-size-sine@4": {"width": 1600, "height": 1200, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "sin(z)+c"},
+    "rotate-buddhabrot": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": 0, "y": -0.5}, "zoom": 1, "fractalType": "custom", "iterationFunction": "rotate(z*z, Re(z)) + c", "samples": 100000, "sampleSeed": 464367618, "mode": "buddha", "buddhaBandMode": "perPoint", "paletteName": "Preset-05", "samplingRange": "current"},
+    "rotate-quarter": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": 0, "y": -0.5}, "zoom": 1, "fractalType": "custom", "iterationFunction": "rotate(z*z, -pi/2) + c"},
+    "rotate-variable": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": 0, "y": -0.5}, "zoom": 1, "fractalType": "custom", "iterationFunction": "rotate(z*z, Re(z)) + c"},
+    "sine-anti-buddhabrot": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "sin(z) + c", "samples": 100000, "sampleSeed": 464367618, "mode": "antibuddha", "buddhaBandMode": "perPoint", "paletteName": "Preset-05", "samplingRange": "current"},
+    "sine-buddhabrot": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "sin(z) + c", "samples": 100000, "sampleSeed": 464367618, "mode": "buddha", "buddhaBandMode": "perPoint", "paletteName": "Preset-05", "samplingRange": "current"},
+    "sine-direct": {"width": 960, "height": 540, "maxIter": 384, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "sin(z)+c"},
+    "sine-period": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "sin(z) + c"},
+    "sine-trap": {"width": 640, "height": 360, "maxIter": 256, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "sin(z) + c", "trapSpec": {"mode": "distance_closest", "shape": "ring", "size": 0.5}},
+    "tangent-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "tan(z)^2 + c"},
+    "tricorn-period-labels": {"width": 800, "height": 600, "maxIter": 1000, "center": {"x": -0.5, "y": 0}, "zoom": 1, "fractalType": "custom", "iterationFunction": "conj(z)^2 + c"}
+  },
+  "columns": ["case", "wallBeforeMs", "wallAfterMs", "wallPairedDeltaPercent", "gpuBeforeMs", "gpuAfterMs", "gpuPairedDeltaPercent"],
+  "runs": [
+    {
+      "run": "native-core",
+      "backend": "native",
+      "adapter": {"vendor": "apple", "architecture": "metal-3", "isFallbackAdapter": false},
+      "timestampQuery": true,
+      "workload": 1,
+      "warmupPairs": 2,
+      "pairs": 7,
+      "results": [
+        ["orbit-period-labels", 19.9, 19.9, 1.058, 16.169, 15.901, -0.133],
+        ["exponential-period-labels", 321.5, 265.6, -18.315, 8.392, 21.758, 159.271],
+        ["custom-period-labels", 193.5, 183.5, -5.461, 8.135, 8.165, 1.255],
+        ["cosine-period-labels", 330.5, 316.4, -4.694, 10.442, 10.531, 0.8],
+        ["tangent-period-labels", 182.2, 181.5, -0.387, 9.557, 9.668, 0.969],
+        ["julia-custom-period-labels", 19.5, 17.9, -8.718, 1.356, 1.383, 1.808],
+        ["period-size-direct", 1.9, 1.9, -5.263, 0.595, 0.615, 4.371],
+        ["period-size-sine", 5.4, 3.6, -32.308, 3.639, 2.075, -33.436],
+        ["exponential-direct", 11.8, 9.5, -19.492, 10.382, 8.091, -22.341],
+        ["custom", 3.5, 3.5, 0, 2.116, 1.483, -14.304],
+        ["formula-zeta-newton", 84.8, 84.4, -0.354, 82.886, 82.081, -0.484],
+        ["medium-branch", 1, 1, 0.0, 0.217, 0.218, 0.578],
+        ["medium-history", 0.8, 0.8, 12.5, 0.283, 0.282, -0.103],
+        ["medium-zeta", 0.4, 0.4, 0, 0.011, 0.013, 9.703],
+        ["deep-fold-imag", 2.8, 2.8, 0, 1.155, 1.176, 1.731],
+        ["deep-fold-inside", 3, 3, 0, 1.146, 1.143, -0.214],
+        ["deep-burning-ship", 2.3, 2.3, 0, 1.311, 1.3, -0.543],
+        ["deep-smooth-ss", 8.1, 8, 0, 0.187, 0.186, -0.444],
+        ["deep-trap", 0.7, 0.8, 20.0, 0.114, 0.114, -0.038],
+        ["deep-period", 0.8, 0.7, 0, 0.152, 0.152, 0.055],
+        ["deep-anti-buddhabrot", 1.7, 1.8, 0.0, 0.077, 0.077, 0.055],
+        ["sine-trap", 1.7, 1.7, -0.0, 1.194, 1.196, -0.691],
+        ["sine-buddhabrot", 2, 2, 0, 0.548, 0.544, -0.756],
+        ["sine-anti-buddhabrot", 3.1, 3.1, 3.226, 1.666, 1.664, -0.087],
+        ["newton", 1.8, 1.9, 0, 0.328, 0.343, 0.26]
+      ]
+    },
+    {
+      "run": "native-coverage",
+      "backend": "native",
+      "adapter": {"vendor": "apple", "architecture": "metal-3", "isFallbackAdapter": false},
+      "timestampQuery": true,
+      "workload": 1,
+      "warmupPairs": 1,
+      "pairs": 3,
+      "results": [
+        ["mandelbrot", 6.8, 6.5, -6.25, 3.208, 2.642, 5.313],
+        ["mandelbrot-direct", 3.3, 3.1, -6.452, 1.692, 1.654, -2.233],
+        ["orbit-period", 16, 15.6, -2.484, 14.059, 13.788, -1.786],
+        ["orbit-period-supersampled", 95.9, 96.2, 0.313, 89.212, 89.275, 0.071],
+        ["julia-period-labels", 11.1, 10.9, -0.909, 8.612, 8.466, -1.408],
+        ["julia-period-supersampled", 61.6, 61.8, 0.325, 56.946, 57.03, 0.197],
+        ["julia-period-complex-c", 13.7, 13.4, -2.158, 10.326, 10.21, -1.125],
+        ["burning-ship-period-labels", 80.1, 89.1, -1.071, 17.82, 16.74, -6.06],
+        ["burning-ship-period-supersampled", 214.3, 208.9, -0.513, 92.409, 88.878, -1.556],
+        ["tricorn-period-labels", 49.1, 48.4, 0.207, 15.342, 15.704, 1.075],
+        ["period-size-mandelbrot", 7, 8.3, 4.286, 3.061, 2.566, -0.315],
+        ["sine-period", 188.6, 184.3, -3.712, 8.114, 8.144, 0.291],
+        ["sine-direct", 4.1, 2.9, -27.5, 2.653, 1.482, -41.521],
+        ["newton-period-labels", 112, 118.6, 5.982, 0.809, 0.811, 0.237],
+        ["julia", 2.8, 3.9, 7.692, 1.346, 1.364, 1.513],
+        ["burning-ship", 2.6, 2.6, 0, 1.23, 1.193, -1.832],
+        ["deep-tricorn", 1.7, 2.1, 5.0, 0.114, 0.115, -0.145],
+        ["deep-sine", 4.7, 4.6, -0.0, 0.016, 0.016, 1.293],
+        ["newton-orbit-trap", 1.2, 1.2, 9.091, 0.306, 0.304, 1.496],
+        ["newton-buddhabrot", 2.7, 2.7, 0, 0.565, 0.616, 5.146],
+        ["formula-bessel-newton", 11.7, 11.9, -2.459, 8.521, 8.279, -8.698],
+        ["formula-zeta", 4.7, 4.8, 2.128, 3.304, 3.305, 0.038],
+        ["formula-zeta-high", 1.7, 1.7, 5.882, 0.403, 0.404, 0.077],
+        ["rotate-quarter", 2.6, 2.6, 0.0, 1.227, 1.267, -0.611],
+        ["rotate-variable", 1.9, 2.2, 5.263, 0.83, 0.86, 3.587],
+        ["orbit-trap", 1.2, 1.3, 8.333, 0.675, 0.643, -1.385],
+        ["orbit-trap-bitmap", 4.9, 5, 2.041, 4.499, 4.55, 1.519],
+        ["buddhabrot", 1.6, 1.7, 6.25, 0.253, 0.269, 6.247],
+        ["anti-buddhabrot", 1.9, 1.9, 0, 0.563, 0.559, -0.636],
+        ["julia-buddhabrot", 1.5, 1.5, 0, 0.207, 0.206, -0.502],
+        ["rotate-buddhabrot", 2.1, 2.1, -4.545, 0.621, 0.6, -1.282]
+      ]
+    },
+    {
+      "run": "native-large",
+      "backend": "native",
+      "adapter": {"vendor": "apple", "architecture": "metal-3", "isFallbackAdapter": false},
+      "timestampQuery": true,
+      "workload": 4,
+      "warmupPairs": 2,
+      "pairs": 9,
+      "results": [
+        ["period-size-direct", 6.6, 6.9, 13.158, 2.996, 3.27, 31.103],
+        ["exponential-direct", 18.2, 14.6, -18.436, 14.401, 10.929, -23.986],
+        ["period-size-sine", 12.7, 9.3, -26.772, 9.414, 5.882, -37.431],
+        ["custom", 6.7, 6.4, -3.125, 2.996, 2.442, -18.589]
+      ]
+    },
+    {
+      "run": "native-controls",
+      "backend": "native",
+      "adapter": {"vendor": "apple", "architecture": "metal-3", "isFallbackAdapter": false},
+      "timestampQuery": true,
+      "workload": 1,
+      "warmupPairs": 2,
+      "pairs": 7,
+      "results": [
+        ["period-size-mandelbrot", 6, 6.5, -0.0, 2.372, 2.223, 1.126],
+        ["period-size-direct", 4, 3.9, -2.5, 2.788, 2.8, 0.311],
+        ["exponential-direct", 5.5, 4.6, -16.364, 4.119, 3.264, -19.874],
+        ["period-size-sine", 3.9, 3.1, -21.951, 2.63, 1.727, -33.964]
+      ]
+    },
+    {
+      "run": "software",
+      "backend": "swift",
+      "adapter": {"vendor": "google", "architecture": "swiftshader", "isFallbackAdapter": true},
+      "timestampQuery": true,
+      "workload": 1,
+      "warmupPairs": 2,
+      "pairs": 5,
+      "results": [
+        ["exponential-period-labels", 399.6, 371, -5.646, 74.312, 63.719, -11.715],
+        ["custom-period-labels", 274.7, 272.2, 0.149, 86.541, 91.479, 4.815],
+        ["exponential-direct", 139.4, 110.5, -21.424, 137.968, 108.002, -20.578]
+      ]
+    },
+    {
+      "run": "native-deep-repeat",
+      "backend": "native",
+      "adapter": {"vendor": "apple", "architecture": "metal-3", "isFallbackAdapter": false},
+      "timestampQuery": true,
+      "workload": 1,
+      "warmupPairs": 2,
+      "pairs": 9,
+      "results": [
+        ["deep-smooth-ss", 9, 5.2, -42.222, 0.871, 3.115, 257.619],
+        ["deep-fold-imag", 3.4, 3, -8.333, 1.228, 1.181, -4.725],
+        ["deep-fold-inside", 2.8, 2.8, 0, 1.147, 1.137, -0.804],
+        ["deep-burning-ship", 2.5, 2.4, 0, 1.311, 1.303, -0.59],
+        ["deep-trap", 0.8, 0.7, 0, 0.114, 0.114, -0.036],
+        ["deep-period", 0.7, 0.7, 0, 0.203, 0.203, 0.048],
+        ["medium-history", 1.1, 1.2, -9.091, 0.553, 0.558, 0.16]
+      ]
+    },
+    {
+      "run": "native-deep-final",
+      "backend": "native",
+      "adapter": {"vendor": "apple", "architecture": "metal-3", "isFallbackAdapter": false},
+      "timestampQuery": true,
+      "workload": 1,
+      "warmupPairs": 3,
+      "pairs": 11,
+      "results": [
+        ["deep-smooth-ss", 8.6, 4.9, -43.678, 0.867, 3.059, 252.326]
+      ]
+    }
+  ],
+  "verification": {
+    "directPresetComparison": {
+      "presets": 47,
+      "checks": 94,
+      "mismatches": [],
+      "w": 65,
+      "h": 47,
+      "maxIter": 192,
+      "supersampling": [
+        0,
+        2
+      ],
+      "reference": "GPU before vs after, all output channels"
+    },
+    "directImageComparison": [
+      {
+        "expr": "exp((z^2*Im(z))) + c",
+        "kind": "custom",
+        "ss": 0,
+        "w": 320,
+        "h": 240,
+        "maxIter": 256,
+        "beforeVsCpu": {
+          "inside": 132,
+          "iteration": 513,
+          "rgba": 940
+        },
+        "afterVsCpu": {
+          "inside": 132,
+          "iteration": 513,
+          "rgba": 940
+        },
+        "afterVsBefore": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 0
+        }
+      },
+      {
+        "expr": "exp((z^2*Im(z))) + c",
+        "kind": "julia-custom",
+        "ss": 0,
+        "w": 320,
+        "h": 240,
+        "maxIter": 256,
+        "beforeVsCpu": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 29
+        },
+        "afterVsCpu": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 29
+        },
+        "afterVsBefore": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 0
+        }
+      },
+      {
+        "expr": "exp((z^2*Im(z))) + c",
+        "kind": "custom",
+        "ss": 2,
+        "w": 320,
+        "h": 240,
+        "maxIter": 256,
+        "beforeVsCpu": {
+          "inside": 127,
+          "iteration": 3947,
+          "rgba": 7279
+        },
+        "afterVsCpu": {
+          "inside": 127,
+          "iteration": 3947,
+          "rgba": 7279
+        },
+        "afterVsBefore": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 0
+        }
+      },
+      {
+        "expr": "sin(z^2)+c",
+        "kind": "custom",
+        "ss": 0,
+        "w": 320,
+        "h": 240,
+        "maxIter": 256,
+        "beforeVsCpu": {
+          "inside": 81,
+          "iteration": 565,
+          "rgba": 1772
+        },
+        "afterVsCpu": {
+          "inside": 81,
+          "iteration": 565,
+          "rgba": 1772
+        },
+        "afterVsBefore": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 0
+        }
+      },
+      {
+        "expr": "c^2*z+c",
+        "kind": "custom",
+        "ss": 0,
+        "w": 320,
+        "h": 240,
+        "maxIter": 256,
+        "beforeVsCpu": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 5
+        },
+        "afterVsCpu": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 5
+        },
+        "afterVsBefore": {
+          "inside": 0,
+          "iteration": 0,
+          "rgba": 0
+        }
+      }
+    ],
+    "scaledQuadratic2x2FixedPointComparison": {
+      "w": 160,
+      "h": 90,
+      "ss": 2,
+      "beforeVsReference": {
+        "values": {
+          "n": 0,
+          "max": 0
+        },
+        "smooth": {
+          "n": 3,
+          "max": 1
+        },
+        "signs": {
+          "n": 1,
+          "max": 1
+        },
+        "inside": 0,
+        "rgbaPixels": 1
+      },
+      "afterVsReference": {
+        "values": {
+          "n": 0,
+          "max": 0
+        },
+        "smooth": {
+          "n": 3,
+          "max": 1
+        },
+        "signs": {
+          "n": 0,
+          "max": 0
+        },
+        "inside": 0,
+        "rgbaPixels": 1
+      },
+      "afterVsBefore": {
+        "values": {
+          "n": 0,
+          "max": 0
+        },
+        "smooth": {
+          "n": 0,
+          "max": 0
+        },
+        "signs": {
+          "n": 1,
+          "max": 1
+        },
+        "inside": 0,
+        "rgbaPixels": 0
+      }
+    },
+    "scaledQuadraticWorkCounts": {
+      "before": {
+        "passes": 1,
+        "direct": 88,
+        "sample": 3520
+      },
+      "after": {
+        "passes": 2,
+        "direct": 1,
+        "sample": 4
+      }
+    },
+    "deepFixedPointDiagnostics": [
+      {
+        "name": "deep-fold-imag",
+        "w": 1012,
+        "h": 636,
+        "requiredPrecision": 39,
+        "samples": 3701,
+        "inside": 906,
+        "maxSmoothDelta": 0
+      },
+      {
+        "name": "deep-fold-inside",
+        "w": 1012,
+        "h": 636,
+        "requiredPrecision": 42,
+        "samples": 1845,
+        "inside": 1791,
+        "maxSmoothDelta": 0
+      },
+      {
+        "name": "deep-burning-ship",
+        "w": 1024,
+        "h": 640,
+        "requiredPrecision": 73,
+        "samples": 1878,
+        "inside": 0,
+        "maxSmoothDelta": 1
+      },
+      {
+        "name": "deep-smooth-ss",
+        "w": 160,
+        "h": 90,
+        "requiredPrecision": 162,
+        "subpixels": 57600,
+        "maxSmoothDelta": 1
+      }
+    ],
+    "periodExactCpuDiagnostics": [
+      {
+        "iterationFunction": "sin(z) + c",
+        "julia": false,
+        "pixels": 480000,
+        "cpuPixelsWithLabels": 29575,
+        "cpuPixelsWithoutLabels": 29575,
+        "reasons": {
+          "other": 0,
+          "escapeBoundary": 96,
+          "uncertainty": 7518,
+          "iterationLimit": 21961,
+          "nonFinite": 0
+        }
+      },
+      {
+        "iterationFunction": "cos(z) + c",
+        "julia": false,
+        "pixels": 480000,
+        "cpuPixelsWithLabels": 72531,
+        "cpuPixelsWithoutLabels": 72531,
+        "reasons": {
+          "other": 0,
+          "escapeBoundary": 39,
+          "uncertainty": 24012,
+          "iterationLimit": 48480,
+          "nonFinite": 0
+        }
+      },
+      {
+        "iterationFunction": "tan(z)^2 + c",
+        "julia": false,
+        "pixels": 480000,
+        "cpuPixelsWithLabels": 32014,
+        "cpuPixelsWithoutLabels": 32014,
+        "reasons": {
+          "other": 29,
+          "escapeBoundary": 37,
+          "uncertainty": 17737,
+          "iterationLimit": 14211,
+          "nonFinite": 0
+        }
+      },
+      {
+        "iterationFunction": "exp((z^2*Im(z))) + c",
+        "julia": false,
+        "pixels": 480000,
+        "cpuPixelsWithLabels": 108858,
+        "cpuPixelsWithoutLabels": 108858,
+        "reasons": {
+          "other": 0,
+          "escapeBoundary": 28,
+          "uncertainty": 74224,
+          "iterationLimit": 34606,
+          "nonFinite": 0
+        }
+      },
+      {
+        "iterationFunction": "sin(z) + c",
+        "julia": true,
+        "pixels": 480000,
+        "cpuPixelsWithLabels": 259,
+        "cpuPixelsWithoutLabels": 259,
+        "reasons": {
+          "other": 0,
+          "escapeBoundary": 2,
+          "uncertainty": 257,
+          "iterationLimit": 0,
+          "nonFinite": 0
+        }
+      },
+      {
+        "iterationFunction": "exp((z^2*Im(z))) + c",
+        "julia": true,
+        "w": 95,
+        "h": 63,
+        "supersampling": 2,
+        "juliaRe": -0.7,
+        "juliaIm": 0.23,
+        "maxIter": 32,
+        "pixels": 5985,
+        "cpuPixelsWithLabels": 5016,
+        "cpuPixelsWithoutLabels": 5016,
+        "reasons": {
+          "other": 0,
+          "escapeBoundary": 1,
+          "uncertainty": 56,
+          "iterationLimit": 4959,
+          "nonFinite": 0
+        }
+      }
+    ],
+    "periodBaselineExponentialCpuMarkers": {
+      "total": 265278,
+      "uncertainty": 257722,
+      "iterationLimit": 7526,
+      "escapeBoundary": 30
+    },
+    "separateOrbitPeriodSuite": {
+      "comparisons": 52,
+      "standardCpuGpuWithLabels": [
+        {
+          "supersampling": 0,
+          "periodMismatches": 0,
+          "rgbaMismatches": 10
+        },
+        {
+          "supersampling": 2,
+          "periodMismatches": 0,
+          "rgbaMismatches": 29
+        }
+      ]
+    },
+    "scaledQuadraticNegative2x2": {
+      "formula": "z*z-2*c",
+      "reference": "direct fixed-point computation of every subpixel at mirror of positive-coefficient view",
+      "subpixels": 57600,
+      "insideMismatches": 0,
+      "valueMismatches": 0,
+      "signMismatches": 0,
+      "smooth": {
+        "n": 3,
+        "max": 1
+      },
+      "rgbaPixelMismatches": 1,
+      "rgbaBeforeVsAfter": 0
+    },
+    "browserChecks": [
+      "/test/test.html?suite=gpu-rendering-diagnostics",
+      "/test/complexIterationBrowserTests.html",
+      "/test/test.html?suite=gpu-resources",
+      "/test/orbitPeriodGpuBrowserTests.html",
+      "/test/test.html?suite=canvas-redraw&gpu=true",
+      "/test/test.html?suite=buddhabrot-gpu-preview",
+      "/test/test.html?suite=animation"
+    ],
+    "nodeTests": {
+      "pass": 127,
+      "fail": 0
+    }
+  }
+}

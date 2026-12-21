@@ -100,6 +100,8 @@ fn trace(index:u32, subIndex:u32)->vec4f{
     let q=dot(point,point);
     if(!(q>=1e-6*dot(referencePoint,referencePoint) && q<1e30) || abs(q-bailout)<0.00001*bailout){return failed;}
     if(q>bailout){
+      // 終点が軸に近いと差分の丸めで象限が変わる。桁演算で補正できる場合は符号も再評価する。
+      ${program.parameterMultiple ? 'if(params[33]>0.0 && min(abs(point.x),abs(point.y)) < 1e-5*sqrt(q)){return failed;}' : ''}
       // 差分の実数値が f32 の範囲を下回っても、参照が軸上なら仮数で象限を決められる。
       let terminal=select(point,sign(d)*1e-30,(referencePoint==vec2f(0.0)) & (point==vec2f(0.0)));
       return vec4f(f32(n+4u),terminal,q);
@@ -109,11 +111,12 @@ fn trace(index:u32, subIndex:u32)->vec4f{
   return vec4f(2,0,0,0);
 }
 `
-const entryPoint = (packed, buffered) => `
+const entryPoint = (packed, buffered, parallelSamples = false) => `
 @group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
 @group(0) @binding(2) var<storage,read> params:array<f32>;
 @group(0) @binding(3) var<storage,read> retry:array<u32>;
-fn pixel(thread:u32){
+${parallelSamples ? 'var<workgroup> subgroupHits:array<vec4f,64>;' : ''}
+fn pixel(thread:u32, firstLane:u32){
   let count=u32(params[1])*u32(params[1]);
   ${
     packed
@@ -124,7 +127,7 @@ fn pixel(thread:u32){
   var light=0.0;
   var sign=0u;
   for(var sub=0u;sub<count;sub++){
-    let hit=trace(index,sub);
+    let hit=${parallelSamples ? 'subgroupHits[firstLane+sub]' : 'trace(index,sub)'};
     if(hit.x<0.0){results[thread]=0u;return;}
     var iter=u32(hit.x);
     if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
@@ -142,7 +145,20 @@ fn pixel(thread:u32){
   }
 }
 @compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id:vec3u){
+fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index) laneIndex:u32){
+  ${parallelSamples ? `
+  // 未確定画素が少ない固定小数点補正では、2×2 の標本を別々のレーンで計算する。
+  // バリアには無効な端のレーンも到達させ、合成は従来と同じ標本順序で行う。
+  let thread=id.x/4u;
+  let sub=id.x&3u;
+  if(thread<u32(params[0])){
+    var index=thread;
+    if(params[31]>0.0){index=retry[thread];}
+    subgroupHits[laneIndex]=trace(index,sub);
+  }
+  workgroupBarrier();
+  if(sub!=0u || thread>=u32(params[0])){return;}
+  pixel(thread,laneIndex);` : `
   if(id.x>=u32(params[0])){return;}
   ${
     buffered
@@ -152,10 +168,10 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     if(lane>=lanes){return;}
     for(var index=lane;index<u32(params[0]);index+=lanes){
       uncertain=false;
-      pixel(index);
+      pixel(index,0u);
     }`
-      : 'pixel(id.x);'
-  }
+      : 'pixel(id.x,0u);'
+  }`}
 }`
 
 const pipelines = new WeakMap()
@@ -167,9 +183,10 @@ async function pipelineFor(device, deep, packed, resume, fixed) {
     cache = new Map()
     pipelines.set(device, cache)
   }
+  const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const key = JSON.stringify(
     fixed
-      ? [fixed, packed]
+      ? [fixed, packed, parallelSamples]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume],
   )
   const cached = cache.get(key)
@@ -183,7 +200,7 @@ async function pipelineFor(device, deep, packed, resume, fixed) {
       (fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume) + shader(program, extended, resume)) +
-      entryPoint(packed, deep.bufferedHistory),
+      entryPoint(packed, deep.bufferedHistory, parallelSamples),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   if (cache.size >= 4 && !cache.has(key)) cache.delete(cache.keys().next().value)
@@ -222,7 +239,9 @@ export async function renderCustomDeepGpu(device, task, stopped) {
   if (!rows) throw new Error('Too many samples in a row')
   const bytes = packed ? 4 : 16
   const selectPipeline = (resume) => pipelineFor(device, deep, packed, resume)
-  const fixed = fixedQuadratic(deep)
+  const info = device.adapterInfo
+  const hardware = !info?.isFallbackAdapter && !/swiftshader/i.test(info?.architecture ?? '')
+  const fixed = fixedQuadratic(deep, hardware && packed && samples === 2)
   const compactFixed = fixed?.digits === 9
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
   const primary = await selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
@@ -252,6 +271,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
     let refs, settings
     function upload(ref, axes) {
       const params = parameters(deep, ref)
+      params[33] = Number(!!fixed && fixed.multiple !== 1)
       const orbit = axes ?? new Float32Array(ref.orbit.length * 2)
       if (!axes) for (let i = 0; i < ref.orbit.length; i++) orbit.set(ref.orbit[i], 2 * i)
       if (!refs || refs.size < orbit.byteLength) refs = allocate(orbit.byteLength, input)
@@ -285,7 +305,8 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
-      pass.dispatchWorkgroups(Math.ceil(Math.min(count, lanes) / 64))
+      const parallel = fixedActive && fixed.multiple !== 1 && packed && samples === 2 ? 4 : 1
+      pass.dispatchWorkgroups(Math.ceil(Math.min(count, lanes) * parallel / 64))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
       device.queue.submit([encoder.finish()])
@@ -366,7 +387,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         if (fixed && !fixedActive && (compactFixed || missing * samples * samples >= 1024 || missing > count / 4)) {
           await switchToFixed()
           if (stopped()) return null
-          if (missing > count / (compactFixed ? 2 : 16)) {
+          if (fixed.multiple === 1 && missing > count / (compactFixed ? 2 : 16)) {
             indices = null
             count = height * rowSize
           } else {
@@ -395,6 +416,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         // 少数のサンプルなら参照の準備と GPU の再起動より CPU の補完が速い。
         if (
           !resumed &&
+          !fixedActive &&
           attempt < 3 &&
           missing * samples * samples >= 4096 &&
           (attempt === 0 || missing < count * 0.9) &&

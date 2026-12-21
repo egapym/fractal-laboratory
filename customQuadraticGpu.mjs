@@ -5,8 +5,9 @@ const bits = 13
 const base = 1 << bits
 const half = base / 2
 
-export function fixedQuadratic(deep) {
-  if (!deep.quadratic || deep.bailout > 64 ** 2) return null
+export function fixedQuadratic(deep, scaledParameter = false) {
+  const multiple = scaledParameter && deep.program?.parameterMultiple
+  if ((!deep.quadratic && !multiple) || deep.bailout > 64 ** 2) return null
   // 倍精度で座標を区別できる範囲では小数部 104 ビットを使い、長い反復での積の数を抑える。
   const digits = deep.task.requiredPrecision <= 54 && deep.task.precision <= 104
     ? 9
@@ -19,7 +20,7 @@ export function fixedQuadratic(deep) {
     )
   )
     return null
-  return { digits, variant: deep.quadratic, mask: deep.mask }
+  return { digits, variant: deep.quadratic || 'mandelbrot', mask: deep.mask, multiple: multiple || 1 }
 }
 
 // 入力は横軸と縦軸に分け、座標展開のコストを画素数ではなく幅と高さの和に抑える。
@@ -51,7 +52,7 @@ export function quadraticAxes(deep, { digits }) {
   return axes
 }
 
-export function quadraticShader({ digits, variant, mask }, record = false) {
+export function quadraticShader({ digits, variant, mask, multiple = 1 }, record = false) {
   const indices = Array.from({ length: digits }, (_, k) => k)
   const foldImag = variant === 'fold_imag_conjugate'
   const fold = foldImag || variant.startsWith('burning_ship')
@@ -59,13 +60,14 @@ export function quadraticShader({ digits, variant, mask }, record = false) {
   const lines = []
   const axis = (index) => `axes[${index}]`
   for (const k of indices) {
-    lines.push(`let c${k}=vec2i(${axis(mask & 1 ? 2 * digits + k : `x+${k}u`)},${axis(mask & 2 ? 3 * digits + k : `y+${k}u`)});
+    lines.push(`let c${k}=vec2i(${axis(mask & 1 ? 2 * digits + k : `x+${k}u`)},${axis(mask & 2 ? 3 * digits + k : `y+${k}u`)})${multiple !== 1 ? ` * ${multiple}` : ''};
     var z${k}=vec2i(${axis(mask & 4 ? `x+${k}u` : k)},${axis(mask & 8 ? `y+${k}u` : digits + k)});`)
   }
   // 前の反復の符号は、上位桁がゼロなら最初の非ゼロ桁から求める。
   const head = `vec2f(z0)+(vec2f(z1)+vec2f(z2)*0x1p-13)*0x1p-13`
   lines.push(`var point=${head};
     ${record ? 'savePoint(0u,point);' : ''}
+    ${multiple === 1 ? '' : 'if(abs(dot(point,point)-params[11])<=1e-5*params[11]){return vec4f(-1);}'}
     if(dot(point,point)>params[11]){return vec4f(4,point,dot(point,point));}
     for(var n=0u;n<u32(params[12]);n++){`)
   if (fold) {
@@ -90,6 +92,7 @@ export function quadraticShader({ digits, variant, mask }, record = false) {
   lines.push(`point=${head};
     ${record ? 'savePoint(n+1u,point);' : ''}
     let q=dot(point,point);
+    ${multiple === 1 ? '' : 'if(abs(q-params[11])<=1e-5*params[11] || (q>params[11] && any(abs(point)<vec2f(1e-13)))){return vec4f(-1);}'}
     if(q>params[11]){return vec4f(f32(n+4u),point,q);}
     }
     return vec4f(2,0,0,0);`)

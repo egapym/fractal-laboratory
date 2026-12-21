@@ -5,7 +5,7 @@ import { FxP, fromNumber } from '../fxp.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { ORBIT_PERIOD_CPU_PIXEL, renderOrbitPeriod } from '../orbitPeriod.mjs'
-import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
+import { periodRefinementReasons, renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
 import { encodeSettings } from '../settingsState.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -56,15 +56,37 @@ async function checkDeepZoom(device, name) {
   return { name, w, h, requiredPrecision: task.requiredPrecision, samples: points.length, inside, maxSmoothDelta }
 }
 
-async function checkPeriod(device, iterationFunction, julia = false) {
-  const w = 800
-  const h = 600
+// 1e45 の分離軌道では CPU の近似を参照にせず、全サブピクセルを固定小数点で直接再計算する。
+async function checkScaledQuadratic(device) {
+  const w = 160, h = 90, precision = 216
+  const unit = 1n << BigInt(precision), half = 2n * unit / 10n ** 45n
+  const edge = sign => [new FxP(sign * half, precision), new FxP(-unit / 2n + sign * half * 9n / 16n, precision)]
+  const task = { ...common, w, h, frameWidth: w, frameHeight: h, frameTopLeft: edge(-1n), frameBottomRight: edge(1n),
+    precision, requiredPrecision: 162, iterationFunction: renderCases['deep-smooth-ss'].expression,
+    supersampling: 2, maxIter: 256, finalOnly: true, readEscapeZ: false }
+  const direct = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+  const expected = new MandelbrotCustom({ shouldStop: stopped }).renderDeepSamples(task, (x, y) => direct.direct(x, y))
+  const actual = await renderCustomDeepGpu(device, task, stopped)
+  if (actual?.values?.length !== w * h) throw new Error('Missing scaled quadratic GPU frame')
+  let maxSmoothDelta = 0
+  for (let i = 0; i < w * h; i++) {
+    const delta = Math.abs(actual.smooth[i] - expected.smooth[i])
+    if (actual.values[i] !== expected.values[i] || actual.signs[i] !== expected.signs[i] || !(delta <= 1)) {
+      throw new Error('Scaled quadratic SS mismatch at pixel ' + i)
+    }
+    maxSmoothDelta = Math.max(maxSmoothDelta, delta)
+  }
+  return { name: 'deep-smooth-ss', w, h, requiredPrecision: 162, subpixels: 4 * w * h, maxSmoothDelta }
+}
+
+async function checkPeriod(device, iterationFunction, julia = false, options = {}) {
+  const { w = 800, h = 600, ...overrides } = options
   const center = julia ? 0 : -0.5
   const point = sign => [fromNumber(center + sign * 2, 80), fromNumber(sign * 1.5, 80)]
   const task = {
     ...common, w, h, frameWidth: w, frameHeight: h, frameTopLeft: point(-1), frameBottomRight: point(1),
     fractalType: julia ? 'julia-custom' : 'custom', juliaRe: -0.5, juliaIm: 0,
-    iterationFunction, periodRotation: 0, showPeriodLabels: true,
+    iterationFunction, periodRotation: 0, showPeriodLabels: true, ...overrides,
   }
   // 専用の高速化を選ぶ属性を渡さず、CPU の参照画像を作る。帯ごとにブラウザーへ制御を戻す。
   const iterate = compileIterationFunction(iterationFunction).bind(null)
@@ -79,16 +101,23 @@ async function checkPeriod(device, iterationFunction, julia = false) {
   const post = Worker.prototype.postMessage
   try {
     // 転送後にバッファが切り離されるため、送信直前に補正対象の画素だけを数える。
-    let marked = 0
+    let marked = 0, reasons
     Worker.prototype.postMessage = function (message, ...rest) {
       const pixels = message?.periodGpuRgba
       if (pixels) {
-        for (let i = 3; i < pixels.length; i += 4) if (pixels[i] === ORBIT_PERIOD_CPU_PIXEL) marked++
+        for (let i = 3; i < pixels.length; i += 4) {
+          if (pixels[i] !== ORBIT_PERIOD_CPU_PIXEL) continue
+          marked++
+          const reason = periodRefinementReasons[pixels[i - 3]]
+          if (!reason) throw new Error('Unknown refinement reason: ' + pixels[i - 3])
+          reasons[reason]++
+        }
       }
       return post.call(this, message, ...rest)
     }
     for (const showPeriodLabels of [true, false]) {
       marked = 0
+      reasons = Object.fromEntries(periodRefinementReasons.map(name => [name, 0]))
       const before = submissions
       const gpu = await renderOrbitPeriodWebGPU(device, { ...task, showPeriodLabels })
       if (submissions === before) throw new Error(`${iterationFunction} labels=${showPeriodLabels}: no GPU submission`)
@@ -100,12 +129,14 @@ async function checkPeriod(device, iterationFunction, julia = false) {
         }
       }
       if (marked >= w * h) throw new Error(iterationFunction + ': entire frame sent to CPU')
-      counts.push(marked)
+      counts.push({ marked, reasons })
     }
   } finally {
     Worker.prototype.postMessage = post
   }
-  return { iterationFunction, julia, pixels: w * h, cpuPixelsWithLabels: counts[0], cpuPixelsWithoutLabels: counts[1] }
+  if (JSON.stringify(counts[0]) !== JSON.stringify(counts[1])) throw new Error('Labels changed the correction plan')
+  return { iterationFunction, julia, ...options, pixels: w * h, cpuPixelsWithLabels: counts[0].marked,
+    cpuPixelsWithoutLabels: counts[1].marked, reasons: counts[0].reasons }
 }
 
 // テストと同じ座標を実際の UI で開く。表示用の丸めた数値を経由しない。
@@ -152,10 +183,16 @@ try {
   for (const name of views) {
     await check(report.deep, () => checkDeepZoom(device, name))
   }
+  if (!adapter.info.isFallbackAdapter && !/swiftshader/i.test(adapter.info.architecture)) {
+    await check(report.deep, () => checkScaledQuadratic(device))
+  }
   for (const expr of ['sin(z) + c', 'cos(z) + c', 'tan(z)^2 + c', 'exp((z^2*Im(z))) + c']) {
     await check(report.period, () => checkPeriod(device, expr))
   }
   await check(report.period, () => checkPeriod(device, 'sin(z) + c', true))
+  // 非対称 Julia、複数標本、残り反復の少ない場合は周期の推定をそのまま採用できない。
+  await check(report.period, () => checkPeriod(device, 'exp((z^2*Im(z))) + c', true,
+    { w: 95, h: 63, supersampling: 2, juliaRe: -0.7, juliaIm: 0.23, maxIter: 32 }))
   result.textContent = 'PASS\n' + JSON.stringify(report, null, 2)
 } catch (error) {
   result.textContent = 'FAIL: ' + error.stack + '\n' + JSON.stringify(report, null, 2)

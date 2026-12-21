@@ -480,7 +480,7 @@ cost of starting any refinement Workers. Interactive renders can also reuse
 Workers that are already running.
 
 ```sh
-node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/before" --backend native --cases period-size-direct,period-size-sine,orbit-period,sine-period,orbit-period-labels,custom-period-labels,cosine-period-labels,tangent-period-labels,exponential-period-labels
+node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/before" --backend native --cases period-size-mandelbrot,period-size-direct,period-size-sine,exponential-direct,orbit-period,sine-period,orbit-period-labels,custom-period-labels,cosine-period-labels,tangent-period-labels,exponential-period-labels
 ```
 
 Use `sine-direct`, `sine-trap`, `sine-buddhabrot` and `sine-anti-buddhabrot` to

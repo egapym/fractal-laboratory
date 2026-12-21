@@ -266,6 +266,16 @@ test('二次式の定数項は z、反復番号、履歴に依存する場合は
   }
 })
 
+test('小さい整数倍の c だけを高精度 GPU の二次式として扱う', () => {
+  for (const [formula, multiple] of [['z^2+2*c', 2], ['z*z-c*3', -3], ['8*c+z^2', 8],
+    ['z^2+2.5*c', 0], ['z^2+9*c', 0], ['z^2+c*c', 0], ['(z^2+c)+2*c', 0], ['z^2+2*Re(c)', 0]]) {
+    const deep = new CustomDeepZoom(scene(formula, 0, 0.5), context.shouldStop, true)
+    assert.equal(deep.program.parameterMultiple, multiple, formula)
+    assert.equal(fixedQuadratic(deep), null, formula)
+    assert.equal(fixedQuadratic(deep, true)?.multiple ?? 0, multiple, formula)
+  }
+})
+
 test('動的な履歴と入れ子の分岐で高精度の直接評価に一致する', async () => {
   for (const formula of ['z*z+c+0.1*zDelay(n/2)', 'zAt(n-1)+c', 'iflt(Re(c),1,iflt(Im(c),0,5,6),0)']) {
     const task = { ...scene(formula, 1, 0), maxIter: 32 }

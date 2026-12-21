@@ -492,6 +492,8 @@ class CustomFractalPipeline {
     const ssScale = supersampling > 0 ? supersampling : 1
     const ssSamples = ssScale * ssScale
     const prepared = prepareOrbitIteration(iteration)
+    // 三角・指数関数を含む自律式は周期内の反復が高価。値のビット列が一致するまで省略しない。
+    const cycleMask = !quadratic && !iteration.seed && /\b(?:sin|cos|tan|exp|sinh|cosh)\(/.test(prepared.iteration.step) ? 0 : 15
     const historyDeclarations = [
       ...historyRequirements.zAt.map((index) => `  var historyZAt_${index}: vec2<f32> = vec2<f32>(0.0, 0.0);`),
       ...historyRequirements.zDelay
@@ -610,7 +612,7 @@ ${historyAfter}
     } else if (all(bitcast<vec2u>(z_next) == bitcast<vec2u>(z))) {
       return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
     }` : ''}
-    ${detectCycle ? `if ((iter & 15) == 15) {
+    ${detectCycle ? `if ((iter & ${cycleMask}) == ${cycleMask}) {
       if (all(bitcast<vec2<u32>>(z_next) == bitcast<vec2<u32>>(checkpoint))) {
         return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
       }

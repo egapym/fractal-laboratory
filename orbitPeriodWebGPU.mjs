@@ -22,6 +22,12 @@ const pipelines = new WeakMap()
 const EARLY_ITERATIONS = 8
 const CONTRACTION_ITERATIONS = 128
 const NEEDS_CPU = 255
+// 補正前だけ、赤チャネルに原因の番号、アルファに CPU 補正マーカーを入れる。
+export const periodRefinementReasons = ['other', 'escapeBoundary', 'uncertainty', 'iterationLimit', 'nonFinite']
+const BOUNDARY = NEEDS_CPU + 1
+const UNCERTAINTY = NEEDS_CPU + 2
+const LIMIT = NEEDS_CPU + 3
+const NON_FINITE = NEEDS_CPU + 4
 const MAX_READBACK_TILES = 4
 const READBACK_BATCH_BYTES = 8 * 1024 * 1024
 
@@ -149,10 +155,9 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
 `
 }
 
-// 近くの軌道が縮む式では GPU で周期 1〜4 を推定する。導関数だけでは
+// 近くの軌道が縮む式では GPU で短い周期を推定する。導関数だけでは
 // 判定できないので、半径 r の円板内での導関数の上限も見積もる。
-function contractionBound(formula) {
-  const normalized = getPeriodFunction(formula)
+function contractionBound(normalized, matrix) {
   switch (normalized) {
     case 'sin':
     case 'cos':
@@ -168,23 +173,70 @@ function contractionBound(formula) {
         let shift = d * 1.001 * r / (1.0 - t * 1.001 * r);
         let rate = 2.0 * (t + shift) * (d + shift * (2.0 * t + shift));`
     case 'exp_square_imag':
-      // exp(z² Im(z)) は非正則なので実 2 変数の微分の作用素ノルムで評価する。
+      // ソフトウェア GPU では行列の積よりも CPU 補正の方が速い。単純な円板の上界だけを使う。
+      if (!matrix) return `let radius = length(z) + r;
+        let slope = radius * (radius + 2.0 * (abs(z.y) + r));
+        let rate = (length(image) + roundoff) * exp(slope * r) * slope * 1.0001;`
+      // g(z) = z² Im(z) とし、二つの実偏微分を複素数として乗算する。
       return `let radius = length(z) + r;
         let slope = radius * (radius + 2.0 * (abs(z.y) + r));
-        let rate = length(image) * exp(slope * r) * slope;`
+        let mag = length(image);
+        let rate = (mag + roundoff) * exp(slope * r) * slope * 1.0001;
+        let mix = vec2f(2.0*z.x*z.y, 2.0*z.y*z.y);
+        let dy = vec2f(z.x*z.x - 3.0*z.y*z.y, 4.0*z.x*z.y);
+        let jac = mat2x2f(complexProduct(image, mix), complexProduct(image, dy));
+        let jacNorm = matrixNorm(jac);
+        // 円板全体の二階微分上界。指数の丸めと行列積の丸めにも余裕を持たせる。
+        let hessian = (mag + roundoff) * exp(slope * r) *
+          (slope*slope + 2.0 * (abs(z.y) + r) + 4.0*radius) * 1.001;
+        let jacError = 2e-5 * (1.0 + mag + length(c)) * (1.0 + slope);`
     default:
       return ''
   }
 }
 
-function customIteration(formula, mask) {
-  const bound = contractionBound(formula)
+// 実 2×2 行列の最大特異値。複素線形・反線形成分の絶対値の和に等しい。
+const exponentialMetric = /* wgsl */ `
+fn matrixNorm(m: mat2x2f) -> f32 {
+  return 0.5 * (length(m[0] + vec2f(m[1].y, -m[1].x)) +
+                length(m[0] - vec2f(m[1].y, -m[1].x)));
+}
+fn complexProduct(a: vec2f, b: vec2f) -> vec2f {
+  return vec2f(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x);
+}
+// 1 ステップの作用素ノルムが 1 以上でも、数ステップで縮む不動点はある。
+// ||v||* = Σ_{i=0}^{k-1} |J^i v|。|J^k| < 1 ならこのノルムでの収縮を判定できる。
+fn certifyReturn(jac: mat2x2f, variation: f32, radius: f32, gap: f32, error: f32, remaining: f32) -> bool {
+  var power = mat2x2f(1,0,0,1);
+  var sum = 1.0;
+  var drift = 0.0;
+  let j = matrixNorm(jac);
+  for (var k=1; k<=8; k++) {
+    drift = j * drift + 1e-5 * (1.0 + j * matrixNorm(power));
+    power = jac * power;
+    let bound = matrixNorm(power) + drift;
+    let margin = (1.0 - bound) / sum - sum * variation;
+    if (sum * error >= radius) { break; }
+    if (sum * gap < radius * margin && margin * remaining > 18.0) { return true; }
+    sum += bound;
+  }
+  return false;
+}
+`
+
+function customIteration(formula, mask, hardware) {
+  const periodFunction = getPeriodFunction(formula)
+  const expFormula = periodFunction === 'exp_square_imag'
+  const exponential = expFormula && hardware
+  const bound = contractionBound(periodFunction, exponential)
   const history = usesIterationHistory(formula)
-  const iteration = compileIterationToWGSL(formula, { orbitHistory: history })
+  // CPU の同じプリセットと同じ順に二乗する。通常配色のシェーダーは変えない。
+  const iteration = compileIterationToWGSL(expFormula ? 'exp((z*z)*Im(z))+c' : formula, { orbitHistory: history })
   const step = iteration.seed
     ? wgslIterationStep({ ...iteration, tolerance: `(${iteration.tolerance}) * 0.125` }, 'z_next')
     : wgslIterationStep(iteration, 'z_next')
   return /* wgsl */ `
+${exponential ? exponentialMetric : ''}
 ${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 ${history ? orbitHistoryShader(EARLY_ITERATIONS + 1) : ''}
@@ -196,14 +248,16 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
   var z = vec2f(${mask & 4 ? 'point.x' : 'fixedPoint.x'}, ${mask & 8 ? 'point.y' : 'fixedPoint.y'});
   let bailout = bitcast<f32>(params.bailout.x);
   let limit = min(params.maxIter, ${bound ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS}u);
-  ${bound ? 'var uncertainty = 1e-6 * (1.0 + length(z)); var recent:array<vec4f,4>;' : ''}
+  ${bound ? `var uncertainty = 1e-6 * (1.0 + length(z)); var recent:array<vec4f,${exponential ? 8 : 4}>;` : ''}
+  ${exponential ? `var product = mat2x2f(1,0,0,1); var startError = uncertainty; var noise = 0.0;
+    var derivatives:array<mat2x2f,8>; var variations:array<vec2f,8>;` : ''}
   for (var iter = 0; iter <= i32(limit); iter++) {
     // GPU の丸めで周期が変わりやすい軌道や、特異点に近い軌道は CPU で再評価する。
     let bits = bitcast<vec2u>(z);
     if (any((bits & vec2u(0x7f800000u)) == vec2u(0x7f800000u)) ||
-        any(abs(z) >= vec2f(1e10))) { return ${NEEDS_CPU}u; }
+        any(abs(z) >= vec2f(1e10))) { return ${NON_FINITE}u; }
     ${bound ? `if (length(z) - uncertainty > sqrt(bailout)) { return 0u; }
-    if (length(z) + uncertainty >= sqrt(bailout) || length(z) > 4.0) { return ${NEEDS_CPU}u; }` :
+    if (length(z) + uncertainty >= sqrt(bailout) || length(z) > 4.0) { return ${BOUNDARY}u; }` :
     iteration.seed ? '' : `let norm = dot(z, z);
     if (norm > bailout) {
       return select(${NEEDS_CPU}u, 0u, norm > bailout * 1.5 + 1e-5);
@@ -217,22 +271,75 @@ ${history ? '    orbitHistory[u32(iter)] = z;' : ''}
     // 単精度の丸めを含む誤差の目安を伝播し、半径 r に収まらない場合は CPU へ戻す。
     let r = 0.005;
     let image = z_next - c;
+    // 指数の引数 z² Im(z) では、絶対誤差が引数の大きさにも比例する。
+    let roundoff = 2e-6 * (1.0 + length(c) + length(image)${expFormula ? ' * (1.0 + dot(z,z) * abs(z.y))' : ''});
     ${bound}
-    let roundoff = 2e-6 * (1.0 + length(c) + length(image));
-    uncertainty = rate * uncertainty + roundoff;
-    if (!(uncertainty < r)) { return ${NEEDS_CPU}u; }
+    ${exponential ? `
+    let indexNow = u32(iter) & 7u;
+    derivatives[indexNow] = jac;
+    variations[indexNow] = vec2f(hessian, jacError);
+    let previous = uncertainty;
+    // 端点誤差を数ステップ分のヤコビ行列の積で運ぶ。非線形の剰余と丸めは毎回加算する。
+    if ((u32(iter) & 7u) == 0u) {
+      product = mat2x2f(1,0,0,1); startError = previous; noise = 0.0;
+    }
+    noise = jacNorm * noise + (jacError + 0.5 * hessian * previous) * previous + roundoff +
+      1e-5 * (1.0 + jacNorm * matrixNorm(product)) * startError;
+    product = jac * product;
+    uncertainty = min(rate * previous + roundoff, matrixNorm(product) * startError + noise);
+    let fixedRadius = 0.001;
+    let gapOne = length(z_next-z) + roundoff;
+    if (gapOne < fixedRadius && length(z)+fixedRadius < sqrt(bailout) && params.maxIter > u32(iter) + 3u &&
+        certifyReturn(jac, jacError+hessian*fixedRadius, fixedRadius, gapOne, previous, f32(params.maxIter - u32(iter) - 3u))) {
+      return 2u;
+    }` : 'uncertainty = rate * uncertainty + roundoff;'}
+    // 次の点が確実に脱出していれば、次の微分評価に使う半径には収まらなくてよい。
+    if (length(z_next) - uncertainty > sqrt(bailout)) { return 0u; }
+    if (!(uncertainty < r)) { return ${UNCERTAINTY}u; }
     // 直近の候補を順に調べ、円板が一周後に自身の内部へ戻るときだけ採用する。
     let index = u32(iter);
-    recent[index & 3u] = vec4f(z,rate,roundoff);
+    recent[index & ${exponential ? 7 : 3}u] = vec4f(z,rate,roundoff);
+    ${exponential ? `
+    // 複数ステップの周期でも一周分の微分を合成する。すべての位相が分離したときだけ最短周期を返す。
+    for (var period = 2u; period <= min(index + 1u, 8u); period++) {
+      let start = index + 1u - period;
+      let gap = length(z_next - recent[start & 7u].xy);
+      if (gap >= fixedRadius || params.maxIter <= index + 4u * period) { continue; }
+      var chain = mat2x2f(1,0,0,1);
+      var variation = 0.0;
+      var centerError = 0.0;
+      var width = fixedRadius;
+      var safe = true;
+      for (var j = start; j <= index; j++) {
+        let k = j & 7u;
+        let point = recent[k];
+        if (width > r || length(point.xy) + width >= sqrt(bailout)) { safe=false; break; }
+        for (var i=start; i<j; i++) {
+          if (length(point.xy - recent[i & 7u].xy) < 2.01*r) { safe=false; break; }
+        }
+        if (!safe) { break; }
+        let stepJac = derivatives[k];
+        let norm = matrixNorm(stepJac);
+        let drift = dot(variations[k], vec2f(width,1));
+        let oldNorm = matrixNorm(chain);
+        variation = norm*variation + drift*(oldNorm+variation) + 1e-5*(1.0+norm*oldNorm);
+        centerError = (norm + drift) * centerError + point.w;
+        chain = stepJac * chain;
+        width = (matrixNorm(chain) + variation) * fixedRadius + centerError;
+      }
+      let cycles = (params.maxIter - index - 1u)/period - ${REPEATS}u;
+      if (safe && certifyReturn(chain, variation, fixedRadius, gap + centerError,
+          gap + uncertainty, f32(cycles))) { return period + 1u; }
+    }` : ''}
     for (var p = 1u; p <= min(index + 1u, 4u); p++) {
       let start = index + 1u - p;
-      let anchor = recent[start & 3u].xy;
+      let anchor = recent[start & ${exponential ? 7 : 3}u].xy;
       let gap = length(z_next - anchor);
       if (gap >= r || params.maxIter <= index + ${REPEATS}u * p) { continue; }
       var width = r;
       var factor = 1.0;
       for (var j = start; j <= index; j++) {
-        let step = recent[j & 3u];
+        let step = recent[j & ${exponential ? 7 : 3}u];
         // 短い周期との区別と、脱出円・微分の評価範囲の両方に余裕が必要。
         if (width > r || length(step.xy) + width >= sqrt(bailout) ||
             (j != start && length(step.xy - anchor) <= 2.01 * r)) {
@@ -249,7 +356,7 @@ ${history ? '    orbitHistory[u32(iter)] = z;' : ''}
     ` : ''}
     z = z_next;
   }
-  return ${NEEDS_CPU}u;
+  return ${LIMIT}u;
 }
 `
 }
@@ -286,8 +393,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   for (var sy = 0u; sy < samples; sy++) {
     for (var sx = 0u; sx < samples; sx++) {
       let period = periodAt(axes[x + sx], axes[y + sy]);
-      if (period == ${NEEDS_CPU}u) {
-        output[id.y * params.width + id.x] = ${ORBIT_PERIOD_CPU_PIXEL}u << 24u;
+      if (period >= ${NEEDS_CPU}u) {
+        output[id.y * params.width + id.x] = (${ORBIT_PERIOD_CPU_PIXEL}u << 24u) | (period - ${NEEDS_CPU}u);
         return;
       }
       let color = colors[period];
@@ -314,7 +421,9 @@ function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns) 
   const cache = pipelines.get(device)
   const key = JSON.stringify([variant, formula, mask, mirrorRows, sparseColumns])
   if (!cache.has(key)) {
-    const iteration = variant ? fixedIteration(variant, mask) : customIteration(formula, mask)
+    const info = device.adapterInfo
+    const hardware = !info?.isFallbackAdapter && !/swiftshader/i.test(info?.architecture ?? '')
+    const iteration = variant ? fixedIteration(variant, mask) : customIteration(formula, mask, hardware)
     const module = device.createShaderModule({
       code: shaderBindings + iteration + colorShader(mirrorRows, sparseColumns),
       label: 'Orbit Period',
@@ -619,10 +728,11 @@ async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, s
   const { w, h } = task
   const samples = Math.max(1, task.supersampling || 1)
   // GPU で短周期を除いた後の画素は長い反復が多いため、少数でもワーカーに分散する。
-  const pixelsPerWorker = getPeriodFunction(task.iterationFunction) ? 3000 : 12_000
+  const specialized = getPeriodFunction(task.iterationFunction)
+  const pixelsPerWorker = specialized ? 3000 : 12_000
   const workerCount = Math.min(h, navigator.hardwareConcurrency || 4, Math.ceil((markedPixels * samples ** 2) / pixelsPerWorker))
   // 密度を目安に小分けし、各ワーカーが計算を終えた順に次の帯を受け取る。
-  const slices = workerCount * 3
+  const slices = workerCount * (specialized ? 8 : 3)
   const bounds = [markedRows.findIndex((count) => count > 0)]
   const last = markedRows.findLastIndex((count) => count > 0) + 1
   let count = 0

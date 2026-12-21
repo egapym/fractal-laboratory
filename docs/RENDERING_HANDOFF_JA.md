@@ -1,12 +1,24 @@
 # カスタム関数の高速描画 引き継ぎメモ
 
-2026-12-22 時点。次の作業は **Orbit Period の Exponential で CPU 補正が残る理由を分類すること**。800×600 のうち 265,278 画素が補正対象で、今回調べた 4 式で最も多い。
+2026-12-22 追試。Orbit Period の Exponential は、誤差の拡大が CPU 補正の主因だった。**補正は 265,278 → 108,858 画素、800×600 の完了時間は 321.5 → 265.6 ms**。同条件の通常 Mandelbrot の周期表示は 19.9 ms。未確定画素を近似で埋めず、CPU 補正は残している。次は末尾が周期 9 以上の軌道と、128 回で判定できない境界を補正理由別に切り分ける。
 
 目標は、カスタム式でも通常 Mandelbrot に近い速度で、通常描画、Julia、Orbit Trap、Orbit Period、Buddhabrot とその派生モードを深い倍率まで使えるようにすること。速度を優先する。非発散領域の誤判定、未完了フレーム、CPU への意図しない切り替えは独立に検査し、Smooth や最終色の差も記録する。任意の式・座標・モードでの同速や完全一致は未達。
 
+## 今回の変更と検証（基準 `275ebeb`）
+
+- **通常配色・Julia**：三角・指数関数を使う自律式だけ、GPU が軌道のチェックポイントとのビット完全一致を毎反復調べる。反復番号・履歴に依存する式、収束式、標準二次式の扱いは変更しない。通常描画の二乗を極形式から積へ広く置き換える試行は、境界の内外が変化したため不採用。
+- **Orbit Period**：Exponential の実 2×2 微分を合成し、誤差の向きと二次の剰余を追う。周期 1〜8 は、脱出半径内で一周の写像が縮み、末尾の 3 周までに許容誤差へ収まり、別の短周期と区別できる場合のみ GPU で確定。それ以外は CPU へ戻す。4 式共通で、次の点が誤差込みでも脱出していればその場で確定。特殊化した式の CPU 補正は帯を小分けして待ち時間を抑える。
+- **補正の内訳**（Exponential、800×600、最大 1000 反復、SS なし）：変更前は誤差拡大 257,722、128 回の上限 7,526、脱出境界 30。変更後はそれぞれ 74,224、34,606、28。NaN/Inf などは 0。ラベルの有無で同じ。上限を 256 回にする試行では補正件数はさらに減ったが、GPU 時間が増え、完了は速くならなかった。
+- **画像**：同じ全画素の CPU 参照に対して Sine、Cosine、Tangent、Exponential、Julia-Sine の RGBA と周期配列が一致。非対称な Julia-Exponential（95×63、2×2 SS、32 回）も一致。深い倍率 3 画面の 7,424 標本は高精度参照と非発散・反復値・象限が一致し、Smooth の最大差は順に 0・0・1。通常配色の Exponential、Julia、SS などを含む 5 画面（各 320×240）は変更前後の合成 RGBA が完全一致。これは CPU との全画素一致を意味しない。例：通常 Exponential、SS なしでは CPU と両 GPU 版の差がともに RGBA 940、内外 132 画素。
+- **性能**（Apple M5、macOS arm64、Chrome 159.0.8154.110、Metal、ウォームアップ 2 対）：800×600・1000 反復の通常配色は Sine 5.4 → 3.6 ms、Exponential 11.8 → 9.5 ms。通常 Mandelbrot の同じ直接経路は 1.9 → 1.9 ms。1600×1200 では Sine 12.7 → 9.3 ms、Exponential 18.2 → 14.6 ms。周期表示では Exponential の GPU 計算単体は増えたが、CPU 補正込みの完了は短縮。CPU 参照が必須の境界、特殊関数、履歴式、極深部などに差が残る。
+- **高倍率の二次式・2×2 SS**：実 GPU の通常配色で `z² ± k*c`（整数 2 ≤ |k| ≤ 8）には既存の桁配列による GPU 再計算を使える。未確定画素の 4 標本はレーンを分けて評価し、同じ標本順で合成。別参照から f32 の軌道へ継ぐ試作は合成色の差が増えたため不採用。倍率 1e45、`z^2+2*c`、中心 (0,0.5)、160×90、256 反復では **8.6 → 4.9 ms**（11 対）。全 57,600 標本を固定小数点で直接計算した画像に対し、内外と反復数の不一致は 0、象限差は 1 → 0、Smooth は 3 画素で最大差 1、合成 RGBA は両版とも 1 画素差。変更前後の合成 RGBA 差は 0。未確定標本の CPU 呼び出しは 3,520 → 4。
+- **機種別の判断**：SwiftShader でも重い行列判定を使う試作は Exponential 周期表示が 419.4 → 702.2 ms と退行した。ソフトウェア GPU には円板の判定と CPU 補正を残し、再計測は 399.6 → 371.0 ms（5 対）。実 GPU での計測は Apple M5 のみ。他 OS・端末で同じ効果は未確認。
+- **検証範囲**：通常配色の全 47 プリセット×SS なし・2×2（各 65×47、192 反復、計 94 画面）で、変更前後の反復・象限・Smooth・終点の各チャンネルが完全一致。実 GPU の登録済みベンチマーク 56 条件は全件完走し、後から変更した経路は個別に再計測した。任意式・任意座標・全倍率の同速を示す結果ではない。
+- **再現**：`node test/renderPerformanceBenchmark.mjs --baseline 275ebeb --backend native --cases period-size-mandelbrot,period-size-direct,period-size-sine,exponential-direct,orbit-period-labels,exponential-period-labels --rounds 7 --warmup 2`。大きい画面は `--workload 4 --rounds 9`。実 UI の通常倍率では `period-size-direct`（直接二次式）、`period-size-mandelbrot` は専用の摂動経路を同サイズで測る。`test/test.html?suite=gpu-rendering-diagnostics` の `reasons` は Worker 転送前の補正画素数。SS では最初の未確定標本の理由で 1 画素と数える。計測値と設定は[追試の記録](benchmarks/rendering-followup-2026-12-22.json)にまとめた。
+
 ## 作業を始めるとき
 
-1. リポジトリ直下で `git status --short --branch` と `git diff --stat` を確認する。記録時の HEAD は `ece12ed` で、描画本体・テストとも未コミットの変更を含む。特に [customQuadraticGpu.mjs](../customQuadraticGpu.mjs) は当時未追跡で、高精度 GPU 描画に必要。別の作業ツリーに移す場合は未追跡ファイルも確認する。
+1. リポジトリ直下で `git status --short --branch` と `git diff --stat` を確認する。前回の記録時の HEAD は `ece12ed` で、描画本体・テストとも未コミットの変更を含む。特に [customQuadraticGpu.mjs](../customQuadraticGpu.mjs) は当時未追跡で、高精度 GPU 描画に必要。別の作業ツリーに移す場合は未追跡ファイルも確認する。
 2. Node.js 22 以降と Chrome / Chromium を使う。変更前の作業ツリーを下の手順で保存する。別のシェルで再開できるよう保存先を控える。
 3. 下の診断と性能計測は順に実行する。他の計測、アニメーション、連続描画を同時に走らせると時間が変動する。
 
@@ -25,7 +37,7 @@ node --test test/cpuRenderingTests.mjs test/complexIterationTests.mjs test/custo
 
 | ローカルテスト | 確認する内容 |
 | --- | --- |
-| [WebGPU 描画診断](http://localhost:3030/test/test.html?suite=gpu-rendering-diagnostics) | 高倍率 3 画面の標本、5 条件の周期と色、補正画素数。最後に PASS と JSON が出るまで待つ |
+| [WebGPU 描画診断](http://localhost:3030/test/test.html?suite=gpu-rendering-diagnostics) | 高倍率 3 画面の標本、実 GPU の高倍率二次式 1 画面全体、6 条件の周期と色、補正画素数。最後に PASS と JSON が出るまで待つ |
 | [GPU resources](http://localhost:3030/test/test.html?suite=gpu-resources) | 深い倍率の小画面全画素、合成 RGBA、履歴参照、バッファの再利用・解放、読み戻し失敗からの復旧 |
 | [Orbit Period 比較](http://localhost:3030/test/orbitPeriodGpuBrowserTests.html) | プリセット、Julia、履歴、SS、キャンセル、Worker の貸出・返却。標準画面と式別の差分を確認 |
 | [反復式](http://localhost:3030/test/complexIterationBrowserTests.html) | CPU と WGSL の評価、脱出、軌道、反復番号と履歴に依存する式 |
@@ -62,7 +74,7 @@ node --test test/cpuRenderingTests.mjs test/complexIterationTests.mjs test/custo
 
 補正数は Worker へ転送する直前の `periodGpuRgba` のアルファ値 `ORBIT_PERIOD_CPU_PIXEL` を数える。対称行へのコピーは含まない。実測ではラベルの有無で同じ値。件数は診断指標であり、機種共通の合格値にはしない。時間は別途 CLI で測ったラベルありの結果。通常 Mandelbrot の同モードは 18.1 → 18.5 ms。通常配色の比較では変更後の Mandelbrot 2.5 ms、Sine 10.4 ms で差が残る。
 
-## 変更後の性能計測
+## 前回の性能計測の再現
 
 同じシェルで以下を実行する。シェルを開き直した場合は `bench` に保存先を再設定する。履歴の全ケースは [計測記録](benchmarks/rendering-2026-12-22.json) から取り出せる。
 
@@ -87,11 +99,11 @@ done
 - `wall` はレンダラーの完了まで。読み戻し・必要な Worker 起動と補正を含み、画面合成を除く。`gpu` はタイムスタンプ対応時の計算パスのみ。増えても補正が減って全体が短縮する場合がある。`changePercent` はペアごとの時間比の中央値から算出する。短時間の差は `--workload 4` や反復測定で再確認する。
 - Buddhabrot はシード、Sampling Range、バンド、サンプル数を合わせる。`deep-anti-buddhabrot` は軌道と投影だけを測る。密度や途中描画の比較は [README の Testing](../README.md#testing) も参照。
 
-## 実装の入口と次の検証
+## 実装の入口と前回の検証候補
 
 | 優先 | 着眼点 | 変更前に見る箇所と検証方法 |
 | --- | --- | --- |
-| 1 | 周期判定 | [orbitPeriodWebGPU.mjs](../orbitPeriodWebGPU.mjs) の `contractionBound`、`customIteration`、`refineOnCpu`。4 式で最長 128 回、周期 1〜4 を推定する。Exponential で誤差拡大・脱出境界・回数上限のどれが多いかを先に計数する。短周期以外も CPU に残る。[orbitPeriod.mjs](../orbitPeriod.mjs) の末尾 3 周の判定と照合する |
+| 1 | 周期判定 | [orbitPeriodWebGPU.mjs](../orbitPeriodWebGPU.mjs) の `contractionBound`、`customIteration`、`refineOnCpu`。前回は 4 式で最長 128 回、周期 1〜4 を推定。Exponential の分類結果と今回の周期 1〜8 判定は冒頭を参照。短周期以外も CPU に残る。[orbitPeriod.mjs](../orbitPeriod.mjs) の末尾 3 周の判定と照合する |
 | 2 | 特殊関数・通常倍率 | [mandelbrotCustomWebGPU.mjs](../mandelbrotCustomWebGPU.mjs) の出力圧縮、[wgslCompiler.mjs](../wgslCompiler.mjs) の式生成。終点が必要な配色、大きい反復上限、収束式の SS を分けて検証する。Zeta の加算順を変えた試行は画素差が出たため不採用 |
 | 3 | 参照軌道からの離脱 | [customDeepZoom.mjs](../customDeepZoom.mjs)、[customDeepWebGPU.mjs](../customDeepWebGPU.mjs)、[customQuadraticGpu.mjs](../customQuadraticGpu.mjs) で参照追加、固定小数点再計算、CPU 補正を区別する。949 bit は CPU 差分の境界。GPU は指数を分離するが、式・メモリ・反復数による制限が残る。二次式の固定小数点再計算は最大 273 小数ビットから余裕 48 ビットを引いた範囲に限る |
 | 4 | 自動生成の適用条件 | [customPerturbation.mjs](../customPerturbation.mjs) の `buildBla` は履歴や比較を含む式を除外する。[customLocalModel.mjs](../customLocalModel.mjs) の中心差分モデルは履歴式に使えない。GPU の深い倍率の式判定には最大 100,000 反復の条件もある。`medium-branch,medium-history,medium-zeta` で分岐・履歴・特殊関数を比較する |

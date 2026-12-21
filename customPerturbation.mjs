@@ -172,15 +172,14 @@ function lower(tree) {
   const dynamic = ops.some((o) => o.kind === 'lookup' || o.kind === 'lag')
   const history = dynamic || ops.some((o) => o.kind === 'at' || o.kind === 'delay')
   // z² + g(c) なら g の差分は反復中に変わらない。履歴・反復番号への依存を除外する。
+  const squareZ = node => node?.type === 'call' && node.args[0]?.name === 'z' &&
+    ((node.name === 'complexPower' && node.args[1]?.value === '2') ||
+     (node.name === 'complexMultiply' && node.args[1]?.name === 'z'))
   function quadraticTerm(node) {
     if (node.type === 'ident') return ['z', 'zReal', 'zImag', 'iterIndex'].includes(node.name) ? NaN : 0
     if (node.type === 'call') {
       const [a, b] = node.args
-      if (
-        a?.name === 'z' &&
-        ((node.name === 'complexPower' && b.value === '2') || (node.name === 'complexMultiply' && b.name === 'z'))
-      )
-        return 1
+      if (squareZ(node)) return 1
       if (node.name === 'complexAdd') return quadraticTerm(a) + quadraticTerm(b)
       if (node.name === 'complexSubtract') return quadraticTerm(a) - quadraticTerm(b)
     }
@@ -188,7 +187,22 @@ function lower(tree) {
     return children.every((child) => !child || quadraticTerm(child) === 0) ? 0 : NaN
   }
   const parameterQuadratic = !history && quadraticTerm(tree) === 1
-  return { ops, output, history, dynamic, comparisons, parameterQuadratic }
+  // 固定小数点 GPU で定数項の各桁を整数倍できる形だけを認識する。他の g(c) は従来どおり。
+  let parameterMultiple = 0
+  if (parameterQuadratic && ['complexAdd', 'complexSubtract'].includes(tree.name)) {
+    const [a, b] = tree.args
+    const term = squareZ(a) ? b : tree.name === 'complexAdd' && squareZ(b) ? a : null
+    if (term?.name === 'complexMultiply') {
+      const isC = t => t?.type === 'tuple' && t.items[0]?.name === 'cReal' && t.items[1]?.name === 'cImag'
+      const [l, r] = term.args
+      const factor = isC(l) ? r : isC(r) ? l : null
+      if (factor?.type === 'tuple' && factor.items[0]?.type === 'number' && factor.items[1]?.value === '0') {
+        const k = Number(factor.items[0].value) * (tree.name === 'complexSubtract' ? -1 : 1)
+        if (Number.isInteger(k) && Math.abs(k) >= 2 && Math.abs(k) <= 8) parameterMultiple = k
+      }
+    }
+  }
+  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple }
 }
 
 // 参照値と有限差分を同じ演算列で伝播。積の差分には二次項も残す。

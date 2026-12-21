@@ -43,6 +43,7 @@ async function checkCustomDeepZoom(device) {
   }
   for (const [iterationFunction, re, im, smooth, supersampling] of [
     ['z^2+2*c', 0n, unit / 2n, true, 2],
+    ['z*z-2*c', 0n, -unit / 2n, true, 2],
     ['conj(z)^2+c', -2n * unit, 0n, false, 0],
     ['(|Re(z)| - i*|Im(z)|)^2 + c', -2n * unit, 0n, true, 0],
     ['cos(z)+c', 2n * unit, unit, true, 0],
@@ -448,7 +449,7 @@ async function run() {
     await checkCustomShaderParity(device)
     await device.queue.onSubmittedWorkDone()
     assert(errors.length === 0, errors.join('\n'))
-    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity (160 cases), custom deep zoom and composited RGBA'
+    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA'
   } finally {
     renderer.pipeline.dispose()
   }
