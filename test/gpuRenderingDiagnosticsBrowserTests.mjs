@@ -190,6 +190,10 @@ try {
     await check(report.period, () => checkPeriod(device, expr))
   }
   await check(report.period, () => checkPeriod(device, 'sin(z) + c', true))
+  await check(report.period, () => checkPeriod(device, 'cos(z) + c', false,
+    { w: 157, h: 119, center: [-0.8, 0.2], zoom: 4, supersampling: 2, maxIter: 450 }))
+  await check(report.period, () => checkPeriod(device, 'tan(z)^2 + c', true,
+    { w: 111, h: 83, juliaRe: -0.25, juliaIm: 0.35, maxIter: 390 }))
   // 非対称 Julia、複数標本、残り反復の少ない場合は周期の推定をそのまま採用できない。
   await check(report.period, () => checkPeriod(device, 'exp((z^2*Im(z))) + c', true,
     { w: 95, h: 63, supersampling: 2, juliaRe: -0.7, juliaIm: 0.23, maxIter: 32 }))

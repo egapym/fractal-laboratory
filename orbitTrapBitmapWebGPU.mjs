@@ -489,6 +489,19 @@ export class OrbitTrapWebGPU {
     if (next.z != 0.0 || abs(next.x) >= ${MAX_VALID_VALUE_WGSL}) { break; }
     z = next.xy;`
       : 'z = safeNext(z, c, f32(i));'
+    // 距離の最小値と UV を使わない最大値は、同じ点を再訪しても変化しない。
+    const repeatTrap = (type) => `
+    let frozen = spec.dims.w == 0u || (spec.dims.w == 1u && shapeId != 7u);
+    var checkpoint: ${type};
+    for (var i = 0u; i < spec.dims.z; i = i + 1u) {
+`
+    const repeatCheck = (state) => `
+    if (frozen && ((i & 15u) == 15u || i == 0u)) {
+      let state = ${state};
+      if (i > 0u && all(state == checkpoint)) { break; }
+      if (i == 0u || (i & (i + 1u)) == 0u) { checkpoint = state; }
+    }`
+    const trapLoop = 'for (var i = 0u; i < spec.dims.z; i = i + 1u) {'
     return `
 struct Spec {
   dims: vec4<u32>,
@@ -726,6 +739,7 @@ fn computeIterValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
   var z = zInit;
   var zq = dsNormSq(z);
   var iter = -1;
+  var checkpoint = bitcast<vec4u>(vec4f(z.x.hi, z.x.lo, z.y.hi, z.y.lo));
 
   loop {
     if (zq > spec.trap0.y) {
@@ -737,6 +751,12 @@ fn computeIterValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
       return 2.0;
     }
     z = safeNextMandelbrotDs(z, c);
+    // 低位成分まで一致した場合に限り、脱出しないと確定する。
+    if ((iter & 15) == 15) {
+      let state = bitcast<vec4u>(vec4f(z.x.hi, z.x.lo, z.y.hi, z.y.lo));
+      if (all(state == checkpoint)) { return 2.0; }
+      if ((iter & (iter + 1)) == 0) { checkpoint = state; }
+    }
     if (spec.extra.w == 0u && iter - 1 == i32(spec.dims.z)) {
       return 2.0;
     }
@@ -795,7 +815,6 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
   var dFarthestBitmap = -1.0;
   var dSum = 0.0;
   var dCount = 0u;
-  var captured = false;
   var closestU = 0.0;
   var closestV = 0.0;
   var closestHasUv = false;
@@ -813,8 +832,9 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
   var stepHasUv = false;
   var capturedResult = 0.0;
 
-  for (var i = 0u; i < spec.dims.z; i = i + 1u) {
+  ${iteration.detectCycle ? repeatTrap('vec2u') : trapLoop}
     ${nextTrapPoint}
+    ${iteration.detectCycle ? repeatCheck('bitcast<vec2u>(z)') : ''}
 
     let dx = z.x - spec.trap0.z;
     let dy = z.y - spec.trap0.w;
@@ -886,6 +906,7 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
         closestHasUv = inBounds;
         closestU = u;
         closestV = v;
+        if (d == 0.0 && (shapeId != 0u || trapSizeOrOne > 0.0)) { break; }
       }
     } else if (spec.dims.w == 1u) {
       if (d < spec.trap1.z && d >= dFarthest) {
@@ -908,13 +929,13 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
         }
       }
     } else if (spec.dims.w == 3u) {
-      if (!captured && f32(i) >= spec.trap1.w && d <= spec.trap1.z) {
-        captured = true;
+      if (f32(i) >= spec.trap1.w && d <= spec.trap1.z) {
         let strength = 1.0 - d / spec.trap1.z;
         capturedResult = f32(i + 1u) + min(strength, 0.9999);
         firstHasUv = inBounds;
         firstU = u;
         firstV = v;
+        break;
       }
     } else if (spec.dims.w == 4u) {
       if (i + 1u == spec.flags.w) {
@@ -922,6 +943,7 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
         stepHasUv = inBounds;
         stepU = u;
         stepV = v;
+        break;
       }
     }
 
@@ -994,7 +1016,6 @@ fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
   var dFarthestBitmap = -1.0;
   var dSum = 0.0;
   var dCount = 0u;
-  var captured = false;
   var closestU = 0.0;
   var closestV = 0.0;
   var closestHasUv = false;
@@ -1012,8 +1033,9 @@ fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
   var stepHasUv = false;
   var capturedResult = 0.0;
 
-  for (var i = 0u; i < spec.dims.z; i = i + 1u) {
+  ${repeatTrap('vec4u')}
     z = safeNextMandelbrotDs(z, c);
+    ${repeatCheck('bitcast<vec4u>(vec4f(z.x.hi, z.x.lo, z.y.hi, z.y.lo))')}
     let zVec = ds2ToVec2(z);
 
     let dx = zVec.x - spec.trap0.z;
@@ -1086,6 +1108,7 @@ fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
         closestHasUv = inBounds;
         closestU = u;
         closestV = v;
+        if (d == 0.0 && (shapeId != 0u || trapSizeOrOne > 0.0)) { break; }
       }
     } else if (spec.dims.w == 1u) {
       if (d < spec.trap1.z && d >= dFarthest) {
@@ -1108,13 +1131,13 @@ fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
         }
       }
     } else if (spec.dims.w == 3u) {
-      if (!captured && f32(i) >= spec.trap1.w && d <= spec.trap1.z) {
-        captured = true;
+      if (f32(i) >= spec.trap1.w && d <= spec.trap1.z) {
         let strength = 1.0 - d / spec.trap1.z;
         capturedResult = f32(i + 1u) + min(strength, 0.9999);
         firstHasUv = inBounds;
         firstU = u;
         firstV = v;
+        break;
       }
     } else if (spec.dims.w == 4u) {
       if (i + 1u == spec.flags.w) {
@@ -1122,6 +1145,7 @@ fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
         stepHasUv = inBounds;
         stepU = u;
         stepV = v;
+        break;
       }
     }
 
@@ -1373,7 +1397,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
       var trapValue: f32;
       if (spec.flags.z == 0u) {
-        totalIter = totalIter + computeIterValueMandelbrotDs(z0Ds, cDs);
+        let value = computeIterValueMandelbrotDs(z0Ds, cDs);
+        if (ssScale == 1u && value <= 3.0) {
+          totalIter = value;
+          continue;
+        }
+        totalIter = totalIter + value;
         if (spec.dims.w == 5u) {
           trapValue = computeTiaValueMandelbrotDs(z0Ds, cDs);
         } else {

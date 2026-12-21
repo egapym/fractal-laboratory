@@ -1,8 +1,31 @@
 # カスタム関数の高速描画 引き継ぎメモ
 
-2026-12-22 第 2 追試。Orbit Period の Tricorn と Newton（立方根）で CPU に戻す画素を減らした。三角式・Exponential の CPU 補正と、深い倍率・履歴式・軌道配色の未対応経路は引き続き課題。全条件での同速は未達。
+2026-12-22 第 3 追試。三角式の Orbit Period は、収束候補の画素だけ GPU で反復を追加して周期判定を続ける。Orbit Trap は、最近接や捕捉の結果が確定した時点で余分な反復を省く。通常 Mandelbrot と同速でない条件、Exponential の周期表示、深い倍率・履歴式・密度描画は引き続き課題。
 
 目標は、カスタム式でも通常 Mandelbrot に近い速度で、通常描画、Julia、Orbit Trap、Orbit Period、Buddhabrot とその派生モードを深い倍率まで使えるようにすること。速度を優先する。非発散領域の誤判定、未完了フレーム、CPU への意図しない切り替えは独立に検査し、Smooth や最終色の差も記録する。任意の式・座標・モードでの同速や完全一致は未達。
+
+## 第 3 追試の変更と検証（基準 `f470548`）
+
+- **三角式の Orbit Period**：実 GPU の非 Julia の Sine、Cosine、Tangent のみ、128 回を過ぎても直近 4 位相のいずれかへ戻りかけている画素は最大 384 回まで続ける。短周期を確定する収縮・脱出条件は変更していない。未確定画素は引き続き CPU で補正する。余分な GPU 時間より CPU 補正の削減が大きい。Exponential、Julia、SwiftShader と深い倍率の判定は従来どおり。
+- **Orbit Trap**：距離 0 に達した最近接、最初の捕捉、指定反復の捕捉は、最終値と UV が変わらない時点でトラップの評価を打ち切る。最近接と UV を持たない最遠では、自律式の軌道がビット完全一致した場合も繰り返さない。画像の最遠は同距離の最後の訪問を採用するため、この省略をしない。平均・TIA の軌道は全点を維持する。履歴や反復番号に依存する式では周期を理由に反復を省略しない。標準二次式では上位・下位両成分が一致したときだけ非脱出とし、単一標本で非脱出色が確定した場合はトラップ評価も省く。2×2 SS の色の合成順は従来どおり。
+
+実機は Apple M5、Chrome 159.0.8154.110 / Metal。表は周期 800×600、Orbit Trap 640×360。最大 1000 反復、ウォームアップ 2 対、計測 9 対。完了時間は GPU の計算・読み戻し・必要な CPU 補正を含む。
+
+| ケース | 最大 1000 反復の完了（ms） |
+| --- | ---: |
+| Sine・周期 | 183.6 → 124.4 |
+| Cosine・周期 | 301.7 → 229.8 |
+| Tangent・周期 | 180.7 → 151.3 |
+| 通常 Mandelbrot・周期（対照） | 19.6 → 19.8 |
+| Sine・ビットマップ Orbit Trap / 2×2 SS | 42.8 → 21.6 |
+| Exponential・ビットマップ Orbit Trap / 2×2 SS | 56.5 → 30.3 |
+| 通常 Mandelbrot・ビットマップ Orbit Trap / 2×2 SS | 17.0 → 12.6 |
+
+- **大画面**：周期 1600×1200 は Sine が 586.9 → 355.2 ms、Cosine が 1183.1 → 789.0 ms。Orbit Trap 1280×720・2×2 SS は Sine が 161.9 → 76.7 ms、Exponential が 213.4 → 101.4 ms（各 5 対）。 SwiftShader のビットマップ Orbit Trap・2×2 SS は Sine が 3679.5 → 882.5 ms、Exponential が 4440.4 → 1099.7 ms（5 対）。
+- **画像**：Orbit Trap は 6 モード、Julia、履歴式、中倍率を含む 20 画面・1,139,560 画素で旧 GPU と RGBA 完全一致。倍精度 CPU と旧 GPU にあった色差は増えていない。 周期表示は、画角・SS・反復上限を変えた 9 画面・2,041,369 画素で CPU と旧 GPU の RGBA・周期配列に一致。 Cosine の既定画面の CPU 補正は 72,531 → 51,919 画素。 実アプリで周期配色のホイールズーム、Orbit Trap のパーマリンク復元・ビットマップ選択・ズーム・リセットを確認した。
+- **不採用**：隣接点の差から終盤の収縮を直接見積もる版は三角式の補正件数が減らなかった。Exponential でも反復を選択的に延長する版は GPU 時間が 21.9 → 38.8 ms に増え、完了が改善しなかった。Julia の既定条件にも延長の効果はなかった。
+- **残課題**：Cosine の CPU 補正残りは主に誤差拡大 24,161 と判定上限 27,719 画素。Exponential はそれぞれ 74,224 と 34,606 画素のまま。次の比較は誤差で落ちた画素と長周期・非周期を分ける。Orbit Trap は配色用と脱出用で同じ軌道を別々に走査するため、精度と停止条件を保った走査の共通化が候補。
+- **再現**：`node test/renderPerformanceBenchmark.mjs --baseline f470548 --backend native --cases custom-period-labels,cosine-period-labels,tangent-period-labels,exponential-period-labels,sine-trap-bitmap,exponential-trap-bitmap,orbit-trap-bitmap --max-iter 1000 --rounds 9 --warmup 2`。大画面は `--workload 4 --rounds 5`。条件と画像差は[第 3 追試の記録](benchmarks/rendering-trap-period-2026-12-22.json)。
 
 ## 第 2 追試の変更と検証（基準 `3e2cb7f`）
 
@@ -43,7 +66,7 @@ Apple M5（Chrome 159.0.8154.110 / Metal）で 800×600、最大 1000 反復、2
 
 ## 作業を始めるとき
 
-1. リポジトリ直下で `git status --short --branch` と `git diff --stat` を確認する。前回の記録時の HEAD は `ece12ed` で、描画本体・テストとも未コミットの変更を含む。特に [customQuadraticGpu.mjs](../customQuadraticGpu.mjs) は当時未追跡で、高精度 GPU 描画に必要。別の作業ツリーに移す場合は未追跡ファイルも確認する。
+1. リポジトリ直下で `git status --short --branch` と `git diff --stat` を確認する。最初の記録時の HEAD は `ece12ed` で、描画本体・テストとも未コミットの変更を含む。特に [customQuadraticGpu.mjs](../customQuadraticGpu.mjs) は当時未追跡で、高精度 GPU 描画に必要。別の作業ツリーに移す場合は未追跡ファイルも確認する。
 2. Node.js 22 以降と Chrome / Chromium を使う。変更前の作業ツリーを下の手順で保存する。別のシェルで再開できるよう保存先を控える。
 3. 下の診断と性能計測は順に実行する。他の計測、アニメーション、連続描画を同時に走らせると時間が変動する。
 
@@ -62,7 +85,7 @@ node --test test/cpuRenderingTests.mjs test/complexIterationTests.mjs test/custo
 
 | ローカルテスト | 確認する内容 |
 | --- | --- |
-| [WebGPU 描画診断](http://localhost:3030/test/test.html?suite=gpu-rendering-diagnostics) | 高倍率 3 画面の標本、実 GPU の高倍率二次式 1 画面全体、12 条件の周期と色、補正画素数。最後に PASS と JSON が出るまで待つ |
+| [WebGPU 描画診断](http://localhost:3030/test/test.html?suite=gpu-rendering-diagnostics) | 高倍率 3 画面の標本、実 GPU の高倍率二次式 1 画面全体、14 条件の周期と色、補正画素数。最後に PASS と JSON が出るまで待つ |
 | [GPU resources](http://localhost:3030/test/test.html?suite=gpu-resources) | 深い倍率の小画面全画素、合成 RGBA、履歴参照、バッファの再利用・解放、読み戻し失敗からの復旧 |
 | [Orbit Period 比較](http://localhost:3030/test/orbitPeriodGpuBrowserTests.html) | プリセット、Julia、履歴、SS、キャンセル、Worker の貸出・返却。標準画面と式別の差分を確認 |
 | [反復式](http://localhost:3030/test/complexIterationBrowserTests.html) | CPU と WGSL の評価、脱出、軌道、反復番号と履歴に依存する式 |

@@ -21,6 +21,7 @@ export const ORBIT_PERIOD_GPU_MAX_ESCAPE_RADIUS = 64
 const pipelines = new WeakMap()
 const EARLY_ITERATIONS = 8
 const CONTRACTION_ITERATIONS = 128
+const ADAPTIVE_CONTRACTION_ITERATIONS = 384
 const NEEDS_CPU = 255
 // 補正前だけ、赤チャネルに原因の番号、アルファに CPU 補正マーカーを入れる。
 export const periodRefinementReasons = ['other', 'escapeBoundary', 'uncertainty', 'iterationLimit', 'nonFinite']
@@ -30,6 +31,11 @@ const LIMIT = NEEDS_CPU + 3
 const NON_FINITE = NEEDS_CPU + 4
 const MAX_READBACK_TILES = 4
 const READBACK_BATCH_BYTES = 8 * 1024 * 1024
+
+const hardwareGpu = (device) => !device.adapterInfo?.isFallbackAdapter &&
+  !/swiftshader/i.test(device.adapterInfo?.architecture ?? '')
+const extendContraction = (periodFunction, hardware) =>
+  hardware && (periodFunction === 'sin' || periodFunction === 'cos' || periodFunction === 'tan_squared')
 
 const shaderBindings = /* wgsl */ `
 struct Params {
@@ -283,7 +289,7 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
 `
 }
 
-function customIteration(formula, mask, hardware) {
+function customIteration(formula, mask, hardware, extraTail) {
   if (isCubicNewton(formula)) return cubicNewtonIteration(mask)
   const periodFunction = getPeriodFunction(formula)
   const expFormula = periodFunction === 'exp_square_imag'
@@ -307,7 +313,7 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
   let c = vec2f(${mask & 1 ? 'fixedPoint.x' : 'point.x'}, ${mask & 2 ? 'fixedPoint.y' : 'point.y'});
   var z = vec2f(${mask & 4 ? 'point.x' : 'fixedPoint.x'}, ${mask & 8 ? 'point.y' : 'fixedPoint.y'});
   let bailout = bitcast<f32>(params.bailout.x);
-  let limit = min(params.maxIter, ${bound ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS}u);
+  let limit = min(params.maxIter, ${extraTail ? ADAPTIVE_CONTRACTION_ITERATIONS : bound ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS}u);
   ${bound ? `var uncertainty = 1e-6 * (1.0 + length(z)); var recent:array<vec4f,${exponential ? 8 : 4}>;` : ''}
   ${exponential ? `var product = mat2x2f(1,0,0,1); var startError = uncertainty; var noise = 0.0;
     var derivatives:array<mat2x2f,8>; var variations:array<vec2f,8>;` : ''}
@@ -359,6 +365,16 @@ ${history ? '    orbitHistory[u32(iter)] = z;' : ''}
     // 直近の候補を順に調べ、円板が一周後に自身の内部へ戻るときだけ採用する。
     let index = u32(iter);
     recent[index & ${exponential ? 7 : 3}u] = vec4f(z,rate,roundoff);
+    ${extraTail ? `
+    // 上限を一律に増やさず、直近のどれかの位相へ戻りかけた画素だけ続行する。
+    if (index >= ${CONTRACTION_ITERATIONS}u) {
+      var close = false;
+      for (var p = 0u; p < 4u; p++) {
+        let delta = z_next - recent[(index - p) & 3u].xy;
+        if (dot(delta, delta) <= 0.00015625) { close = true; break; }
+      }
+      if (!close) { return ${LIMIT}u; }
+    }` : ''}
     ${exponential ? `
     // 複数ステップの周期でも一周分の微分を合成する。すべての位相が分離したときだけ最短周期を返す。
     for (var period = 2u; period <= min(index + 1u, 8u); period++) {
@@ -476,14 +492,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 `
 }
 
-function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns) {
+function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns, extraTail) {
   if (!pipelines.has(device)) pipelines.set(device, new Map())
   const cache = pipelines.get(device)
-  const key = JSON.stringify([variant, formula, mask, mirrorRows, sparseColumns])
+  const key = JSON.stringify([variant, formula, mask, mirrorRows, sparseColumns, extraTail])
   if (!cache.has(key)) {
-    const info = device.adapterInfo
-    const hardware = !info?.isFallbackAdapter && !/swiftshader/i.test(info?.architecture ?? '')
-    const iteration = variant ? fixedIteration(variant, mask, hardware) : customIteration(formula, mask, hardware)
+    const hardware = hardwareGpu(device)
+    const iteration = variant ? fixedIteration(variant, mask, hardware) : customIteration(formula, mask, hardware, extraTail)
     const module = device.createShaderModule({
       code: shaderBindings + iteration + colorShader(mirrorRows, sparseColumns),
       label: 'Orbit Period',
@@ -536,6 +551,8 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
       ? planPeriodRows(axes, w, h, samples, conjugate)
       : null
   const periodFunction = isCustom ? getPeriodFunction(formula) : null
+  // Julia の計測では帯の追加処理を打ち消すだけの短縮が出なかった。
+  const extraTail = !isJulia && extendContraction(periodFunction, hardwareGpu(device))
   const mirrorCustom = canMirrorPeriodRows(task, periodFunction ?? variant)
   if (mirrorCustom) rowPlan = planPeriodRows(axes, w, h, samples, true, variant === 'tricorn' ? null : ys)
   // Tricorn は GPU の固定小数点では共役でも、入力の倍精度が違えば CPU 補正を共有しない。
@@ -550,6 +567,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     mask,
     !!rowPlan,
     !!rowPlan?.columns?.length,
+    extraTail,
   )
   if (shouldStop()) return null
   const colors = Uint32Array.from({ length: MAX_ORBIT_PERIOD + 2 }, (_, i) => {
@@ -557,8 +575,10 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     return r | (g << 8) | (b << 16)
   })
   // 反復回数とサンプル数に合わせて分割し、停止時には次の描画命令を送らない。
-  const steps = variant ? task.maxIter : Math.min(task.maxIter,
-    isCubicNewton(formula) ? NEWTON_LIMIT : periodFunction ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS)
+  const estimate = isCubicNewton(formula) ? NEWTON_LIMIT
+    : extraTail ? ADAPTIVE_CONTRACTION_ITERATIONS
+    : periodFunction ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS
+  const steps = variant ? task.maxIter : Math.min(task.maxIter, estimate)
   const rows = Math.min(
     renderHeight,
     Math.max(

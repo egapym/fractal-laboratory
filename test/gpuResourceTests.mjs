@@ -4,6 +4,7 @@ import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
 import { getPalette, initPallet } from '../palette.js'
+import { OrbitTrapWebGPU } from '../orbitTrapBitmapWebGPU.mjs'
 import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
 import { WorkerContext } from '../workerContext.mjs'
@@ -361,6 +362,35 @@ async function checkReferenceBoundaryAndFinalReadback() {
   }
 }
 
+async function checkOrbitTrapCapture(device) {
+  const trap = new OrbitTrapWebGPU(null, { devicePromise: Promise.resolve(device) })
+  const point = (x, y) => [fxp.fromNumber(x, 80), fxp.fromNumber(y, 80)]
+  const bitmap = {
+    shape: 'bitmap', size: 1, tx: 2.5, ty: 0.25, bitmapWidth: 2, bitmapHeight: 2, bitmapBackgroundColor: '#ffffff',
+    bitmapData: Uint8ClampedArray.of(255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0),
+  }
+  const task = {
+    w: 1, h: 1, frameWidth: 1, frameHeight: 1, xOffset: 0, yOffset: 0,
+    frameTopLeft: point(2, -0.25), frameBottomRight: point(3, 0.75),
+    smooth: false, escapeRadius: 4, maxIter: 1000, supersampling: 2, iterationFunction: 'z*z+c',
+  }
+  try {
+    for (const fractalType of ['mandelbrot', 'custom']) {
+      for (const trapSpec of [
+        { ...bitmap, mode: 'capture_step', captureStep: 1 },
+        { ...bitmap, mode: 'capture_first', startIter: 0, threshold: 1 },
+      ]) {
+        const { rgba } = await trap.render({ ...task, trapSpec, fractalType })
+        assert(rgba.length === 4 && rgba.every((v, i) => v === [159, 128, 159, 255][i]),
+          `Orbit Trap bitmap ${fractalType} ${trapSpec.mode}: got ${rgba}`)
+      }
+    }
+  } finally {
+    trap._destroyOutputResources()
+    trap._destroyBitmapBuffer()
+  }
+}
+
 async function run() {
   const errors = []
   const renderer = new MandelbrotCustomWebGPU({ onGpuUpdate() {} }, new WorkerContext(), error => errors.push(error))
@@ -447,9 +477,10 @@ async function run() {
     await checkPerturbationShaderParity(device)
     await checkCustomDeepZoom(device)
     await checkCustomShaderParity(device)
+    await checkOrbitTrapCapture(device)
     await device.queue.onSubmittedWorkDone()
     assert(errors.length === 0, errors.join('\n'))
-    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA'
+    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, Orbit Trap bitmap capture'
   } finally {
     renderer.pipeline.dispose()
   }
