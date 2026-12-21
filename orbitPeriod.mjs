@@ -25,6 +25,38 @@ function detectPeriod(real, imag, length) {
   return 0
 }
 
+// 比較の閾値から十分離れている場合に限り、座標差を含んでも同じ周期になる。
+export function periodSharingRadius(orbit) {
+  const length = Math.min(orbit.length, REPEATS * MAX_ORBIT_PERIOD)
+  if (length < REPEATS) return 0
+  const first = orbit.length - length
+  const tolerance = Math.sqrt(TOLERANCE_SQUARED)
+  let largestCoordinate = 1
+  for (let n = first; n < orbit.length; n++)
+    largestCoordinate = Math.max(largestCoordinate, Math.abs(orbit[n][0]), Math.abs(orbit[n][1]))
+  if (!Number.isFinite(largestCoordinate)) return 0
+  const roundoff = 32 * Number.EPSILON * largestCoordinate
+  let rejectionMargin = Infinity
+  for (let period = 1; period <= Math.floor(length / REPEATS); period++) {
+    let largestDistance = 0
+    const start = orbit.length - (REPEATS - 1) * period
+    for (let n = orbit.length - 1; n >= start; n--) {
+      const dr = orbit[n][0] - orbit[n - period][0]
+      const di = orbit[n][1] - orbit[n - period][1]
+      largestDistance = Math.max(largestDistance, dr * dr + di * di)
+    }
+    const distance = Math.sqrt(largestDistance)
+    if (largestDistance <= TOLERANCE_SQUARED) {
+      // 各点の実部・虚部が r ずつ動くと点対の距離は最大 2√2*r だけ変わる。
+      // 成立した周期と、それより短い周期が不成立だった証拠の両方を守る。
+      return Math.max(0, Math.min(rejectionMargin, tolerance - distance) * 0.2 - roundoff)
+    }
+    rejectionMargin = Math.min(rejectionMargin, distance - tolerance)
+  }
+  // 全候補が不成立のときも、それぞれに十分な不成立の余裕があれば周期 0 を共有できる。
+  return Number.isFinite(rejectionMargin) ? Math.max(0, rejectionMargin * 0.2 - roundoff) : 0
+}
+
 function createQuadraticSampler(task, first, real, imag, customAxis) {
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
   const axis = customAxis ? -1 : 1

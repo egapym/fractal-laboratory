@@ -232,6 +232,55 @@ async function checkCustomDeepZoom(device) {
   }
 }
 
+async function checkDeepOrbitReadback(device) {
+  const copies = []
+  const counted = new Proxy(device, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target)
+      if (key === 'createCommandEncoder') return (...args) => new Proxy(value.apply(target, args), {
+        get(encoder, method) {
+          const operation = Reflect.get(encoder, method, encoder)
+          if (method === 'copyBufferToBuffer') return (...args) => {
+            copies.push(args[4])
+            return operation.apply(encoder, args)
+          }
+          return typeof operation === 'function' ? operation.bind(encoder) : operation
+        },
+      })
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  const w = 7, h = 5, precision = 128
+  const point = sign => [fxp.fromNumber(0.1 + sign * 2e-13, precision), fxp.fromNumber(-0.4 + sign * 1e-13, precision)]
+  const task = { w, h, frameWidth: w, frameHeight: h, xOffset: 0, yOffset: 0,
+    frameTopLeft: point(-1), frameBottomRight: point(1), precision, requiredPrecision: 60,
+    iterationFunction: '0.5*z+0.125*zDelay(n/2)+c', fractalType: 'custom',
+    smooth: true, supersampling: 0, maxIter: 512, escapeRadius: 4, finalOnly: true }
+  const stopped = () => false
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const period = { ...task, periodRotation: 39, showPeriodLabels: true }
+  const expected = await cpu.process({ ...period, directOnly: true })
+  for (const share of [false, true]) {
+    copies.length = 0
+    const actual = await renderDeepOrbits(counted, period, stopped, share)
+    const bytes = copies.reduce((a, b) => a + b, 0)
+    assert(bytes === w*h*8*(share ? 1 : 193), 'Unexpected deep period transfer size')
+    for (const key of ['rgba', 'orbitPeriods'])
+      assert(expected[key].every((value, i) => value === actual[key]?.[i]), 'Deep period readback parity ' + key)
+  }
+  for (const [shape, captureStep] of [['ring', 5], ['bitmap', 8], ['ring', 512]]) {
+    const trapTask = { ...task, trapSpec: { mode: 'capture_step', captureStep, shape, size: 1,
+      bitmapWidth: 1, bitmapHeight: 1, bitmapData: Uint8ClampedArray.of(255, 0, 0, 255) } }
+    copies.length = 0
+    const actual = await renderDeepOrbits(counted, trapTask, stopped)
+    const bytes = copies.reduce((a, b) => a + b, 0)
+    assert(bytes === w*h*8*(captureStep === task.maxIter ? task.maxIter + 2 : captureStep + 3), 'Unexpected trap capture size')
+    const reference = await cpu.process({ ...trapTask, directOnly: true })
+    for (const key of ['values', 'signs', 'smooth', 'otData'])
+      assert(reference[key].every((value, i) => value === actual[key]?.[i]), 'Deep capture parity ' + key)
+  }
+}
+
 async function checkDeepScratchReuse(device) {
   const counts = { readback: 0, submissions: 0 }
   let injectMapFailure = false
@@ -555,11 +604,12 @@ async function run() {
     await checkPerturbationShaderParity(device)
     await checkCustomDeepZoom(device)
     await checkDeepScratchReuse(device)
+    await checkDeepOrbitReadback(device)
     await checkCustomShaderParity(device)
     await checkOrbitTrapCapture(device)
     await device.queue.onSubmittedWorkDone()
     assert(errors.length === 0, errors.join('\n'))
-    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, deep scratch reuse/concurrency/stop/recovery, Orbit Trap bitmap capture and nearest-color parity'
+    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, deep scratch reuse/concurrency/stop/recovery, compact/short deep period and capture transfers, Orbit Trap bitmap capture and nearest-color parity'
   } finally {
     renderer.pipeline.dispose()
   }

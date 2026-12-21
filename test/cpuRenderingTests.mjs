@@ -4,7 +4,7 @@ import { compileIterationFunction } from '../customFunctionParser.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotFloat } from '../mandelbrotFloat.mjs'
-import { ORBIT_PERIOD_CPU_PIXEL, renderOrbitPeriod } from '../orbitPeriod.mjs'
+import { ORBIT_PERIOD_CPU_PIXEL, periodSharingRadius, renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { findOrbitPeriodLabels } from '../orbitPeriodLabels.mjs'
 import { calculatePixelOrbitTrap, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
 import { OrbitReplay } from '../orbitReplay.mjs'
@@ -113,6 +113,53 @@ test('Orbit Period distinguishes the shortest period, unresolved orbits and esca
     assert.deepEqual((await standard.process({ ...task, requiredPrecision: 90 })).rgba, expected, 'fixed-point')
     assert.deepEqual((await custom.process({ ...task, fractalType: 'custom', iterationFunction: 'z*z+c' })).rgba, expected, 'custom')
   }
+})
+
+test('the shared orbit proof preserves the shortest period and aperiodic classification', () => {
+  function period(orbit) {
+    const task = { ...periodTask(0), maxIter: orbit.length - 1, showPeriodLabels: true }
+    return renderOrbitPeriod(task, context, null, Infinity, {
+      direct(x, y, unused, record) {
+        orbit.forEach(([zr, zi], n) => record(n, zr, zi))
+        return [2]
+      },
+    }).orbitPeriods[0]
+  }
+  for (const [points, expected] of [
+    [Array.from({ length: 310 }, () => [0.5, -0.25]), 1],
+    [Array.from({ length: 310 }, (_, n) => [0.5 * (n % 2), 0.25]), 2],
+    [Array.from({ length: 310 }, (_, n) => [n * 1e-5, (n % 3) * 0.25]), 0],
+  ]) {
+    const radius = periodSharingRadius(points)
+    assert.ok(radius > 0)
+    assert.equal(period(points), expected)
+    const perturbed = points.map(([x, y], n) => [x + radius * (n % 2 ? 1 : -1), y + radius * (n % 3 ? -1 : 1)])
+    assert.equal(period(perturbed), expected)
+  }
+  assert.equal(periodSharingRadius(Array.from({ length: 310 }, (_, n) => [(n % 2) * 1e-8, 0])), 0)
+  assert.equal(periodSharingRadius(Array.from({ length: 310 }, (_, n) => [(n % 2) * (1e-8 + 1e-14), 0])), 0)
+  assert.equal(periodSharingRadius([[1, 0], [1, 0]]), 0)
+})
+
+test('deep traps stop on a selected point, including an escaping capture point', () => {
+  const renderer = new MandelbrotCustom(context)
+  renderer.escapeRadius = 4
+  const deep = { frame: () => ({ c: [0, 0], z: [0, 0] }), number: Number, stopped: () => false }
+  const task = { w: 1, h: 1, maxIter: 1000, supersampling: 0 }
+  let evaluations = 0
+  const iterate = () => () => [++evaluations, 0]
+  const spec = { mode: TRAP_MODE.CAPTURE_STEP, shape: TRAP_SHAPE.RING, size: 0.5, captureStep: 5 }
+  assert.equal(renderer.deepTraps({ ...task, trapSpec: spec }, deep, iterate)[0], 4.5)
+  assert.equal(evaluations, 5)
+  evaluations = 0
+  assert.equal(renderer.deepTraps({ ...task, trapSpec: { ...spec, captureStep: 6 } }, deep, iterate)[0], 0)
+  assert.equal(evaluations, 5)
+  evaluations = 0
+  assert.equal(renderer.deepTraps({
+    ...task, trapSpec: { mode: TRAP_MODE.CAPTURE_STEP, shape: TRAP_SHAPE.BITMAP,
+      bitmapWidth: 1, bitmapHeight: 1, bitmapData: Uint8ClampedArray.of(255, 0, 0, 255), size: 1, captureStep: 5 },
+  }, deep, () => () => [++evaluations / 100, 0])[0], -(Math.round(0.55 * 4095) * 4096 + Math.round(0.5 * 4095) + 1))
+  assert.equal(evaluations, 5)
 })
 
 test('Orbit Period applies rotation to Julia and preserves history in custom formulas', async () => {

@@ -4,12 +4,13 @@ import { deltaShader } from './customDeltaShader.mjs'
 import { compileIterationFunction } from './customFunctionParser.mjs'
 import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
-import { REPEATS, renderOrbitPeriod } from './orbitPeriod.mjs'
+import { TRAP_MODE } from './orbitTrap.mjs'
+import { REPEATS, periodSharingRadius, renderOrbitPeriod } from './orbitPeriod.mjs'
 import { MAX_ORBIT_PERIOD } from './palette.js'
 
-// 途中の軌道が必要なモードは BLA を使わず、全反復の差分を一定のメモリ量で読み戻す。
+// 途中の軌道を参照するため全反復を評価し、配色に必要な点だけを読み戻す。
 // 参照から離れた標本、脱出境界付近、差分が浮動小数点で扱えない標本は再計算する。
-const shader = (buffered) => `
+const shader = (buffered, layout) => `
 @group(0) @binding(0) var<storage,read> orbit:array<vec2f>;
 @group(0) @binding(1) var<storage,read> params:array<f32>;
 @group(0) @binding(2) var<storage,read> inputs:array<vec2f>;
@@ -21,7 +22,9 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   let size=arrayLength(&orbit);
   ${buffered ? 'lane=id.x;lanes=arrayLength(&dynamicPast)/size;' : ''}
   let compact=params[10]>0.0;
-  let base=id.x*select(size+1u,1u,compact);
+  ${layout === 'tail' ? `let first=u32(params[12]);
+  let base=id.x*(size-first+1u);` : layout === 'capture' ? `let capture=u32(params[12]);
+  let base=id.x*(capture+3u);` : 'let base=id.x*select(size+1u,1u,compact);'}
   outputData[base]=vec2f(0);
   let pixel=inputs[id.x];
   let dc=pixel*vec2f(params[0],params[1]);
@@ -36,7 +39,9 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let q=dot(point,point);
     if((q>params[8])!=(dot(orbit[n],orbit[n])>params[8])){return;}
     if(!(q<1e30) || abs(q-params[8])<=params[8]*0.00001){return;}
-    if(!compact){outputData[base+1u+n]=d;}
+    ${layout === 'tail' ? 'if(n>=first){outputData[base+1u+n-first]=d;}' : layout === 'capture' ? `
+    if(n<=capture){outputData[base+1u+n]=d;}
+    else if(n==size-1u){outputData[base+2u+capture]=d;}` : 'if(!compact){outputData[base+1u+n]=d;}'}
   }
   outputData[base]=vec2f(1);
 }`
@@ -69,7 +74,7 @@ const pipelines = new WeakMap()
 const fixedPipelines = new WeakMap()
 
 // 一度に保持する軌道を制限し、停止後にマップ中のバッファを残さない。
-export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, compact = false, fixed = null) {
+export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, compact = false, fixed = null, { period = false, captureStep = 0, compactRadius = 1e-15 } = {}) {
   const ref = deep.references[0]
   if (!ref || deep.task.requiredPrecision > MAX_DELTA_BITS || deep.stopped()) return null
   const { orbit, c, steps } = ref
@@ -84,7 +89,7 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
     Number(!!(mask & 8)),
     Math.min(scale, 2 ** 120),
     ...c,
-    Math.min(1e30, Math.min(ref.radius ?? 0.01, compact ? 1e-15 : deep.task.fixedView ? 1e-12 : 0.01) * scale),
+    Math.min(1e30, Math.min(ref.radius ?? 0.01, compact ? compactRadius : deep.task.fixedView ? 1e-12 : 0.01) * scale),
     deep.bailout === Infinity ? 1e30 : deep.bailout,
     scale > 2 ** 120 ? 0 : 1 / scale,
     Number(compact),
@@ -95,8 +100,18 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
     params.set(m, 34 + i * 8)
   })
   if (!params.every(Number.isFinite)) return null
-  const first = fixed?.period ? Math.max(0, deep.task.maxIter + 1 - REPEATS * MAX_ORBIT_PERIOD) : 0
-  const stride = fixed ? 2 * (deep.task.maxIter + 3 - first) : compact ? 2 : 2 * (orbit.length + 1)
+  // 周期は末尾の3周だけを比較する。脱出済みなら最後の点だけでよい。
+  const periodLength = REPEATS * MAX_ORBIT_PERIOD
+  const first = fixed
+    ? (fixed.period ? Math.max(0, deep.task.maxIter + 1 - periodLength) : 0)
+    : period && !compact ? Math.max(0, orbit.length - (ref.result[0] === 2 ? periodLength : 1)) : 0
+  // 指定反復の捕捉は、その点までの軌道と通常配色用の終点だけを残す。
+  const capture = !fixed && !compact && !period && Number.isInteger(captureStep) &&
+    captureStep > 0 && captureStep < orbit.length - 2
+  const layout = !fixed && first > 0 ? 'tail' : capture ? 'capture' : 'full'
+  const stride = fixed ? 2 * (deep.task.maxIter + 3 - first) : compact ? 2 :
+    2 * (capture ? captureStep + 3 : orbit.length + 1 - first)
+  params[12] = capture ? captureStep : first
   if (fixed) {
     params.set([
       0,
@@ -121,17 +136,17 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
   const cache = fixed ? fixedPipelines : pipelines
   const program = fixed ? JSON.stringify(fixed) : deep.program
   let cached = cache.get(device)
-  if (cached?.program !== program || cached.historySize !== deep.historySize) {
+  if (cached?.program !== program || cached.historySize !== deep.historySize || cached.layout !== layout) {
     const module = device.createShaderModule({
       code: fixed
         ? fixedOrbitShader(fixed)
-        : deltaShader(deep.program, deep.historySize) + shader(deep.bufferedHistory),
+        : deltaShader(deep.program, deep.historySize) + shader(deep.bufferedHistory, layout),
     })
     const pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
       compute: { module, entryPoint: 'main' },
     })
-    cached = { program, historySize: deep.historySize, pipeline }
+    cached = { program, historySize: deep.historySize, layout, pipeline }
     cache.set(device, cached)
   }
   const { pipeline } = cached
@@ -197,10 +212,19 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
               return [data[k], data[k + 1], data[k + 2], -data[k + 3]]
             },
           }
+        if (layout === 'full')
+          return {
+            valid: (i) => data[i * stride] === 1,
+            mantissa: (i, n, k) => data[i * stride + 2 + n * 2 + k],
+            offset: (i, n, k) => data[i * stride + 2 + n * 2 + k] * 2 ** -deep.exponent,
+          }
+        const offsetScale = 2 ** -deep.exponent
+        const last = orbit.length - 1
         return {
+          first,
           valid: (i) => data[i * stride] === 1,
-          mantissa: (i, n, k) => data[i * stride + 2 + n * 2 + k],
-          offset: (i, n, k) => data[i * stride + 2 + n * 2 + k] * 2 ** -deep.exponent,
+          offset: (i, n, k) => data[i * stride + 2 +
+            (capture && n === last ? captureStep + 1 : n - first) * 2 + k] * offsetScale,
         }
       } finally {
         read.unmap()
@@ -228,10 +252,19 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
 export async function renderDeepOrbits(device, task, stopped, allowCompact = true) {
   const deep = new CustomDeepZoom({ ...task, periodRotation: null, trapSpec: null, recordOrbit: true }, stopped, true)
   const ref = deep.references[0]
-  // 全点が参照に十分近ければ軌道そのものの転送を省く。外れた場合は通常の軌道バッチで再試行する。
-  const compact =
-    allowCompact && deep.canReuseColor(task) && ref?.result[0] === 2 && ref.orbit.length === task.maxIter + 1
-  let batch = await createOrbitBatch(device, deep, undefined, compact)
+  const period = task.periodRotation != null
+  const fullReference = ref?.result[0] === 2 && ref.orbit.length === task.maxIter + 1
+  const legacyCompact = allowCompact && fullReference && deep.canReuseColor(task)
+  // 周期判定の許容範囲を求め、その範囲を GPU で確認できれば転送・画素別判定を省く。
+  // 元の一括描画の条件は変更せず、拡張は周期の成立・不成立を確認できた参照だけに適用する。
+  const periodRadius = allowCompact && !legacyCompact && period && fullReference &&
+    !task.skipTopLeft && Number.isFinite(deep.bailout) ? Math.min(1e-8, periodSharingRadius(ref.orbit)) : 0
+  const compact = legacyCompact || (periodRadius > 0 && deep.bound * 32 < periodRadius)
+  const compactRadius = legacyCompact ? 1e-15 : periodRadius
+  const captureStep = deep.bailout !== Infinity && task.trapSpec?.mode === TRAP_MODE.CAPTURE_STEP
+    ? (task.trapSpec.captureStep ?? 1)
+    : 0
+  let batch = await createOrbitBatch(device, deep, undefined, compact, null, { period, captureStep, compactRadius })
   if (stopped()) {
     batch?.dispose()
     return null
@@ -243,7 +276,6 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const stride = samples * samples
   let pixels = Math.floor(batch.capacity / stride)
   let fixed = false
-  const period = task.periodRotation != null
   // TIA の大きい脱出半径まで、二次式は GPU の最終点から残りの反復だけ進められる。
   const tiaTail =
     task.trapSpec?.mode === 'tia' && deep.quadratic && deep.bailout >= 16
@@ -317,7 +349,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
           if (record && result[0] === 2) for (let n = data.first; n <= task.maxIter; n++) record(n, ...point(i, n))
           return result
         }
-        if (record && ref.result[0] === 2) for (let n = 0; n < ref.orbit.length; n++) record(n, ...point(i, n))
+        if (record && ref.result[0] === 2) for (let n = data.first ?? 0; n < ref.orbit.length; n++) record(n, ...point(i, n))
         if (ref.result[0] === 2 || ref.result[4]) return ref.result
         const [re, im] = point(i, ref.orbit.length - 1)
         return [ref.result[0], re * re + im * im, re, -im]

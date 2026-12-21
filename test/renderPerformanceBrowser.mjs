@@ -60,6 +60,24 @@ export const renderCases = {
   'deep-trap': { type: 'custom', route: 'trap', center: { x: 0.1, y: 0.4 }, deep: true, optIn: true },
   'deep-history-trap': { type: 'custom', route: 'trap', expression: '0.5*z+0.125*zDelay(n/2)+c',
     center: { x: 0.1, y: 0.4 }, deep: true, optIn: true },
+  'deep-tail-period-history': { type: 'custom', route: 'period', expression: '0.5*z+0.125*zDelay(n/2)+c',
+    center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-tail-period-julia-ss2': { type: 'julia-custom', route: 'period', expression: '0.5*z+0.125*zAt(n/2)+c',
+    center: { x: 0.1, y: 0.4 }, juliaRe: -0.5, juliaIm: 0.2, supersampling: 2, deep: true, zoomPower: 13, optIn: true },
+  'deep-tail-period-sine': { type: 'custom', route: 'period', preset: 'Sine', center: { x: 0.1, y: 0.1 },
+    deep: true, zoomPower: 13, optIn: true },
+  'deep-tail-period-escaped': { type: 'custom', route: 'period', expression: 'z+c+0.01*zDelay(n/2)',
+    center: { x: 1, y: 0 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-capture-history': { type: 'custom', route: 'trap', captureStep: 5, expression: '0.5*z+0.125*zDelay(n/2)+c',
+    center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-capture-history-bitmap': { type: 'custom', route: 'trap', captureStep: 5, bitmap: true, expression: '0.5*z+0.125*zDelay(n/2)+c',
+    center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-capture-julia-ss2': { type: 'julia-custom', route: 'trap', captureStep: 8, bitmap: true, expression: '0.5*z+0.125*zAt(n/2)+c',
+    center: { x: 0.1, y: 0.4 }, juliaRe: -0.5, juliaIm: 0.2, supersampling: 2, deep: true, zoomPower: 13, optIn: true },
+  'deep-capture-last': { type: 'custom', route: 'trap', captureStep: 1000, expression: '0.5*z+0.125*zDelay(n/2)+c',
+    center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-tail-period-transfer-only': { type: 'custom', route: 'period', expression: '0.5*z+0.125*zDelay(n/2)+c',
+    center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, fullOrbit: true, optIn: true },
   'deep-history-period': { type: 'custom', route: 'period', expression: '0.5*z+0.125*zDelay(n/2)+c',
     center: { x: 0.1, y: 0.4 }, deep: true, optIn: true },
   'deep-anti-buddhabrot': { type: 'custom', expression: 'c', route: 'buddha', mode: 'antibuddha', center: { x: 1, y: 0 }, deep: true, optIn: true },
@@ -109,7 +127,7 @@ function settingsFor(spec, cpu, workload, maxIter) {
     center: spec.fixedCenter
       ? { x: Number(spec.fixedCenter[0]) / 2**spec.fixedScale, y: -Number(spec.fixedCenter[1]) / 2**spec.fixedScale }
       : spec.center ?? { x: spec.rotateView || (period && spec.type?.startsWith('julia')) ? 0 : -0.5, y: spec.rotateView ? -0.5 : 0 },
-    zoom: spec.fixedZoom ? Number(spec.fixedZoom) / 2**spec.fixedScale : spec.medium ? 1e6 : spec.deep ? 1e45 : 1,
+    zoom: spec.fixedZoom ? Number(spec.fixedZoom) / 2**spec.fixedScale : spec.deep ? 10 ** (spec.zoomPower ?? (spec.medium ? 6 : 45)) : 1,
     escapeRadius: 4,
     fractalType: spec.type ?? 'mandelbrot',
     iterationFunction: spec.expression ?? QUADRATIC,
@@ -122,10 +140,10 @@ function settingsFor(spec, cpu, workload, maxIter) {
     supersampling: spec.supersampling ?? (spec.bitmap ? 2 : 0),
     ...(spec.bitmap ? {
       trapSpec: {
-        mode: 'distance_closest', shape: 'bitmap', size: 1, bitmapWidth: 2, bitmapHeight: 2,
+        mode: spec.captureStep ? 'capture_step' : 'distance_closest', captureStep: spec.captureStep, shape: 'bitmap', size: 1, bitmapWidth: 2, bitmapHeight: 2,
         bitmapData: Uint8ClampedArray.of(255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0),
       },
-    } : spec.route === 'trap' ? { trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 } } : {}),
+    } : spec.route === 'trap' ? { trapSpec: { mode: spec.captureStep ? 'capture_step' : 'distance_closest', captureStep: spec.captureStep, shape: 'ring', size: 0.5 } } : {}),
     ...(buddha ? {
       samples: (spec.deep ? 1024 : 100_000) * workload, sampleSeed: SEED, mode: spec.mode ?? 'buddha', buddhaBandMode: 'perPoint',
       paletteName: 'Preset-05', samplingRange: 'current',
@@ -348,12 +366,12 @@ async function createRenderer(variant, spec, settings, device) {
     } else {
       const precision = 216
       const unit = 1n << BigInt(precision)
-      const half = 2n * unit / 10n ** (spec.medium ? 6n : 45n)
+      const half = 2n * unit / 10n ** BigInt(spec.zoomPower ?? (spec.medium ? 6 : 45))
       const edge = sign => [
         new fxp.FxP(BigInt(center.x * 10) * unit / 10n + sign * half, precision),
         new fxp.FxP(-BigInt(center.y * 10) * unit / 10n + sign * half * BigInt(height) / BigInt(width), precision),
       ]
-      Object.assign(task, { frameTopLeft: edge(-1n), frameBottomRight: edge(1n), precision, requiredPrecision: spec.medium ? 32 : 162 })
+      Object.assign(task, { frameTopLeft: edge(-1n), frameBottomRight: edge(1n), precision, requiredPrecision: spec.zoomPower ? Math.ceil(spec.zoomPower * Math.log2(10)) + 16 : spec.medium ? 32 : 162 })
     }
     if (spec.route === 'period') Object.assign(task, { periodRotation: 0, showPeriodLabels: true })
     // 旧版で未対応の式はその版の CPU 描画を計測し、GPU 時間と混同しない。
@@ -365,7 +383,7 @@ async function createRenderer(variant, spec, settings, device) {
     return {
       usesGpu,
       async render() {
-        const result = usesGpu ? await gpu(device, task, () => false) : await cpu.process(task)
+        const result = usesGpu ? await gpu(device, task, () => false, !spec.fullOrbit) : await cpu.process(task)
         const channel = spec.route === 'period' ? 'orbitPeriods' : spec.route === 'trap' ? 'otData' : 'values'
         if (result?.[channel]?.length !== width * height) throw new Error('Missing deep render channel: ' + channel)
       },

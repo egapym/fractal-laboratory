@@ -7,7 +7,7 @@
 import { compileIterationFunction, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
 import { CustomDeepZoom, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { renderOrbitPeriod } from './orbitPeriod.mjs'
-import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
+import { calculatePixelOrbitTrap, TRAP_MODE } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
 import { convergenceLight, convergenceRgb, createOrbitTrapSupersampler } from './palette.js'
 import { CONVERGED_FLAG, insideMainBulbs, coordinateMask } from './sharedCalculations.mjs'
@@ -263,6 +263,11 @@ export class MandelbrotCustom {
   // 軌道トラップは途中の点が必要なので、BLA で区間を飛ばさず全点を評価する。
   deepTraps(task, deep, replay = null, rowOffset = 0, columnOffset = 0) {
     const { w, h, trapSpec, maxIter, supersampling: samples } = task
+    const captureStep = trapSpec.captureStep ?? 1
+    const singleCapture = trapSpec.mode === TRAP_MODE.CAPTURE_STEP && Number.isFinite(this.escapeRadius) &&
+      Number.isInteger(captureStep) && captureStep > 0 && captureStep <= maxIter
+    const captureSpec = singleCapture ? { ...trapSpec, captureStep: 1 } : null
+    const bailout = this.escapeRadius * this.escapeRadius
     const data = new Float32Array(w * h)
     const sampleTrap = (x, y) => {
       const frame = deep.frame(x + columnOffset, y + rowOffset)
@@ -274,6 +279,26 @@ export class MandelbrotCustom {
         frame.n++
         return [deep.number(z[0]), deep.number(z[1])]
       })
+      if (captureSpec) {
+        const cr = deep.number(frame.c[0]), ci = deep.number(frame.c[1])
+        const initialRe = deep.number(frame.z[0]), initialIm = deep.number(frame.z[1])
+        // 捕捉点より前で必要なのは脱出判定だけ。距離・UV は捕捉点で従来と同じ処理を使う。
+        let zr = initialRe, zi = initialIm
+        const history = { z: [] }
+        for (let i = 0; i < captureStep; i++) {
+          const point = next(zr, zi, cr, ci, i, history)
+          if (point[2]) return 0
+          zr = point[0]
+          zi = point[1]
+          if (!Number.isFinite(zr) || !Number.isFinite(zi)) {
+            zr = SAFE_SENTINEL
+            zi = 0
+          }
+          if (i + 1 === captureStep)
+            return calculatePixelOrbitTrap(cr, ci, initialRe, initialIm, () => [zr, zi], 1, captureSpec, this.escapeRadius, -1)
+          if (zr * zr + zi * zi > bailout) return 0
+        }
+      }
       return calculatePixelOrbitTrap(deep.number(frame.c[0]), deep.number(frame.c[1]),
         deep.number(frame.z[0]), deep.number(frame.z[1]), next, maxIter, trapSpec, this.escapeRadius, -1)
     }
