@@ -842,6 +842,10 @@ kbd {
     border-inline-start: 0;
   }
 
+  #main {
+    --fullscreen-settings-height: calc(var(--app-height) * .5);
+  }
+
   #settings.fullscreen {
     --settings-content-edge-padding: 0.25rem;
     top: auto;
@@ -853,9 +857,9 @@ kbd {
     min-width: 0;
     max-width: none;
     height: 50vh;
-    height: calc(var(--app-height) * .5);
+    height: var(--fullscreen-settings-height);
     max-height: 50vh;
-    max-height: calc(var(--app-height) * .5);
+    max-height: var(--fullscreen-settings-height);
     border-radius: 5px 5px 0 0;
     padding-top: var(--settings-content-edge-padding);
     padding-bottom: max(var(--settings-content-edge-padding), env(safe-area-inset-bottom));
@@ -1554,14 +1558,26 @@ kbd {
   overflow: hidden;
 }
 
+/* 全画面で設定パネルが開いているときは、パネルに隠れない範囲を使う。 */
+#main:has(> #settings:not(.hidden)) > #mandelbrot.fullscreen.canvas-reduced {
+  --canvas-inset-right: var(--settings-width);
+}
+
+@media (max-width: 539px), (max-width: 959px) and (orientation: portrait) {
+  #main:has(> #settings:not(.hidden)) > #mandelbrot.fullscreen.canvas-reduced {
+    --canvas-inset-right: 0px;
+    --canvas-inset-bottom: var(--fullscreen-settings-height);
+  }
+}
+
 /* 枠を丸ごと中央へ寄せ、座標グリッド・軌道・十字線とポインターの基準を一致させる。 */
 #mandelbrot.canvas-reduced > #mandelbrot-canvas-wrap,
 #mandelbrot.canvas-reduced > #julia-section > .julia-canvas-wrap {
   position: absolute;
-  inset: 0;
+  inset: 0 var(--canvas-inset-right, 0px) var(--canvas-inset-bottom, 0px) 0;
   margin: auto;
-  width: var(--canvas-size);
-  height: var(--canvas-size);
+  width: calc((100% - var(--canvas-inset-right, 0px)) * var(--canvas-scale));
+  height: calc((100% - var(--canvas-inset-bottom, 0px)) * var(--canvas-scale));
   flex: none;
 }
 

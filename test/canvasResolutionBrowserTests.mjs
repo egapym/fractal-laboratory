@@ -33,8 +33,15 @@ try {
   const near = (a, b, tolerance = 1) => Math.abs(a - b) <= tolerance
   const change = (el) => el.dispatchEvent(new win.Event('change', { bubbles: true }))
   const choose = (percentage) => { select.value = String(percentage); change(select) }
-  const checkCanvas = (canvas, percentage) => {
-    const a = area.getBoundingClientRect()
+  const visibleFullscreenArea = () => {
+    const { left, top, right, bottom } = byId('main').getBoundingClientRect()
+    const settings = byId('settings')
+    if (settings.classList.contains('hidden')) return { left, top, width: right - left, height: bottom - top }
+    const panel = settings.getBoundingClientRect()
+    return near(panel.left, left) ? { left, top, width: right - left, height: panel.top - top }
+      : { left, top, width: panel.left - left, height: bottom - top }
+  }
+  const checkCanvas = (canvas, percentage, a = area.getBoundingClientRect()) => {
     const r = canvas.getBoundingClientRect()
     const density = byId('fullres').checked && !byId('fullres').disabled ? win.devicePixelRatio : 1
     return near(r.width, a.width * percentage / 100) && near(r.height, a.height * percentage / 100) &&
@@ -102,12 +109,34 @@ try {
   assertOverlay(byId('julia-coordinate-grid-canvas'), julia)
   byId('julia-toggle').click()
   await waitFor(() => checkCanvas(mb, 25), 'Main scale not restored after leaving Julia')
-  // 権限のない iframe・iOS 用のアプリ内全画面でも、枠は中央のままにする。
+  // 全画面では右側・下側の設定パネルを除いた領域に縮小キャンバスを配置する。
   byId('main').requestFullscreen = undefined
-  byId('fullscreen').click()
-  await waitFor(() => byId('main').classList.contains('fullscreen-fallback') && checkCanvas(mb, 25), 'Fullscreen scale or centering lost')
-  byId('fullscreen').click()
-  await waitFor(() => !byId('main').classList.contains('fullscreen-fallback') && checkCanvas(mb, 25), 'Fullscreen exit did not restore geometry')
+  for (const width of [1921, 500]) {
+    frame.style.width = width + 'px'
+    await waitFor(() => win.innerWidth === width && checkCanvas(mb, 25), 'App did not resize before fullscreen')
+    const fullscreen = () => byId('main').classList.contains('fullscreen-fallback')
+    byId('fullscreen').click()
+    await waitFor(() => fullscreen() && checkCanvas(mb, 25, visibleFullscreenArea()), 'Fullscreen canvas is not centered beside settings at width ' + width)
+    assertOverlay(overlay, mb)
+    byId('menu-toggle').click()
+    await waitFor(() => checkCanvas(mb, 25, visibleFullscreenArea()), 'Fullscreen canvas did not recenter after hiding settings')
+    byId('menu-toggle').click()
+    await waitFor(() => checkCanvas(mb, 25, visibleFullscreenArea()), 'Fullscreen canvas did not recenter after showing settings')
+    choose(100)
+    await waitFor(() => checkCanvas(mb, 100), '100% should still cover the fullscreen area')
+    choose(25)
+    await waitFor(() => checkCanvas(mb, 25, visibleFullscreenArea()), '25% should restore fullscreen centering')
+    if (width === 1921) {
+      byId('julia-toggle').click()
+      await waitFor(() => checkCanvas(julia, 25, visibleFullscreenArea()), 'Fullscreen Julia is not centered beside settings')
+      assertOverlay(byId('julia-coordinate-grid-canvas'), julia)
+      byId('julia-toggle').click()
+      await waitFor(() => checkCanvas(mb, 25, visibleFullscreenArea()), 'Main canvas did not recenter after Julia')
+    }
+    byId('fullscreen').click()
+    await waitFor(() => !fullscreen() && checkCanvas(mb, 25), 'Fullscreen exit did not restore geometry')
+  }
+  frame.style.width = '1921px'
   await waitFor(() => savedScale() === '25', 'Latest scale was not saved')
   const saved = win.location.href
   frame.src = saved

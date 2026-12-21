@@ -2690,7 +2690,7 @@ function initMenu() {
     const description = t(hidden ? 'Show settings' : 'Hide settings')
     menuToggle.setAttribute('aria-label', description)
     menuToggle.setAttribute('title', description)
-    if (!isFullscreenActive()) scheduleResize()
+    if (!isFullscreenActive() || document.getElementById('mandelbrot').classList.contains('canvas-reduced')) scheduleResize()
   })
 }
 
@@ -8787,8 +8787,8 @@ function resizeToCanvasSize({ preservePixels = false, keepStoppedBuddha = false,
   const mandelbrotDiv = document.getElementById('mandelbrot')
   const scale = EMBEDDED_MODE ? 100 : Number(canvasScaleSelect.value)
   mandelbrotDiv.classList.toggle('canvas-reduced', scale < 100)
-  if (mandelbrotDiv.style.getPropertyValue('--canvas-size') !== `${scale}%`) {
-    mandelbrotDiv.style.setProperty('--canvas-size', `${scale}%`)
+  if (mandelbrotDiv.style.getPropertyValue('--canvas-scale') !== String(scale / 100)) {
+    mandelbrotDiv.style.setProperty('--canvas-scale', String(scale / 100))
     // 変更前の ResizeObserver の寸法で一度大きく描画してしまうのを防ぐ。
     refreshDevicePixelBoxSize()
   }
