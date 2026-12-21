@@ -160,8 +160,6 @@ These thresholds vary with resolution. With z0 fixed at zero and Orbit Trap off,
 
 ### Buddhabrot Controls
 
-Expand **Buddhabrot** to access its controls. The section opens automatically when a permalink starts a Buddhabrot render.
-
 - Buddhabrot mode selector (Buddhabrot / Anti-Buddhabrot)
 - Buddhabrot view toggle
 - Always-on Realtime Navigation: drag, wheel/trackpad zoom, or two-finger pinch on a rendered main or Julia Buddhabrot
@@ -305,7 +303,7 @@ entering the busy state.
 **Stop** cancels preparation or holds the current playback frame. A subsequent
 **Play** starts again from the beginning. Changing rendering settings, speed, frame
 rate, coordinates, or canvas resolution requires preparation again. Unapplied
-coordinate text is not used as the target. Expand **Animation Settings** to see why preparation is unavailable.
+coordinate text is not used as the target. Check **Animation Settings** to see why preparation is unavailable.
 
 **Auto adjust iterations & density** is OFF by default. When enabled, **Minimum
 iterations** defaults to 1000 if left empty; the maximum is the applied target's

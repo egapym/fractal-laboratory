@@ -176,22 +176,14 @@ async function checkSettings(width, height, url) {
     }
     jumps.forEach(checkJump)
     assert(canvas.toDataURL() === image, 'Scrolling changed the fractal')
-    const buddhaSection = get('buddha-section-toggle')
-    assert(buddhaSection.getAttribute('aria-expanded') === 'false' && !rect('buddha-render').height,
-      'Buddhabrot settings should start collapsed')
-    buddhaSection.click()
-    assert(buddhaSection.getAttribute('aria-expanded') === 'true' && rect('buddha-render').height > 0,
-      'Buddhabrot settings did not expand')
-    buddhaSection.click()
-    assert(!rect('buddha-render').height, 'Buddhabrot settings did not collapse')
-    assert(rect('anim-speed').height === 0, 'Animation settings should start collapsed')
-    get('anim-toggle').click()
-    assert(rect('anim-speed').height > 0, 'Animation settings did not expand')
+    assert(!doc.querySelector('#animation-panel h2 button, #panel-buddha h2 button'),
+      'Settings headings should not be interactive')
+    assert(rect('buddha-render').height > 0 && rect('anim-speed').height > 0,
+      'Buddhabrot and Animation controls should be visible without expanding a section')
     get('anim-speed').value = '0.42'
-    get('anim-toggle').click()
     get('anim-reset').click()
-    assert(get('anim-speed').value === get('anim-speed').defaultValue && get('anim-controls').hidden,
-      'Reset should preserve the collapsed state')
+    assert(get('anim-speed').value === get('anim-speed').defaultValue && rect('anim-speed').height > 0,
+      'Reset should restore animation speed without hiding controls')
     viewport.scrollTop = viewport.scrollHeight
     const spacing = reset.top - real.bottom
     const apply = rect('applyCoords')
@@ -289,7 +281,6 @@ async function checkSettings(width, height, url) {
     await waitFor(() => canvas.toDataURL() === image, 'Reset did not restore initial colors')
 
     // 設定をスクロールした後も共通欄から連続描画を停止できる。
-    buddhaSection.click()
     get('buddha-continuous').click()
     get('buddha-render').click()
     await waitFor(() => !get('buddha-stop').hidden && get('buddha-toggle').checked, 'Render did not start')
@@ -311,11 +302,10 @@ async function checkSettings(width, height, url) {
     get('buddha-reset').click()
     await waitFor(() => get('buddha-stop').hidden && !get('buddha-toggle').checked && canvas.toDataURL() === image,
       'Reset during continuous rendering failed')
-    buddhaSection.click()
     jumps.at(-1).click()
     get('julia-toggle').click()
     await waitFor(() => rect('julia-canvas').height > 0, 'Missing Julia canvas')
-    assert(get('buddhabrot-section').hidden, 'Julia toggle expanded Buddhabrot')
+    assert(rect('buddha-render').height > 0, 'Julia toggle hid Buddhabrot controls')
     const source = rect('mandelbrot-canvas')
     const julia = rect('julia-canvas')
     const area = rect('mandelbrot')

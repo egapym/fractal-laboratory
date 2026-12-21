@@ -143,7 +143,6 @@ try {
     await waitFor(() => !doc.getElementById('buddha-toggle').disabled, 'Fixed Samples render missing')
     // 固定シードで終点画像が完全一致すれば、同じ Buddhabrot カーネル、取得矩形、パレット、色帯、露出が使われたと確認できる。
     const baseline = pixels(doc)
-    doc.getElementById('anim-toggle').click()
     assert(doc.getElementById('anim-speed').offsetHeight > 0, 'Animation panel is hidden')
     change(doc, 'anim-fps', '15')
     doc.getElementById('anim-prepare').click()

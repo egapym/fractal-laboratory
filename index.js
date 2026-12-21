@@ -2580,11 +2580,6 @@ function renderPalette(palette, paletteObj, rotate = 0) {
   }
 }
 
-function setSettingsSectionExpanded(toggle, expanded) {
-  document.getElementById(toggle.getAttribute('aria-controls')).hidden = !expanded
-  toggle.setAttribute('aria-expanded', String(expanded))
-}
-
 function initSettingsKeyboard(settings, body, mobile) {
   const viewport = window.visualViewport
   if (!viewport) return
@@ -2660,11 +2655,6 @@ function initSettingsKeyboard(settings, body, mobile) {
 }
 
 function initSettingsNavigation() {
-  for (const toggle of document.querySelectorAll('.settings-section-toggle')) {
-    toggle.addEventListener('click', () => {
-      setSettingsSectionExpanded(toggle, toggle.getAttribute('aria-expanded') !== 'true')
-    })
-  }
   const scroll = document.querySelector('.settings-scroll')
   const body = document.querySelector('.settings-body')
   const pinned = document.querySelector('.settings-pinned')
@@ -11175,7 +11165,6 @@ async function init() {
   await redraw()
   // redraw() は Worker/GPU の処理を予約して戻る。初期描画が完了する前の画像を View OFF 用に保存しない。
   if (restoredParams?.buddhaView) {
-    setSettingsSectionExpanded(document.getElementById('buddha-section-toggle'), true)
     // Julia Buddhabrot は Julia 画像だけを置き換える。予約済みのメイン描画は完了まで続ける。
     await startBuddhaRender({ captureFractalImage: false, preserveSourceRender: juliaState.active })
   } else {

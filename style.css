@@ -453,24 +453,6 @@ html.embedded-mode #mandelbrot-canvas {
   min-height: 2.15rem;
 }
 
-.settings-section-toggle {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-}
-
-.settings-section-toggle::before {
-  content: "▸";
-  display: inline-block;
-  margin-right: .4rem;
-}
-
-.settings-section-toggle[aria-expanded="true"]::before {
-  transform: rotate(90deg);
-}
-
 #settings .settings-scroll > section > h2:first-of-type {
   margin-top: 0;
 }

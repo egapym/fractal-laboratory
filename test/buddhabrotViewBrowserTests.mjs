@@ -38,7 +38,6 @@ try {
     const win = doc.defaultView
     const canvas = doc.getElementById('mandelbrot-canvas')
     await waitFor(() => canvas.width > 1 && doc.getElementById('renderTimeValue').textContent.includes('ms'), 'Initial render missing')
-    doc.getElementById('buddha-section-toggle').click()
     toggle(doc, 'gpu', gpu)
     toggle(doc, 'buddha-gpu', gpu)
     doc.getElementById('buddha-iterations').value = '8192'
@@ -66,9 +65,8 @@ try {
       const view = linkedDoc.getElementById('buddha-toggle')
       const targetCanvas = linkedDoc.getElementById(julia ? 'julia-canvas' : 'mandelbrot-canvas')
       await waitFor(() => view.checked && !view.disabled, 'Permalink Buddhabrot did not complete')
-      if (linkedDoc.getElementById('buddha-section-toggle').getAttribute('aria-expanded') !== 'true' ||
-        !linkedDoc.getElementById('buddha-render').offsetHeight) {
-        throw new Error('Permalink did not expand Buddhabrot controls')
+      if (!linkedDoc.getElementById('buddha-render').offsetHeight) {
+        throw new Error('Buddhabrot controls hidden after opening permalink')
       }
       if (julia) {
         await waitFor(() => hasColoredPixels(linkedDoc.getElementById('mandelbrot-canvas')),
