@@ -1,0 +1,3767 @@
+{
+  "date": "2026-12-22",
+  "baseline": {
+    "kind": "snapshot",
+    "head": "82d15c8efc848343e2f8b17b9362b44c4cae707c",
+    "dirty": false
+  },
+  "machine": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M5"
+  },
+  "chrome": "Chrome/159.0.8154.110",
+  "node": "26.15.0",
+  "notes": [
+    "Comparison uses the clean pre-change checkout. The benchmark harness is shared by both renderer snapshots.",
+    "Wall times include GPU work and readback, and for controls CPU as needed, but not drawing into the display canvas. All times are medians. Paired percent changes use the median of individual ratios.",
+    "Reproduce with node test/renderPerformanceBenchmark.mjs --baseline 82d15c8 --backend <backend> --cases <case names> --max-iter 1000 --workload <workload> --rounds <pairs> --warmup <warmupPairs>.",
+    "Hardware small viewport for Orbit Trap is 640×360. Workload 4 is 1280×720. Image comparisons use the same task for both GPU versions and the CPU renderer; existing CPU/GPU differences are recorded, not improvements.",
+    "The generated non-fused kernel matches the original WGSL tokens. The native safety guard for extreme bailout and mid-orbit resumption was subsequently remeasured in hardware-edge-guard."
+  ],
+  "runs": [
+    {
+      "id": "hardware",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "workload": 1,
+      "warmupPairs": 2,
+      "pairs": 9,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "sine-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 21.54,
+            "afterMs": 15.638,
+            "changePercent": -27.398
+          },
+          "wall": {
+            "beforeMs": 22.2,
+            "afterMs": 16.3,
+            "changePercent": -26.906
+          }
+        },
+        {
+          "name": "exponential-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "exp((z^2*Im(z))) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 30.455,
+            "afterMs": 22.536,
+            "changePercent": -26.06
+          },
+          "wall": {
+            "beforeMs": 31.6,
+            "afterMs": 23.9,
+            "changePercent": -25.161
+          }
+        },
+        {
+          "name": "sine-trap-bitmap-ss4",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 4,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 86.642,
+            "afterMs": 63.193,
+            "changePercent": -26.769
+          },
+          "wall": {
+            "beforeMs": 87.1,
+            "afterMs": 63.9,
+            "changePercent": -26.613
+          }
+        },
+        {
+          "name": "julia-sine-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.5,
+            "juliaIm": 0.23,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 3.154,
+            "afterMs": 2.323,
+            "changePercent": -26.377
+          },
+          "wall": {
+            "beforeMs": 3.6,
+            "afterMs": 2.7,
+            "changePercent": -25.0
+          }
+        },
+        {
+          "name": "orbit-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 12.096,
+            "afterMs": 11.753,
+            "changePercent": -2.116
+          },
+          "wall": {
+            "beforeMs": 12.5,
+            "afterMs": 12.1,
+            "changePercent": -2.521
+          }
+        },
+        {
+          "name": "orbit-trap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z + c + 0.1*sin(z)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "gpu": {
+            "beforeMs": 1.246,
+            "afterMs": 1.227,
+            "changePercent": -1.217
+          },
+          "wall": {
+            "beforeMs": 1.7,
+            "afterMs": 1.7,
+            "changePercent": 0
+          }
+        },
+        {
+          "name": "sine-trap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "gpu": {
+            "beforeMs": 1.672,
+            "afterMs": 1.671,
+            "changePercent": -0.499
+          },
+          "wall": {
+            "beforeMs": 2.1,
+            "afterMs": 2,
+            "changePercent": -0.0
+          }
+        },
+        {
+          "name": "sine-buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "gpu": {
+            "beforeMs": 1.544,
+            "afterMs": 1.561,
+            "changePercent": 1.243
+          },
+          "wall": {
+            "beforeMs": 3,
+            "afterMs": 3,
+            "changePercent": 0
+          }
+        },
+        {
+          "name": "sine-anti-buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "gpu": {
+            "beforeMs": 5.752,
+            "afterMs": 5.749,
+            "changePercent": 0.179
+          },
+          "wall": {
+            "beforeMs": 7.1,
+            "afterMs": 7.1,
+            "changePercent": 0
+          }
+        },
+        {
+          "name": "deep-trap",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "gpu": {
+            "beforeMs": 0.437,
+            "afterMs": 0.437,
+            "changePercent": 0.057
+          },
+          "wall": {
+            "beforeMs": 1.2,
+            "afterMs": 1.3,
+            "changePercent": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "hardware-large",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "workload": 4,
+      "warmupPairs": 2,
+      "pairs": 5,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "sine-trap-bitmap",
+          "settings": {
+            "width": 1280,
+            "height": 720,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 75.879,
+            "afterMs": 54.932,
+            "changePercent": -27.63
+          },
+          "wall": {
+            "beforeMs": 76.9,
+            "afterMs": 56,
+            "changePercent": -27.273
+          }
+        },
+        {
+          "name": "exponential-trap-bitmap",
+          "settings": {
+            "width": 1280,
+            "height": 720,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "exp((z^2*Im(z))) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 99.989,
+            "afterMs": 73.47,
+            "changePercent": -26.45
+          },
+          "wall": {
+            "beforeMs": 101,
+            "afterMs": 74.4,
+            "changePercent": -26.264
+          }
+        },
+        {
+          "name": "julia-sine-trap-bitmap",
+          "settings": {
+            "width": 1280,
+            "height": 720,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.5,
+            "juliaIm": 0.23,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 12.365,
+            "afterMs": 9.016,
+            "changePercent": -27.082
+          },
+          "wall": {
+            "beforeMs": 13.3,
+            "afterMs": 10,
+            "changePercent": -25.926
+          }
+        },
+        {
+          "name": "orbit-trap-bitmap",
+          "settings": {
+            "width": 1280,
+            "height": 720,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 34.066,
+            "afterMs": 33.759,
+            "changePercent": -0.444
+          },
+          "wall": {
+            "beforeMs": 34.9,
+            "afterMs": 34.4,
+            "changePercent": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "software",
+      "backend": "swift",
+      "adapter": {
+        "vendor": "google",
+        "architecture": "swiftshader",
+        "isFallbackAdapter": true
+      },
+      "workload": 1,
+      "warmupPairs": 2,
+      "pairs": 5,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "sine-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 800.754,
+            "afterMs": 811.555,
+            "changePercent": 0.961
+          },
+          "wall": {
+            "beforeMs": 802.2,
+            "afterMs": 812.4,
+            "changePercent": 0.91
+          }
+        },
+        {
+          "name": "exponential-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "exp((z^2*Im(z))) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 1014.74,
+            "afterMs": 1051.291,
+            "changePercent": 2.38
+          },
+          "wall": {
+            "beforeMs": 1015.2,
+            "afterMs": 1052.4,
+            "changePercent": 2.472
+          }
+        },
+        {
+          "name": "orbit-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 248.158,
+            "afterMs": 259.318,
+            "changePercent": -4.585
+          },
+          "wall": {
+            "beforeMs": 248.8,
+            "afterMs": 260.7,
+            "changePercent": -4.554
+          }
+        }
+      ]
+    },
+    {
+      "id": "hardware-controls",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "workload": 1,
+      "warmupPairs": 2,
+      "pairs": 5,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "orbit-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 12.041,
+            "afterMs": 11.821,
+            "changePercent": -1.793
+          },
+          "wall": {
+            "beforeMs": 12.5,
+            "afterMs": 12.5,
+            "changePercent": -2.4
+          }
+        },
+        {
+          "name": "orbit-trap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z + c + 0.1*sin(z)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "gpu": {
+            "beforeMs": 2.239,
+            "afterMs": 2.088,
+            "changePercent": -1.492
+          },
+          "wall": {
+            "beforeMs": 2.6,
+            "afterMs": 2.6,
+            "changePercent": 0
+          }
+        },
+        {
+          "name": "sine-trap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "gpu": {
+            "beforeMs": 1.674,
+            "afterMs": 1.701,
+            "changePercent": 0.661
+          },
+          "wall": {
+            "beforeMs": 2.2,
+            "afterMs": 2.4,
+            "changePercent": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "hardware-edge-guard",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "workload": 1,
+      "warmupPairs": 2,
+      "pairs": 7,
+      "timestampQuery": true,
+      "cases": [
+        {
+          "name": "sine-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 21.012,
+            "afterMs": 15.053,
+            "changePercent": -27.684
+          },
+          "wall": {
+            "beforeMs": 21.5,
+            "afterMs": 15.9,
+            "changePercent": -26.761
+          }
+        },
+        {
+          "name": "exponential-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "exp((z^2*Im(z))) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 30.876,
+            "afterMs": 21.231,
+            "changePercent": -31.885
+          },
+          "wall": {
+            "beforeMs": 31.6,
+            "afterMs": 21.8,
+            "changePercent": -30.938
+          }
+        },
+        {
+          "name": "sine-trap-bitmap-ss4",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 4,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 84.015,
+            "afterMs": 60.462,
+            "changePercent": -27.673
+          },
+          "wall": {
+            "beforeMs": 84.5,
+            "afterMs": 61,
+            "changePercent": -27.639
+          }
+        },
+        {
+          "name": "julia-sine-trap-bitmap",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.5,
+            "juliaIm": 0.23,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "gpu": {
+            "beforeMs": 3.156,
+            "afterMs": 2.302,
+            "changePercent": -27.039
+          },
+          "wall": {
+            "beforeMs": 3.6,
+            "afterMs": 2.8,
+            "changePercent": -22.222
+          }
+        }
+      ]
+    }
+  ],
+  "discardedTrials": [
+    {
+      "idea": "Aggregate bit-exact fixed point color tails in Anti-Buddhabrot.",
+      "cases": {
+        "sine-anti-buddhabrot": {
+          "wallMs": [
+            8.1,
+            9.9
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        },
+        "exponential-anti-buddhabrot": {
+          "wallMs": [
+            10.1,
+            12.7
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "exp((z^2*Im(z))) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        },
+        "trajectory-sine-anti-buddhabrot": {
+          "wallMs": [
+            7,
+            9.2
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perTrajectory",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        }
+      },
+      "decision": "Rejected. Per-iteration branch overhead outweighed color/density aggregation."
+    },
+    {
+      "idea": "Compact Buddhabrot sample queues with workgroup-local reservation.",
+      "cases": {
+        "sine-buddhabrot": {
+          "wallMs": [
+            17,
+            17.6
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        },
+        "cosine-anti-buddhabrot": {
+          "wallMs": [
+            54.5,
+            54.3
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "cos(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        }
+      },
+      "decision": "Rejected. No meaningful completion improvement."
+    },
+    {
+      "idea": "Indirect group count and reuse of early escape lengths in Buddhabrot.",
+      "cases": {
+        "buddhabrot": {
+          "wallMs": [
+            7.1,
+            5.3
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        },
+        "sine-buddhabrot": {
+          "wallMs": [
+            13.3,
+            13.2
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        },
+        "exponential-anti-buddhabrot": {
+          "wallMs": [
+            67.1,
+            66.1
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "exp((z^2*Im(z))) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        }
+      },
+      "decision": "Rejected for this change: ordinary Buddhabrot benefited, but the custom cases measured here did not improve materially."
+    },
+    {
+      "idea": "Certify a bounded disk before the end of the Anti-Buddhabrot escape test.",
+      "cases": {
+        "sine-anti-buddhabrot": {
+          "wallMs": [
+            46.6,
+            52.3
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        },
+        "cosine-anti-buddhabrot": {
+          "wallMs": [
+            54.6,
+            63
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "cos(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        },
+        "exponential-anti-buddhabrot": {
+          "wallMs": [
+            68,
+            75
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "exp((z^2*Im(z))) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        },
+        "julia-sine-anti-buddhabrot": {
+          "wallMs": [
+            57,
+            47.1
+          ],
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 800000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          }
+        }
+      },
+      "differentRgba": {
+        "Sine anti": 42,
+        "Cosine anti": 656,
+        "Exponential anti": 2411
+      },
+      "decision": "Rejected: multiple changed density and image channels; three non-Julia timings regressed."
+    },
+    {
+      "idea": "Use the fused Orbit Trap kernel also on SwiftShader.",
+      "wallMs": {
+        "sine-trap-bitmap": [
+          757.9,
+          822
+        ],
+        "exponential-trap-bitmap": [
+          986.9,
+          1134.5
+        ]
+      },
+      "decision": "Rejected for the software adapter. The final non-fused WGSL was verified to match the original tokens."
+    },
+    {
+      "idea": "Extend scaled quadratic fixed point recovery to 4×4 and 8×8 supersampling.",
+      "cases": {
+        "deep-smooth-ss4": {
+          "wallMs": [
+            3.4,
+            4.6
+          ],
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 0,
+              "y": 0.5
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z^2+2*c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 4
+          }
+        },
+        "deep-smooth-ss8": {
+          "wallMs": [
+            7.3,
+            12.9
+          ],
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 0,
+              "y": 0.5
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z^2+2*c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 8
+          }
+        },
+        "deep-negative-ss4": {
+          "wallMs": [
+            3,
+            4.8
+          ],
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 0,
+              "y": -0.5
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z-2*c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 4
+          }
+        }
+      },
+      "decision": "Rejected: recovery with the extra GPU pass was slower than the existing perturbation/retry in these deep views."
+    }
+  ],
+  "verification": {
+    "hardwareImages": {
+      "adapter": "metal-3",
+      "comparedPixels": 1249395,
+      "cases": [
+        {
+          "name": "standard bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 1000,
+          "w": 640,
+          "h": 360,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 121,
+            "maxChannel": 248,
+            "total": 24932
+          },
+          "afterVsCpu": {
+            "pixels": 121,
+            "maxChannel": 248,
+            "total": 24932
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard bitmap no SS",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 1000,
+          "w": 640,
+          "h": 360,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 147,
+            "maxChannel": 248,
+            "total": 55961
+          },
+          "afterVsCpu": {
+            "pixels": 147,
+            "maxChannel": 248,
+            "total": 55961
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 1000,
+          "w": 640,
+          "h": 360,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 7,
+            "maxChannel": 102,
+            "total": 1078
+          },
+          "afterVsCpu": {
+            "pixels": 7,
+            "maxChannel": 102,
+            "total": 1078
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "exponential bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 1000,
+          "w": 640,
+          "h": 360,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 2149,
+            "maxChannel": 248,
+            "total": 193475
+          },
+          "afterVsCpu": {
+            "pixels": 2149,
+            "maxChannel": 248,
+            "total": 193475
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine bitmap 4x4",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 141,
+          "h": 98,
+          "ss": 4,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 6,
+            "maxChannel": 9,
+            "total": 49
+          },
+          "afterVsCpu": {
+            "pixels": 6,
+            "maxChannel": 9,
+            "total": 49
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine complex Julia bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 271,
+          "h": 189,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia-custom",
+          "juliaRe": -0.5,
+          "juliaIm": 0.23,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tangent bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 181,
+          "h": 137,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 151,
+            "maxChannel": 245,
+            "total": 13320
+          },
+          "afterVsCpu": {
+            "pixels": 151,
+            "maxChannel": 245,
+            "total": 13320
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "rotate bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 177,
+          "h": 113,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 9,
+            "maxChannel": 198,
+            "total": 1527
+          },
+          "afterVsCpu": {
+            "pixels": 9,
+            "maxChannel": 198,
+            "total": 1527
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine crop",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 167,
+          "h": 123,
+          "ss": 2,
+          "zoom": 100000,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "closest ring Julia",
+          "mode": "distance_closest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 171,
+          "h": 127,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia",
+          "juliaRe": 0.28,
+          "juliaIm": 0.35,
+          "beforeVsCpu": {
+            "pixels": 16,
+            "maxChannel": 4,
+            "total": 24
+          },
+          "afterVsCpu": {
+            "pixels": 16,
+            "maxChannel": 4,
+            "total": 24
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "closest cross negative radius",
+          "mode": "distance_closest",
+          "shape": "cross",
+          "maxIter": 192,
+          "w": 97,
+          "h": 71,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 2369,
+            "maxChannel": 127,
+            "total": 2858
+          },
+          "afterVsCpu": {
+            "pixels": 2369,
+            "maxChannel": 127,
+            "total": 2858
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "farthest bitmap tie",
+          "mode": "distance_farthest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 139,
+          "h": 109,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 2,
+            "maxChannel": 48,
+            "total": 123
+          },
+          "afterVsCpu": {
+            "pixels": 2,
+            "maxChannel": 48,
+            "total": 123
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "farthest Julia range",
+          "mode": "distance_farthest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 137,
+          "h": 107,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia-custom",
+          "juliaRe": 0.2,
+          "juliaIm": 0.35,
+          "beforeVsCpu": {
+            "pixels": 535,
+            "maxChannel": 54,
+            "total": 633
+          },
+          "afterVsCpu": {
+            "pixels": 535,
+            "maxChannel": 54,
+            "total": 633
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard bitmap average",
+          "mode": "distance_average",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 145,
+          "h": 115,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 13,
+            "maxChannel": 28,
+            "total": 436
+          },
+          "afterVsCpu": {
+            "pixels": 13,
+            "maxChannel": 28,
+            "total": 436
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "cosine ring average",
+          "mode": "distance_average",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 121,
+          "h": 93,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 616,
+            "maxChannel": 251,
+            "total": 2766
+          },
+          "afterVsCpu": {
+            "pixels": 616,
+            "maxChannel": 251,
+            "total": 2766
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture first bitmap",
+          "mode": "capture_first",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 157,
+          "h": 121,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 1,
+            "maxChannel": 116,
+            "total": 261
+          },
+          "afterVsCpu": {
+            "pixels": 1,
+            "maxChannel": 116,
+            "total": 261
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture first ring",
+          "mode": "capture_first",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 151,
+          "h": 117,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 7056,
+            "maxChannel": 254,
+            "total": 8000
+          },
+          "afterVsCpu": {
+            "pixels": 7056,
+            "maxChannel": 254,
+            "total": 8000
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "target step bitmap",
+          "mode": "capture_step",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 151,
+          "h": 115,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard step ring",
+          "mode": "capture_step",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 137,
+          "h": 111,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 12735,
+            "maxChannel": 1,
+            "total": 12735
+          },
+          "afterVsCpu": {
+            "pixels": 12735,
+            "maxChannel": 1,
+            "total": 12735
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "history closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 91,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "iteration-index closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 93,
+          "h": 79,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 3,
+            "maxChannel": 55,
+            "total": 127
+          },
+          "afterVsCpu": {
+            "pixels": 3,
+            "maxChannel": 55,
+            "total": 127
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "Newton closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 115,
+          "h": 99,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 7,
+            "maxChannel": 57,
+            "total": 311
+          },
+          "afterVsCpu": {
+            "pixels": 7,
+            "maxChannel": 57,
+            "total": 311
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tia custom",
+          "mode": "tia",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 97,
+          "h": 83,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 3129,
+            "maxChannel": 255,
+            "total": 247774
+          },
+          "afterVsCpu": {
+            "pixels": 3129,
+            "maxChannel": 255,
+            "total": 247774
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tia standard",
+          "mode": "tia",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 97,
+          "h": 83,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 6580,
+            "maxChannel": 222,
+            "total": 159237
+          },
+          "afterVsCpu": {
+            "pixels": 6580,
+            "maxChannel": 222,
+            "total": 159237
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        }
+      ]
+    },
+    "softwareImages": {
+      "adapter": "swiftshader",
+      "comparedPixels": 369903,
+      "cases": [
+        {
+          "name": "standard bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 121,
+          "h": 87,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 3,
+            "maxChannel": 48,
+            "total": 236
+          },
+          "afterVsCpu": {
+            "pixels": 3,
+            "maxChannel": 48,
+            "total": 236
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard bitmap no SS",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 121,
+          "h": 87,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 2,
+            "maxChannel": 180,
+            "total": 358
+          },
+          "afterVsCpu": {
+            "pixels": 2,
+            "maxChannel": 180,
+            "total": 358
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 121,
+          "h": 87,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 25,
+            "maxChannel": 102,
+            "total": 2213
+          },
+          "afterVsCpu": {
+            "pixels": 25,
+            "maxChannel": 102,
+            "total": 2213
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "exponential bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 121,
+          "h": 87,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 257,
+            "maxChannel": 229,
+            "total": 22662
+          },
+          "afterVsCpu": {
+            "pixels": 257,
+            "maxChannel": 229,
+            "total": 22662
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine bitmap 4x4",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 141,
+          "h": 98,
+          "ss": 4,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 96,
+            "maxChannel": 111,
+            "total": 3183
+          },
+          "afterVsCpu": {
+            "pixels": 96,
+            "maxChannel": 111,
+            "total": 3183
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine complex Julia bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 271,
+          "h": 189,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia-custom",
+          "juliaRe": -0.5,
+          "juliaIm": 0.23,
+          "beforeVsCpu": {
+            "pixels": 18,
+            "maxChannel": 57,
+            "total": 847
+          },
+          "afterVsCpu": {
+            "pixels": 18,
+            "maxChannel": 57,
+            "total": 847
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tangent bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 181,
+          "h": 137,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 574,
+            "maxChannel": 248,
+            "total": 40026
+          },
+          "afterVsCpu": {
+            "pixels": 574,
+            "maxChannel": 248,
+            "total": 40026
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "rotate bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 177,
+          "h": 113,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 15,
+            "maxChannel": 198,
+            "total": 1889
+          },
+          "afterVsCpu": {
+            "pixels": 15,
+            "maxChannel": 198,
+            "total": 1889
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine crop",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 167,
+          "h": 123,
+          "ss": 2,
+          "zoom": 100000,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "closest ring Julia",
+          "mode": "distance_closest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 171,
+          "h": 127,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia",
+          "juliaRe": 0.28,
+          "juliaIm": 0.35,
+          "beforeVsCpu": {
+            "pixels": 341,
+            "maxChannel": 1,
+            "total": 342
+          },
+          "afterVsCpu": {
+            "pixels": 341,
+            "maxChannel": 1,
+            "total": 342
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "closest cross negative radius",
+          "mode": "distance_closest",
+          "shape": "cross",
+          "maxIter": 192,
+          "w": 97,
+          "h": 71,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 30,
+            "maxChannel": 128,
+            "total": 4950
+          },
+          "afterVsCpu": {
+            "pixels": 30,
+            "maxChannel": 128,
+            "total": 4950
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "farthest bitmap tie",
+          "mode": "distance_farthest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 139,
+          "h": 109,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 38,
+            "maxChannel": 102,
+            "total": 3281
+          },
+          "afterVsCpu": {
+            "pixels": 38,
+            "maxChannel": 102,
+            "total": 3281
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "farthest Julia range",
+          "mode": "distance_farthest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 137,
+          "h": 107,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia-custom",
+          "juliaRe": 0.2,
+          "juliaIm": 0.35,
+          "beforeVsCpu": {
+            "pixels": 3979,
+            "maxChannel": 245,
+            "total": 26809
+          },
+          "afterVsCpu": {
+            "pixels": 3979,
+            "maxChannel": 245,
+            "total": 26809
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard bitmap average",
+          "mode": "distance_average",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 145,
+          "h": 115,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 6,
+            "maxChannel": 57,
+            "total": 181
+          },
+          "afterVsCpu": {
+            "pixels": 6,
+            "maxChannel": 57,
+            "total": 181
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "cosine ring average",
+          "mode": "distance_average",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 121,
+          "h": 93,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 1490,
+            "maxChannel": 255,
+            "total": 31609
+          },
+          "afterVsCpu": {
+            "pixels": 1490,
+            "maxChannel": 255,
+            "total": 31609
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture first bitmap",
+          "mode": "capture_first",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 157,
+          "h": 121,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 4,
+            "maxChannel": 28,
+            "total": 186
+          },
+          "afterVsCpu": {
+            "pixels": 4,
+            "maxChannel": 28,
+            "total": 186
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture first ring",
+          "mode": "capture_first",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 151,
+          "h": 117,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 487,
+            "maxChannel": 255,
+            "total": 13738
+          },
+          "afterVsCpu": {
+            "pixels": 487,
+            "maxChannel": 255,
+            "total": 13738
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "target step bitmap",
+          "mode": "capture_step",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 151,
+          "h": 115,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 9,
+            "maxChannel": 102,
+            "total": 1466
+          },
+          "afterVsCpu": {
+            "pixels": 9,
+            "maxChannel": 102,
+            "total": 1466
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard step ring",
+          "mode": "capture_step",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 137,
+          "h": 111,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 19,
+            "maxChannel": 1,
+            "total": 20
+          },
+          "afterVsCpu": {
+            "pixels": 19,
+            "maxChannel": 1,
+            "total": 20
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "history closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 91,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 2,
+            "maxChannel": 52,
+            "total": 146
+          },
+          "afterVsCpu": {
+            "pixels": 2,
+            "maxChannel": 52,
+            "total": 146
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "iteration-index closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 93,
+          "h": 79,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 4,
+            "maxChannel": 45,
+            "total": 216
+          },
+          "afterVsCpu": {
+            "pixels": 4,
+            "maxChannel": 45,
+            "total": 216
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "Newton closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 115,
+          "h": 99,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 10,
+            "maxChannel": 28,
+            "total": 328
+          },
+          "afterVsCpu": {
+            "pixels": 10,
+            "maxChannel": 28,
+            "total": 328
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tia custom",
+          "mode": "tia",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 97,
+          "h": 83,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 3537,
+            "maxChannel": 255,
+            "total": 285517
+          },
+          "afterVsCpu": {
+            "pixels": 3537,
+            "maxChannel": 255,
+            "total": 285517
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tia standard",
+          "mode": "tia",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 97,
+          "h": 83,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 6526,
+            "maxChannel": 176,
+            "total": 200501
+          },
+          "afterVsCpu": {
+            "pixels": 6526,
+            "maxChannel": 176,
+            "total": 200501
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        }
+      ]
+    },
+    "guardImages": {
+      "adapter": "metal-3",
+      "comparedPixels": 380229,
+      "cases": [
+        {
+          "name": "standard bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 121,
+          "h": 87,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 7,
+            "maxChannel": 171,
+            "total": 1314
+          },
+          "afterVsCpu": {
+            "pixels": 7,
+            "maxChannel": 171,
+            "total": 1314
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard bitmap no SS",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 121,
+          "h": 87,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 7,
+            "maxChannel": 248,
+            "total": 2980
+          },
+          "afterVsCpu": {
+            "pixels": 7,
+            "maxChannel": 248,
+            "total": 2980
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 121,
+          "h": 87,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 2,
+            "maxChannel": 23,
+            "total": 93
+          },
+          "afterVsCpu": {
+            "pixels": 2,
+            "maxChannel": 23,
+            "total": 93
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "exponential bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 121,
+          "h": 87,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 110,
+            "maxChannel": 224,
+            "total": 9053
+          },
+          "afterVsCpu": {
+            "pixels": 110,
+            "maxChannel": 224,
+            "total": 9053
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine bitmap 4x4",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 141,
+          "h": 98,
+          "ss": 4,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 6,
+            "maxChannel": 9,
+            "total": 49
+          },
+          "afterVsCpu": {
+            "pixels": 6,
+            "maxChannel": 9,
+            "total": 49
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine complex Julia bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 271,
+          "h": 189,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia-custom",
+          "juliaRe": -0.5,
+          "juliaIm": 0.23,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tangent bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 181,
+          "h": 137,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 151,
+            "maxChannel": 245,
+            "total": 13320
+          },
+          "afterVsCpu": {
+            "pixels": 151,
+            "maxChannel": 245,
+            "total": 13320
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "rotate bitmap",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 177,
+          "h": 113,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 9,
+            "maxChannel": 198,
+            "total": 1527
+          },
+          "afterVsCpu": {
+            "pixels": 9,
+            "maxChannel": 198,
+            "total": 1527
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "large bailout fallback",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 83,
+          "h": 59,
+          "ss": 2,
+          "zoom": 1,
+          "escapeRadius": 10000000000000000,
+          "beforeVsCpu": {
+            "pixels": 1966,
+            "maxChannel": 242,
+            "total": 361238
+          },
+          "afterVsCpu": {
+            "pixels": 1966,
+            "maxChannel": 242,
+            "total": 361238
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "initial outside fallback",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 89,
+          "h": 61,
+          "ss": 2,
+          "zoom": 1,
+          "z0Real": 5,
+          "beforeVsCpu": {
+            "pixels": 1,
+            "maxChannel": 28,
+            "total": 31
+          },
+          "afterVsCpu": {
+            "pixels": 1,
+            "maxChannel": 28,
+            "total": 31
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "sine crop",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 167,
+          "h": 123,
+          "ss": 2,
+          "zoom": 100000,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "closest ring Julia",
+          "mode": "distance_closest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 171,
+          "h": 127,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia",
+          "juliaRe": 0.28,
+          "juliaIm": 0.35,
+          "beforeVsCpu": {
+            "pixels": 16,
+            "maxChannel": 4,
+            "total": 24
+          },
+          "afterVsCpu": {
+            "pixels": 16,
+            "maxChannel": 4,
+            "total": 24
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "closest cross negative radius",
+          "mode": "distance_closest",
+          "shape": "cross",
+          "maxIter": 192,
+          "w": 97,
+          "h": 71,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 2369,
+            "maxChannel": 127,
+            "total": 2858
+          },
+          "afterVsCpu": {
+            "pixels": 2369,
+            "maxChannel": 127,
+            "total": 2858
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "farthest bitmap tie",
+          "mode": "distance_farthest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 139,
+          "h": 109,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 2,
+            "maxChannel": 48,
+            "total": 123
+          },
+          "afterVsCpu": {
+            "pixels": 2,
+            "maxChannel": 48,
+            "total": 123
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "farthest Julia range",
+          "mode": "distance_farthest",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 137,
+          "h": 107,
+          "ss": 2,
+          "zoom": 1,
+          "fractalType": "julia-custom",
+          "juliaRe": 0.2,
+          "juliaIm": 0.35,
+          "beforeVsCpu": {
+            "pixels": 535,
+            "maxChannel": 54,
+            "total": 633
+          },
+          "afterVsCpu": {
+            "pixels": 535,
+            "maxChannel": 54,
+            "total": 633
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard bitmap average",
+          "mode": "distance_average",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 145,
+          "h": 115,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 13,
+            "maxChannel": 28,
+            "total": 436
+          },
+          "afterVsCpu": {
+            "pixels": 13,
+            "maxChannel": 28,
+            "total": 436
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "cosine ring average",
+          "mode": "distance_average",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 121,
+          "h": 93,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 616,
+            "maxChannel": 251,
+            "total": 2766
+          },
+          "afterVsCpu": {
+            "pixels": 616,
+            "maxChannel": 251,
+            "total": 2766
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture first bitmap",
+          "mode": "capture_first",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 157,
+          "h": 121,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 1,
+            "maxChannel": 116,
+            "total": 261
+          },
+          "afterVsCpu": {
+            "pixels": 1,
+            "maxChannel": 116,
+            "total": 261
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "capture first ring",
+          "mode": "capture_first",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 151,
+          "h": 117,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 7056,
+            "maxChannel": 254,
+            "total": 8000
+          },
+          "afterVsCpu": {
+            "pixels": 7056,
+            "maxChannel": 254,
+            "total": 8000
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "target step bitmap",
+          "mode": "capture_step",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 151,
+          "h": 115,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "standard step ring",
+          "mode": "capture_step",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 137,
+          "h": 111,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 12735,
+            "maxChannel": 1,
+            "total": 12735
+          },
+          "afterVsCpu": {
+            "pixels": 12735,
+            "maxChannel": 1,
+            "total": 12735
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "history closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 91,
+          "h": 77,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "afterVsCpu": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "iteration-index closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 93,
+          "h": 79,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 3,
+            "maxChannel": 55,
+            "total": 127
+          },
+          "afterVsCpu": {
+            "pixels": 3,
+            "maxChannel": 55,
+            "total": 127
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "Newton closest",
+          "mode": "distance_closest",
+          "shape": "bitmap",
+          "maxIter": 192,
+          "w": 115,
+          "h": 99,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 7,
+            "maxChannel": 57,
+            "total": 311
+          },
+          "afterVsCpu": {
+            "pixels": 7,
+            "maxChannel": 57,
+            "total": 311
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tia custom",
+          "mode": "tia",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 97,
+          "h": 83,
+          "ss": 0,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 3129,
+            "maxChannel": 255,
+            "total": 247774
+          },
+          "afterVsCpu": {
+            "pixels": 3129,
+            "maxChannel": 255,
+            "total": 247774
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        },
+        {
+          "name": "tia standard",
+          "mode": "tia",
+          "shape": "ring",
+          "maxIter": 192,
+          "w": 97,
+          "h": 83,
+          "ss": 2,
+          "zoom": 1,
+          "beforeVsCpu": {
+            "pixels": 6580,
+            "maxChannel": 222,
+            "total": 159237
+          },
+          "afterVsCpu": {
+            "pixels": 6580,
+            "maxChannel": 222,
+            "total": 159237
+          },
+          "beforeVsAfter": {
+            "pixels": 0,
+            "maxChannel": 0,
+            "total": 0
+          }
+        }
+      ]
+    },
+    "app": [
+      {
+        "label": "Sine",
+        "actions": [
+          "restore ring permalink",
+          "switch to bitmap and load local fixture",
+          "zoom bitmap",
+          "reset trap"
+        ],
+        "backend": "WebGPU",
+        "submits": 5,
+        "draws": 6,
+        "finished": "22ms"
+      },
+      {
+        "label": "Exponential",
+        "actions": [
+          "restore ring permalink",
+          "switch to bitmap and load local fixture",
+          "zoom bitmap",
+          "reset trap"
+        ],
+        "backend": "WebGPU",
+        "submits": 5,
+        "draws": 5,
+        "finished": "30ms"
+      }
+    ],
+    "browserSuites": [
+      "/test/test.html?suite=gpu-resources",
+      "/test/test.html?suite=gpu-rendering-diagnostics",
+      "/test/orbitPeriodGpuBrowserTests.html",
+      "/test/complexIterationBrowserTests.html",
+      "/test/test.html?suite=canvas-redraw&gpu=true",
+      "/test/test.html?suite=buddhabrot-gpu-preview",
+      "/test/test.html?suite=animation"
+    ],
+    "nodeTests": {
+      "passed": 104,
+      "failed": 0
+    }
+  }
+}

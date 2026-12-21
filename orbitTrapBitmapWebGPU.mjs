@@ -70,6 +70,11 @@ function _splitF32(value) {
   return [hi, Math.fround(value - hi)]
 }
 
+function usesCustomStep(task) {
+  return (task.fractalType === 'custom' || task.fractalType === 'julia-custom') &&
+    !_isDefaultMandelbrotIteration(task.iterationFunction)
+}
+
 function _isDefaultMandelbrotIteration(iterationFunction) {
   const expr = String(iterationFunction || 'z^2 + c')
     .replace(/\s+/g, '')
@@ -197,6 +202,10 @@ export class OrbitTrapWebGPU {
         ? compileIterationToWGSL(task.iterationFunction || 'z^2 + c', { orbitHistory })
         : { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
     iteration.detectCycle = isAutonomousStep(task.iterationFunction)
+    const adapter = device.adapterInfo
+    // ソフトウェアGPUでは一本化したループの分岐が従来の二走査より重い。
+    iteration.fuseNearest = usesCustomStep(task) && !adapter?.isFallbackAdapter &&
+      !/swiftshader/i.test(adapter?.architecture ?? '')
     if (orbitHistory) iteration.historySize = 2 ** Math.ceil(Math.log2(task.maxIter))
     const pipeline = await this._getPipeline(device, iteration)
     const bitmapBuffer = this._ensureBitmapBuffer(device, trapSpec)
@@ -243,9 +252,7 @@ export class OrbitTrapWebGPU {
     const threshold = Number.isFinite(trapSpec.threshold) ? trapSpec.threshold : 1e20
     const [bgR, bgG, bgB] = _normalizeColor(trapSpec.bitmapBackgroundColor, DEFAULT_BACKGROUND)
     const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
-    const usesCustomIteration =
-      (task.fractalType === 'custom' || task.fractalType === 'julia-custom') &&
-      !_isDefaultMandelbrotIteration(task.iterationFunction)
+    const usesCustomIteration = usesCustomStep(task)
     const frameOffsetR = task.xOffset * ddr
     const frameOffsetI = task.yOffset * ddi
     const fixedValueR = isJulia ? (task.juliaRe ?? 0) : (task.z0?.[0] ?? task.z0Real ?? 0)
@@ -502,6 +509,19 @@ export class OrbitTrapWebGPU {
       if (i == 0u || (i & (i + 1u)) == 0u) { checkpoint = state; }
     }`
     const trapLoop = 'for (var i = 0u; i < spec.dims.z; i = i + 1u) {'
+    const fuseNearest = iteration.fuseNearest && iteration.detectCycle && !iteration.seed
+    const trapResult = (value) => fuseNearest ? `vec2f(${value}, value)` : value
+    const finishIteration = `
+  var iterValue = f32(iter + 4);
+  if (spec.extra.w == 1u) { iterValue = max(4.0, iterValue); }
+  if (spec.flags.x == 1u && iterValue > 3.0 && zq > 1.0) {
+    let logZn = log(zq) / 2.0;
+    let nu = log(logZn / log(2.0)) / log(2.0);
+    iterValue = floor(iterValue + 1.0 - nu);
+    if (spec.extra.w == 1u) { iterValue = max(4.0, iterValue); }
+  }
+  return iterValue;
+`
     return `
 struct Spec {
   dims: vec4<u32>,
@@ -686,10 +706,13 @@ fn sampleBitmap(u: f32, v: f32) -> u32 {
   return bitmapPixels[py * bw + px];
 }
 
-fn computeIterValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
+${fuseNearest ? `fn finishIterValue(iter: i32, zq: f32) -> f32 { ${finishIteration} }` : ''}
+
+fn computeIterValue(zInit: vec2<f32>, c: vec2<f32>${fuseNearest ? ', start: u32' : ''}) -> f32 {
   var z = zInit;
   var zq = dot(z, z);
-  var iter = -1;
+  ${fuseNearest ? 'if (start > 0u) { zq = min(zq, 1e30); }' : ''}
+  var iter = ${fuseNearest ? 'i32(start) - 1' : '-1'};
   ${iteration.detectCycle ? 'var checkpoint = zInit;' : ''}
 
   loop {
@@ -724,15 +747,7 @@ fn computeIterValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
     if (spec.extra.w == 1u) { zq = min(zq, 1e30); }
   }
 
-  var iterValue = f32(iter + 4);
-  if (spec.extra.w == 1u) { iterValue = max(4.0, iterValue); }
-  if (spec.flags.x == 1u && iterValue > 3.0 && zq > 1.0) {
-    let logZn = log(zq) / 2.0;
-    let nu = log(logZn / log(2.0)) / log(2.0);
-    iterValue = floor(iterValue + 1.0 - nu);
-    if (spec.extra.w == 1u) { iterValue = max(4.0, iterValue); }
-  }
-  return iterValue;
+  ${fuseNearest ? 'return finishIterValue(iter, zq);' : finishIteration}
 }
 
 fn computeIterValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
@@ -775,7 +790,8 @@ fn computeIterValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
   return iterValue;
 }
 
-fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
+fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>${fuseNearest ? ', fuseEscape: bool' : ''}) -> ${fuseNearest ? 'vec2f' : 'f32'} {
+  ${fuseNearest ? 'var value = 2.0;' : ''}
   let shapeId = spec.extra.x;
   let trapSize = spec.trap1.x;
   var trapSizeOrOne = 1.0;
@@ -906,7 +922,12 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
         closestHasUv = inBounds;
         closestU = u;
         closestV = v;
-        if (d == 0.0 && (shapeId != 0u || trapSizeOrOne > 0.0)) { break; }
+        if (d == 0.0 && (shapeId != 0u || trapSizeOrOne > 0.0)) {
+          ${fuseNearest ? `
+          // トラップ値が確定した後は、同じ軌道の続きで脱出だけを判定する。
+          if (fuseEscape) { value = computeIterValue(z, c, i + 1u); }` : ''}
+          break;
+        }
       }
     } else if (spec.dims.w == 1u) {
       if (d < spec.trap1.z && d >= dFarthest) {
@@ -947,33 +968,35 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
       }
     }
 
-    ${iteration.seed ? '' : `if (dot(z, z) > spec.trap0.x) {
+    ${iteration.seed ? '' : fuseNearest ? `let zq = dot(z, z);
+    if (zq > spec.trap0.x) {
+      if (fuseEscape) { value = finishIterValue(i32(i), min(zq, 1e30)); }
       break;
-    }`}
+    }` : 'if (dot(z, z) > spec.trap0.x) { break; }'}
   }
 
   if (spec.dims.w == 0u) {
-    if (closestHasUv) { return encodeUV(closestU, closestV); }
-    return select(dClosest, 0.0, dClosest >= 1e19);
+    if (closestHasUv) { return ${trapResult('encodeUV(closestU, closestV)')}; }
+    return ${trapResult('select(dClosest, 0.0, dClosest >= 1e19)')};
   }
   if (spec.dims.w == 1u) {
-    if (farthestHasUv) { return encodeUV(farthestU, farthestV); }
-    return dFarthest;
+    if (farthestHasUv) { return ${trapResult('encodeUV(farthestU, farthestV)')}; }
+    return ${trapResult('dFarthest')};
   }
   if (spec.dims.w == 2u) {
-    if (avgCount > 0u) { return encodeUV(avgUSum / f32(avgCount), avgVSum / f32(avgCount)); }
-    if (dCount > 0u) { return dSum / f32(dCount); }
-    return 0.0;
+    if (avgCount > 0u) { return ${trapResult('encodeUV(avgUSum / f32(avgCount), avgVSum / f32(avgCount))')}; }
+    if (dCount > 0u) { return ${trapResult('dSum / f32(dCount)')}; }
+    return ${trapResult('0.0')};
   }
   if (spec.dims.w == 3u) {
-    if (firstHasUv) { return encodeUV(firstU, firstV); }
-    return capturedResult;
+    if (firstHasUv) { return ${trapResult('encodeUV(firstU, firstV)')}; }
+    return ${trapResult('capturedResult')};
   }
   if (spec.dims.w == 4u) {
-    if (stepHasUv) { return encodeUV(stepU, stepV); }
-    return capturedResult;
+    if (stepHasUv) { return ${trapResult('encodeUV(stepU, stepV)')}; }
+    return ${trapResult('capturedResult')};
   }
-  return 0.0;
+  return ${trapResult('0.0')};
 }
 
 fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
@@ -1409,18 +1432,27 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           trapValue = computeTrapValueMandelbrotDs(z0Ds, cDs);
         }
       } else {
-        let value = computeIterValue(z0, c);
-        // 単一標本の内部色はトラップ値に依存しない。複数標本では混色するので全軌道をたどる。
-        if (ssScale == 1u && value <= 3.0) {
-          totalIter = value;
-          continue;
-        }
-        totalIter = totalIter + value;
-        if (spec.dims.w == 5u) {
-          trapValue = computeTiaValue(z0, c);
-        } else {
-          trapValue = computeTrapValue(z0, c);
-        }
+        ${fuseNearest ? `
+        // ビットマップの最近接と脱出が同じ閾値なら、一つの軌道走査で両方を評価する。
+        if (sampleBitmapColors && spec.dims.w == 0u && spec.extra.w == 1u &&
+            spec.trap0.x == spec.trap0.y && spec.trap0.y < 1e30 && dot(z0, z0) <= spec.trap0.y) {
+          let result = computeTrapValue(z0, c, true);
+          trapValue = result.x;
+          totalIter += result.y;
+        } else {` : ''}
+          let value = computeIterValue(z0, c${fuseNearest ? ', 0u' : ''});
+          // 単一標本の内部色はトラップ値に依存しない。複数標本では混色するので全軌道をたどる。
+          if (ssScale == 1u && value <= 3.0) {
+            totalIter = value;
+            continue;
+          }
+          totalIter = totalIter + value;
+          if (spec.dims.w == 5u) {
+            trapValue = computeTiaValue(z0, c);
+          } else {
+            trapValue = ${fuseNearest ? 'computeTrapValue(z0, c, false).x' : 'computeTrapValue(z0, c)'};
+          }
+        ${fuseNearest ? '}' : ''}
       }
 
       // UV のパック値は平均せず、背景を合成した各サンプルの色を平均する。

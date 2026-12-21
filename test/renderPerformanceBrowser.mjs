@@ -64,6 +64,8 @@ export const renderCases = {
   'orbit-trap': { route: 'trap', type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
   'orbit-trap-bitmap': { route: 'trap', bitmap: true },
   'sine-trap-bitmap': { route: 'trap', type: 'custom', preset: 'Sine', bitmap: true, optIn: true },
+  'sine-trap-bitmap-ss4': { route: 'trap', type: 'custom', preset: 'Sine', bitmap: true, supersampling: 4, optIn: true },
+  'julia-sine-trap-bitmap': { route: 'trap', type: 'julia-custom', preset: 'Sine', bitmap: true, juliaRe: -0.5, juliaIm: 0.23, optIn: true },
   'exponential-trap-bitmap': { route: 'trap', type: 'custom', preset: 'Exponential', bitmap: true, optIn: true },
   'orbit-trap-bitmap-no-ss': { route: 'trap', bitmap: true, supersampling: 0, optIn: true },
   buddhabrot: { route: 'buddha' },

@@ -385,6 +385,13 @@ async function checkOrbitTrapCapture(device) {
           `Orbit Trap bitmap ${fractalType} ${trapSpec.mode}: got ${rgba}`)
       }
     }
+    // z+c では第1点が画像に入り、第2点で脱出する。透明画素・不透明画素を同じ軌道から合成する。
+    const { rgba } = await trap.render({
+      ...task, fractalType: 'custom', iterationFunction: 'z+c',
+      trapSpec: { ...bitmap, mode: 'distance_closest' },
+    })
+    assert(rgba.length === 4 && rgba.every((v, i) => v === [159, 128, 159, 255][i]),
+      `Orbit Trap fused closest/escape: got ${rgba}`)
   } finally {
     trap._destroyOutputResources()
     trap._destroyBitmapBuffer()
@@ -480,7 +487,7 @@ async function run() {
     await checkOrbitTrapCapture(device)
     await device.queue.onSubmittedWorkDone()
     assert(errors.length === 0, errors.join('\n'))
-    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, Orbit Trap bitmap capture'
+    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, Orbit Trap bitmap capture and nearest-color parity'
   } finally {
     renderer.pipeline.dispose()
   }
