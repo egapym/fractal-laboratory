@@ -113,6 +113,144 @@ function prepareTrap(spec) {
   return prepared
 }
 
+// 画素ごとの参照差がこの範囲に収まる場合、従来の軌道集計と同じ Float32 / UV 値になる。
+export function trapSharingRange(orbit, c, spec, bailout, minRadius, samples = 1) {
+  if (!spec) return 0
+  const mode = spec.mode
+  const tia = mode === TRAP_MODE.TIA
+  const average = mode === TRAP_MODE.DISTANCE_AVERAGE
+  const farthest = mode === TRAP_MODE.DISTANCE_FARTHEST
+  const closest = mode === TRAP_MODE.DISTANCE_CLOSEST
+  const first = mode === TRAP_MODE.CAPTURE_FIRST
+  const { shape, bitmapData, bitmapWidth: bw, bitmapHeight: bh } = spec
+  const bitmap = shape === TRAP_SHAPE.BITMAP
+  const point = shape === TRAP_SHAPE.POINT
+  const cross = shape === TRAP_SHAPE.CROSS
+  const ring = shape === TRAP_SHAPE.RING || shape === TRAP_SHAPE.CIRCLE
+  const line = shape === TRAP_SHAPE.LINE
+  const square = shape === TRAP_SHAPE.SQUARE
+  const numericShape = point || cross || ring || line || square
+  if (!(bailout > 0 && bailout <= 64 ** 2) || !(minRadius >= 0 && minRadius < 1e-8) || samples > 32 ||
+      (!tia && !((numericShape && (average || farthest || closest || first)) || (average && bitmap)))) return 0
+
+  const { cosA, sinA, bitmapTrapWidth: bwWorld, bitmapTrapHeight: bhWorld } = prepareTrap(spec)
+  const tx = spec.tx ?? 0, ty = -(spec.ty ?? 0), size = spec.size ?? 1
+  const threshold = spec.threshold ?? Infinity, start = spec.startIter ?? 0
+  if (first && (!(threshold > 0) || !Number.isInteger(start) || start < 0)) return 0
+  const scale = Math.max(1, Math.sqrt(bailout), Math.abs(tx), Math.abs(ty), Math.abs(size), ...c.map(Math.abs))
+  if (!Number.isFinite(scale) || Number.isNaN(threshold) || ((cross || line || square) && size < 0)) return 0
+  const ulps = 64 * Number.EPSILON * scale
+  const distanceFactor = cross ? 2 / (size || 1) : 2
+  let radius = 1e-8, count = 0, summed = 0, extreme = closest ? Infinity : 0, high = 0
+  let slope = 0, noise = 0, bitmapCount = 0, uSum = 0, vSum = 0
+  const cDist = Math.sqrt(c[0] * c[0] + c[1] * c[1])
+  if (!tia && bitmap && (!bitmapData || !Number.isInteger(bw) || !Number.isInteger(bh) ||
+      !(bw > 0 && bh > 0 && bwWorld > 0 && bhWorld > 0) || bitmapData.length < 4 * bw * bh)) return 0
+  const uFactor = 2 / bwWorld, vFactor = 2 / bhWorld
+  const uRound = 64 * Number.EPSILON + ulps * uFactor, vRound = 64 * Number.EPSILON + ulps * vFactor
+
+  for (let n = tia ? 2 : 1; n < orbit.length; n++) {
+    const [x, y] = orbit[n]
+    if (tia) {
+      // TIA の分母は 2 min(|z-c|, |c|)。軌道と c の両方の変化を含め、
+      // しきい値をまたがず、分母が半分を下回らないときだけ各項の誤差を上から押さえる。
+      const dx = x - c[0], dy = y - c[1]
+      const zc = Math.sqrt(dx * dx + dy * dy)
+      const low = Math.abs(zc - cDist)
+      const den = zc + cDist - low
+      radius = Math.min(radius, (Math.abs(den - 1e-10) - ulps) / 8)
+      count++
+      if (den > 1e-10) {
+        radius = Math.min(radius, (den / 2 - ulps) / 8)
+        const value = (Math.sqrt(x * x + y * y) - low) / den
+        const gain = 2 * (1 + Math.abs(value)) / den
+        summed += value
+        high = Math.max(high, Math.abs(value))
+        slope += 8 * gain
+        noise += ulps * gain
+      }
+      if (!(radius > minRadius * 2)) return 0
+      continue
+    }
+    if (first && n - 1 < start) continue
+    const dx = x - tx, dy = y - ty
+    let d
+    if (bitmap) {
+      const u = (dx * cosA - dy * sinA) / bwWorld + 0.5
+      const v = -((-dx * sinA - dy * cosA) / bhWorld) + 0.5
+      if (!Number.isFinite(u) || !Number.isFinite(v)) return 0
+      if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) {
+        // 片方の軸だけでも画像外と確定すれば、その点は従来と同じ完全透明。
+        const outside = Math.max((Math.max(-u, u - 1) - uRound) / uFactor,
+          (Math.max(-v, v - 1) - vRound) / vFactor)
+        radius = Math.min(radius, outside)
+        d = 1
+      } else {
+        const bx = Math.min(Math.floor(u * bw), bw - 1), by = Math.min(Math.floor(v * bh), bh - 1)
+        radius = Math.min(radius,
+          (Math.min(u - bx / bw, (bx + 1) / bw - u) - uRound) / uFactor,
+          (Math.min(v - by / bh, (by + 1) / bh - v) - vRound) / vFactor)
+        d = 1 - bitmapData[(by * bw + bx) * 4 + 3] / 255
+        if (d < threshold) {
+          uSum += u
+          vSum += v
+          bitmapCount++
+        }
+      }
+    } else {
+      if (line || square) {
+        // 回転した線分・正方形までの距離も、軌道の移動距離を超えて変化しない。
+        const re = dx * cosA - dy * sinA, im = -dx * sinA - dy * cosA
+        if (line) {
+          const lx = re - (size ? Math.max(-size, Math.min(size, re)) : re)
+          d = Math.sqrt(lx * lx + im * im)
+        } else {
+          const qx = Math.abs(re) - size, qy = Math.abs(im) - size
+          d = Math.abs(Math.sqrt(Math.max(qx, 0) ** 2 + Math.max(qy, 0) ** 2) + Math.min(Math.max(qx, qy), 0))
+        }
+      } else {
+        d = cross ? Math.min(Math.abs(dx), Math.abs(dy)) / (size || 1) : Math.sqrt(dx * dx + dy * dy)
+        if (ring) d = Math.abs(d - size)
+      }
+      if (!Number.isFinite(d)) return 0
+      if (!closest) radius = Math.min(radius, (Math.abs(threshold - d) - ulps * distanceFactor) / distanceFactor)
+    }
+    if (!(radius > minRadius * 2)) return 0
+    if (first && d <= threshold) {
+      count = 1
+      extreme = n + Math.min(1 - d / threshold, 0.9999)
+      high = Math.abs(extreme)
+      break
+    }
+    if (closest || d < threshold) {
+      summed += d
+      extreme = closest ? Math.min(extreme, d) : Math.max(extreme, d)
+      high = Math.max(high, d)
+      count++
+    }
+  }
+  // 区間の端に余裕を持たせ、CPU の和とスーパーサンプリングの丸めも含める。
+  radius *= 0.5
+  const sumRound = Number.EPSILON * (8 * orbit.length + 8 * samples * samples + 64) * Math.max(1, high)
+  const value = farthest || closest || first ? extreme : count ? summed / count : 0
+  function matches(r) {
+    if (bitmap && !tia) {
+      if (!bitmapCount) return true
+      const u = uSum / bitmapCount, v = vSum / bitmapCount
+      const equalBin = (x, err) => Math.round((x - err) * 4095) === Math.round((x + err) * 4095)
+      return equalBin(u, uFactor * r + uRound + sumRound) && equalBin(v, vFactor * r + vRound + sumRound)
+    }
+    if (!count || (tia && slope === 0)) return true
+    const err = tia ? (slope * r + noise) / count + sumRound :
+      distanceFactor * (r + ulps) / (first ? threshold : 1) + sumRound
+    return Number.isFinite(err) && Number.isFinite(value) && Object.is(Math.fround(value - err), Math.fround(value + err))
+  }
+  for (let trial = 0; radius > minRadius && trial < 64; trial++, radius *= 0.5) {
+    if (matches(radius)) return radius
+  }
+  return 0
+}
+
 /**
  * 1ピクセル分のOrbit trap値を計算して返す。
  *

@@ -4,9 +4,9 @@ import { deltaShader } from './customDeltaShader.mjs'
 import { compileIterationFunction } from './customFunctionParser.mjs'
 import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
-import { TRAP_MODE } from './orbitTrap.mjs'
+import { calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { REPEATS, periodSharingRadius, renderOrbitPeriod } from './orbitPeriod.mjs'
-import { MAX_ORBIT_PERIOD } from './palette.js'
+import { createOrbitTrapSupersampler, MAX_ORBIT_PERIOD } from './palette.js'
 
 // 途中の軌道を参照するため全反復を評価し、配色に必要な点だけを読み戻す。
 // 参照から離れた標本、脱出境界付近、差分が浮動小数点で扱えない標本は再計算する。
@@ -24,7 +24,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   let compact=params[10]>0.0;
   ${layout === 'tail' ? `let first=u32(params[12]);
   let base=id.x*(size-first+1u);` : layout === 'capture' ? `let capture=u32(params[12]);
-  let base=id.x*(capture+3u);` : 'let base=id.x*select(size+1u,1u,compact);'}
+  let base=id.x*(capture+3u);` : layout === 'certified' ? 'let base=id.x;' : 'let base=id.x*select(size+1u,1u,compact);'}
   outputData[base]=vec2f(0);
   let pixel=inputs[id.x];
   let dc=pixel*vec2f(params[0],params[1]);
@@ -34,6 +34,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   let c=vec2f(params[5],params[6]);
   for(var n=0u;n<size;n++){
     if(n>0u){d=delta(orbit[n-1u],c,d,dc,scale,inv,n-1u,params[11]);}
+    ${layout === 'certified' ? `if(uncertain || !all(abs(d)<=vec2f(params[7]))){return;}` : `
     if(uncertain || !(max(abs(d.x),abs(d.y))<=params[7])){return;}
     let point=orbit[n]+d*inv;
     let q=dot(point,point);
@@ -42,6 +43,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     ${layout === 'tail' ? 'if(n>=first){outputData[base+1u+n-first]=d;}' : layout === 'capture' ? `
     if(n<=capture){outputData[base+1u+n]=d;}
     else if(n==size-1u){outputData[base+2u+capture]=d;}` : 'if(!compact){outputData[base+1u+n]=d;}'}
+    `}
   }
   outputData[base]=vec2f(1);
 }`
@@ -74,7 +76,7 @@ const pipelines = new WeakMap()
 const fixedPipelines = new WeakMap()
 
 // 一度に保持する軌道を制限し、停止後にマップ中のバッファを残さない。
-export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, compact = false, fixed = null, { period = false, captureStep = 0, compactRadius = 1e-15 } = {}) {
+export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, compact = false, fixed = null, { period = false, captureStep = 0, compactRadius = 1e-15, boundedTrap = false } = {}) {
   const ref = deep.references[0]
   if (!ref || deep.task.requiredPrecision > MAX_DELTA_BITS || deep.stopped()) return null
   const { orbit, c, steps } = ref
@@ -108,7 +110,11 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
   // 指定反復の捕捉は、その点までの軌道と通常配色用の終点だけを残す。
   const capture = !fixed && !compact && !period && Number.isInteger(captureStep) &&
     captureStep > 0 && captureStep < orbit.length - 2
-  const layout = !fixed && first > 0 ? 'tail' : capture ? 'capture' : 'full'
+  // 参照を f32 に丸めても全点が脱出境界から離れていれば、GPU は差分の上限だけを検査する。
+  const safeRadius = Math.sqrt(Math.fround(deep.bailout)) * (1 - 2e-5) - 2 * compactRadius
+  const certified = compact && boundedTrap && safeRadius > 0 && orbit.every(([x, y]) =>
+    Math.hypot(Math.fround(x), Math.fround(y)) < safeRadius)
+  const layout = certified ? 'certified' : !fixed && first > 0 ? 'tail' : capture ? 'capture' : 'full'
   const stride = fixed ? 2 * (deep.task.maxIter + 3 - first) : compact ? 2 :
     2 * (capture ? captureStep + 3 : orbit.length + 1 - first)
   params[12] = capture ? captureStep : first
@@ -212,6 +218,7 @@ export async function createOrbitBatch(device, deep, maxBytes = 16 * 1024 ** 2, 
               return [data[k], data[k + 1], data[k + 2], -data[k + 3]]
             },
           }
+        if (layout === 'certified') return { valid: (i) => data[i * stride] === 1 }
         if (layout === 'full')
           return {
             valid: (i) => data[i * stride] === 1,
@@ -259,12 +266,17 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   // 元の一括描画の条件は変更せず、拡張は周期の成立・不成立を確認できた参照だけに適用する。
   const periodRadius = allowCompact && !legacyCompact && period && fullReference &&
     !task.skipTopLeft && Number.isFinite(deep.bailout) ? Math.min(1e-8, periodSharingRadius(ref.orbit)) : 0
-  const compact = legacyCompact || (periodRadius > 0 && deep.bound * 32 < periodRadius)
-  const compactRadius = legacyCompact ? 1e-15 : periodRadius
+  // 閾値・画像セル・最終の量子化をまたがない軌道配色は、全点を転送せず参照の色を共有する。
+  const samples = task.supersampling || 1
+  const trapRadius = allowCompact && !legacyCompact && !period && fullReference && !task.skipTopLeft
+    ? trapSharingRange(ref.orbit, ref.c, task.trapSpec, deep.bailout, deep.bound * 32, samples) : 0
+  const compact = legacyCompact || trapRadius > 0 || (periodRadius > 0 && deep.bound * 32 < periodRadius)
+  // GPU に f32 で渡す際の丸めで、CPU が証明した半径を広げない。
+  const compactRadius = legacyCompact ? 1e-15 : trapRadius > 0 ? trapRadius * (1 - 1e-6) : periodRadius
   const captureStep = deep.bailout !== Infinity && task.trapSpec?.mode === TRAP_MODE.CAPTURE_STEP
     ? (task.trapSpec.captureStep ?? 1)
     : 0
-  let batch = await createOrbitBatch(device, deep, undefined, compact, null, { period, captureStep, compactRadius })
+  let batch = await createOrbitBatch(device, deep, undefined, compact, null, { period, captureStep, compactRadius, boundedTrap: trapRadius > 0 })
   if (stopped()) {
     batch?.dispose()
     return null
@@ -272,7 +284,6 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const fallback = { customCpuFallback: true }
   if (!batch) return fallback
   const { w, h } = task
-  const samples = task.supersampling || 1
   const stride = samples * samples
   let pixels = Math.floor(batch.capacity / stride)
   let fixed = false
@@ -377,6 +388,17 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
         out.otData.set(renderer.deepTraps(tile, deep, replay, y, left), start)
       }
       start += width * height
+    }
+    if (trapRadius > 0) {
+      const trap = task.trapSpec
+      let n = 0
+      const value = calculatePixelOrbitTrap(...ref.c, ...ref.orbit[0],
+        () => ref.orbit[++n] ?? [0, 0, true], task.maxIter, trap, renderer.escapeRadius, -1)
+      const bitmap = trap.shape === TRAP_SHAPE.BITMAP && trap.mode !== TRAP_MODE.TIA
+      const packed = bitmap && samples > 1
+        ? createOrbitTrapSupersampler(trap, { samples, dr: 1, di: 1, sampleTrap: () => value })(0, 0)
+        : value
+      return { ...renderer.insideTile(task), otData: new Float32Array(w * h).fill(packed) }
     }
     return compact ? renderer.uniformOrbit(task, deep, ref.orbit) : out
   } finally {

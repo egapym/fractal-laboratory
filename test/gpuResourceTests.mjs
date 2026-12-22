@@ -279,6 +279,24 @@ async function checkDeepOrbitReadback(device) {
     for (const key of ['values', 'signs', 'smooth', 'otData'])
       assert(reference[key].every((value, i) => value === actual[key]?.[i]), 'Deep capture parity ' + key)
   }
+  for (const [spec, supersampling] of [
+    [{ mode: 'distance_average', shape: 'ring', size: 0.5 }, 0],
+    [{ mode: 'distance_farthest', shape: 'point', threshold: 1.2 }, 0],
+    [{ mode: 'distance_closest', shape: 'point' }, 0],
+    [{ mode: 'capture_first', shape: 'point', threshold: 0.7 }, 0],
+    [{ mode: 'tia' }, 0],
+    [{ mode: 'distance_average', shape: 'bitmap', size: 3, bitmapWidth: 2, bitmapHeight: 2,
+      bitmapData: new Uint8ClampedArray(16).fill(255), threshold: 0.9 }, 2],
+  ]) {
+    const trapTask = { ...task, trapSpec: spec, supersampling }
+    copies.length = 0
+    const actual = await renderDeepOrbits(counted, trapTask, stopped)
+    const bytes = copies.reduce((a, b) => a + b, 0)
+    assert(bytes === w*h*8*(supersampling || 1)**2, 'Unexpected certified trap transfer size: ' + spec.mode)
+    const reference = await renderDeepOrbits(counted, trapTask, stopped, false)
+    for (const key of ['values', 'signs', 'smooth', 'otData'])
+      assert(reference[key].every((value, i) => Object.is(value, actual[key]?.[i])), 'Certified trap parity ' + key)
+  }
 }
 
 async function checkDeepScratchReuse(device) {
@@ -609,7 +627,7 @@ async function run() {
     await checkOrbitTrapCapture(device)
     await device.queue.onSubmittedWorkDone()
     assert(errors.length === 0, errors.join('\n'))
-    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, deep scratch reuse/concurrency/stop/recovery, compact/short deep period and capture transfers, Orbit Trap bitmap capture and nearest-color parity'
+    return 'PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, deep scratch reuse/concurrency/stop/recovery, compact/short deep period and Orbit Trap transfers, Orbit Trap bitmap capture and nearest-color parity'
   } finally {
     renderer.pipeline.dispose()
   }

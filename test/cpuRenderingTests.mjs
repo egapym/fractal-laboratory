@@ -6,7 +6,7 @@ import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotFloat } from '../mandelbrotFloat.mjs'
 import { ORBIT_PERIOD_CPU_PIXEL, periodSharingRadius, renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { findOrbitPeriodLabels } from '../orbitPeriodLabels.mjs'
-import { calculatePixelOrbitTrap, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
+import { calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
 import { OrbitReplay } from '../orbitReplay.mjs'
 import {
   COLOR_PATTERN, CustomOrbitTrapPalette, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, getPalette, initPallet, makeOrbitTrapColorFn,
@@ -543,4 +543,25 @@ test('orbit traps project an upward imaginary axis into the same trap geometry',
     const complex = calculatePixelOrbitTrap(0.25, 0.5, 0, 0, step, 2, spec, 4, -1)
     assert.equal(complex, screen, shape)
   }
+})
+
+test('軌道トラップの共有はしきい値・ゼロ距離・画像セル・TIA分岐をまたがない', () => {
+  const orbit = [[0, 0], [0.25, 0], [0.5, 0]], c = [0.25, 0]
+  const range = (spec, samples = 1) => trapSharingRange(orbit, c, spec, 16, 1e-16, samples)
+  const avg = { mode: TRAP_MODE.DISTANCE_AVERAGE, shape: TRAP_SHAPE.POINT, threshold: 0.75 }
+  assert.ok(range(avg) > 0)
+  assert.equal(range({ ...avg, threshold: 0.5 }), 0)
+  assert.ok(range({ ...avg, threshold: 0.1 }) > 0)
+  assert.equal(range({ ...avg, mode: TRAP_MODE.DISTANCE_CLOSEST, tx: 0.5 }), 0)
+  assert.ok(range({ ...avg, mode: TRAP_MODE.CAPTURE_FIRST, threshold: 0.3 }, 4) > 0)
+  assert.equal(range({ ...avg, mode: TRAP_MODE.CAPTURE_FIRST, threshold: 0.25 }), 0)
+
+  const bitmap = { ...avg, shape: TRAP_SHAPE.BITMAP, size: 2, bitmapWidth: 2, bitmapHeight: 2,
+    bitmapData: new Uint8ClampedArray(16).fill(255) }
+  assert.equal(range(bitmap, 2), 0) // v がセル境界のちょうど上
+  assert.ok(range({ ...bitmap, ty: 0.12 }, 2) > 0)
+
+  const tia = { mode: TRAP_MODE.TIA }
+  assert.ok(range(tia) > 0)
+  assert.equal(trapSharingRange([[0, 0], [1, 0], [1 + 5e-11, 0]], [1, 0], tia, 16, 1e-16), 0)
 })

@@ -26,6 +26,11 @@ const EXTREME_FOLD_PERMALINK = {
   },
 }
 
+// 軌道トラップと同じ中心・倍率・画面サイズの通常描画。
+const DEEP_TRAP_CONTROL = { route: 'mandelbrot', deep: true, optIn: true,
+  fixedCenter: ['30948500982134506872478106', '-123794003928538027489912422'],
+  fixedScale: 88, fixedZoom: '3094850098213450687247810560000000000000' }
+
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
   'mandelbrot-direct': {},
@@ -96,6 +101,25 @@ export const renderCases = {
     deep: true, zoomPower: 13, optIn: true },
   'deep-tail-period-escaped': { type: 'custom', route: 'period', expression: 'z+c+0.01*zDelay(n/2)',
     center: { x: 1, y: 0 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-average-history': { type: 'custom', route: 'trap', trapMode: 'distance_average', trapThreshold: 0.9,
+    expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-average-julia-ss2': { type: 'julia-custom', route: 'trap', trapMode: 'distance_average', trapShape: 'point',
+    expression: '0.5*z+0.125*zAt(n/2)+c', center: { x: 0.1, y: 0.4 }, juliaRe: -0.5, juliaIm: 0.2,
+    supersampling: 2, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-farthest-history': { type: 'custom', route: 'trap', trapMode: 'distance_farthest', trapShape: 'point', trapThreshold: 1.2,
+    expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-average-bitmap': { type: 'custom', route: 'trap', trapMode: 'distance_average', bitmap: true, trapSize: 2.5, trapThreshold: 0.95,
+    expression: '0.5*z+0.125*zAt(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-nearest-point': { type: 'custom', route: 'trap', trapMode: 'distance_closest', trapShape: 'point',
+    expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-capture-first': { type: 'custom', route: 'trap', trapMode: 'capture_first', trapShape: 'point', trapThreshold: 0.6,
+    expression: '0.5*z+0.125*zAt(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-average-rotated-line': { type: 'custom', route: 'trap', trapMode: 'distance_average', trapShape: 'line', trapAngle: 0.37,
+    expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-tia-history': { type: 'custom', route: 'trap', trapMode: 'tia',
+    expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-standard-control': DEEP_TRAP_CONTROL,
+  'deep-trap-standard-control-ss2': { ...DEEP_TRAP_CONTROL, supersampling: 2 },
   'deep-capture-history': { type: 'custom', route: 'trap', captureStep: 5, expression: '0.5*z+0.125*zDelay(n/2)+c',
     center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
   'deep-capture-history-bitmap': { type: 'custom', route: 'trap', captureStep: 5, bitmap: true, expression: '0.5*z+0.125*zDelay(n/2)+c',
@@ -168,10 +192,14 @@ function settingsFor(spec, cpu, workload, maxIter) {
     supersampling: spec.supersampling ?? (spec.bitmap ? 2 : 0),
     ...(spec.bitmap ? {
       trapSpec: {
-        mode: spec.captureStep ? 'capture_step' : 'distance_closest', captureStep: spec.captureStep, shape: 'bitmap', size: 1, bitmapWidth: 2, bitmapHeight: 2,
+        mode: spec.trapMode ?? (spec.captureStep ? 'capture_step' : 'distance_closest'), captureStep: spec.captureStep,
+        shape: 'bitmap', size: spec.trapSize ?? 1, threshold: spec.trapThreshold, bitmapWidth: 2, bitmapHeight: 2,
         bitmapData: Uint8ClampedArray.of(255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0),
       },
-    } : spec.route === 'trap' ? { trapSpec: { mode: spec.captureStep ? 'capture_step' : 'distance_closest', captureStep: spec.captureStep, shape: 'ring', size: 0.5 } } : {}),
+    } : spec.route === 'trap' ? { trapSpec: {
+      mode: spec.trapMode ?? (spec.captureStep ? 'capture_step' : 'distance_closest'), captureStep: spec.captureStep,
+      shape: spec.trapShape ?? 'ring', size: spec.trapSize ?? 0.5, threshold: spec.trapThreshold, angle: spec.trapAngle,
+    } } : {}),
     ...(buddha ? {
       samples: (spec.deep ? 1024 : 100_000) * workload, sampleSeed: SEED, mode: spec.mode ?? 'buddha', buddhaBandMode: 'perPoint',
       paletteName: 'Preset-05', samplingRange: 'current',
