@@ -194,6 +194,31 @@ export const renderCases = {
   'deep-special-gamma-precision': { ...fixedBenchView(10, 10, 500), type: 'custom', coldPrecision: true,
     expression: '0.02*(c+2)!+2*z+c', maxIter: 48 },
   'deep-special-mandelbrot-control': { ...fixedBenchView(10, 10, 350), route: 'mandelbrot', maxIter: 48 },
+  'deep-coordinate-core': { ...fixedBenchView(10, 12, 350), type: 'custom', movingCenter: true,
+    expression: '0.45*z+c+0.00001*n', maxIter: 2500 },
+  'deep-coordinate-core-cold': { ...fixedBenchView(10, 12, 350), type: 'custom', movingCenter: true, shiftBits: 10,
+    expression: '0.45*z+c+0.00001*n', maxIter: 2500 },
+  'deep-coordinate-full-trap': { ...fixedBenchView(10, 12, 13), type: 'custom', route: 'trap', fullOrbit: true,
+    expression: '0.45*z+c+0.00001*n', trapMode: 'distance_average', viewportSize: [160, 90], maxIter: 768 },
+  'deep-coordinate-full-period': { ...fixedBenchView(10, 12, 13), type: 'custom', route: 'period', fullOrbit: true,
+    expression: '0.45*z+c+0.00001*n', viewportSize: [320, 180], supersampling: 2, maxIter: 768 },
+  'deep-coordinate-core-julia': { ...fixedBenchView(10, 12, 350), type: 'julia-custom', movingCenter: true,
+    expression: '0.45*z+c+0.00001*n', juliaRe: 0.1, juliaIm: 0.12, maxIter: 2500 },
+  'deep-coordinate-core-period': { ...fixedBenchView(10, 12, 350), type: 'custom', route: 'period', movingCenter: true,
+    expression: '0.45*z+c+0.00001*n', maxIter: 2500 },
+  'deep-coordinate-core-trap': { ...fixedBenchView(10, 12, 350), type: 'custom', route: 'trap', movingCenter: true,
+    expression: '0.45*z+c+0.00001*n', trapMode: 'distance_closest', maxIter: 2500 },
+  'deep-coordinate-core-buddha': { ...fixedBenchView(10, 12, 350), type: 'custom', route: 'buddha', coldTrajectory: true,
+    expression: '0.45*z+c+0.00001*n', maxIter: 2500, rejected: true },
+  'deep-coordinate-core-anti': { ...fixedBenchView(10, 12, 350), type: 'custom', route: 'buddha', coldTrajectory: true,
+    expression: '0.45*(z-c)+c', z0: [0.1, 0.12], maxIter: 384, mode: 'antibuddha' },
+  'deep-coordinate-nonuniform': { ...fixedBenchView(0, 0, 100), type: 'custom',
+    expression: 'iflt(Re(c),0,0,5)+0.01*z', maxIter: 128 },
+  'deep-coordinate-core-short': { ...fixedBenchView(10, 12, 13), type: 'custom', movingCenter: true,
+    expression: '0.45*z+c+0.00001*n', maxIter: 2500 },
+  'deep-coordinate-core-mandelbrot': { ...fixedBenchView(10, 12, 350), route: 'mandelbrot', movingCenter: true, shiftBits: 10, maxIter: 2500 },
+  'deep-coordinate-core-cpu': { ...fixedBenchView(50, 12, 350), type: 'custom', directOnly: true,
+    expression: '8*c+0.3+z', supersampling: 2, viewportSize: [384, 216], maxIter: 32 },
   'deep-core-mandelbrot-control': { ...fixedBenchView(10, 40, 100), route: 'mandelbrot', maxIter: 1000 },
   'deep-core-direct-history': { ...fixedBenchView(10, 40, 350), type: 'custom', directOnly: true,
     expression: '0.5*z+c+0.125*zDelay(n/2)', viewportSize: [25, 14], maxIter: 112 },
@@ -560,39 +585,48 @@ async function createBuddhabrot(path, settings, device) {
 }
 
 // 深い取得領域の軌道計算・投影だけを比較する。乱数列は Worker と同一にする。
-async function createDeepBuddhabrot(path, settings, device, rejected) {
+async function createDeepBuddhabrot(path, settings, device, spec) {
   const { createDeepTrajectory } = await import(path('buddhabrotDeepZoom.mjs'))
   const { getBuddhabrotProjection } = await import(path('buddhabrotProjection.mjs'))
   const { mixBuddhabrotSampleWord: mix } = await import(path('buddhabrotSampling.mjs'))
-  const scale = 216, unit = 1n << BigInt(scale)
-  const value = x => ({ bigInt: String(x * unit), scale })
-  const fixedView = { center: [value(1n), value(0n)], zoom: value(10n ** 45n) }
-  const trace = createDeepTrajectory({ ...settings, fixedView }, getBuddhabrotProjection(settings.iterationFunction))
+  const scale = spec.fixedScale ?? 216, unit = 1n << BigInt(scale)
+  const value = bigInt => ({ bigInt: String(bigInt), scale })
+  const fixedView = { center: (spec.fixedCenter ?? [unit, 0n]).map(value), zoom: value(spec.fixedZoom ?? 10n ** 45n * unit) }
+  const prepare = async () => {
+    const trace = createDeepTrajectory({ ...settings, fixedView }, getBuddhabrotProjection(settings.iterationFunction))
+    const batch = device && await trace.prepareGpu(device, () => false)
+    if (device && !batch) throw new Error('Missing WebGPU trajectory batch')
+    return [trace, batch]
+  }
   const key = mix(settings.sampleSeed)
   const random = i => {
     const x = mix(i ^ key)
     return [x / 2**32, mix(key ^ x ^ 0x9e3779b9) / 2**32]
   }
   const points = new Int32Array(2 * (settings.maxIter + 1))
-  const batch = device && await trace.prepareGpu(device, () => false)
-  if (device && !batch) throw new Error('Missing WebGPU trajectory batch')
+  const shared = spec.coldTrajectory ? null : await prepare()
   return {
     async render() {
-      let hits = 0, accepted = 0
-      for (let start = 0; start < settings.samples;) {
-        const count = Math.min(settings.samples - start, batch?.capacity ?? settings.samples)
-        const project = batch && await batch.compute(count, i => random(start + i))
-        for (let i = 0; i < count; i++) {
-          let length = project?.(points, i)
-          if (length == null) length = trace(points, ...random(start + i))
-          else accepted++
-          hits += length
+      const [trace, batch] = shared ?? await prepare()
+      try {
+        let hits = 0, accepted = 0
+        for (let start = 0; start < settings.samples;) {
+          const count = Math.min(settings.samples - start, batch?.capacity ?? settings.samples)
+          const project = batch && await batch.compute(count, i => random(start + i))
+          for (let i = 0; i < count; i++) {
+            let length = project?.(points, i)
+            if (length == null) length = trace(points, ...random(start + i))
+            else accepted++
+            hits += length
+          }
+          start += count
         }
-        start += count
+        if (hits !== (spec.rejected ? 0 : settings.samples * settings.maxIter) || (device && !accepted)) throw new Error('Missing projected samples')
+      } finally {
+        if (!shared) batch?.dispose()
       }
-      if (hits !== (rejected ? 0 : settings.samples * settings.maxIter) || (device && !accepted)) throw new Error('Missing projected samples')
     },
-    close: () => batch?.dispose(),
+    close: () => shared?.[1]?.dispose(),
   }
 }
 
@@ -612,7 +646,7 @@ export function fixedZoomFrame(spec, width, height, FxP) {
 
 async function createRenderer(variant, spec, settings, device) {
   const path = (name) => '/' + variant + '/' + name
-  if (spec.route === 'buddha' && spec.deep) return createDeepBuddhabrot(path, settings, device, spec.rejected)
+  if (spec.route === 'buddha' && spec.deep) return createDeepBuddhabrot(path, settings, device, spec)
   if (spec.route === 'buddha') return createBuddhabrot(path, settings, device)
 
   const fxp = await import(path('fxp.mjs'))

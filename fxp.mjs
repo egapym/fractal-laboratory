@@ -125,15 +125,16 @@ export function fromIntNumber(value, scale = 60) {
 return new FxP(BigInt(value) << bigScale, scale, bigScale)
 }
 
+const LARGE_NUMBER = 1n << 513n
 export function toNumber(bigInt, scale) {
-	const exp = -scale
-const size = bits(bigInt)
-if (size > 512) {
+  // 小さい整数は上位桁を調べなくても従来と同じ変換になる。
+  if (bigInt < LARGE_NUMBER && bigInt > -LARGE_NUMBER) return Number(bigInt) * 2 ** -scale
+  // 桁数だけを16進で求める。既存のシフト量と、負の値を含む丸め順は変更しない。
+  const digits = (bigInt < 0n ? -bigInt : bigInt).toString(16)
+  const size = (digits.length - 1) * 4 + 31 - Math.clz32(parseInt(digits[0], 16))
   const preScale = size - 512
   const n = Number(bigInt >> BigInt(preScale))
-  return n * 2 ** (exp + preScale)
-}
-return Number(bigInt) * 2 ** exp
+  return n * 2 ** (preScale - scale)
 }
 
 /**
@@ -144,35 +145,6 @@ return Number(bigInt) * 2 ** exp
  */
 function exponent(number) {
   return number === 0 ? 0 : Math.floor(Math.log2(Math.abs(number)))
-}
-
-/**
- * 与えられた値のおおよその bit 長を返す。
- * @param {BigInt} value
- * @returns {number}
- */
-function bits(value) {
-  return value > 0 ? ilog2(value) : ilog2(-value)
-}
-
-/**
- * https://stackoverflow.com/questions/55355184/optimized-integer-logarithm-base2-for-bigint
- * @param {BigInt} value
- * @returns {number}
- */
-function ilog2(value) {
-	let result = 0n,
-  i,
-  v
-for (i = 1n; value >> (1n << i); i <<= 1n) {}
-while (value > 1n) {
-  v = 1n << --i
-  if (value >> v) {
-    result += v
-    value >>= v
-  }
-}
-return Number(result)
 }
 
 export function fromJSON(json) {

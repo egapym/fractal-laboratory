@@ -1,0 +1,5250 @@
+{
+  "baselineRevision": "88d5552",
+  "machine": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M5"
+  },
+  "wideNativeMatrix": {
+    "options": {
+      "baseline": "HEAD",
+      "baselineSnapshot": "local/render-twenty-first.JykaG0/before",
+      "backends": [
+        "native"
+      ],
+      "cases": [
+        "deep-coordinate-core",
+        "deep-coordinate-core-cold",
+        "deep-coordinate-core-julia",
+        "deep-coordinate-core-period",
+        "deep-coordinate-core-trap",
+        "deep-coordinate-core-buddha",
+        "deep-anti-buddhabrot",
+        "deep-coordinate-core-short",
+        "deep-coordinate-core-mandelbrot",
+        "deep-fold-permalink",
+        "extreme-fold-permalink",
+        "deep-fold-precision-edge-a",
+        "deep-fold-precision-edge-b"
+      ],
+      "workload": 1,
+      "rounds": 9,
+      "warmup": 2,
+      "timeout": 600,
+      "json": true
+    },
+    "measurement": {
+      "chrome": "Chrome/159.0.8154.113",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "timestamps": true,
+      "results": [
+        {
+          "name": "deep-coordinate-core",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 16,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": {
+            "before": {
+              "wallMs": 18.09999990463257,
+              "gpuMs": 0.016417
+            },
+            "after": {
+              "wallMs": 9.900000095367432,
+              "gpuMs": 0.015959
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 2,
+                "gpuMs": 0.016208
+              },
+              "after": {
+                "wallMs": 1.6000001430511475,
+                "gpuMs": 0.015917
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.3000001907348633,
+                "gpuMs": 0.015792
+              },
+              "before": {
+                "wallMs": 1.2999999523162842,
+                "gpuMs": 0.016083
+              }
+            },
+            {
+              "before": {
+                "wallMs": 1.3999998569488525,
+                "gpuMs": 0.016291
+              },
+              "after": {
+                "wallMs": 1.2999999523162842,
+                "gpuMs": 0.015833
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.2999999523162842,
+                "gpuMs": 0.015708
+              },
+              "before": {
+                "wallMs": 1.2000000476837158,
+                "gpuMs": 0.01625
+              }
+            },
+            {
+              "before": {
+                "wallMs": 1.2000000476837158,
+                "gpuMs": 0.016292
+              },
+              "after": {
+                "wallMs": 1.2000000476837158,
+                "gpuMs": 0.015916
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.2000000476837158,
+                "gpuMs": 0.01575
+              },
+              "before": {
+                "wallMs": 1.7999999523162842,
+                "gpuMs": 0.016292
+              }
+            },
+            {
+              "before": {
+                "wallMs": 1,
+                "gpuMs": 0.016333
+              },
+              "after": {
+                "wallMs": 1,
+                "gpuMs": 0.01625
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.9000000953674316,
+                "gpuMs": 0.016
+              },
+              "before": {
+                "wallMs": 1.2000000476837158,
+                "gpuMs": 0.01675
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.5,
+                "gpuMs": 0.016291
+              },
+              "after": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.016
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 1.2999999523162842,
+            "afterMs": 1.2999999523162842,
+            "changePercent": -7.14285106074991
+          },
+          "gpu": {
+            "beforeMs": 0.016291,
+            "afterMs": 0.015916,
+            "changePercent": -2.3078811686717438
+          }
+        },
+        {
+          "name": "deep-coordinate-core-cold",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 10,
+            "centerRealStep": 0.0009765625
+          },
+          "first": {
+            "after": {
+              "wallMs": 0.5,
+              "gpuMs": 0.015583
+            },
+            "before": {
+              "wallMs": 0.40000009536743164,
+              "gpuMs": 0.016167
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 4.299999952316284,
+                "gpuMs": 0.015873
+              },
+              "before": {
+                "wallMs": 5.200000047683716,
+                "gpuMs": 0.016332
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.5,
+                "gpuMs": 0.016415
+              },
+              "after": {
+                "wallMs": 4.299999952316284,
+                "gpuMs": 0.015873
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.299999952316284,
+                "gpuMs": 0.015791
+              },
+              "before": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.017331
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.1000001430511475,
+                "gpuMs": 0.015998
+              },
+              "after": {
+                "wallMs": 3.9000000953674316,
+                "gpuMs": 0.016456
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.015914
+              },
+              "before": {
+                "wallMs": 4.699999809265137,
+                "gpuMs": 0.016164
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.016873
+              },
+              "after": {
+                "wallMs": 3.9000000953674316,
+                "gpuMs": 0.016373
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.8999998569488525,
+                "gpuMs": 0.015749
+              },
+              "before": {
+                "wallMs": 4.800000190734863,
+                "gpuMs": 0.016414
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.6000001430511475,
+                "gpuMs": 0.016248
+              },
+              "after": {
+                "wallMs": 3.9000000953674316,
+                "gpuMs": 0.016081
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.9000000953674316,
+                "gpuMs": 0.015873
+              },
+              "before": {
+                "wallMs": 4.900000095367432,
+                "gpuMs": 0.016456
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 4.800000190734863,
+            "afterMs": 3.9000000953674316,
+            "changePercent": -18.749997206032244
+          },
+          "gpu": {
+            "beforeMs": 0.016414,
+            "afterMs": 0.015873,
+            "changePercent": -2.963314170568365
+          }
+        },
+        {
+          "name": "deep-coordinate-core-julia",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": 0.1,
+            "juliaIm": 0.12,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 16,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": {
+            "before": {
+              "wallMs": 5.3999998569488525,
+              "gpuMs": 0.016082
+            },
+            "after": {
+              "wallMs": 4.300000190734863,
+              "gpuMs": 0.016165
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.016249
+              },
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.015708
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.015708
+              },
+              "before": {
+                "wallMs": 5.599999904632568,
+                "gpuMs": 0.016499
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.200000047683716,
+                "gpuMs": 0.016374
+              },
+              "after": {
+                "wallMs": 4.200000047683716,
+                "gpuMs": 0.016208
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.015749
+              },
+              "before": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.016541
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.800000190734863,
+                "gpuMs": 0.016333
+              },
+              "after": {
+                "wallMs": 3.8000001907348633,
+                "gpuMs": 0.015916
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.015665
+              },
+              "before": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.016374
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.016207
+              },
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.015874
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.9000000953674316,
+                "gpuMs": 0.015916
+              },
+              "before": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.016624
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.016166
+              },
+              "after": {
+                "wallMs": 3.799999952316284,
+                "gpuMs": 0.016666
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 4.799999952316284,
+            "afterMs": 4,
+            "changePercent": -17.021275408508675
+          },
+          "gpu": {
+            "beforeMs": 0.016374,
+            "afterMs": 0.015874,
+            "changePercent": -3.3294356575789275
+          }
+        },
+        {
+          "name": "deep-coordinate-core-period",
+          "settings": {
+            "width": 160,
+            "height": 120,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 16,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": {
+            "after": {
+              "wallMs": 7.900000095367432,
+              "gpuMs": 0.010415
+            },
+            "before": {
+              "wallMs": 7.300000190734863,
+              "gpuMs": 0.010166
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.010249
+              },
+              "before": {
+                "wallMs": 5.599999904632568,
+                "gpuMs": 0.014249
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.010125
+              },
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.010249
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.1000001430511475,
+                "gpuMs": 0.010166
+              },
+              "before": {
+                "wallMs": 5,
+                "gpuMs": 0.010583
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.800000190734863,
+                "gpuMs": 0.010292
+              },
+              "after": {
+                "wallMs": 3.9000000953674316,
+                "gpuMs": 0.017041
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.9000000953674316,
+                "gpuMs": 0.0105
+              },
+              "before": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.010666
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.099999904632568,
+                "gpuMs": 0.0105
+              },
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.010833
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.199999809265137,
+                "gpuMs": 0.007291
+              },
+              "before": {
+                "wallMs": 4.5,
+                "gpuMs": 0.005541
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.5,
+                "gpuMs": 0.005416
+              },
+              "after": {
+                "wallMs": 3.700000047683716,
+                "gpuMs": 0.005625
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.700000047683716,
+                "gpuMs": 0.007207
+              },
+              "before": {
+                "wallMs": 4.6000001430511475,
+                "gpuMs": 0.007124
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 4.799999952316284,
+            "afterMs": 4,
+            "changePercent": -17.999997138977054
+          },
+          "gpu": {
+            "beforeMs": 0.010292,
+            "afterMs": 0.010249,
+            "changePercent": 1.2246913580246765
+          }
+        },
+        {
+          "name": "deep-coordinate-core-trap",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            },
+            "centerRealStepBits": 16,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": {
+            "before": {
+              "wallMs": 7.799999952316284,
+              "gpuMs": 0.005958
+            },
+            "after": {
+              "wallMs": 5.700000047683716,
+              "gpuMs": 0.00479
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 5.1000001430511475,
+                "gpuMs": 0.008708
+              },
+              "after": {
+                "wallMs": 4.299999952316284,
+                "gpuMs": 0.00875
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.5,
+                "gpuMs": 0.008709
+              },
+              "before": {
+                "wallMs": 5.099999904632568,
+                "gpuMs": 0.00854
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.008709
+              },
+              "after": {
+                "wallMs": 4.1000001430511475,
+                "gpuMs": 0.009792
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.799999952316284,
+                "gpuMs": 0.008791
+              },
+              "before": {
+                "wallMs": 4.8999998569488525,
+                "gpuMs": 0.008707
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.008624
+              },
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.008875
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.799999952316284,
+                "gpuMs": 0.008666
+              },
+              "before": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.008708
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.5,
+                "gpuMs": 0.008542
+              },
+              "after": {
+                "wallMs": 3.799999952316284,
+                "gpuMs": 0.008917
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.9000000953674316,
+                "gpuMs": 0.008792
+              },
+              "before": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 0.009415
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.008666
+              },
+              "after": {
+                "wallMs": 3.799999952316284,
+                "gpuMs": 0.009084
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 4.700000047683716,
+            "afterMs": 3.9000000953674316,
+            "changePercent": -15.555556615193689
+          },
+          "gpu": {
+            "beforeMs": 0.008707,
+            "afterMs": 0.008792,
+            "changePercent": 1.978922716627629
+          }
+        },
+        {
+          "name": "deep-coordinate-core-buddha",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "after": {
+              "wallMs": 11.299999952316284,
+              "gpuMs": 2.058104
+            },
+            "before": {
+              "wallMs": 11.799999952316284,
+              "gpuMs": 2.052687
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 8,
+                "gpuMs": 0.593399
+              },
+              "before": {
+                "wallMs": 8.5,
+                "gpuMs": 0.552233
+              }
+            },
+            {
+              "before": {
+                "wallMs": 8.599999904632568,
+                "gpuMs": 0.784643
+              },
+              "after": {
+                "wallMs": 8.100000143051147,
+                "gpuMs": 0.781976
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.8999998569488525,
+                "gpuMs": 0.78156
+              },
+              "before": {
+                "wallMs": 9.699999809265137,
+                "gpuMs": 1.428957
+              }
+            },
+            {
+              "before": {
+                "wallMs": 9.099999904632568,
+                "gpuMs": 1.091175
+              },
+              "after": {
+                "wallMs": 8.099999904632568,
+                "gpuMs": 0.781851
+              }
+            },
+            {
+              "after": {
+                "wallMs": 8,
+                "gpuMs": 0.702354
+              },
+              "before": {
+                "wallMs": 8.5,
+                "gpuMs": 0.640398
+              }
+            },
+            {
+              "before": {
+                "wallMs": 8.600000143051147,
+                "gpuMs": 0.62019
+              },
+              "after": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 0.640438
+              }
+            },
+            {
+              "after": {
+                "wallMs": 8.199999809265137,
+                "gpuMs": 0.702323
+              },
+              "before": {
+                "wallMs": 8.799999952316284,
+                "gpuMs": 0.70253
+              }
+            },
+            {
+              "before": {
+                "wallMs": 9.200000047683716,
+                "gpuMs": 1.091108
+              },
+              "after": {
+                "wallMs": 8.400000095367432,
+                "gpuMs": 1.091108
+              }
+            },
+            {
+              "after": {
+                "wallMs": 8.199999809265137,
+                "gpuMs": 1.091109
+              },
+              "before": {
+                "wallMs": 8.599999904632568,
+                "gpuMs": 0.871945
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 8.600000143051147,
+            "afterMs": 8.099999904632568,
+            "changePercent": -6.818183480708074
+          },
+          "gpu": {
+            "beforeMs": 0.784643,
+            "afterMs": 0.78156,
+            "changePercent": 0
+          }
+        },
+        {
+          "name": "deep-anti-buddhabrot",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "before": {
+              "wallMs": 1.2999999523162842,
+              "gpuMs": 0.003625
+            },
+            "after": {
+              "wallMs": 0.8999998569488525,
+              "gpuMs": 0.003625
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 0.7000000476837158,
+                "gpuMs": 0.003292
+              },
+              "after": {
+                "wallMs": 0.6999998092651367,
+                "gpuMs": 0.003334
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.5,
+                "gpuMs": 0.003208
+              },
+              "before": {
+                "wallMs": 0.2999999523162842,
+                "gpuMs": 0.003167
+              }
+            },
+            {
+              "before": {
+                "wallMs": 0.39999985694885254,
+                "gpuMs": 0.003166
+              },
+              "after": {
+                "wallMs": 0.5999999046325684,
+                "gpuMs": 0.003333
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.5999999046325684,
+                "gpuMs": 0.002375
+              },
+              "before": {
+                "wallMs": 0.5,
+                "gpuMs": 0.002292
+              }
+            },
+            {
+              "before": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.002292
+              },
+              "after": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.002332
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.002333
+              },
+              "before": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.002333
+              }
+            },
+            {
+              "before": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.00225
+              },
+              "after": {
+                "wallMs": 0.5,
+                "gpuMs": 0.00225
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.5999999046325684,
+                "gpuMs": 0.002417
+              },
+              "before": {
+                "wallMs": 0.6000001430511475,
+                "gpuMs": 0.0025
+              }
+            },
+            {
+              "before": {
+                "wallMs": 0.6000001430511475,
+                "gpuMs": 0.002666
+              },
+              "after": {
+                "wallMs": 0.40000009536743164,
+                "gpuMs": 0.002375
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 0.40000009536743164,
+            "afterMs": 0.5,
+            "changePercent": 0
+          },
+          "gpu": {
+            "beforeMs": 0.0025,
+            "afterMs": 0.002375,
+            "changePercent": 1.2758201701093652
+          }
+        },
+        {
+          "name": "deep-coordinate-core-short",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": 10000000000000,
+            "zoomPower": 13,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 16,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": {
+            "before": {
+              "wallMs": 4.800000190734863,
+              "gpuMs": 0.005125
+            },
+            "after": {
+              "wallMs": 2.6999998092651367,
+              "gpuMs": 0.003959
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 1.2000000476837158,
+                "gpuMs": 0.003625
+              },
+              "after": {
+                "wallMs": 1.2000000476837158,
+                "gpuMs": 0.003875
+              }
+            },
+            {
+              "after": {
+                "wallMs": 1.2000000476837158,
+                "gpuMs": 0.003834
+              },
+              "before": {
+                "wallMs": 1.0999999046325684,
+                "gpuMs": 0.003667
+              }
+            },
+            {
+              "before": {
+                "wallMs": 1.0999999046325684,
+                "gpuMs": 0.003625
+              },
+              "after": {
+                "wallMs": 1,
+                "gpuMs": 0.004084
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.9000000953674316,
+                "gpuMs": 0.004084
+              },
+              "before": {
+                "wallMs": 1,
+                "gpuMs": 0.003875
+              }
+            },
+            {
+              "before": {
+                "wallMs": 0.8999998569488525,
+                "gpuMs": 0.004
+              },
+              "after": {
+                "wallMs": 0.8999998569488525,
+                "gpuMs": 0.003959
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.9000000953674316,
+                "gpuMs": 0.003917
+              },
+              "before": {
+                "wallMs": 0.7999999523162842,
+                "gpuMs": 0.003875
+              }
+            },
+            {
+              "before": {
+                "wallMs": 0.8999998569488525,
+                "gpuMs": 0.003832
+              },
+              "after": {
+                "wallMs": 0.9000000953674316,
+                "gpuMs": 0.003875
+              }
+            },
+            {
+              "after": {
+                "wallMs": 0.8999998569488525,
+                "gpuMs": 0.003833
+              },
+              "before": {
+                "wallMs": 0.9000000953674316,
+                "gpuMs": 0.003875
+              }
+            },
+            {
+              "before": {
+                "wallMs": 1.7999999523162842,
+                "gpuMs": 0.003791
+              },
+              "after": {
+                "wallMs": 1.8000001907348633,
+                "gpuMs": 0.006667
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 1,
+            "afterMs": 0.9000000953674316,
+            "changePercent": 0
+          },
+          "gpu": {
+            "beforeMs": 0.003832,
+            "afterMs": 0.003917,
+            "changePercent": 4.554131442596132
+          }
+        },
+        {
+          "name": "deep-coordinate-core-mandelbrot",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 16,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": {
+            "after": {
+              "wallMs": 8.700000047683716,
+              "gpuMs": 1.326062
+            },
+            "before": {
+              "wallMs": 8,
+              "gpuMs": 1.73914
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 1.645142
+              },
+              "before": {
+                "wallMs": 5.6000001430511475,
+                "gpuMs": 1.6441
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.3999998569488525,
+                "gpuMs": 1.642391
+              },
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.95411
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.8999998569488525,
+                "gpuMs": 0.953694
+              },
+              "before": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.889486
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.200000047683716,
+                "gpuMs": 1.324021
+              },
+              "after": {
+                "wallMs": 4.200000047683716,
+                "gpuMs": 1.214232
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.1000001430511475,
+                "gpuMs": 1.208232
+              },
+              "before": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 0.898361
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 0.82878
+              },
+              "after": {
+                "wallMs": 3.799999952316284,
+                "gpuMs": 0.831029
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.6000001430511475,
+                "gpuMs": 0.830987
+              },
+              "before": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 0.829029
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.5,
+                "gpuMs": 0.828696
+              },
+              "after": {
+                "wallMs": 3.700000047683716,
+                "gpuMs": 0.830112
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.6000001430511475,
+                "gpuMs": 0.83107
+              },
+              "before": {
+                "wallMs": 4.5,
+                "gpuMs": 0.82878
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 4.599999904632568,
+            "afterMs": 3.8999998569488525,
+            "changePercent": -17.85714665845939
+          },
+          "gpu": {
+            "beforeMs": 0.889486,
+            "afterMs": 0.953694,
+            "changePercent": 0.2361799165047307
+          }
+        },
+        {
+          "name": "deep-fold-permalink",
+          "settings": {
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.22803571524189445,
+              "y": -0.7067470612428796
+            },
+            "zoom": 1.7130766738892052e+21,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "(Re(z) - i*|Im(z)|)^2 + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "before": {
+              "wallMs": 50.700000047683716,
+              "gpuMs": 24.440336
+            },
+            "after": {
+              "wallMs": 31.399999856948853,
+              "gpuMs": 20.373689
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 25.5,
+                "gpuMs": 20.38373
+              },
+              "after": {
+                "wallMs": 25.90000009536743,
+                "gpuMs": 20.430688
+              }
+            },
+            {
+              "after": {
+                "wallMs": 25.199999809265137,
+                "gpuMs": 20.39398
+              },
+              "before": {
+                "wallMs": 26.600000143051147,
+                "gpuMs": 20.753057
+              }
+            },
+            {
+              "before": {
+                "wallMs": 25.800000190734863,
+                "gpuMs": 20.365024
+              },
+              "after": {
+                "wallMs": 25.399999856948853,
+                "gpuMs": 20.35773
+              }
+            },
+            {
+              "after": {
+                "wallMs": 25.40000009536743,
+                "gpuMs": 20.362772
+              },
+              "before": {
+                "wallMs": 25.800000190734863,
+                "gpuMs": 20.331315
+              }
+            },
+            {
+              "before": {
+                "wallMs": 26.299999952316284,
+                "gpuMs": 20.443063
+              },
+              "after": {
+                "wallMs": 26.300000190734863,
+                "gpuMs": 20.368273
+              }
+            },
+            {
+              "after": {
+                "wallMs": 27,
+                "gpuMs": 20.36819
+              },
+              "before": {
+                "wallMs": 26.5,
+                "gpuMs": 20.316608
+              }
+            },
+            {
+              "before": {
+                "wallMs": 25.90000009536743,
+                "gpuMs": 20.401607
+              },
+              "after": {
+                "wallMs": 24.40000009536743,
+                "gpuMs": 20.323649
+              }
+            },
+            {
+              "after": {
+                "wallMs": 24.699999809265137,
+                "gpuMs": 20.413314
+              },
+              "before": {
+                "wallMs": 24.700000047683716,
+                "gpuMs": 20.386897
+              }
+            },
+            {
+              "before": {
+                "wallMs": 25,
+                "gpuMs": 20.396814
+              },
+              "after": {
+                "wallMs": 24.700000047683716,
+                "gpuMs": 20.428982
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 25.800000190734863,
+            "afterMs": 25.399999856948853,
+            "changePercent": -1.1999998092651398
+          },
+          "gpu": {
+            "beforeMs": 20.386897,
+            "afterMs": 20.368273,
+            "changePercent": 0.12957832670659197
+          }
+        },
+        {
+          "name": "extreme-fold-permalink",
+          "settings": {
+            "width": 377,
+            "height": 440,
+            "maxIter": 2000,
+            "center": {
+              "x": -0.22803571524189445,
+              "y": -0.7067470612428796
+            },
+            "zoom": 1.3287422939340918e+38,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "(Re(z) - i*|Im(z)|)^2 + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 67.5,
+              "gpuMs": 47.490064
+            },
+            "before": {
+              "wallMs": 58,
+              "gpuMs": 48.944839
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 53,
+                "gpuMs": 47.532026
+              },
+              "before": {
+                "wallMs": 53.299999952316284,
+                "gpuMs": 47.589357
+              }
+            },
+            {
+              "before": {
+                "wallMs": 53.200000047683716,
+                "gpuMs": 47.522442
+              },
+              "after": {
+                "wallMs": 53,
+                "gpuMs": 47.484108
+              }
+            },
+            {
+              "after": {
+                "wallMs": 52.700000047683716,
+                "gpuMs": 47.478649
+              },
+              "before": {
+                "wallMs": 53.09999990463257,
+                "gpuMs": 47.463651
+              }
+            },
+            {
+              "before": {
+                "wallMs": 53.19999980926514,
+                "gpuMs": 47.633564
+              },
+              "after": {
+                "wallMs": 52.799999952316284,
+                "gpuMs": 47.42057
+              }
+            },
+            {
+              "after": {
+                "wallMs": 53.09999990463257,
+                "gpuMs": 47.483608
+              },
+              "before": {
+                "wallMs": 53.09999990463257,
+                "gpuMs": 47.465526
+              }
+            },
+            {
+              "before": {
+                "wallMs": 53,
+                "gpuMs": 47.473901
+              },
+              "after": {
+                "wallMs": 53.200000047683716,
+                "gpuMs": 47.545108
+              }
+            },
+            {
+              "after": {
+                "wallMs": 53,
+                "gpuMs": 47.482858
+              },
+              "before": {
+                "wallMs": 53.5,
+                "gpuMs": 47.714189
+              }
+            },
+            {
+              "before": {
+                "wallMs": 53.200000047683716,
+                "gpuMs": 47.507025
+              },
+              "after": {
+                "wallMs": 53.10000014305115,
+                "gpuMs": 47.458735
+              }
+            },
+            {
+              "after": {
+                "wallMs": 59,
+                "gpuMs": 47.906603
+              },
+              "before": {
+                "wallMs": 54.799999952316284,
+                "gpuMs": 47.513567
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 53.200000047683716,
+            "afterMs": 53,
+            "changePercent": -0.37593993891814614
+          },
+          "gpu": {
+            "beforeMs": 47.513567,
+            "afterMs": 47.483608,
+            "changePercent": -0.08066504663206686
+          }
+        },
+        {
+          "name": "deep-fold-precision-edge-a",
+          "settings": {
+            "width": 835,
+            "height": 440,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.2493715260223548,
+              "y": -0.7323436752544705
+            },
+            "zoom": 4.482636314031521e+42,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "(Re(z) - i*|Im(z)|)^2 + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "before": {
+              "wallMs": 56.700000047683716,
+              "gpuMs": 41.896528
+            },
+            "after": {
+              "wallMs": 53.799999952316284,
+              "gpuMs": 41.948943
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 51.5,
+                "gpuMs": 41.854237
+              },
+              "after": {
+                "wallMs": 51.5,
+                "gpuMs": 41.912153
+              }
+            },
+            {
+              "after": {
+                "wallMs": 51.5,
+                "gpuMs": 41.882236
+              },
+              "before": {
+                "wallMs": 51.89999985694885,
+                "gpuMs": 42.249188
+              }
+            },
+            {
+              "before": {
+                "wallMs": 51.59999990463257,
+                "gpuMs": 41.886944
+              },
+              "after": {
+                "wallMs": 53,
+                "gpuMs": 41.940734
+              }
+            },
+            {
+              "after": {
+                "wallMs": 54.200000047683716,
+                "gpuMs": 41.901527
+              },
+              "before": {
+                "wallMs": 52.89999985694885,
+                "gpuMs": 41.903444
+              }
+            },
+            {
+              "before": {
+                "wallMs": 50.200000047683716,
+                "gpuMs": 41.908234
+              },
+              "after": {
+                "wallMs": 50.09999990463257,
+                "gpuMs": 41.919487
+              }
+            },
+            {
+              "after": {
+                "wallMs": 49.90000009536743,
+                "gpuMs": 41.908402
+              },
+              "before": {
+                "wallMs": 50.700000047683716,
+                "gpuMs": 41.934279
+              }
+            },
+            {
+              "before": {
+                "wallMs": 51.09999990463257,
+                "gpuMs": 41.99111
+              },
+              "after": {
+                "wallMs": 51.39999985694885,
+                "gpuMs": 42.161898
+              }
+            },
+            {
+              "after": {
+                "wallMs": 50.10000014305115,
+                "gpuMs": 41.893112
+              },
+              "before": {
+                "wallMs": 50.80000019073486,
+                "gpuMs": 42.091274
+              }
+            },
+            {
+              "before": {
+                "wallMs": 50.299999952316284,
+                "gpuMs": 42.0594
+              },
+              "after": {
+                "wallMs": 50.40000009536743,
+                "gpuMs": 41.840569
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 51.09999990463257,
+            "afterMs": 51.39999985694885,
+            "changePercent": 0
+          },
+          "gpu": {
+            "beforeMs": 41.934279,
+            "afterMs": 41.908402,
+            "changePercent": -0.004574802968460023
+          }
+        },
+        {
+          "name": "deep-fold-precision-edge-b",
+          "settings": {
+            "width": 835,
+            "height": 440,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.2493715260223548,
+              "y": -0.7323436752544705
+            },
+            "zoom": 7.685709523293962e+42,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "(Re(z) - i*|Im(z)|)^2 + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 51,
+              "gpuMs": 41.830528
+            },
+            "before": {
+              "wallMs": 50.799999952316284,
+              "gpuMs": 41.561657
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 50.09999990463257,
+                "gpuMs": 41.623239
+              },
+              "before": {
+                "wallMs": 50.30000019073486,
+                "gpuMs": 41.94086
+              }
+            },
+            {
+              "before": {
+                "wallMs": 50.09999990463257,
+                "gpuMs": 41.751613
+              },
+              "after": {
+                "wallMs": 51.59999990463257,
+                "gpuMs": 41.599241
+              }
+            },
+            {
+              "after": {
+                "wallMs": 50.09999990463257,
+                "gpuMs": 41.563825
+              },
+              "before": {
+                "wallMs": 50.799999952316284,
+                "gpuMs": 41.719282
+              }
+            },
+            {
+              "before": {
+                "wallMs": 50,
+                "gpuMs": 41.556825
+              },
+              "after": {
+                "wallMs": 49.700000047683716,
+                "gpuMs": 41.56974
+              }
+            },
+            {
+              "after": {
+                "wallMs": 50,
+                "gpuMs": 41.903693
+              },
+              "before": {
+                "wallMs": 49.89999985694885,
+                "gpuMs": 41.586032
+              }
+            },
+            {
+              "before": {
+                "wallMs": 50.299999952316284,
+                "gpuMs": 41.834404
+              },
+              "after": {
+                "wallMs": 49.90000009536743,
+                "gpuMs": 41.823696
+              }
+            },
+            {
+              "after": {
+                "wallMs": 49.59999990463257,
+                "gpuMs": 41.551616
+              },
+              "before": {
+                "wallMs": 50,
+                "gpuMs": 41.624782
+              }
+            },
+            {
+              "before": {
+                "wallMs": 50.200000047683716,
+                "gpuMs": 41.916277
+              },
+              "after": {
+                "wallMs": 49.700000047683716,
+                "gpuMs": 41.559574
+              }
+            },
+            {
+              "after": {
+                "wallMs": 49.59999990463257,
+                "gpuMs": 41.612657
+              },
+              "before": {
+                "wallMs": 50.10000014305115,
+                "gpuMs": 41.749155
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 50.10000014305115,
+            "afterMs": 49.90000009536743,
+            "changePercent": -0.7952283445885611
+          },
+          "gpu": {
+            "beforeMs": 41.749155,
+            "afterMs": 41.599241,
+            "changePercent": -0.32694793463484695
+          }
+        }
+      ]
+    }
+  },
+  "matchedNativeControl": {
+    "options": {
+      "baseline": "HEAD",
+      "baselineSnapshot": "local/render-twenty-first.JykaG0/before",
+      "backends": [
+        "native"
+      ],
+      "cases": [
+        "deep-coordinate-core-cold",
+        "deep-coordinate-core-mandelbrot"
+      ],
+      "workload": 1,
+      "rounds": 9,
+      "warmup": 2,
+      "timeout": 600,
+      "json": true
+    },
+    "measurement": {
+      "chrome": "Chrome/159.0.8154.113",
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "timestamps": true,
+      "results": [
+        {
+          "name": "deep-coordinate-core-cold",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 10,
+            "centerRealStep": 0.0009765625
+          },
+          "first": {
+            "after": {
+              "wallMs": 15.799999952316284,
+              "gpuMs": 0.01625
+            },
+            "before": {
+              "wallMs": 12,
+              "gpuMs": 0.015833
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 4.799999952316284,
+                "gpuMs": 0.016625
+              },
+              "before": {
+                "wallMs": 5.299999952316284,
+                "gpuMs": 0.016375
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5,
+                "gpuMs": 0.016042
+              },
+              "after": {
+                "wallMs": 4.5,
+                "gpuMs": 0.016291
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.3999998569488525,
+                "gpuMs": 0.016207
+              },
+              "before": {
+                "wallMs": 5.5,
+                "gpuMs": 0.015999
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.1000001430511475,
+                "gpuMs": 0.015914
+              },
+              "after": {
+                "wallMs": 4.200000047683716,
+                "gpuMs": 0.01729
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.199999809265137,
+                "gpuMs": 0.016248
+              },
+              "before": {
+                "wallMs": 5,
+                "gpuMs": 0.01604
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.700000047683716,
+                "gpuMs": 0.015914
+              },
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.016706
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4.099999904632568,
+                "gpuMs": 0.016539
+              },
+              "before": {
+                "wallMs": 4.800000190734863,
+                "gpuMs": 0.01754
+              }
+            },
+            {
+              "before": {
+                "wallMs": 4.800000190734863,
+                "gpuMs": 0.016165
+              },
+              "after": {
+                "wallMs": 4.1000001430511475,
+                "gpuMs": 0.016373
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.8999998569488525,
+                "gpuMs": 0.016458
+              },
+              "before": {
+                "wallMs": 4.599999904632568,
+                "gpuMs": 0.01679
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 5,
+            "afterMs": 4.199999809265137,
+            "changePercent": -14.893617884720967
+          },
+          "gpu": {
+            "beforeMs": 0.016042,
+            "afterMs": 0.016458,
+            "changePercent": 1.3000812550784335
+          }
+        },
+        {
+          "name": "deep-coordinate-core-mandelbrot",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 10,
+            "centerRealStep": 0.0009765625
+          },
+          "first": {
+            "after": {
+              "wallMs": 11,
+              "gpuMs": 3.870129
+            },
+            "before": {
+              "wallMs": 10.899999856948853,
+              "gpuMs": 3.892346
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 4.699999809265137,
+                "gpuMs": 1.034103
+              },
+              "before": {
+                "wallMs": 5.599999904632568,
+                "gpuMs": 1.023896
+              }
+            },
+            {
+              "before": {
+                "wallMs": 5.200000047683716,
+                "gpuMs": 0.834616
+              },
+              "after": {
+                "wallMs": 4.299999952316284,
+                "gpuMs": 0.828907
+              }
+            },
+            {
+              "after": {
+                "wallMs": 4,
+                "gpuMs": 0.828575
+              },
+              "before": {
+                "wallMs": 4.900000095367432,
+                "gpuMs": 0.834699
+              }
+            },
+            {
+              "before": {
+                "wallMs": 8.099999904632568,
+                "gpuMs": 3.869304
+              },
+              "after": {
+                "wallMs": 6.700000047683716,
+                "gpuMs": 3.512578
+              }
+            },
+            {
+              "after": {
+                "wallMs": 6.900000095367432,
+                "gpuMs": 3.871347
+              },
+              "before": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 3.868388
+              }
+            },
+            {
+              "before": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 3.866681
+              },
+              "after": {
+                "wallMs": 6.800000190734863,
+                "gpuMs": 3.867764
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.099999904632568,
+                "gpuMs": 4.036107
+              },
+              "before": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 3.868948
+              }
+            },
+            {
+              "before": {
+                "wallMs": 8.100000143051147,
+                "gpuMs": 3.871656
+              },
+              "after": {
+                "wallMs": 6.8999998569488525,
+                "gpuMs": 3.868281
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.200000047683716,
+                "gpuMs": 3.869157
+              },
+              "before": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 3.870948
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 7.799999952316284,
+            "afterMs": 6.800000190734863,
+            "changePercent": -14.814818085302806
+          },
+          "gpu": {
+            "beforeMs": 3.868388,
+            "afterMs": 3.867764,
+            "changePercent": -0.04626773596545508
+          }
+        }
+      ]
+    }
+  },
+  "cpu": {
+    "options": {
+      "baseline": "HEAD",
+      "baselineSnapshot": "local/render-twenty-first.JykaG0/before",
+      "backends": [
+        "cpu"
+      ],
+      "cases": [
+        "deep-coordinate-core-cpu",
+        "deep-coordinate-core-anti",
+        "deep-core-direct-branch"
+      ],
+      "workload": 1,
+      "rounds": 5,
+      "warmup": 1,
+      "timeout": 600,
+      "json": true
+    },
+    "measurement": {
+      "chrome": "Chrome/159.0.8154.113",
+      "backend": "cpu",
+      "adapter": null,
+      "timestamps": false,
+      "results": [
+        {
+          "name": "deep-coordinate-core-cpu",
+          "settings": {
+            "width": 384,
+            "height": 216,
+            "maxIter": 32,
+            "center": {
+              "x": 0.5,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "8*c+0.3+z",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2
+          },
+          "first": {
+            "before": {
+              "wallMs": 464.2999999523163,
+              "gpuMs": null
+            },
+            "after": {
+              "wallMs": 292.40000009536743,
+              "gpuMs": null
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 296,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 443,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 440.5,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 287.09999990463257,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 285.80000019073486,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 439.59999990463257,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 439.5,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 288.40000009536743,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 286.39999985694885,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 437.40000009536743,
+                "gpuMs": null
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 439.59999990463257,
+            "afterMs": 287.09999990463257,
+            "changePercent": -34.52217654446632
+          },
+          "gpu": null
+        },
+        {
+          "name": "deep-coordinate-core-anti",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 384,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*(z-c)+c",
+            "z0Real": 0.1,
+            "z0Imag": 0.12,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "before": {
+              "wallMs": 156.5,
+              "gpuMs": null
+            },
+            "after": {
+              "wallMs": 155.90000009536743,
+              "gpuMs": null
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 156.20000004768372,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 156.39999985694885,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 155.40000009536743,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 155,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 155,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 155.09999990463257,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 154.79999995231628,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 154.60000014305115,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 154.59999990463257,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 156.70000004768372,
+                "gpuMs": null
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 155.40000009536743,
+            "afterMs": 155,
+            "changePercent": -0.12919884323433495
+          },
+          "gpu": null
+        },
+        {
+          "name": "deep-core-direct-branch",
+          "settings": {
+            "width": 25,
+            "height": 14,
+            "maxIter": 112,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.5*z+c,0.3*z+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": {
+            "after": {
+              "wallMs": 20,
+              "gpuMs": null
+            },
+            "before": {
+              "wallMs": 19.899999856948853,
+              "gpuMs": null
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 19,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 18.90000009536743,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 18.5,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 18.59999990463257,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 18.600000143051147,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 18.5,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 17.59999990463257,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 17.5,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 17.700000047683716,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 17.399999856948853,
+                "gpuMs": null
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 18.59999990463257,
+            "afterMs": 18.5,
+            "changePercent": -0.5376338986306184
+          },
+          "gpu": null
+        }
+      ]
+    }
+  },
+  "swiftShader": {
+    "options": {
+      "baseline": "HEAD",
+      "baselineSnapshot": "local/render-twenty-first.JykaG0/before",
+      "backends": [
+        "swift"
+      ],
+      "cases": [
+        "deep-coordinate-core-cold",
+        "deep-coordinate-core-julia",
+        "deep-coordinate-core-period",
+        "deep-coordinate-core-mandelbrot"
+      ],
+      "workload": 1,
+      "rounds": 3,
+      "warmup": 1,
+      "timeout": 600,
+      "json": true
+    },
+    "measurement": {
+      "chrome": "Chrome/159.0.8154.113",
+      "backend": "swift",
+      "adapter": {
+        "vendor": "google",
+        "architecture": "swiftshader",
+        "isFallbackAdapter": true
+      },
+      "timestamps": true,
+      "results": [
+        {
+          "name": "deep-coordinate-core-cold",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 10,
+            "centerRealStep": 0.0009765625
+          },
+          "first": {
+            "after": {
+              "wallMs": 135.90000009536743,
+              "gpuMs": 0.401417
+            },
+            "before": {
+              "wallMs": 125.5,
+              "gpuMs": 0.287125
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 11.200000047683716,
+                "gpuMs": 0.362417
+              },
+              "after": {
+                "wallMs": 8.5,
+                "gpuMs": 0.380125
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7,
+                "gpuMs": 0.358875
+              },
+              "before": {
+                "wallMs": 7.700000047683716,
+                "gpuMs": 0.324083
+              }
+            },
+            {
+              "before": {
+                "wallMs": 7.5,
+                "gpuMs": 0.39025
+              },
+              "after": {
+                "wallMs": 6.799999952316284,
+                "gpuMs": 0.366209
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 7.700000047683716,
+            "afterMs": 7,
+            "changePercent": -9.33333396911621
+          },
+          "gpu": {
+            "beforeMs": 0.362417,
+            "afterMs": 0.366209,
+            "changePercent": 4.886084262051726
+          }
+        },
+        {
+          "name": "deep-coordinate-core-julia",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": 0.1,
+            "juliaIm": 0.12,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 16,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": {
+            "before": {
+              "wallMs": 8,
+              "gpuMs": 0.367916
+            },
+            "after": {
+              "wallMs": 7.200000047683716,
+              "gpuMs": 0.401833
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 6.700000047683716,
+                "gpuMs": 0.326666
+              },
+              "before": {
+                "wallMs": 7.5,
+                "gpuMs": 0.304667
+              }
+            },
+            {
+              "before": {
+                "wallMs": 7.799999952316284,
+                "gpuMs": 0.32875
+              },
+              "after": {
+                "wallMs": 6.700000047683716,
+                "gpuMs": 0.376167
+              }
+            },
+            {
+              "after": {
+                "wallMs": 6.900000095367432,
+                "gpuMs": 0.361833
+              },
+              "before": {
+                "wallMs": 7.5,
+                "gpuMs": 0.399667
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 7.5,
+            "afterMs": 6.700000047683716,
+            "changePercent": -10.666666030883787
+          },
+          "gpu": {
+            "beforeMs": 0.32875,
+            "afterMs": 0.361833,
+            "changePercent": 7.220670436903243
+          }
+        },
+        {
+          "name": "deep-coordinate-core-period",
+          "settings": {
+            "width": 160,
+            "height": 120,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.45*z+c+0.00001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 16,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": {
+            "after": {
+              "wallMs": 37.19999980926514,
+              "gpuMs": 0.303834
+            },
+            "before": {
+              "wallMs": 36.200000047683716,
+              "gpuMs": 0.336917
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 7.900000095367432,
+                "gpuMs": 0.213542
+              },
+              "after": {
+                "wallMs": 7.6000001430511475,
+                "gpuMs": 0.216041
+              }
+            },
+            {
+              "after": {
+                "wallMs": 6.8999998569488525,
+                "gpuMs": 0.181375
+              },
+              "before": {
+                "wallMs": 8.299999952316284,
+                "gpuMs": 0.195625
+              }
+            },
+            {
+              "before": {
+                "wallMs": 7.5,
+                "gpuMs": 0.21
+              },
+              "after": {
+                "wallMs": 6.799999952316284,
+                "gpuMs": 0.242125
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 7.900000095367432,
+            "afterMs": 6.8999998569488525,
+            "changePercent": -9.33333396911621
+          },
+          "gpu": {
+            "beforeMs": 0.21,
+            "afterMs": 0.216041,
+            "changePercent": 1.170261587884358
+          }
+        },
+        {
+          "name": "deep-coordinate-core-mandelbrot",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 2500,
+            "center": {
+              "x": 0.1,
+              "y": 0.12
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStepBits": 10,
+            "centerRealStep": 0.0009765625
+          },
+          "first": {
+            "after": {
+              "wallMs": 80.79999995231628,
+              "gpuMs": 38.148917
+            },
+            "before": {
+              "wallMs": 83.10000014305115,
+              "gpuMs": 39.986375
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 45,
+                "gpuMs": 37.206166
+              },
+              "after": {
+                "wallMs": 46.200000047683716,
+                "gpuMs": 39.5425
+              }
+            },
+            {
+              "after": {
+                "wallMs": 44.90000009536743,
+                "gpuMs": 38.884459
+              },
+              "before": {
+                "wallMs": 47,
+                "gpuMs": 39.742458
+              }
+            },
+            {
+              "before": {
+                "wallMs": 45.5,
+                "gpuMs": 37.909833
+              },
+              "after": {
+                "wallMs": 49.799999952316284,
+                "gpuMs": 42.8295
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 45.5,
+            "afterMs": 46.200000047683716,
+            "changePercent": 2.666666772630477
+          },
+          "gpu": {
+            "beforeMs": 37.909833,
+            "afterMs": 39.5425,
+            "changePercent": 6.27942691004495
+          }
+        }
+      ]
+    }
+  },
+  "visibleUi": {
+    "chrome": "Chrome/159.0.8154.113",
+    "viewport": [
+      1000,
+      700
+    ],
+    "canvasScalePercent": 50,
+    "cases": [
+      {
+        "name": "deep-coordinate-core-cold",
+        "renderTimeMedianMs": {
+          "before": 28,
+          "after": 25
+        },
+        "pairs": [
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 34,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 27,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 26,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 25,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 30,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 25,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 28,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 26,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 28,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175,
+              "wheel": {
+                "ms": 12,
+                "submits": 1,
+                "colors": 1
+              }
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 25,
+              "backend": "WebGPU",
+              "colors": 1,
+              "submits": 1,
+              "needed": 1175,
+              "wheel": {
+                "ms": 13,
+                "submits": 1,
+                "colors": 1
+              }
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": 0
+          }
+        ]
+      },
+      {
+        "name": "deep-coordinate-nonuniform",
+        "renderTimeMedianMs": {
+          "before": 268,
+          "after": 272
+        },
+        "pairs": [
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 267,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 284,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 260,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 265,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 268,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 272,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 271,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 265,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 332,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345,
+              "wheel": {
+                "ms": 146,
+                "submits": 2,
+                "colors": 2
+              }
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 276,
+              "backend": "CPU",
+              "colors": 2,
+              "submits": 2,
+              "needed": 345,
+              "wheel": {
+                "ms": 133,
+                "submits": 2,
+                "colors": 2
+              }
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": 0
+          }
+        ]
+      },
+      {
+        "name": "deep-fold-permalink",
+        "renderTimeMedianMs": {
+          "before": 61,
+          "after": 54
+        },
+        "pairs": [
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 68,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 43,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 49,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 55,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 43,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 45,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 66,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 77,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": null
+          },
+          {
+            "before": {
+              "w": 290,
+              "h": 322,
+              "ms": 61,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83,
+              "wheel": {
+                "ms": 40,
+                "submits": 3,
+                "colors": 2825
+              }
+            },
+            "after": {
+              "w": 290,
+              "h": 322,
+              "ms": 54,
+              "backend": "WebGPU",
+              "colors": 2853,
+              "submits": 3,
+              "needed": 83,
+              "wheel": {
+                "ms": 35,
+                "submits": 3,
+                "colors": 2825
+              }
+            },
+            "rgbaDifferences": 0,
+            "wheelRgbaDifferences": 0
+          }
+        ]
+      }
+    ]
+  },
+  "parity": {
+    "chrome": "Chrome/159.0.8154.113",
+    "cases": 36,
+    "pixels": 1106464,
+    "directFixedPointSamples": 60,
+    "densitySamplesPerCase": 24,
+    "details": [
+      {
+        "id": "deep-coordinate-core",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-core-branch",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-core-branch",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-core-history",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-core-history",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-permalink",
+        "mode": "plain",
+        "ss": 0,
+        "w": 377,
+        "h": 440,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-permalink",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "extreme-fold-permalink",
+        "mode": "plain",
+        "ss": 0,
+        "w": 377,
+        "h": 440,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "extreme-fold-permalink",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-precision-edge-a",
+        "mode": "plain",
+        "ss": 0,
+        "w": 835,
+        "h": 440,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-precision-edge-a",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-precision-edge-b",
+        "mode": "plain",
+        "ss": 0,
+        "w": 835,
+        "h": 440,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-precision-edge-b",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "trap",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0,
+          "otData": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "period",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "rgba": 0,
+          "orbitPeriods": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "buddha",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          24,
+          24
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "anti",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          0,
+          0
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "trap",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0,
+          "otData": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "period",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "rgba": 0,
+          "orbitPeriods": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "buddha",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          24,
+          24
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "anti",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          0,
+          0
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "trap",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0,
+          "otData": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "period",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "rgba": 0,
+          "orbitPeriods": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "buddha",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          24,
+          24
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "anti",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          24,
+          24
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "trap",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": true,
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0,
+          "zreal": 0,
+          "zimag": 0,
+          "otData": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "period",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": true,
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "rgba": 0,
+          "orbitPeriods": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "buddha",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          10,
+          10
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "anti",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          10,
+          10
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      }
+    ]
+  },
+  "node": {
+    "passed": 162
+  },
+  "browserRegression": [
+    {
+      "suite": "/test/test.html?suite=gpu-resources",
+      "status": "PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, deep scratch reuse/concurrency/stop/recovery, compact/short deep period and Orbit Trap transfers, Orbit Trap bitmap capture and nearest-color parity"
+    },
+    {
+      "suite": "/test/test.html?suite=gpu-rendering-diagnostics",
+      "status": "PASS"
+    },
+    {
+      "suite": "/test/orbitPeriodGpuBrowserTests.html",
+      "status": "completed with per-case comparisons"
+    },
+    {
+      "suite": "/test/complexIterationBrowserTests.html",
+      "status": "PASS: complex-angle rotation, 72 formula values, and 1198 escape and Buddhabrot orbit checks (CPU/WebGPU)"
+    },
+    {
+      "suite": "/test/test.html?suite=buddhabrot-gpu-preview",
+      "status": "PASS: Float32 readback, completion: 3 previews, exact density; Float32 readback, Stop: 1 previews, exact density; integer readback, completion: 3 previews, exact density; integer readback, Stop: 1 previews, exact density; app canvas updates during finite GPU rendering; completion and Stop retain image and restore View; deep Worker GPU and CPU density parity"
+    },
+    {
+      "suite": "/test/test.html?suite=canvas-redraw&gpu=true",
+      "status": "PASS: Julia ON (WebGPU)"
+    },
+    {
+      "suite": "/test/test.html?suite=animation",
+      "status": "PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss"
+    }
+  ],
+  "rejectedTrials": {
+    "gpuSampleParallelism": {
+      "options": {
+        "baseline": "HEAD",
+        "baselineSnapshot": "local/render-twenty-first.JykaG0/before",
+        "backends": [
+          "native"
+        ],
+        "cases": [
+          "deep-candidate-tricorn-ss2",
+          "deep-candidate-polynomial-ss2",
+          "deep-ad-tail-normal-exp",
+          "deep-ad-tail-mixed",
+          "deep-smooth-ss",
+          "deep-inside-julia",
+          "deep-fold-permalink"
+        ],
+        "workload": 1,
+        "rounds": 7,
+        "warmup": 2,
+        "timeout": 600,
+        "json": true
+      },
+      "measurement": {
+        "chrome": "Chrome/159.0.8154.113",
+        "backend": "native",
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "isFallbackAdapter": false
+        },
+        "timestamps": true,
+        "results": [
+          {
+            "name": "deep-candidate-tricorn-ss2",
+            "settings": {
+              "width": 377,
+              "height": 440,
+              "maxIter": 1000,
+              "center": {
+                "x": -2,
+                "y": 0
+              },
+              "zoom": 10000000000000,
+              "zoomPower": 13,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "conj(z)^2+c",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 2
+            },
+            "first": {
+              "before": {
+                "wallMs": 130,
+                "gpuMs": 4.396782
+              },
+              "after": {
+                "wallMs": 59.90000009536743,
+                "gpuMs": 4.738784
+              }
+            },
+            "samples": [
+              {
+                "before": {
+                  "wallMs": 8.700000047683716,
+                  "gpuMs": 4.375242
+                },
+                "after": {
+                  "wallMs": 8.400000095367432,
+                  "gpuMs": 4.732461
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 8.799999952316284,
+                  "gpuMs": 4.73292
+                },
+                "before": {
+                  "wallMs": 8.5,
+                  "gpuMs": 4.381525
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 7.5,
+                  "gpuMs": 4.385607
+                },
+                "after": {
+                  "wallMs": 7.800000190734863,
+                  "gpuMs": 4.732336
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 7.800000190734863,
+                  "gpuMs": 4.736419
+                },
+                "before": {
+                  "wallMs": 7.599999904632568,
+                  "gpuMs": 4.382273
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 7.200000047683716,
+                  "gpuMs": 4.374024
+                },
+                "after": {
+                  "wallMs": 8.199999809265137,
+                  "gpuMs": 4.737337
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 8,
+                  "gpuMs": 4.73042
+                },
+                "before": {
+                  "wallMs": 7.599999904632568,
+                  "gpuMs": 4.382358
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 7.599999904632568,
+                  "gpuMs": 4.391357
+                },
+                "after": {
+                  "wallMs": 8.599999904632568,
+                  "gpuMs": 4.804571
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 7.599999904632568,
+              "afterMs": 8.199999809265137,
+              "changePercent": 4.000002543131509
+            },
+            "gpu": {
+              "beforeMs": 4.382273,
+              "afterMs": 4.73292,
+              "changePercent": 8.081331309117434
+            }
+          },
+          {
+            "name": "deep-candidate-polynomial-ss2",
+            "settings": {
+              "width": 320,
+              "height": 180,
+              "maxIter": 1000,
+              "center": {
+                "x": -1.75,
+                "y": 0
+              },
+              "zoom": 10000000000000,
+              "zoomPower": 13,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "z*z+2*c+0.5",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 2
+            },
+            "first": {
+              "after": {
+                "wallMs": 38.299999952316284,
+                "gpuMs": 0.314735
+              },
+              "before": {
+                "wallMs": 33.59999990463257,
+                "gpuMs": 0.202324
+              }
+            },
+            "samples": [
+              {
+                "after": {
+                  "wallMs": 1.2000000476837158,
+                  "gpuMs": 0.314486
+                },
+                "before": {
+                  "wallMs": 0.9000000953674316,
+                  "gpuMs": 0.196741
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 1.0999999046325684,
+                  "gpuMs": 0.197324
+                },
+                "after": {
+                  "wallMs": 1.2999999523162842,
+                  "gpuMs": 0.319027
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.1999998092651367,
+                  "gpuMs": 0.314236
+                },
+                "before": {
+                  "wallMs": 1,
+                  "gpuMs": 0.198991
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 0.7000000476837158,
+                  "gpuMs": 0.196828
+                },
+                "after": {
+                  "wallMs": 0.7999999523162842,
+                  "gpuMs": 0.119706
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 0.6999998092651367,
+                  "gpuMs": 0.119705
+                },
+                "before": {
+                  "wallMs": 0.5999999046325684,
+                  "gpuMs": 0.06754
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 0.5,
+                  "gpuMs": 0.067622
+                },
+                "after": {
+                  "wallMs": 0.6999998092651367,
+                  "gpuMs": 0.107496
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 0.9000000953674316,
+                  "gpuMs": 0.107621
+                },
+                "before": {
+                  "wallMs": 0.6000001430511475,
+                  "gpuMs": 0.067581
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 0.7000000476837158,
+              "afterMs": 0.9000000953674316,
+              "changePercent": 19.999980926513672
+            },
+            "gpu": {
+              "beforeMs": 0.196741,
+              "afterMs": 0.119706,
+              "changePercent": 59.24742161258341
+            }
+          },
+          {
+            "name": "deep-ad-tail-normal-exp",
+            "settings": {
+              "width": 160,
+              "height": 90,
+              "maxIter": 1000,
+              "center": {
+                "x": 0,
+                "y": 0
+              },
+              "zoom": 1e+45,
+              "zoomPower": 45,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "2*z-(0.3+0.2i)+c+0*|n|",
+              "z0Real": 0.3,
+              "z0Imag": 0.2,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 2
+            },
+            "first": {
+              "after": {
+                "wallMs": 80.80000019073486,
+                "gpuMs": 1.928066
+              },
+              "before": {
+                "wallMs": 12.399999856948853,
+                "gpuMs": 1.317251
+              }
+            },
+            "samples": [
+              {
+                "after": {
+                  "wallMs": 3.700000047683716,
+                  "gpuMs": 1.931733
+                },
+                "before": {
+                  "wallMs": 2.5999999046325684,
+                  "gpuMs": 1.318543
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 2.5999999046325684,
+                  "gpuMs": 1.314626
+                },
+                "after": {
+                  "wallMs": 2.700000047683716,
+                  "gpuMs": 1.544245
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 2.299999952316284,
+                  "gpuMs": 1.029093
+                },
+                "before": {
+                  "wallMs": 1.7000000476837158,
+                  "gpuMs": 0.282658
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 1.2000000476837158,
+                  "gpuMs": 0.282116
+                },
+                "after": {
+                  "wallMs": 1.7000000476837158,
+                  "gpuMs": 0.412321
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.0999999046325684,
+                  "gpuMs": 0.412322
+                },
+                "before": {
+                  "wallMs": 1.5999999046325684,
+                  "gpuMs": 0.281741
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 1.5,
+                  "gpuMs": 0.282867
+                },
+                "after": {
+                  "wallMs": 1.3999998569488525,
+                  "gpuMs": 0.411946
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.5,
+                  "gpuMs": 0.412279
+                },
+                "before": {
+                  "wallMs": 0.8999998569488525,
+                  "gpuMs": 0.281575
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 1.5999999046325684,
+              "afterMs": 1.7000000476837158,
+              "changePercent": 35.29411104723674
+            },
+            "gpu": {
+              "beforeMs": 0.282658,
+              "afterMs": 0.412322,
+              "changePercent": 46.347886889022185
+            }
+          },
+          {
+            "name": "deep-ad-tail-mixed",
+            "settings": {
+              "width": 160,
+              "height": 90,
+              "maxIter": 1000,
+              "center": {
+                "x": 0,
+                "y": 0
+              },
+              "zoom": 1e+100,
+              "zoomPower": 100,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "2*z-(0.3+0.2i)+c+0*|n|",
+              "z0Real": 0.3,
+              "z0Imag": 0.2,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 2
+            },
+            "first": {
+              "before": {
+                "wallMs": 11.400000095367432,
+                "gpuMs": 0.283533
+              },
+              "after": {
+                "wallMs": 83.79999995231628,
+                "gpuMs": 1.971774
+              }
+            },
+            "samples": [
+              {
+                "before": {
+                  "wallMs": 2.5,
+                  "gpuMs": 1.316292
+                },
+                "after": {
+                  "wallMs": 3.3000001907348633,
+                  "gpuMs": 1.95869
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.5,
+                  "gpuMs": 0.445735
+                },
+                "before": {
+                  "wallMs": 1.1999998092651367,
+                  "gpuMs": 0.294908
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 1,
+                  "gpuMs": 0.281741
+                },
+                "after": {
+                  "wallMs": 1.1999998092651367,
+                  "gpuMs": 0.41782
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.7000000476837158,
+                  "gpuMs": 0.433987
+                },
+                "before": {
+                  "wallMs": 1.2999999523162842,
+                  "gpuMs": 0.310866
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 1.3000001907348633,
+                  "gpuMs": 0.310157
+                },
+                "after": {
+                  "wallMs": 1.5,
+                  "gpuMs": 0.444278
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.2000000476837158,
+                  "gpuMs": 0.418738
+                },
+                "before": {
+                  "wallMs": 1,
+                  "gpuMs": 0.281616
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 0.8999998569488525,
+                  "gpuMs": 0.281576
+                },
+                "after": {
+                  "wallMs": 1.2000000476837158,
+                  "gpuMs": 0.418278
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 1.1999998092651367,
+              "afterMs": 1.5,
+              "changePercent": 25.000019868218093
+            },
+            "gpu": {
+              "beforeMs": 0.294908,
+              "afterMs": 0.433987,
+              "changePercent": 48.54888200698924
+            }
+          },
+          {
+            "name": "deep-smooth-ss",
+            "settings": {
+              "width": 160,
+              "height": 90,
+              "maxIter": 256,
+              "center": {
+                "x": 0,
+                "y": 0.5
+              },
+              "zoom": 1e+45,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "z^2+2*c",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 2
+            },
+            "first": {
+              "after": {
+                "wallMs": 49.60000014305115,
+                "gpuMs": 2.463878
+              },
+              "before": {
+                "wallMs": 9.399999856948853,
+                "gpuMs": 3.081371
+              }
+            },
+            "samples": [
+              {
+                "after": {
+                  "wallMs": 4.599999904632568,
+                  "gpuMs": 2.988912
+                },
+                "before": {
+                  "wallMs": 2.4000000953674316,
+                  "gpuMs": 0.683365
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 2.1999998092651367,
+                  "gpuMs": 0.672573
+                },
+                "after": {
+                  "wallMs": 1.9000000953674316,
+                  "gpuMs": 0.642281
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.7999999523162842,
+                  "gpuMs": 0.639533
+                },
+                "before": {
+                  "wallMs": 1.8999998569488525,
+                  "gpuMs": 0.672322
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 2.200000047683716,
+                  "gpuMs": 0.687908
+                },
+                "after": {
+                  "wallMs": 1.5999999046325684,
+                  "gpuMs": 0.64024
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.7999999523162842,
+                  "gpuMs": 0.644199
+                },
+                "before": {
+                  "wallMs": 1.7999999523162842,
+                  "gpuMs": 0.660364
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 1.7999999523162842,
+                  "gpuMs": 0.652823
+                },
+                "after": {
+                  "wallMs": 1.7999999523162842,
+                  "gpuMs": 0.648658
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.7999999523162842,
+                  "gpuMs": 0.644157
+                },
+                "before": {
+                  "wallMs": 1.8999998569488525,
+                  "gpuMs": 0.658613
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 1.8999998569488525,
+              "afterMs": 1.7999999523162842,
+              "changePercent": -5.263153271661558
+            },
+            "gpu": {
+              "beforeMs": 0.672322,
+              "afterMs": 0.644157,
+              "changePercent": -2.447892374508598
+            }
+          },
+          {
+            "name": "deep-inside-julia",
+            "settings": {
+              "width": 160,
+              "height": 90,
+              "maxIter": 1000,
+              "center": {
+                "x": 0.1,
+                "y": 0.12
+              },
+              "zoom": 10000000000000,
+              "zoomPower": 13,
+              "escapeRadius": 4,
+              "fractalType": "julia-custom",
+              "iterationFunction": "0.65*sin(z)+c",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": 0.1,
+              "juliaIm": 0.12,
+              "smooth": true,
+              "supersampling": 2
+            },
+            "first": {
+              "before": {
+                "wallMs": 9.400000095367432,
+                "gpuMs": 0.007709
+              },
+              "after": {
+                "wallMs": 39.200000047683716,
+                "gpuMs": 0.026042
+              }
+            },
+            "samples": [
+              {
+                "before": {
+                  "wallMs": 0.2999999523162842,
+                  "gpuMs": 0.033041
+                },
+                "after": {
+                  "wallMs": 0.5,
+                  "gpuMs": 0.060708
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 0.39999985694885254,
+                  "gpuMs": 0.060457
+                },
+                "before": {
+                  "wallMs": 0.5,
+                  "gpuMs": 0.032958
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 0.40000009536743164,
+                  "gpuMs": 0.033041
+                },
+                "after": {
+                  "wallMs": 0.5,
+                  "gpuMs": 0.063458
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 0.39999985694885254,
+                  "gpuMs": 0.060832
+                },
+                "before": {
+                  "wallMs": 0.39999985694885254,
+                  "gpuMs": 0.032791
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 0.5999999046325684,
+                  "gpuMs": 0.033125
+                },
+                "after": {
+                  "wallMs": 0.5,
+                  "gpuMs": 0.064374
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 0.5,
+                  "gpuMs": 0.060624
+                },
+                "before": {
+                  "wallMs": 0.5,
+                  "gpuMs": 0.035583
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 0.5,
+                  "gpuMs": 0.032666
+                },
+                "after": {
+                  "wallMs": 0.40000009536743164,
+                  "gpuMs": 0.063458
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 0.5,
+              "afterMs": 0.5,
+              "changePercent": 0
+            },
+            "gpu": {
+              "beforeMs": 0.033041,
+              "afterMs": 0.060832,
+              "changePercent": 85.51431795309688
+            }
+          },
+          {
+            "name": "deep-fold-permalink",
+            "settings": {
+              "width": 377,
+              "height": 440,
+              "maxIter": 1000,
+              "center": {
+                "x": -0.22803571524189445,
+                "y": -0.7067470612428796
+              },
+              "zoom": 1.7130766738892052e+21,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "(Re(z) - i*|Im(z)|)^2 + c",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 0
+            },
+            "first": {
+              "before": {
+                "wallMs": 42.700000047683716,
+                "gpuMs": 20.356607
+              },
+              "after": {
+                "wallMs": 30.5,
+                "gpuMs": 20.36819
+              }
+            },
+            "samples": [
+              {
+                "before": {
+                  "wallMs": 26.09999990463257,
+                  "gpuMs": 20.441354
+                },
+                "after": {
+                  "wallMs": 25.59999990463257,
+                  "gpuMs": 20.410563
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 25.300000190734863,
+                  "gpuMs": 20.436064
+                },
+                "before": {
+                  "wallMs": 25.5,
+                  "gpuMs": 20.374565
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 25.59999990463257,
+                  "gpuMs": 20.398564
+                },
+                "after": {
+                  "wallMs": 25.299999952316284,
+                  "gpuMs": 20.41652
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 25.299999952316284,
+                  "gpuMs": 20.424231
+                },
+                "before": {
+                  "wallMs": 25.200000047683716,
+                  "gpuMs": 20.403146
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 25.5,
+                  "gpuMs": 20.481646
+                },
+                "after": {
+                  "wallMs": 25.40000009536743,
+                  "gpuMs": 20.332647
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 24.899999856948853,
+                  "gpuMs": 20.427147
+                },
+                "before": {
+                  "wallMs": 25.200000047683716,
+                  "gpuMs": 20.377563
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 24.899999856948853,
+                  "gpuMs": 20.35944
+                },
+                "after": {
+                  "wallMs": 27.40000009536743,
+                  "gpuMs": 20.373479
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 25.5,
+              "afterMs": 25.300000190734863,
+              "changePercent": -0.7843129775103375
+            },
+            "gpu": {
+              "beforeMs": 20.398564,
+              "afterMs": 20.41652,
+              "changePercent": 0.08802580416933381
+            }
+          }
+        ]
+      }
+    },
+    "mappedReadbackReuse": {
+      "options": {
+        "baseline": "HEAD",
+        "baselineSnapshot": "local/render-twenty-first.JykaG0/before-map",
+        "backends": [
+          "native"
+        ],
+        "cases": [
+          "deep-coordinate-full-trap",
+          "deep-coordinate-full-period",
+          "deep-coordinate-core-trap",
+          "deep-anti-buddhabrot"
+        ],
+        "workload": 1,
+        "rounds": 5,
+        "warmup": 1,
+        "timeout": 600,
+        "json": true
+      },
+      "measurement": {
+        "chrome": "Chrome/159.0.8154.113",
+        "backend": "native",
+        "adapter": {
+          "vendor": "apple",
+          "architecture": "metal-3",
+          "isFallbackAdapter": false
+        },
+        "timestamps": true,
+        "results": [
+          {
+            "name": "deep-coordinate-full-trap",
+            "settings": {
+              "width": 160,
+              "height": 90,
+              "maxIter": 768,
+              "center": {
+                "x": 0.1,
+                "y": 0.12
+              },
+              "zoom": 10000000000000,
+              "zoomPower": 13,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "0.45*z+c+0.00001*n",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 0,
+              "trapSpec": {
+                "mode": "distance_average",
+                "shape": "ring",
+                "size": 0.5
+              }
+            },
+            "first": {
+              "before": {
+                "wallMs": 205.60000014305115,
+                "gpuMs": 4.127205
+              },
+              "after": {
+                "wallMs": 189.79999995231628,
+                "gpuMs": 4.15877
+              }
+            },
+            "samples": [
+              {
+                "after": {
+                  "wallMs": 199.20000004768372,
+                  "gpuMs": 4.253038
+                },
+                "before": {
+                  "wallMs": 205.79999995231628,
+                  "gpuMs": 4.236436
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 212.60000014305115,
+                  "gpuMs": 4.228145
+                },
+                "after": {
+                  "wallMs": 194.09999990463257,
+                  "gpuMs": 4.269518
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 196.90000009536743,
+                  "gpuMs": 4.250225
+                },
+                "before": {
+                  "wallMs": 204,
+                  "gpuMs": 4.056812
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 207.80000019073486,
+                  "gpuMs": 4.30781
+                },
+                "after": {
+                  "wallMs": 195.90000009536743,
+                  "gpuMs": 4.257893
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 194.40000009536743,
+                  "gpuMs": 4.180772
+                },
+                "before": {
+                  "wallMs": 203.10000014305115,
+                  "gpuMs": 4.223936
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 205.79999995231628,
+              "afterMs": 195.90000009536743,
+              "changePercent": -4.283604156354492
+            },
+            "gpu": {
+              "beforeMs": 4.228145,
+              "afterMs": 4.253038,
+              "changePercent": 0.39188600984412236
+            }
+          },
+          {
+            "name": "deep-coordinate-full-period",
+            "settings": {
+              "width": 320,
+              "height": 180,
+              "maxIter": 768,
+              "center": {
+                "x": 0.1,
+                "y": 0.12
+              },
+              "zoom": 10000000000000,
+              "zoomPower": 13,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "0.45*z+c+0.00001*n",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 2
+            },
+            "first": {
+              "after": {
+                "wallMs": 905,
+                "gpuMs": 31.838681
+              },
+              "before": {
+                "wallMs": 929.9000000953674,
+                "gpuMs": 31.866219
+              }
+            },
+            "samples": [
+              {
+                "before": {
+                  "wallMs": 930.9000000953674,
+                  "gpuMs": 31.996431
+                },
+                "after": {
+                  "wallMs": 903.8000001907349,
+                  "gpuMs": 31.885392
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 902.7000000476837,
+                  "gpuMs": 31.825802
+                },
+                "before": {
+                  "wallMs": 942.7000000476837,
+                  "gpuMs": 31.886885
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 1064.5,
+                  "gpuMs": 31.84247
+                },
+                "after": {
+                  "wallMs": 1009.4000000953674,
+                  "gpuMs": 31.801847
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 999.0999999046326,
+                  "gpuMs": 31.864804
+                },
+                "before": {
+                  "wallMs": 938.5,
+                  "gpuMs": 31.864181
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 936.1999998092651,
+                  "gpuMs": 31.86176
+                },
+                "after": {
+                  "wallMs": 900,
+                  "gpuMs": 31.887182
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 938.5,
+              "afterMs": 903.8000001907349,
+              "changePercent": -3.866695131023312
+            },
+            "gpu": {
+              "beforeMs": 31.864181,
+              "afterMs": 31.864804,
+              "changePercent": -0.12757490232384594
+            }
+          },
+          {
+            "name": "deep-coordinate-core-trap",
+            "settings": {
+              "width": 160,
+              "height": 90,
+              "maxIter": 2500,
+              "center": {
+                "x": 0.1,
+                "y": 0.12
+              },
+              "zoom": null,
+              "zoomPower": 350,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "0.45*z+c+0.00001*n",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 0,
+              "trapSpec": {
+                "mode": "distance_closest",
+                "shape": "ring",
+                "size": 0.5
+              },
+              "centerRealStepBits": 16,
+              "centerRealStep": 1.52587890625e-05
+            },
+            "first": {
+              "before": {
+                "wallMs": 12.399999856948853,
+                "gpuMs": 0.008666
+              },
+              "after": {
+                "wallMs": 8,
+                "gpuMs": 0.00875
+              }
+            },
+            "samples": [
+              {
+                "after": {
+                  "wallMs": 8.400000095367432,
+                  "gpuMs": 0.009333
+                },
+                "before": {
+                  "wallMs": 6.400000095367432,
+                  "gpuMs": 0.008667
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 4.700000047683716,
+                  "gpuMs": 0.008458
+                },
+                "after": {
+                  "wallMs": 4.599999904632568,
+                  "gpuMs": 0.00875
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 4.200000047683716,
+                  "gpuMs": 0.009291
+                },
+                "before": {
+                  "wallMs": 4.200000047683716,
+                  "gpuMs": 0.008832
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 4.200000047683716,
+                  "gpuMs": 0.009125
+                },
+                "after": {
+                  "wallMs": 4.099999904632568,
+                  "gpuMs": 0.009083
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 4,
+                  "gpuMs": 0.008667
+                },
+                "before": {
+                  "wallMs": 4.200000047683716,
+                  "gpuMs": 0.008667
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 4.200000047683716,
+              "afterMs": 4.200000047683716,
+              "changePercent": -2.127662596523383
+            },
+            "gpu": {
+              "beforeMs": 0.008667,
+              "afterMs": 0.009083,
+              "changePercent": 3.4523528020808714
+            }
+          },
+          {
+            "name": "deep-anti-buddhabrot",
+            "settings": {
+              "width": 160,
+              "height": 90,
+              "maxIter": 256,
+              "center": {
+                "x": 1,
+                "y": 0
+              },
+              "zoom": 1e+45,
+              "escapeRadius": 4,
+              "fractalType": "custom",
+              "iterationFunction": "c",
+              "z0Real": 0,
+              "z0Imag": 0,
+              "juliaRe": -0.7,
+              "juliaIm": 0,
+              "smooth": true,
+              "supersampling": 0,
+              "samples": 1024,
+              "sampleSeed": 464367618,
+              "mode": "antibuddha",
+              "buddhaBandMode": "perPoint",
+              "paletteName": "Preset-05",
+              "samplingRange": "current"
+            },
+            "first": {
+              "before": {
+                "wallMs": 1.7000000476837158,
+                "gpuMs": 0.010208
+              },
+              "after": {
+                "wallMs": 1.4000000953674316,
+                "gpuMs": 0.010125
+              }
+            },
+            "samples": [
+              {
+                "after": {
+                  "wallMs": 0.8000001907348633,
+                  "gpuMs": 0.009374
+                },
+                "before": {
+                  "wallMs": 0.8999998569488525,
+                  "gpuMs": 0.010249
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 0.7999999523162842,
+                  "gpuMs": 0.009833
+                },
+                "after": {
+                  "wallMs": 0.7999999523162842,
+                  "gpuMs": 0.009457
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 1.5,
+                  "gpuMs": 0.01
+                },
+                "before": {
+                  "wallMs": 1,
+                  "gpuMs": 0.01
+                }
+              },
+              {
+                "before": {
+                  "wallMs": 0.7999999523162842,
+                  "gpuMs": 0.01
+                },
+                "after": {
+                  "wallMs": 0.7999999523162842,
+                  "gpuMs": 0.010167
+                }
+              },
+              {
+                "after": {
+                  "wallMs": 0.9000000953674316,
+                  "gpuMs": 0.010083
+                },
+                "before": {
+                  "wallMs": 0.5999999046325684,
+                  "gpuMs": 0.009833
+                }
+              }
+            ],
+            "wall": {
+              "beforeMs": 0.7999999523162842,
+              "afterMs": 0.8000001907348633,
+              "changePercent": 0
+            },
+            "gpu": {
+              "beforeMs": 0.01,
+              "afterMs": 0.01,
+              "changePercent": 0
+            }
+          }
+        ]
+      }
+    }
+  }
+}

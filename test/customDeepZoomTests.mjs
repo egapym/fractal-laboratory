@@ -11,7 +11,7 @@ import { boundedInputLimit, buildBla, makeDelta, orbitStaysInside, perturbationP
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from '../customQuadraticGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { compileIterationToWGSL } from '../wgslCompiler.mjs'
-import { FxP } from '../fxp.mjs'
+import { FxP, toNumber } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -189,6 +189,47 @@ test('双曲線関数は正負の指数を別々に計算したときと同じ�
       }
     }
     assert.throws(() => functions['Math.sinh'](-BigInt(bits + 1026) * ln2), RangeError)
+  }
+})
+
+test('固定小数点の変換は符号と2進桁境界の丸めを維持する', () => {
+  const reference = (value, scale) => {
+    const magnitude = value < 0n ? -value : value
+    const leading = Math.max(0, magnitude.toString(2).length - 513)
+    return Number(value >> BigInt(leading)) * 2 ** (leading - scale)
+  }
+  for (const size of [0, 1, 53, 54, 511, 512, 513, 514, 1023, 1024, 1162, 1661, 4096]) {
+    const power = 1n << BigInt(size)
+    const half = power >> 53n
+    for (const value of [power - 1n, power, power + 1n, power + half - 1n, power + half, power + half + 1n]) {
+      for (const sign of [1n, -1n]) {
+        for (const scale of [-2048, 0, size - 1024, size, size + 1022, size + 1074, size + 1075]) {
+          assert.ok(Object.is(toNumber(sign * value, scale), reference(sign * value, scale)))
+        }
+      }
+    }
+  }
+})
+
+test('画素座標の再利用はタイル位置、標本の丸め、虚数軸の符号を維持する', () => {
+  const inner = scene('z*z+c+0.01*n', 0.12, -0.48)
+  for (const supersampling of [0, 2, 8, 32]) {
+    for (const xOffset of [-13, 0, 11]) {
+      const task = { ...inner, xOffset, yOffset: -7, w: 53, h: 37, frameWidth: 77, frameHeight: 59, supersampling, precision: 1220, requiredPrecision: 1160 }
+      const deep = new CustomDeepZoom({ ...task, directOnly: true }, context.shouldStop)
+      const denominator = 2 * (supersampling || 1)
+      const d = BigInt(denominator)
+      const [x0,y0] = task.frameTopLeft.map(v => v.withScale(deep.precision).bigInt)
+      const [x1,y1] = task.frameBottomRight.map(v => v.withScale(deep.precision).bigInt)
+      const points = [[0,0], [11.25, 12.75], [3 / 16, 12.75], [37.5, -0.5], [51.96875, 35.03125]]
+      for (const [x, y] of [...points, ...points, ...points.slice().reverse()]) {
+        assert.deepEqual(deep.coordinate(x, y), [
+          x0 + (x1 - x0) * BigInt(Math.round((x + xOffset) * denominator)) / (77n * d),
+          -y0 + (y0 - y1) * BigInt(Math.round((y - 7) * denominator)) / (59n * d),
+        ])
+      }
+      assert.ok(deep.coordinateCache.every((axis) => axis.size > 0))
+    }
   }
 })
 

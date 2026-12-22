@@ -121,6 +121,10 @@ export class CustomDeepZoom {
     this.references = []
     this.preparations = cachedFormula.preparations
     this.extended = task.requiredPrecision > CPU_DELTA_BITS
+    if (this.extended) {
+      this.coordinateReads = 0
+      this.coordinate = this.reusableCoordinate
+    }
     if (task.directOnly || (this.extended && !gpu)) return
     if (gpu) {
       // 固定小数点の段階で小数点を移してから仮数を取り出す。極小値と巨大な倍率の積を作らない。
@@ -279,6 +283,34 @@ export class CustomDeepZoom {
       (p, i) =>
         this.origin[i] + (this.span[i] * BigInt(Math.round(p * denominator))) / BigInt(this.size[i] * denominator),
     )
+  }
+
+  reusableCoordinate(x, y) {
+    const cache = this.coordinateCache
+    if (cache) return [
+      this.coordinateAxis(cache[0], 0, x + this.task.xOffset),
+      this.coordinateAxis(cache[1], 1, y + this.task.yOffset),
+    ]
+    // 倍精度の差分が使えない倍率で画素を繰り返し直接計算する場合だけ表を確保する。
+    if (++this.coordinateReads === 8) {
+      this.coordinateCacheLimit = Math.min(4096, Math.floor(2 ** 21 / this.precision))
+      if (this.coordinateCacheLimit > 0) {
+        this.coordinateScale = 2 * (this.task.supersampling || 1)
+        this.coordinateDivisors = this.size.map((value) => BigInt(value * this.coordinateScale))
+        this.coordinateCache = [new Map(), new Map()]
+      }
+    }
+    return CustomDeepZoom.prototype.coordinate.call(this, x, y)
+  }
+
+  coordinateAxis(cache, axis, pixel) {
+    const index = Math.round(pixel * this.coordinateScale)
+    const previous = cache.get(index)
+    if (previous !== undefined) return previous
+    // 絶対座標の丸めと符号付きの整数除算は従来と同じ。深い精度では保持点数も絞る。
+    const value = this.origin[axis] + (this.span[axis] * BigInt(index)) / this.coordinateDivisors[axis]
+    if (cache.size < this.coordinateCacheLimit) cache.set(index, value)
+    return value
   }
 
   frame(x, y) {

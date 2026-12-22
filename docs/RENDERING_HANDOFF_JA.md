@@ -1,8 +1,38 @@
 # カスタム関数の高速描画 引き継ぎメモ
 
-2026-12-23 第 20 追試。特殊関数を含む深い画角の参照準備を短縮した。GPU のシェーダー精度、収束域境界での CPU への切り替え、描画結果は従来どおり。全式・全モード・全倍率での同速は未達。
+2026-12-23 第 21 追試。ディープズーム共通の固定小数点変換と画素座標の復元を短縮した。GPU の判定・配色・CPU 退避は従来どおり。全式・全モード・全倍率での同速は未達。
 
 目標は、カスタム式でも通常 Mandelbrot に近い速度で、通常描画、Julia、Orbit Trap、Orbit Period、Buddhabrot とその派生モードを深い倍率まで使えるようにすること。速度を優先する。非発散領域の誤判定、未完了フレーム、CPU への意図しない切り替えは独立に検査し、Smooth や最終色の差も記録する。任意の式・座標・モードでの同速や完全一致は未達。
+
+## 第 21 追試：ディープズーム共通の座標と参照値（基準 88d5552）
+
+### 仮説と採用範囲
+
+- 通常式・Julia・Orbit Trap・Orbit Period・Buddhabrot を横断して計測すると、深い安定画角では GPU の計算より、BigInt の参照軌道を倍精度へ戻す CPU 準備が支配的だった。`fxp.mjs` は必要なときだけ16進の先頭桁と桁数からシフト量を求め、小さい整数ではビット長を測らない。既存の符号付き整数シフトと倍精度への丸めはそのまま。通常 Mandelbrot の深い参照計算にも適用される。
+- `customDeepZoom.mjs` の画素別直接計算は、同じ列・行のサブピクセル座標を何度も整数除算していた。倍精度で差分を保持できない範囲（既存の必要精度 > 949 bit）で、座標を複数回求めるときだけ2軸の短い表を作る。タイルの起点、負方向の除算、SS を含む同じ整数比を保ち、精度に応じて保持点数を制限する。GPU のシェーダー、収束境界での退避、モード条件は変更しない。
+- GPU の 2×2 SS を標本ごとにレーンへ分ける試作は Tricorn 7.6 → 8.2 ms、混在する線形式 1.2 → 1.5 ms で不採用。読み戻し済みの軌道を複製しない試作は、強制全軌道で 205.8 → 195.9 ms、周期 938.5 → 903.8 ms だったが、通常選択の Trap と Anti ではほぼ変わらず、マッピング期間の変更を採らなかった。CPU の密度投影を除算からシフトに替える試作にも明確な短縮はなかった。
+
+### 変更前後
+
+Apple M5、Chrome 159.0.8154.113、Metal。通常・Julia・Orbit Trap は 160×90、Orbit Period は 160×120、2,500 反復。2 対のウォームアップ後 9 対の中央値。完了は参照準備・読み戻し・補正込み、Canvas 合成は含まない。「新しい中心」は 1 対ごとに実部を 2⁻¹⁰ ずらし、近傍の参照を使わない条件。式は `0.45*z+c+0.00001*n`。通常描画と Mandelbrot は中心移動を一致させた別取り直し、他のモードは実装を絞る前の広い計測から、同じ座標変換経路の結果。
+
+| 条件 | 完了（ms） | GPU 計算（ms） |
+| --- | ---: | ---: |
+| 10³⁵⁰ 倍、通常・新しい中心 | 5.0 → 4.2 | 0.016 → 0.016 |
+| 10³⁵⁰ 倍、Julia | 4.8 → 4.0 | 0.016 → 0.016 |
+| 10³⁵⁰ 倍、Orbit Period | 4.8 → 4.0 | 0.010 → 0.010 |
+| 10³⁵⁰ 倍、Orbit Trap | 4.7 → 3.9 | 0.009 → 0.009 |
+| 10³⁵⁰ 倍、Buddhabrot 基準準備・軌道投影 | 8.6 → 8.1 | 0.785 → 0.782 |
+| 同画角・同じ中心移動・同反復数の通常 Mandelbrot | 7.8 → 6.8 | 3.868 → 3.868 |
+
+- 10¹³ 倍の同式と過去4つの折り返しリンクは実質維持。10⁴⁵ 倍の Anti-Buddhabrot に明確な改善はない。10³⁵⁰ 倍のCPU直接描画（384×216、SS 2×2、早期脱出式）は5対で 439.6 → 287.1 ms。基準と同じ整数座標を使う。SwiftShader の 3 対は通常 7.7 → 7.0 ms、Julia 7.5 → 6.7 ms、Orbit Period 7.9 → 6.9 ms。ユーザーの具体的な画角をこのCPU計測へ流用したわけではない。
+- Mac版Chromeの実アプリは 1000×700、Canvas 50%（290×322）、各5対。Render time は超深度の通常描画 28 → 25 ms、両版ともCPUへ戻った多色分岐 268 → 272 ms。旧折り返しリンクを含め15対とホイール後3枚のCanvas RGBAが全画素一致。Metal 36条件・1,106,464画素、60点の固定小数点CPU直接計算、密度の同一標本の訪問数と密度配列を照合し差はなかった。Node.js 162件、GPUリソース・描画診断・周期・複素反復・Buddhabrot・Canvas・アニメーションのChrome回帰を確認した。非一様な境界での CPU 退避と高精度補正、全軌道転送が必要な配色、GPU で訪問結果が確定しない密度、履歴・特殊関数で全般的に通常 Mandelbrot と同速にはなっていない。他の物理 GPU・Safari・モバイルは未確認。
+
+### 再現
+
+`node test/renderPerformanceBenchmark.mjs --baseline 88d5552 --backend native --cases deep-coordinate-core,deep-coordinate-core-cold,deep-coordinate-core-julia,deep-coordinate-core-period,deep-coordinate-core-trap,deep-coordinate-core-buddha,deep-anti-buddhabrot,deep-coordinate-core-short,deep-coordinate-core-mandelbrot,deep-fold-permalink,extreme-fold-permalink,deep-fold-precision-edge-a,deep-fold-precision-edge-b --warmup 2 --rounds 9`
+
+CPU 直接描画は `--backend cpu --cases deep-coordinate-core-cpu,deep-coordinate-core-anti,deep-core-direct-branch --warmup 1 --rounds 5`。[第21追試の記録](benchmarks/rendering-common-coordinates-2026-12-23.json) に各対と画像差を保存した。
 
 ## 第 20 追試：特殊関数の高精度参照準備（基準 75a1a37）
 
