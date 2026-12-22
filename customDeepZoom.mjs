@@ -1,4 +1,5 @@
 import { fixedFormula } from './customFixedFormula.mjs'
+import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
 import { buildBla, canShareTrajectory, makeDelta, perturbationProgram, transform } from './customPerturbation.mjs'
@@ -54,6 +55,7 @@ const zero = [0, 0]
 const inside = [2, 0, 0, 0]
 const overflow = (iteration) => [iteration + 4, 1e30, 1e20, 0]
 const limit = 1e20
+
 // 終点が座標軸に極端に近い場合も、固定小数点の符号を象限判定まで残す。
 const terminal = (number, fixed) =>
   number === 0 && fixed ? (fixed < 0n ? -Number.MIN_VALUE : Number.MIN_VALUE) : number
@@ -90,7 +92,11 @@ export class CustomDeepZoom {
     this.quadratic = getQuadraticOrbitVariant(task.iterationFunction)
     this.evaluate = evaluate
     this.bailout = convergence ? Infinity : (task.escapeRadius ?? 4) ** 2
-    this.fixedBailout = convergence ? null : math.literal(task.escapeRadius ?? 4) ** 2n
+    const fixedRadius = convergence ? null : math.abs(math.literal(task.escapeRadius ?? 4))
+    this.fixedEscapes = fixedEscapeCheck(fixedRadius)
+    // 変換なしで有限とみなすのは、倍精度側の打ち切り値から十分に離れた点だけ。
+    this.finiteLimit = math.integer(limit) >> 1n
+    this.finiteWhenBounded = fixedRadius !== null && fixedRadius <= this.finiteLimit
     this.mask = coordinateMask(task.fractalType === 'julia' || task.fractalType === 'julia-custom', task)
     this.parameter = task.juliaFixed
       ? task.juliaFixed.map(
@@ -205,6 +211,9 @@ export class CustomDeepZoom {
       }
     }
     const initial = frame.z
+    const unrecorded = !orbit && !record
+    const { fixedEscapes, finiteLimit, finiteWhenBounded } = this
+    const finiteMin = -finiteLimit
     let checkpoint = initial, checkpointIndex = 0
     // 参照点の固定小数点状態だけで次の点が決まる場合に限る。軌道配色や比較値は省略しない。
     const reuseCycle = orbit && !record && !this.task.recordOrbit && this.autonomous &&
@@ -213,24 +222,38 @@ export class CustomDeepZoom {
       imag = this.number(initial[1])
     orbit?.push([real, imag])
     record?.(0, real, imag, initial)
-    if (this.fixedBailout !== null && initial[0] ** 2n + initial[1] ** 2n > this.fixedBailout)
+    if (fixedEscapes(initial[0], initial[1]))
       return escaped(0, real, imag, initial)
     for (; frame.n < this.task.maxIter; frame.n++) {
       if ((frame.n & 127) === 0 && this.stopped()) return inside
       const previous = frame.z
       const next = this.evaluate(frame)
-      if (!next) return [frame.n + 4, 0, real, -imag, true]
-      if (!orbit && !record && this.autonomous) {
+      if (!next) {
+        if (unrecorded) {
+          real = this.number(previous[0])
+          imag = this.number(previous[1])
+        }
+        return [frame.n + 4, 0, real, -imag, true]
+      }
+      if (unrecorded && this.autonomous) {
         if (next[0] === checkpoint[0] && next[1] === checkpoint[1]) return inside
         if ((frame.n & (frame.n + 1)) === 0) checkpoint = next
       }
       frame.z = next
+      let escapedPoint
+      if (unrecorded) {
+        const [x, y] = next
+        escapedPoint = fixedEscapes(x, y)
+        // 途中点を使わない画素では、脱出または非有限の判定に必要なときだけ倍精度へ戻す。
+        if (!escapedPoint && (finiteWhenBounded || (x >= finiteMin && x <= finiteLimit && y >= finiteMin && y <= finiteLimit)))
+          continue
+      }
       real = this.number(next[0])
       imag = this.number(next[1])
       orbit?.push([real, imag])
       record?.(frame.n + 1, real, imag, next)
       if (Math.abs(real) >= limit || Math.abs(imag) >= limit) return overflow(frame.n)
-      if (this.fixedBailout !== null && next[0] ** 2n + next[1] ** 2n > this.fixedBailout)
+      if (escapedPoint ?? fixedEscapes(next[0], next[1]))
         return escaped(frame.n, real, imag, next)
       if (reuseCycle) {
         // 脱出・非有限の判定は先に行う。丸めた参照点ではなく、元の BigInt の完全一致を調べる。

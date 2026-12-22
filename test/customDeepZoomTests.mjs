@@ -3,6 +3,7 @@ import test from 'node:test'
 import { borrowDeepGpuScratch } from '../customDeepGpuScratch.mjs'
 import { CustomDeepZoom, canPerturbOnGpu, needsCustomDeepZoom } from '../customDeepZoom.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
+import { fixedMath } from '../customFixedMath.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
 import { buildBla, makeDelta, perturbationProgram } from '../customPerturbation.mjs'
@@ -69,6 +70,75 @@ test('深いズームで全プリセットの高精度評価が通常の反復�
       expr,
     )
   }
+})
+
+test('符号付き級数は2の冪を先に除いてもゼロ方向の丸めを保つ', () => {
+  for (const bits of [128, 224, 1295]) {
+    const math = fixedMath(bits), { unit, functions: f } = math
+    const logTwo = math.log(2n * unit), halfPi = math.pi() / 2n
+    for (const x of [0n, 1n, -1n, logTwo + 1n, -logTwo + 1n, -logTwo - 1n,
+      halfPi, halfPi + 1n, halfPi - 1n, -halfPi - 1n, -5n * halfPi + 1n]) {
+      const er = x % logTwo
+      let term = unit, sum = unit
+      for (let k = 1n; term; k++) {
+        term = (term * er) / (k * unit)
+        sum += term
+      }
+      assert.equal(math.exp(x), sum << (x / logTwo))
+      const sr = x % halfPi, quadrant = Number(((x / halfPi) % 4n + 4n) % 4n)
+      let sin = sr, cos = unit
+      term = sr
+      for (let k = 2n; term; k++) {
+        term = (term * sr) / (unit * k)
+        const signed = k % 4n >= 2n ? -term : term
+        if (k % 2n === 0n) cos += signed
+        else sin += signed
+      }
+      const pair = [[cos, sin], [-sin, cos], [-cos, -sin], [sin, -cos]][quadrant]
+      assert.deepEqual([f['Math.cos'](x), f['Math.sin'](x)], pair)
+      const z = [x, -unit / 3n]
+      assert.deepEqual(f.complexTan(z), math.divide(f.complexSin(z), f.complexCos(z), true))
+      assert.deepEqual(f.complexTanh(z), math.divide(f.complexSinh(z), f.complexCosh(z), true))
+    }
+  }
+})
+
+test('固定小数点の脱出判定は内接・外接の境界と符号にかかわらず厳密', () => {
+  for (const escapeRadius of [0, 4, 4.1, -4, 1e20]) {
+    const deep = new CustomDeepZoom({ ...scene('c', 0, 0), escapeRadius, directOnly: true }, context.shouldStop)
+    const { abs, literal } = fixedMath(deep.precision)
+    const r = abs(literal(escapeRadius)), inner = (181n * r) >> 8n
+    const points = [0n, 1n, r - 1n, r, r + 1n, inner - 1n, inner, inner + 1n]
+    for (const x of [...points, ...points.map(v => -v)])
+      for (const y of [...points, ...points.map(v => -v)])
+        assert.equal(deep.fixedEscapes(x, y), x * x + y * y > r * r)
+  }
+})
+
+test('記録しないCPU補正の終点は脱出・飽和・収束でも軌道を記録した場合と一致する', () => {
+  const newton = functionPresets.find(p => p.label === 'Newton · Cube Roots of Unity').expr
+  for (const [formula, x, y, radius] of [
+    ['c', 4, 0, 4],
+    ['c', 0, 5, 4],
+    ['1e20+c', 0, 0, 4],
+    ['0.5*z+c+0.125*zDelay(n/2)', 0.1, 0.4, 4],
+    ['iflt(Re(z),0,0.5*z+c,0.3*z+c)', 0.1, 0.4, 4],
+    [newton, 0.71, 0.32, 4],
+  ]) {
+    const deep = new CustomDeepZoom({ ...scene(formula, x, y), escapeRadius: radius, directOnly: true }, context.shouldStop)
+    for (const [px, py] of [[0, 0], [2, 3], [4, 4], [7, 5]]) {
+      const orbit = [], traced = []
+      const values = deep.direct(px, py, orbit, (n, re, im) => { traced[n] = [re, im] })
+      assert.deepEqual(deep.direct(px, py), values, formula)
+      assert.deepEqual(traced, orbit, formula)
+    }
+  }
+  const deep = new CustomDeepZoom({ ...scene('0.5*z+0*n', 0, 0), directOnly: true }, context.shouldStop)
+  const number = deep.number.bind(deep)
+  let conversions = 0
+  deep.number = value => { conversions++; return number(value) }
+  assert.equal(deep.direct(4, 4)[0], 2)
+  assert.equal(conversions, 2)
 })
 
 test('自動生成した摂動と一次近似を高精度の画素別反復と比較する', async () => {

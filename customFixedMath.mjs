@@ -1,3 +1,12 @@
+// 円の内接・外接の正方形で分類し、境界帯だけ元の固定小数点の平方判定を使う。
+export function fixedEscapeCheck(radius) {
+  if (radius === null) return () => false
+  const limit = radius * radius, min = -radius
+  const inner = (radius * 181n) >> 8n, innerMin = -inner // 2 * 181² < 256²
+  return (x, y) => x < min || x > radius || y < min || y > radius ||
+    ((x < innerMin || x > inner || y < innerMin || y > inner) && x * x + y * y > limit)
+}
+
 // 深いズーム用の固定小数点演算。乗算と除算のたびに小数部の桁をそろえる。
 export function fixedMath(precision) {
   const bits = BigInt(precision)
@@ -6,6 +15,11 @@ export function fixedMath(precision) {
     one = [unit, 0n]
   const abs = (x) => (x < 0n ? -x : x)
   const mul = (a, b) => (a * b) >> bits
+  // 級数は負の積もゼロ方向に丸める。2の冪の分は先に落として、残りの小さい整数だけで割る。
+  const truncateProduct = (a, b) => {
+    const n = a * b
+    return n < 0n ? -((-n) >> bits) : n >> bits
+  }
   const div = (a, b) => (a << bits) / b
   const integer = (n) => BigInt(n) * unit
   const real = (n) => [integer(n), 0n]
@@ -22,10 +36,10 @@ export function fixedMath(precision) {
   const sub = ([x, y], [u, v]) => [x - u, y - v]
   const product = ([x, y], [u, v]) => [mul(x, u) - mul(y, v), mul(x, v) + mul(y, u)]
   const norm = ([x, y]) => mul(x, x) + mul(y, y)
-  const epsilon = literal(1e-12)
+  const denominatorMin = literal(1e-12) * unit
   function divide([x, y], [u, v], guard = false) {
     let denominator = u * u + v * v
-    if (guard && denominator < epsilon * unit) denominator = epsilon * unit
+    if (guard && denominator < denominatorMin) denominator = denominatorMin
     return [div(x * u + y * v, denominator), div(y * u - x * v, denominator)]
   }
   function integerSqrt(value) {
@@ -43,9 +57,9 @@ export function fixedMath(precision) {
     let term = x,
       sum = x
     const ratio = mul(x, x) * (alternating ? -1n : 1n)
-    for (let k = 3n; abs(term) > 1n; k += 2n) {
-      term = (term * ratio) / unit
-      sum += term / k
+    for (let k = 3; term < -1n || term > 1n; k += 2) {
+      term = truncateProduct(term, ratio)
+      sum += term / BigInt(k)
     }
     return sum
   }
@@ -63,29 +77,30 @@ export function fixedMath(precision) {
   }
   function exp(x) {
     logTwo ??= 2n * series(unit / 3n, false)
-    const e = x / logTwo
+    const e = -logTwo < x && x < logTwo ? 0n : x / logTwo
     if (e > bits + 1024n) throw new RangeError('exp')
     if (e < -bits - 1n) return 0n
-    const r = x % logTwo
+    const r = e === 0n ? x : x - e * logTwo
     let term = unit,
       sum = unit
-    for (let k = 1n; term !== 0n; k++) {
-      term = (term * r) / (k * unit)
+    for (let k = 1; term !== 0n; k++) {
+      term = truncateProduct(term, r) / BigInt(k)
       sum += term
     }
     return sum << e
   }
   function sincos(x) {
     const half = pi() / 2n
-    const r = x % half
-    const quadrant = Number((((x / half) % 4n) + 4n) % 4n)
+    const turns = -half < x && x < half ? 0n : x / half
+    const r = turns === 0n ? x : x - turns * half
+    const quadrant = Number(turns & 3n)
     let sin = r,
       cos = unit,
       term = r
-    for (let k = 2n; term !== 0n; k++) {
-      term = (term * r) / (unit * k)
-      const signed = k % 4n >= 2n ? -term : term
-      if (k % 2n === 0n) cos += signed
+    for (let k = 2; term !== 0n; k++) {
+      term = truncateProduct(term, r) / BigInt(k)
+      const signed = k & 2 ? -term : term
+      if (!(k & 1)) cos += signed
       else sin += signed
     }
     return [
@@ -107,9 +122,9 @@ export function fixedMath(precision) {
   const polar = (radius, angle) => sincos(angle).map((v) => mul(radius, v))
   const exponential = ([x, y]) => polar(exp(x), y)
   const logarithm = (z) => [log(magnitude(z)), arg(z)]
-  const bound = unit << (bits + 1024n)
+  const bound = unit << (bits + 1024n), minBound = -bound
   function check(z) {
-    if (abs(z[0]) > bound || abs(z[1]) > bound) throw new RangeError('overflow')
+    if (z[0] < minBound || z[0] > bound || z[1] < minBound || z[1] > bound) throw new RangeError('overflow')
     return z
   }
   function power(z, [x, y], guard) {
@@ -129,13 +144,18 @@ export function fixedMath(precision) {
     }
     return exponential(product([x, y], logarithm(z)))
   }
-  function trig([x, y], cosine, hyperbolic) {
+  function trig([x, y], cosine, hyperbolic, tangent = false) {
     if (hyperbolic) [x, y] = [y, x]
     const [c, s] = sincos(x)
     const p = exp(y),
       q = exp(-y)
     const ch = (p + q) / 2n,
       sh = (p - q) / 2n
+    if (tangent) {
+      // 分子・分母を同じ三角・双曲線成分から組み立て、固定小数点での丸め順は維持する。
+      const numerator = hyperbolic ? [mul(c, sh), mul(s, ch)] : [mul(s, ch), mul(c, sh)]
+      return divide(numerator, [mul(c, ch), mul(s, hyperbolic ? sh : -sh)], true)
+    }
     if (cosine) return [mul(c, ch), mul(s, hyperbolic ? sh : -sh)]
     return hyperbolic ? [mul(c, sh), mul(s, ch)] : [mul(s, ch), mul(c, sh)]
   }
@@ -166,8 +186,8 @@ export function fixedMath(precision) {
     complexCos: (a) => trig(a, true, false),
     complexSinh: (a) => trig(a, false, true),
     complexCosh: (a) => trig(a, true, true),
-    complexTan: (a) => divide(trig(a, false, false), trig(a, true, false), true),
-    complexTanh: (a) => divide(trig(a, false, true), trig(a, true, true), true),
+    complexTan: (a) => trig(a, false, false, true),
+    complexTanh: (a) => trig(a, false, true, true),
     complexSqrt: (a) => polar(sqrt(magnitude(a)), arg(a) / 2n),
     complexAtanSqrt: ([x, y]) => polar(sqrt(magnitude([x, y])), arg(x < 0n ? [-x, -y] : [x, y]) / 2n),
     abs,

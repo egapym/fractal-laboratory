@@ -1,5 +1,6 @@
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { fixedFormula } from './customFixedFormula.mjs'
+import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { isAutonomousIteration } from './customFunctionParser.mjs'
 import { createOrbitBatch } from './customOrbitGpu.mjs'
 import { FxP, fromJSON, toNumber } from './fxp.mjs'
@@ -31,10 +32,9 @@ export function createDeepTrajectory(opts, projection) {
     ? [fixed(juliaFixed[0]), -fixed(juliaFixed[1])]
     : [opts.juliaRe ?? 0, opts.juliaIm ?? 0].map(literal)
   const initial = [opts.z0Real ?? 0, opts.z0Imag ?? 0].map(literal)
-  const radiusSquared = convergence ? null : literal(opts.escapeRadius ?? 4) ** 2n
-  const limit = literal(1e20)
-  const outside = ([x, y]) =>
-    math.abs(x) >= limit || math.abs(y) >= limit || (radiusSquared !== null && x * x + y * y > radiusSquared)
+  const escapes = fixedEscapeCheck(convergence ? null : math.abs(literal(opts.escapeRadius ?? 4)))
+  const limit = literal(1e20), min = -limit
+  const outside = ([x, y]) => x <= min || x >= limit || y <= min || y >= limit || escapes(x, y)
   const [xx, xy, yx, yy, tx, ty] = [
     projection.xx,
     projection.xy,

@@ -32,7 +32,7 @@ const DEEP_TRAP_CONTROL = { route: 'mandelbrot', deep: true, optIn: true,
   fixedScale: 88, fixedZoom: '3094850098213450687247810560000000000000' }
 
 // 小数の中心座標と極端な倍率でも、Number を経由せず画角を再現する。
-function adDeepView(x, y, power) {
+function fixedBenchView(x, y, power) {
   const fixedScale = Math.ceil(power * Math.log2(10)) + 64
   const unit = 1n << BigInt(fixedScale)
   return {
@@ -85,22 +85,45 @@ export const renderCases = {
     supersampling: 2, juliaRe: 0.2, juliaIm: 0.1, optIn: true },
   'deep-history-branch': { type: 'custom', expression: 'iflt(Re(z),0,z*z+c,z*z-c)+0.1*zDelay(n/2)', center: { x: 0.3, y: 0.4 },
     deep: true, optIn: true },
-  'deep-ad-sine-no-bla': { ...adDeepView(10, 40, 13), type: 'custom', expression: '0.5*sin(z)+c', maxIter: 1000 },
-  'deep-ad-sine': { ...adDeepView(10, 40, 21), type: 'custom', expression: '0.5*sin(z)+c', maxIter: 1000 },
-  'deep-ad-sine-long': { ...adDeepView(10, 40, 21), type: 'custom', expression: '0.5*sin(z)+c',
+  'deep-ad-sine-no-bla': { ...fixedBenchView(10, 40, 13), type: 'custom', expression: '0.5*sin(z)+c', maxIter: 1000 },
+  'deep-ad-sine': { ...fixedBenchView(10, 40, 21), type: 'custom', expression: '0.5*sin(z)+c', maxIter: 1000 },
+  'deep-ad-sine-long': { ...fixedBenchView(10, 40, 21), type: 'custom', expression: '0.5*sin(z)+c',
     viewportSize: [377, 440], maxIter: 10000 },
-  'deep-ad-tricorn': { ...adDeepView(10, 12, 21), type: 'custom', expression: 'conj(z)^2+c', maxIter: 1000 },
-  'deep-ad-tail-escape': { ...adDeepView(10, 2, 100), type: 'custom', expression: 'Re(z)+i*|Im(z)|+0.04397*c',
+  'deep-ad-tricorn': { ...fixedBenchView(10, 12, 21), type: 'custom', expression: 'conj(z)^2+c', maxIter: 1000 },
+  'deep-ad-tail-escape': { ...fixedBenchView(10, 2, 100), type: 'custom', expression: 'Re(z)+i*|Im(z)|+0.04397*c',
     viewportSize: [377, 440], maxIter: 1000 },
-  'deep-ad-tail-normal-exp': { ...adDeepView(0, 0, 45), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
+  'deep-ad-tail-normal-exp': { ...fixedBenchView(0, 0, 45), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
     z0: [0.3, 0.2], supersampling: 2, maxIter: 1000 },
-  'deep-ad-tail-mixed': { ...adDeepView(0, 0, 100), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
+  'deep-ad-tail-mixed': { ...fixedBenchView(0, 0, 100), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
     z0: [0.3, 0.2], supersampling: 2, maxIter: 1000 },
-  'deep-ad-tail-extreme': { ...adDeepView(0, 0, 350), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
+  'deep-ad-tail-extreme': { ...fixedBenchView(0, 0, 350), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
     z0: [0.3, 0.2], maxIter: 1400 },
-  'deep-ad-tail-control': { ...adDeepView(10, 2, 100), route: 'mandelbrot', viewportSize: [377, 440], maxIter: 1000 },
-  'deep-ad-history-control': { ...adDeepView(10, 40, 21), type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', maxIter: 1000 },
-  'deep-ad-branch-control': { ...adDeepView(10, 40, 21), type: 'custom', expression: 'iflt(Re(z),0,0.5*z+c,0.4*z+c)', maxIter: 1000 },
+  'deep-ad-tail-control': { ...fixedBenchView(10, 2, 100), route: 'mandelbrot', viewportSize: [377, 440], maxIter: 1000 },
+  'deep-ad-history-control': { ...fixedBenchView(10, 40, 21), type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', maxIter: 1000 },
+  'deep-ad-branch-control': { ...fixedBenchView(10, 40, 21), type: 'custom', expression: 'iflt(Re(z),0,0.5*z+c,0.4*z+c)', maxIter: 1000 },
+  'deep-core-sine': { ...fixedBenchView(10, 40, 100), type: 'custom',
+    expression: '0.5*sin(z)+c+0.00001*n', maxIter: 1000 },
+  'deep-core-sine-extreme': { ...fixedBenchView(10, 40, 350), type: 'custom',
+    expression: '0.5*sin(z)+c+0.00001*n', maxIter: 1000 },
+  'deep-core-exponential': { ...fixedBenchView(10, 40, 45), type: 'custom',
+    expression: '0.15*exp(z)+c+0.00001*n', maxIter: 1000 },
+  'deep-core-tangent': { ...fixedBenchView(10, 40, 45), type: 'custom',
+    expression: '0.1*tan(z)+c+0.00001*n', maxIter: 1000 },
+  'deep-core-zeta': { ...fixedBenchView(-30, 10, 21), type: 'custom',
+    expression: '0.3*zeta(z+2)+c', maxIter: 1000 },
+  'deep-core-history': { ...fixedBenchView(10, 40, 100), type: 'custom',
+    expression: '0.5*z+0.125*zDelay(n/2)+c', maxIter: 3000 },
+  'deep-core-branch': { ...fixedBenchView(10, 40, 100), type: 'custom',
+    expression: 'iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)', maxIter: 1000 },
+  'deep-core-fold': { ...fixedBenchView(10, 12, 100), type: 'custom',
+    expression: '(Re(z) - i*|Im(z)|)^2 + c', maxIter: 1000 },
+  'deep-core-mandelbrot-control': { ...fixedBenchView(10, 40, 100), route: 'mandelbrot', maxIter: 1000 },
+  'deep-core-direct-history': { ...fixedBenchView(10, 40, 350), type: 'custom', directOnly: true,
+    expression: '0.5*z+c+0.125*zDelay(n/2)', viewportSize: [25, 14], maxIter: 112 },
+  'deep-core-direct-branch': { ...fixedBenchView(10, 40, 350), type: 'custom', directOnly: true,
+    expression: 'iflt(Re(z),0,0.5*z+c,0.3*z+c)', viewportSize: [25, 14], maxIter: 112 },
+  'deep-core-direct-sine': { ...fixedBenchView(10, 40, 45), type: 'custom', directOnly: true,
+    expression: '0.5*sin(z)+c+0.0002*n', viewportSize: [15, 9], maxIter: 250 },
   'deep-fold-imag': { type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c', deep: true, optIn: true,
     fixedCenter: ['-37925802726909515151922587', '113173847219368349693697288'], fixedScale: 87,
     fixedZoom: '3662778792569409234897085146163170' },
@@ -504,7 +527,7 @@ async function createRenderer(variant, spec, settings, device) {
     }
     if (spec.route === 'period') Object.assign(task, { periodRotation: 0, showPeriodLabels: true })
     // 旧版で未対応の式はその版の CPU 描画を計測し、GPU 時間と混同しない。
-    const usesGpu = !!device && (!spec.medium || (await import(path('customDeepZoom.mjs'))).canPerturbOnGpu(task))
+    const usesGpu = !!device && !spec.directOnly && (!spec.medium || (await import(path('customDeepZoom.mjs'))).canPerturbOnGpu(task))
     const cpu = usesGpu ? null : new (await import(path('mandelbrotCustom.mjs'))).MandelbrotCustom({ shouldStop: () => false })
     const gpu = usesGpu && (spec.route
       ? (await import(path('customOrbitGpu.mjs'))).renderDeepOrbits
@@ -512,7 +535,7 @@ async function createRenderer(variant, spec, settings, device) {
     return {
       usesGpu,
       async render() {
-        const result = usesGpu ? await gpu(device, task, () => false, !spec.fullOrbit) : await cpu.process(task)
+        const result = usesGpu ? await gpu(device, task, () => false, !spec.fullOrbit) : await cpu.process(spec.directOnly ? { ...task, directOnly: true } : task)
         const channel = spec.route === 'period' ? 'orbitPeriods' : spec.route === 'trap' ? 'otData' : 'values'
         if (result?.[channel]?.length !== width * height) throw new Error('Missing deep render channel: ' + channel)
       },
