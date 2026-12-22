@@ -124,33 +124,222 @@ try {
     if (retained) passed.push(`PASS: ${label} (${gpu ? 'WebGPU' : 'CPU'})`)
   }
   if (gpu) {
-    // カスタム式は操作中も最終品質。ホイール停止時の再描画と、配色前の計測終了を検出する。
-    const bounds = canvas.getBoundingClientRect()
+    // 軽い実画面でホイール・パンを行い、描画完了と表示を別に観測する。
+    const scale = doc.getElementById('canvas-scale')
+    scale.value = '25'
+    change(scale)
+    const maxIter = doc.getElementById('max-iterations')
+    maxIter.value = '48'
+    change(maxIter)
+    await waitFor(rendered, 'Small canvas rendering did not finish')
+
+    const progress = doc.getElementById('render-progress')
+    const progressCanvas = doc.getElementById('progress-canvas')
     const context = canvas.getContext('2d')
     const draw = context.drawImage
-    const before = gpuSubmissions
-    const start = win.performance.now()
-    canvas.dispatchEvent(new win.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -80,
-      clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }))
-    let finishedEarly = false
-    let drawnAt = 0
-    context.drawImage = function (...args) {
-      finishedEarly ||= rendered()
-      draw.apply(this, args)
-      drawnAt = win.performance.now()
-    }
-    try {
-      await waitFor(() => drawnAt && rendered() && gpuSubmissions > before, 'Custom wheel zoom did not finish')
-      const submissions = gpuSubmissions
-      await new Promise(resolve => setTimeout(resolve, 250))
-      if (submissions !== gpuSubmissions) throw new Error('Duplicate custom wheel render')
-      if (finishedEarly || Math.abs(parseInt(renderTime.textContent, 10) - (drawnAt - start)) > 25) {
-        throw new Error('Render time does not include the canvas update')
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    const oldTime = '9999ms'
+    let previousSubmissions, drawnAt, revealedAt, timeChanges
+    const notices = []
+    const progressVisibility = []
+    const observer = new win.MutationObserver((records) => {
+      if (records.some((record) => record.target === progress || record.target === progressCanvas)) {
+        progressVisibility.push({
+          at: win.performance.now(),
+          text: progress.textContent !== '',
+          canvas: progressCanvas.style.display === 'block',
+        })
       }
-      passed.push('PASS: Custom wheel zoom and Render time (WebGPU)')
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (record.target === progress && node.textContent) notices.push(node.textContent)
+          if (record.target === renderTime && node.textContent !== oldTime) {
+            timeChanges++
+            revealedAt ||= win.performance.now()
+          }
+        }
+      }
+    })
+    const observe = () => {
+      observer.disconnect()
+      renderTime.textContent = oldTime
+      previousSubmissions = gpuSubmissions
+      drawnAt = revealedAt = timeChanges = 0
+      notices.length = 0
+      progressVisibility.length = 0
+      observer.observe(progress, { childList: true })
+      observer.observe(progressCanvas, { attributes: true, attributeFilter: ['style'] })
+      observer.observe(renderTime, { childList: true })
+    }
+    context.drawImage = function (...args) {
+      draw.apply(this, args)
+      if (gpuSubmissions > previousSubmissions) drawnAt = win.performance.now()
+    }
+    const completed = () => drawnAt && revealedAt && rendered() && renderTime.textContent !== oldTime
+    const point = () => {
+      const bounds = canvas.getBoundingClientRect()
+      return { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }
+    }
+    const wheel = () => canvas.dispatchEvent(new win.WheelEvent('wheel', {
+      bubbles: true, cancelable: true, deltaY: -60, ...point(),
+    }))
+    const pan = () => {
+      const origin = point()
+      const move = { ...origin, clientX: origin.clientX + 12 }
+      for (const [type, pos, buttons] of [
+        ['mousedown', origin, 1], ['mousemove', move, 1], ['mouseup', move, 0],
+      ]) canvas.dispatchEvent(new win.MouseEvent(type, { bubbles: true, button: 0, buttons, ...pos }))
+    }
+    const setZoom = async (zoom) => {
+      observer.disconnect()
+      renderTime.textContent = oldTime
+      doc.getElementById('coordX').value = '0.1'
+      doc.getElementById('coordY').value = '0.2'
+      doc.getElementById('coordZoom').value = zoom
+      doc.getElementById('applyCoords').click()
+      await waitFor(() => rendered() && renderTime.textContent !== oldTime, 'Manual coordinate rendering did not finish')
+    }
+    async function checkQuiet(label, action) {
+      observe()
+      const requested = win.performance.now()
+      action()
+      await waitFor(() => drawnAt, label + ': drawing did not start')
+      if (renderTime.textContent !== oldTime || !rendered() || progress.textContent || progressCanvas.style.display !== 'none')
+        throw new Error(label + ': previous Render time was not kept through drawing')
+      await waitFor(completed, label + ': new Render time was not shown')
+      if (notices.length || progressVisibility.some(({ canvas }) => canvas) ||
+          revealedAt - requested < 175 || revealedAt - drawnAt < 5 ||
+          Math.abs(parseInt(renderTime.textContent, 10) - (drawnAt - requested)) > 35)
+        throw new Error(label + ': premature progress or incorrect elapsed time')
+      passed.push('PASS: ' + label)
+    }
+
+    try {
+      await checkQuiet('One shallow wheel draw, delayed status', wheel)
+      const submissions = gpuSubmissions
+      await pause(250)
+      if (submissions !== gpuSubmissions) throw new Error('Duplicate custom wheel render')
+
+      observe()
+      wheel()
+      await pause(55)
+      if (renderTime.textContent !== oldTime || !rendered()) throw new Error('First wheel flashed its status')
+      const lastInput = win.performance.now()
+      wheel()
+      await waitFor(completed, 'Rapid wheel result was not shown')
+      if (notices.length || progressVisibility.some(({ canvas }) => canvas) ||
+          timeChanges !== 1 || revealedAt - lastInput < 175)
+        throw new Error('Rapid wheel exposed transient status')
+      passed.push('PASS: Consecutive shallow wheel draws keep the earlier status until quiet')
+
+      // 正確に 10^11 倍のときは遅らせ、Number では区別がつかない僅かな超過でも即時表示に戻す。
+      await setZoom('100000000000')
+      await checkQuiet('Drag at exactly 10^11 delays only its status', pan)
+      await setZoom('100000000000.000001')
+      observe()
+      pan()
+      await waitFor(completed, 'Deep drag did not finish')
+      if (!notices.length || revealedAt - drawnAt > 45) throw new Error('Deep drag was unexpectedly delayed')
+      passed.push('PASS: Just above 10^11 the drag status is immediate')
+
+      await setZoom('2')
+      observe()
+      wheel()
+      await waitFor(() => drawnAt, 'Wheel being replaced did not draw')
+      if (revealedAt) throw new Error('Wheel published before it could be replaced')
+      await setZoom('3')
+      const manualTime = renderTime.textContent
+      await pause(275)
+      if (renderTime.textContent !== manualTime || !rendered()) throw new Error('Old wheel status replaced a manual result')
+      passed.push('PASS: A later manual render cancels the pending wheel status')
+
+      await setZoom('2')
+      observe()
+      const originalMap = win.GPUBuffer.prototype.mapAsync
+      let release
+      const hold = new Promise((resolve) => { release = resolve })
+      win.GPUBuffer.prototype.mapAsync = async function (...args) {
+        const value = await originalMap.apply(this, args)
+        await hold
+        return value
+      }
+      try {
+        const requested = win.performance.now()
+        wheel()
+        await waitFor(() => progressVisibility.some(({ text, canvas }) => text || canvas), 'Pending draw did not show progress')
+        const first = progressVisibility.find(({ text, canvas }) => text || canvas)
+        if (!first.text || !first.canvas || first.at - requested < 475)
+          throw new Error('Slow shallow wheel did not reveal the percent and canvas indicator together after the 500 ms cooldown')
+        release()
+        await waitFor(completed, 'Slow shallow wheel did not finish')
+        if (progress.textContent || progressCanvas.style.display !== 'none') throw new Error('Progress remained after finishing')
+        passed.push('PASS: Slow shallow draw shows its percent and canvas indicator together after 500 ms')
+      } finally {
+        release()
+        win.GPUBuffer.prototype.mapAsync = originalMap
+      }
+
+      await setZoom('2')
+      observe()
+      let reading = false
+      const superseded = new Promise((resolve) => { release = resolve })
+      win.GPUBuffer.prototype.mapAsync = async function (...args) {
+        reading = true
+        const value = await originalMap.apply(this, args)
+        await superseded
+        return value
+      }
+      try {
+        wheel()
+        await waitFor(() => reading, 'Superseded wheel did not begin GPU readback')
+        win.GPUBuffer.prototype.mapAsync = originalMap
+        const manualResult = setZoom('3')
+        // 新しい描画を要求した後で、GPU の処理待ちを解除する。
+        release()
+        await manualResult
+        const newerTime = renderTime.textContent
+        observer.observe(progress, { childList: true })
+        observer.observe(progressCanvas, { attributes: true, attributeFilter: ['style'] })
+        const observationStart = progressVisibility.length
+        await pause(550)
+        if (progressVisibility.slice(observationStart).some(({ text, canvas }) => text || canvas) ||
+            renderTime.textContent !== newerTime || !rendered())
+          throw new Error('A superseded wheel showed progress after a manual result')
+        passed.push('PASS: A superseded delayed progress indicator and percent do not reappear')
+      } finally {
+        release()
+        win.GPUBuffer.prototype.mapAsync = originalMap
+      }
     } finally {
+      observer.disconnect()
       context.drawImage = draw
     }
+  }
+  if (!gpu) {
+    // CPU のマウスアップは GPU の予約だけを整理し、CPU の描画時間を取り消してはいけない。
+    const scale = doc.getElementById('canvas-scale')
+    scale.value = '25'
+    change(scale)
+    const maxIter = doc.getElementById('max-iterations')
+    maxIter.value = '48'
+    change(maxIter)
+    await waitFor(rendered, 'CPU small canvas rendering did not finish')
+    const oldTime = '9999ms'
+    const progress = doc.getElementById('render-progress')
+    renderTime.textContent = oldTime
+    const bounds = canvas.getBoundingClientRect()
+    const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2
+    const requested = win.performance.now()
+    for (const [type, dx, buttons] of [['mousedown', 0, 1], ['mousemove', 12, 1], ['mouseup', 12, 0]]) {
+      canvas.dispatchEvent(new win.MouseEvent(type, {
+        bubbles: true, button: 0, buttons, clientX: x + dx, clientY: y,
+      }))
+    }
+    if (!rendered() || renderTime.textContent !== oldTime || progress.textContent)
+      throw new Error('CPU drag flashed its status')
+    await waitFor(() => rendered() && renderTime.textContent !== oldTime, 'Mouseup canceled the CPU drag status')
+    if (win.performance.now() - requested < 175) throw new Error('CPU drag was unexpectedly immediate')
+    passed.push('PASS: CPU drag publishes its latest time after mouseup')
   }
   if (replacedEarly.length) throw new Error(`The previous canvas image was replaced before a render result: ${replacedEarly.join(', ')}`)
   result.textContent = passed.join('\n')
