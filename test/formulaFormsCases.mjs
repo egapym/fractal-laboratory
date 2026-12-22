@@ -11,6 +11,8 @@ import {
 const zetaNewton = functionPresets.find(({ label }) => label === 'Newton · Zeta Zeros').expr
 
 export const formulaCases = [
+  ['((64^10+4)-64^10)*z+c', [1, -2], [4, -8]],
+  ['(64^10-(64^10+4))*z+c', [1, -2], [-4, 8]],
   ['f(x) = x*x; f(f(z))', [2, 0], [16, 0]],
   ['let(zarg,2*z,shift,zarg+1,shift^2)', [1, 0], [9, 0]],
   ['series(k,z,3,1/k)', [2, 0], [19 / 3, 0]],

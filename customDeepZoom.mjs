@@ -2,7 +2,7 @@ import { fixedFormula } from './customFixedFormula.mjs'
 import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
-import { buildBla, canShareTrajectory, makeDelta, perturbationProgram, transform } from './customPerturbation.mjs'
+import { buildBla, canShareTrajectory, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
 import { FxP, toNumber } from './fxp.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
@@ -70,7 +70,7 @@ const escaped = (iteration, x, y, point) => [
 ]
 
 export class CustomDeepZoom {
-  constructor(task, stopped, gpu = false, recordReference) {
+  constructor(task, stopped, gpu = false, recordReference, allowNearby = false) {
     this.task = task
     // Worker の停止通知は次の確認時に false を返し得る。中断済みの軌道は完了として扱わない。
     let cancelled = false
@@ -140,7 +140,7 @@ export class CustomDeepZoom {
       this.bufferedHistory = gpu && this.program.dynamic && task.maxIter > MAX_DYNAMIC_HISTORY
       this.historySize = this.program.dynamic && !this.bufferedHistory ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
       this.delta = makeDelta(this.program)
-      this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference)
+      this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
     } else if (
       !task.trapSpec &&
       task.periodRotation == null &&
@@ -192,12 +192,36 @@ export class CustomDeepZoom {
     return this.extended ? Math.max(this.bound, 1e-240) : this.bound
   }
 
-  prepareReference(x, y, record) {
+  // 移動前の中心は非脱出の判定専用。補正・軌道・終点には新しい中心の参照が必要になる。
+  nearbyInside(key, bound) {
+    const { task, program } = this
+    if (
+      this.exponent == null || this.mask || task.recordOrbit || task.readEscapeZ || task.convergenceSupersampling ||
+      task.requiredPrecision < 48 || task.maxIter < 128 || program.history || program.comparisons ||
+      program.ops.some((op) => op.kind === 'const' && Math.abs(op.a) > 64)
+    ) return null
+    for (const { key: other, ref } of this.preparations) {
+      // c 以外の初期条件・精度区分をすべて照合し、差を取ってから倍精度に変換する。
+      if (other[0] !== 'orbit' || !equalPreparation(other.slice(3), key.slice(3))) continue
+      const shift = Math.hypot(this.number(key[1] - other[1]), this.number(key[2] - other[2]))
+      const span = Math.max(bound + shift, 1e-30)
+      if (!(span < 0.0002)) continue
+      return orbitStaysInside(this, ref, 0.001, span) && !this.stopped() ? ref : null
+    }
+    return null
+  }
+
+  prepareReference(x, y, record, allowNearby) {
     // 高精度の各点を要求する場合、倍精度のキャッシュから復元してはいけない。
     const key = !record && this.preparationKey(x, y, 'orbit')
     const cached = key && this.findPreparation(key)
     const bound = this.blaBound()
     if (!cached) {
+      const nearby = allowNearby && key && this.nearbyInside(key, bound)
+      if (nearby) {
+        this.insideReference = { x, y, orbit: nearby.orbit, c: nearby.c }
+        return
+      }
       this.addReference(x, y, false, record)
       if (key) this.savePreparation(key, this.references[0], bound)
       return
@@ -371,11 +395,12 @@ export class CustomDeepZoom {
     return result
   }
 
-  // 先頭 BLA が全反復を覆えば、タイル内で他の画素の差分を展開する必要がない。
+  // 先頭 BLA または変位の上限が全反復を覆えば、タイル内で他の画素の差分を展開する必要がない。
   allInside() {
     const ref = this.references[0]
     return (
-      ref?.bla?.length === this.task.maxIter && Math.hypot(...ref.orbit[0]) + 2 * this.bound < Math.sqrt(this.bailout)
+      (ref?.bla?.length === this.task.maxIter && Math.hypot(...ref.orbit[0]) + 2 * this.bound < Math.sqrt(this.bailout)) ||
+      (!!ref && !this.task.recordOrbit && !this.task.readEscapeZ && orbitStaysInside(this, ref))
     )
   }
 

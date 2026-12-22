@@ -4,11 +4,12 @@ import { borrowDeepGpuScratch } from '../customDeepGpuScratch.mjs'
 import { CustomDeepZoom, canPerturbOnGpu, needsCustomDeepZoom } from '../customDeepZoom.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
 import { fixedMath } from '../customFixedMath.mjs'
-import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { compileIterationFunction, getParsedIteration } from '../customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
-import { boundedInputLimit, buildBla, makeDelta, perturbationProgram } from '../customPerturbation.mjs'
+import { boundedInputLimit, buildBla, makeDelta, orbitStaysInside, perturbationProgram } from '../customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes } from '../customQuadraticGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
+import { compileIterationToWGSL } from '../wgslCompiler.mjs'
 import { FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
@@ -42,6 +43,78 @@ function scene(iterationFunction, x, y, zoom = 45) {
     escapeRadius: 4,
   }
 }
+
+test('大きな整数の相殺で残る小さな係数を通常・固定小数点・摂動・WGSL で共有する', async () => {
+  for (const [term, value] of [
+    ['(64^10+4)-64^10', 4], ['64^10-(64^10+4)', -4], ['(64^5+4)-64^5', 4],
+    ['9007199254740993-9007199254740992', 1], ['(64^5*64^5+4)-64^10', 4],
+  ]) {
+    const expr = `(${term})*z+c`
+    assert.deepEqual(getParsedIteration(expr), getParsedIteration(`${value}*z+c`))
+    assert.deepEqual(compileIterationToWGSL(expr), compileIterationToWGSL(`${value}*z+c`))
+    assert.deepEqual([...compileIterationFunction(expr)(1, 2, 3, 4)], [value + 3, value * 2 + 4])
+  }
+  assert.match(getParsedIteration('((64^10+0.5)-64^10)*z+c').step, /complexSubtract/)
+  const spec = renderCases['deep-integer-cancellation']
+  for (const zoom of [13, 100]) {
+    const task = { ...scene(spec.expression, 0, 0, zoom), w: 16, h: 10, frameWidth: 16, frameHeight: 10,
+      maxIter: 256, ...(zoom === 100 ? fixedZoomFrame(spec, 16, 10, FxP) : { requiredPrecision: 60 }) }
+    assert.ok(needsCustomDeepZoom(task))
+    const expected = await renderer.process({ ...task, iterationFunction: '4*z+c', directOnly: true })
+    assert.equal(expected.values.filter((n) => n === 2).length, 1)
+    const actual = await renderer.process(task)
+    for (const key of ['values', 'signs', 'smooth']) assert.deepEqual(actual[key], expected[key])
+  }
+})
+
+test('回転を伴う縮小は最大特異値で判定し、拡大・不完全な参照・許容幅超過を除く', () => {
+  const task = { ...scene('(0.65+0.6i)*z+c', 0.1, 0.12, 13), maxIter: 1000 }
+  const deep = new CustomDeepZoom(task, context.shouldStop)
+  const ref = deep.references[0]
+  assert.ok(!ref.bla)
+  let checks = 0
+  const interrupted = Object.create(deep)
+  interrupted.stopped = () => ++checks === 2
+  assert.equal(orbitStaysInside(interrupted, ref), false)
+  assert.ok(deep.allInside())
+  assert.equal(orbitStaysInside(deep, ref, 1e-15), false)
+  assert.equal(orbitStaysInside(deep, { ...ref, orbit: ref.orbit.slice(1) }), false)
+  assert.equal(orbitStaysInside(deep, { ...ref, orbit: ref.orbit.with(50, [3.999, 0]) }), false)
+  for (const expr of ['4*z+c', '0.5*z+0.1*zDelay(1)+c', 'iflt(Re(z),0,z*z+c,z*z-c)', '0.5*z+9000*c']) {
+    const other = new CustomDeepZoom(scene(expr, 0, 0, 13), context.shouldStop)
+    assert.equal(orbitStaysInside(other, other.references[0]), false, expr)
+  }
+})
+
+test('GPU の近傍参照は同じ条件の非脱出判定に限定し、新しい中心として保存しない', () => {
+  const task = scene('0.65*sin(z)+c', 0.1, 0.12, 13)
+  const prepare = (opts) => new CustomDeepZoom({ ...task, ...opts }, context.shouldStop, true, undefined, true)
+  const original = prepare({}).references[0]
+  const moved = (bits) => {
+    const shift = ([x, y]) => [new FxP(x.bigInt + (unit >> BigInt(bits)), precision), y]
+    return { frameTopLeft: shift(task.frameTopLeft), frameBottomRight: shift(task.frameBottomRight) }
+  }
+  const next = prepare(moved(16))
+  assert.equal(next.insideReference.orbit, original.orbit)
+  assert.equal(next.references.length, 0)
+  assert.equal(next.preparations.length, 1)
+  for (const [i, opts] of [
+    { readEscapeZ: true }, { recordOrbit: true }, { z0Real: 1 }, { escapeRadius: 8 }, { maxIter: 200 },
+    { fractalType: 'julia-custom' }, { convergenceSupersampling: true }, moved(8), { precision: precision + 1 },
+  ].entries()) {
+    prepare({})
+    const deep = prepare({ ...moved(17 + i), ...opts })
+    assert.equal(deep.insideReference, undefined)
+    assert.ok(deep.references[0])
+  }
+  // 旧中心だけが非脱出でも周辺が発散する場合は、その中心から再開しない。
+  const growing = scene('((64^10+4)-64^10)*z+c', 0, 0, 13)
+  assert.equal(prepare(growing).references[0].result[0], 2)
+  const shift = ([x, y]) => [new FxP(x.bigInt + (unit >> 16n), precision), y]
+  const shifted = prepare({ ...growing, frameTopLeft: shift(growing.frameTopLeft), frameBottomRight: shift(growing.frameBottomRight) })
+  assert.equal(shifted.insideReference, undefined)
+  assert.equal(shifted.references[0].result[0], 13)
+})
 
 test('深いズームで全プリセットの高精度評価が通常の反復規約に従う', async () => {
   for (const { expr } of functionPresets) {
@@ -683,36 +756,38 @@ test('高倍率の一時領域の確保前に、サイズの違う未使用バ�
   assert.equal(allocated, 0)
 })
 
-test('折り返し二次式の先頭区間をGPU用の座標軸から誤差上限内で復元する', () => {
-  const spec = renderCases['extreme-fold-permalink']
-  const [w, h] = spec.viewportSize
-  const task = {
-    ...scene(spec.expression, 0, 0, 38), w, h, frameWidth: w, frameHeight: h, maxIter: spec.maxIter,
-    ...fixedZoomFrame(spec, w, h, FxP),
-  }
-  const stopped = context.shouldStop
-  const deep = new CustomDeepZoom(task, stopped, true)
-  const full = fixedQuadratic(deep)
-  const short = { ...full, digits: checkedQuadraticDigits(task.requiredPrecision) }
-  const reference = deep.references[0]
-  const prefix = foldedPrefix(deep, reference, full, short)
-  assert.ok(prefix?.first >= 800 && prefix.first < 937)
-  const axes = quadraticAxes(deep, short, prefix)
-  const digits = short.digits
-  const fromLimb = (i) => {
-    let n = 0n
-    for (let k = 0; k < digits; k++) n = (n << 13n) + BigInt(axes[i * digits + k])
-    return new FxP(n, (digits - 1) * 13).withScale(deep.precision).bigInt
-  }
-  for (const [x, y] of [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1], [45, 321], [188, 220]]) {
-    const a = 6 + 5 * x, b = 6 + 5 * w + 3 * y
-    const seed = [0, 1].map((i) => fromLimb(4 + i) + fromLimb(a + 1 + i) + fromLimb(b + 1 + i)
-      + fromLimb(a + 3 + i) * BigInt(y - reference.y))
-    const frame = deep.frame(x, y)
-    for (; frame.n < prefix.first; frame.n++) frame.z = deep.evaluate(frame)
-    const distance = Math.hypot(...seed.map((value, i) => deep.number(value - frame.z[i])))
-    assert.ok(distance <= prefix.bound, `${x},${y}: ${distance} > ${prefix.bound}`)
-  }
-  const cross = new CustomDeepZoom({ ...scene(spec.expression, -1, 0, 38), maxIter: 2000 }, stopped, true)
-  assert.equal(foldedPrefix(cross, cross.references[0], fixedQuadratic(cross), short), null)
-})
+for (const [name, minimum] of [['deep-fold-permalink', 300], ['extreme-fold-permalink', 900]]) {
+  test(`${name} の先頭区間を GPU 用の座標軸から誤差上限内で復元する`, () => {
+    const spec = renderCases[name]
+    const [w, h] = spec.viewportSize
+    const task = {
+      ...scene(spec.expression, 0, 0, 38), w, h, frameWidth: w, frameHeight: h, maxIter: spec.maxIter ?? 1000,
+      ...fixedZoomFrame(spec, w, h, FxP),
+    }
+    const stopped = context.shouldStop
+    const deep = new CustomDeepZoom(task, stopped, true)
+    const full = fixedQuadratic(deep)
+    const short = { ...full, digits: checkedQuadraticDigits(task.requiredPrecision) - 1 }
+    const reference = deep.references[0]
+    const prefix = foldedPrefix(deep, reference, full, short)
+    assert.ok(prefix?.first >= minimum && prefix.first < task.maxIter)
+    const axes = quadraticAxes(deep, short, prefix)
+    const digits = short.digits
+    const fromLimb = (i) => {
+      let n = 0n
+      for (let k = 0; k < digits; k++) n = (n << 13n) + BigInt(axes[i * digits + k])
+      return new FxP(n, (digits - 1) * 13).withScale(deep.precision).bigInt
+    }
+    for (const [x, y] of [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1], [45, 321], [188, 220]]) {
+      const a = 6 + 5 * x, b = 6 + 5 * w + 3 * y
+      const seed = [0, 1].map((i) => fromLimb(4 + i) + fromLimb(a + 1 + i) + fromLimb(b + 1 + i)
+        + fromLimb(a + 3 + i) * BigInt(y - reference.y))
+      const frame = deep.frame(x, y)
+      for (; frame.n < prefix.first; frame.n++) frame.z = deep.evaluate(frame)
+      const distance = Math.hypot(...seed.map((value, i) => deep.number(value - frame.z[i])))
+      assert.ok(distance <= prefix.bound, `${x},${y}: ${distance} > ${prefix.bound}`)
+    }
+    const cross = new CustomDeepZoom({ ...scene(spec.expression, -1, 0, 38), maxIter: 2000 }, stopped, true)
+    assert.equal(foldedPrefix(cross, cross.references[0], fixedQuadratic(cross), short), null)
+  })
+}

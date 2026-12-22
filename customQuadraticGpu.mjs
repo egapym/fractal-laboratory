@@ -32,7 +32,7 @@ export function fixedQuadratic(deep, scaledParameter = false) {
 export function foldedPrefix(deep, reference, full, short) {
   const { w, h, maxIter } = deep.task
   const width = deep.bound * (1 + 1e-12)
-  if (!(width > 0 && width < 1e-24) || w > 8192 || h > 8192) return null
+  if (!(width > 0 && width < 1e-17) || w > 8192 || h > 8192) return null
   const p = BigInt(deep.precision)
   const unit = 1n << p
   const round = 2 ** (8 - Math.min(deep.precision, bits * (full.digits - 1)))
@@ -46,6 +46,7 @@ export function foldedPrefix(deep, reference, full, short) {
   const zero = [0n, 0n]
   let dx = zero, dy = zero, dxx = zero, dxy = zero, dyy = zero
   let radius = 0, linear = 0, quadratic = 0, error = 0
+  const margin = 2 ** (short.digits <= 11 ? 62 : 82)
   let prefix = null
   for (; frame.n + 1 < reference.orbit.length && frame.n < maxIter - 1; frame.n++) {
     const n = frame.n
@@ -73,7 +74,7 @@ export function foldedPrefix(deep, reference, full, short) {
     dx = plus(times(z, lx, true), [unit, 0n])
     dy = plus(times(z, ly, true), [0n, unit])
     // 残る反復で誤差が広がるため、先頭区間を延ばすのは残余が座標差より十分小さい間だけ。
-    if (n >= 127 && error * 2 ** 100 <= radius)
+    if (n >= 127 && error * margin <= radius)
       prefix = { first: n + 1, seed: frame.z, dx, dy, dxx, dxy, dyy, error }
   }
   if (!prefix || deep.stopped()) return null

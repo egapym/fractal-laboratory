@@ -2,7 +2,7 @@ import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { deltaShader } from './customDeltaShader.mjs'
 import { compileIterationFunction } from './customFunctionParser.mjs'
-import { boundedInputLimit } from './customPerturbation.mjs'
+import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { bitmapTrapVisit, calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
@@ -11,7 +11,7 @@ import { createOrbitTrapSupersampler, MAX_ORBIT_PERIOD } from './palette.js'
 
 // 差分上限で一括判定できない標本は全反復を評価し、配色に必要な点だけを読み戻す。
 // 参照から離れた標本、脱出境界付近、差分が浮動小数点で扱えない標本は再計算する。
-const shader = (buffered, layout, canBound) => {
+const shader = (buffered, layout) => {
   const terminal = layout === 'visit-terminal'
   const visit = layout === 'visit' || layout === 'certified-visit' || terminal
   const certified = layout === 'certified' || layout === 'certified-visit'
@@ -32,7 +32,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   let base=id.x*(capture+3u);` : terminal ? 'let base=id.x*(1u+u32(params[13]));' : visit ? 'let base=id.x*2u;' : certified ? 'let base=id.x;' : 'let base=id.x*select(size+1u,1u,compact);'}
   outputData[base]=vec2f(0);
   let pixel=inputs[id.x];
-  ${canBound && !visit ? `
+  ${!visit ? `
   if(params[14]>0.0 && all(abs(pixel)<=vec2f(params[14]))){
     outputData[base]=vec2f(1);
     return;
@@ -114,8 +114,14 @@ export async function createOrbitBatch(
     deep.exponent,
   ])
   // 差分自体を使う捕捉点・終点や Buddhabrot の投影は省略しない。
-  if (compact && !bitmapVisit && !trapTerminal && !fixed && (deep.program.disk || deep.program.branchBound || steps)) {
-    params[14] = boundedInputLimit(deep, ref, Math.min(compactRadius, ref.radius ?? 0.01))
+  if (compact && !bitmapVisit && !trapTerminal && !fixed) {
+    const limit = Math.min(compactRadius, ref.radius ?? 0.01)
+    if (deep.program.disk || deep.program.branchBound || steps) params[14] = boundedInputLimit(deep, ref, limit)
+    if (!params[14] && orbitStaysInside(deep, ref, limit)) {
+      // 入力は指数を除いた画素差。両成分を制限し、検査した対角幅の2倍以内に収める。
+      const span = Math.max(...deep.scaledStep.map((v, i) => Math.abs(v) * deep.size[i]))
+      if (span > 0 && span < 1e8) params[14] = span * 1.01
+    }
   }
   if (comparisons) params.set(comparisons, 34)
   steps?.forEach((m, i) => {
@@ -167,7 +173,7 @@ export async function createOrbitBatch(
     const module = device.createShaderModule({
       code: fixed
         ? fixedOrbitShader(fixed)
-        : deltaShader(deep.program, deep.historySize) + shader(deep.bufferedHistory, layout, deep.program.disk || deep.program.branchBound || deep.program.local),
+        : deltaShader(deep.program, deep.historySize) + shader(deep.bufferedHistory, layout),
     })
     const pipeline = await device.createComputePipelineAsync({
       layout: 'auto',

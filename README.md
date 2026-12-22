@@ -125,6 +125,8 @@ These thresholds vary with resolution. With z0 fixed at zero and Orbit Trap off,
 
 The main view and Julia view preserve pixel coordinates in fixed point at deep zoom. Arithmetic formulas can share a high-precision reference orbit. The fixed-point transcendental kernels split large series divisors into a truncating power-of-two shift and a small integer division without changing rounding. Reference and direct CPU paths use exact axis-aligned escape bounds before squaring, and an unrecorded CPU orbit converts to floating point only when a displayed result or an overflow check needs it. Forward differentiation builds bivariate linear approximations (BLA) for eligible intervals, reusing numeric scratch space along each reference orbit. For autonomous perturbation formulas, an exactly repeated fixed-point state can supply the remaining reference points without reevaluating the formula. History, comparisons and trajectory recording keep the original evaluation. Steps that cross folds or denominator clamps are excluded. At very deep zoom, WebGPU compares the radius of intermediate BLA blocks in the current scaled exponent so the radius does not overflow. Remaining steps propagate finite differences, including nonlinear terms. For expressions of the form `z² + g(c)`, the CPU can compute the change in the parameter term once per sample and reuse it throughout the orbit. History reads and conditional branches disable BLA. For supported comparisons, the CPU records the signed distance to the branch threshold in fixed point so the shader can resolve small changes near it.
 
+For a complete non-escaping reference, the renderer can bound the distance from each orbit point using the largest singular values of the two Jacobians and an allowance for nonlinear and rounding errors. WebGPU escape-time renders can include a small center shift in this bound. A nearby reference is used only to classify the whole view as non-escaping. Rendering that needs trajectory points or terminal coordinates still uses the requested center.
+
 At ordinary zoom the GPU evaluates custom formulas directly. When the palette does not need terminal coordinates, the direct shader can return the iteration value, quadrant, convergence flag and Smooth in one 32-bit word per pixel. Large iteration limits retain separate channels. For formulas independent of iteration number and history, the shader checks for exact repeated states after initialization. An Orbit Trap render with one sample per pixel skips replay for pixels that use the solid interior color.
 
 For escape-time rendering the GPU can switch to perturbation above 27 requested bits when pixel spacing is at most `2^-20`. The threshold depends on resolution. Formulas that require numerical estimation generally stay on the direct shader through 30 bits. Direct WebGPU rendering supports dynamic history indices such as `zDelay(n/2)` up to 2,048 iterations. Longer direct runs require constant indices and a maximum delay of 1,024. The deep perturbation path can use longer dynamic histories by processing samples in batches and reusing GPU storage. Combining history with operations that lack a difference formula can require CPU rendering at deep zoom.
@@ -453,7 +455,12 @@ For reference preparation, use `deep-prep-parameter-sine-cold`,
 `deep-prep-branch-period-cold`, `deep-prep-dependent-sine-cold`,
 `deep-prep-dependent-tan-cold`, and `deep-prep-dependent-zeta-cold`.
 These cases shift the real center by 2⁻¹⁶ per pair so an exact reference
-cannot carry over. Use `deep-core-sine-extreme` and `deep-core-zeta` to
+cannot carry over. A nearby reference can still qualify for the non-escape
+test. Compare the first pair with subsequent pairs for `deep-pan-sine` and
+`deep-pan-control` at `1e350`, or `extreme-pan-sine` and `extreme-pan-control`
+at `1e500`. The real step is 2 raised to the negative `centerRealStepBits`
+power when it is too small to store as a JavaScript number.
+Use `deep-core-sine-extreme` and `deep-core-zeta` to
 measure repeat rendering with the same center instead. Compare wall and GPU
 timings separately: changes to reference preparation can improve the former
 without changing the latter.

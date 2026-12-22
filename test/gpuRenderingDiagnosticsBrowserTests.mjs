@@ -56,6 +56,34 @@ async function checkDeepZoom(device, name) {
   return { name, w, h, requiredPrecision: task.requiredPrecision, samples: points.length, inside, maxSmoothDelta }
 }
 
+// 中心の移動前後を直接計算と比較する。相殺を含む式の正解には整数係数を直接指定する。
+async function checkInsideBounds(device) {
+  const w = 16, h = 10
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const cases = []
+  for (const name of ['deep-integer-cancellation', 'deep-inside-rotation', 'deep-pan-sine']) {
+    const spec = renderCases[name]
+    const frame = fixedZoomFrame(spec, w, h, FxP)
+    for (const move of [0, 1]) {
+      const offset = BigInt(move) << BigInt(frame.precision - (spec.shiftBits ?? 16))
+      const shift = ([x, y]) => [new FxP(x.bigInt + offset, x.scale), y]
+      const task = { ...common, ...frame, w, h, frameWidth: w, frameHeight: h, maxIter: spec.maxIter,
+        iterationFunction: spec.expression, readEscapeZ: false, finalOnly: true,
+        frameTopLeft: shift(frame.frameTopLeft), frameBottomRight: shift(frame.frameBottomRight) }
+      const actual = await renderCustomDeepGpu(device, task, stopped)
+      const formula = name === 'deep-integer-cancellation' ? '4*z+c' : spec.expression
+      const direct = new CustomDeepZoom({ ...task, iterationFunction: formula, directOnly: true }, stopped)
+      const expected = cpu.renderDeepSamples(task, (x, y) => direct.direct(x, y))
+      for (const key of ['values', 'signs', 'smooth']) {
+        if (!actual?.[key] || expected[key].some((value, i) => actual[key][i] !== value))
+          throw new Error(`${name} move=${move} mismatch in ${key}`)
+      }
+      cases.push({ name, move, inside: actual.values.filter((n) => n === 2).length })
+    }
+  }
+  return { name: 'inside-bounds', w, h, cases }
+}
+
 // 1e45 の分離軌道では CPU の近似を参照にせず、全サブピクセルを固定小数点で直接再計算する。
 async function checkScaledQuadratic(device) {
   const w = 160, h = 90, precision = 216
@@ -237,6 +265,7 @@ try {
   for (const name of views) {
     await check(report.deep, () => checkDeepZoom(device, name))
   }
+  await check(report.deep, () => checkInsideBounds(device))
   if (!adapter.info.isFallbackAdapter && !/swiftshader/i.test(adapter.info.architecture)) {
     await check(report.deep, () => checkScaledQuadratic(device))
     await check(report.deep, () => checkExponentBla(device))

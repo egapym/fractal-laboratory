@@ -1477,10 +1477,44 @@ function convertGenericExpression(expr) {
   return expr
 }
 
+// 変換済みの整数定数だけを追う。巨大な累乗や深い式に対する解析量を制限する。
+const integerLimit = 1n << 120n
+function exactInteger(code, depth = 0) {
+  if (depth > 24 || code.length > 2048) return null
+  const literal = /^\[(-?\d{1,36}), 0\]$/.exec(code)
+  if (literal) return BigInt(literal[1])
+  const call = /^complex(Add|Subtract|Multiply|Power)\((.*)\)$/.exec(code)
+  if (!call) return null
+  const args = splitTopLevelArgs(call[2])
+  if (args.length !== 2) return null
+  const a = exactInteger(args[0], depth + 1)
+  if (a == null) return null
+  let result
+  if (call[1] === 'Power') {
+    if (!/^\d{1,3}$/.test(args[1]) || Number(args[1]) > 120) return null
+    result = a ** BigInt(args[1])
+  } else {
+    const b = exactInteger(args[1], depth + 1)
+    if (b == null) return null
+    result = call[1] === 'Add' ? a + b : call[1] === 'Subtract' ? a - b : a * b
+  }
+  return result >= -integerLimit && result <= integerLimit ? result : null
+}
+
 /**
  * 2 項演算を複素数演算に変換する
  */
 function convertBinaryOp(left, op, right) {
+  // 大きな整数同士の相殺で f32 でも正確な整数に戻る場合だけ、全描画経路で同じ係数にする。
+  if (op === '+' || op === '-') {
+    const a = exactInteger(left)
+    const b = a == null ? null : exactInteger(right)
+    const limit = 1n << 24n
+    if (b != null && (a < -limit || a > limit || b < -limit || b > limit)) {
+      const value = op === '+' ? a + b : a - b
+      if (value >= -limit && value <= limit) return `[${value}, 0]`
+    }
+  }
   switch (op) {
     case '+':
       return `complexAdd(${left}, ${right})`

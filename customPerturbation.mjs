@@ -481,7 +481,7 @@ function diffAbs(x, d) {
 
 // 前進モードの自動微分。各行は実部・虚部に関する偏微分で、共役も扱える。
 // 各中間値の変動幅と一次近似からの剰余を別々に伝播し、相殺を過信しない。
-function makeJacobian({ ops, output: [re, im] }) {
+function makeJacobian({ ops, output: [re, im] }, guarded = false) {
   const size = 4 + ops.length
   // 一つの参照軌道では同じ作業領域を再利用する。合成後も残る行列は呼び出しごとに確保する。
   const values = new Float64Array(size), widths = new Float64Array(size), errors = new Float64Array(size)
@@ -492,6 +492,7 @@ function makeJacobian({ ops, output: [re, im] }) {
     values[1] = z[1]
     values[2] = c[0]
     values[3] = c[1]
+    if (guarded && !(Math.max(Math.abs(z[0]), Math.abs(z[1]), Math.abs(c[0]), Math.abs(c[1])) <= 64)) return null
     widths[0] = widths[1] = radius
     widths[2] = widths[3] = bound
     for (let k = 0; k < ops.length; k++) {
@@ -499,6 +500,7 @@ function makeJacobian({ ops, output: [re, im] }) {
       const i = k + 4, g = i * 4
       if (kind === 'const' || kind === 'index') {
         values[i] = kind === 'index' ? index : a
+        if (guarded && !(Math.abs(values[i]) <= 8192)) return null
         widths[i] = errors[i] = 0
         gradients[g] = gradients[g + 1] = gradients[g + 2] = gradients[g + 3] = 0
         continue
@@ -555,6 +557,14 @@ function makeJacobian({ ops, output: [re, im] }) {
       for (let j = 0; j < 4; j++) gradients[g + j] = dx * gradients[4 * a + j] + (dy ? dy * gradients[4 * b + j] : 0)
       widths[i] = Math.abs(dx) * widths[a] + (dy ? Math.abs(dy) * widths[b] : 0) + remainder
       errors[i] = Math.abs(dx) * errors[a] + (dy ? Math.abs(dy) * errors[b] : 0) + remainder
+      if (guarded) {
+        // 巨大中間値の相殺を除外し、各演算の丸め分も剰余に積む。
+        const scale = 1 + Math.abs(value) + widths[i] + Math.abs(dx * values[a]) + (dy ? Math.abs(dy * values[b]) : 0)
+        if (!(scale <= 8192)) return null
+        const slack = scale * 1e-13
+        errors[i] += slack
+        widths[i] += slack
+      }
     }
     const matrix = new Array(8)
     for (let j = 0; j < 4; j++) {
@@ -563,6 +573,57 @@ function makeJacobian({ ops, output: [re, im] }) {
     }
     return { matrix, error: Math.max(errors[re], errors[im]), width: Math.max(widths[re], widths[im]) }
   }
+}
+
+// 2×4 のヤコビ行列から z または c に関する 2×2 部分の最大特異値を求める。
+function maxSingularValue(m, j) {
+  const a = m[j], b = m[j + 1], c = m[j + 4], d = m[j + 5]
+  return 0.5 * (Math.hypot(a + d, b - c) + Math.hypot(a - d, b + c))
+}
+
+const insideOps = new Set(['const', 'index', '+', '-', '*', 'sin', 'cos', 'sinh', 'cosh', 'exp'])
+const insideCache = new WeakMap()
+
+// 全反復で脱出円と配色用の許容幅の両方に余裕がある場合だけ、画素別の反復を省く。
+// 参照軌道は式・精度・初期値・反復数・脱出条件が変われば別オブジェクトになる。
+export function orbitStaysInside(deep, ref, limit = 0.001, span = deep.bound) {
+  const { program, mask, task } = deep
+  const { orbit, result, c } = ref
+  const bound = 2 * Math.max(span, 1e-240)
+  if (
+    !program?.ops || program.history || program.comparisons || program.ops.length > 128 ||
+    result[0] !== 2 || orbit.length !== task.maxIter + 1 || !(deep.bailout <= 4096) ||
+    !(limit > 2e-13 && bound < limit / 2)
+  ) return false
+  const cached = insideCache.get(orbit)
+  if (cached && cached.limit === limit && cached.mask === mask && cached.bound === bound) return cached.inside
+  if (!deep.quadratic && program.ops.some((op) => !insideOps.has(op.kind))) return false
+  const derive = deep.quadratic ? null : makeJacobian(program, true)
+  let radius = mask & 12 ? bound : 0
+  const dc = (mask & 3) === 3 ? 0 : bound
+  const safe = Math.sqrt(deep.bailout) * 0.999
+  let inside = false
+  for (let n = 0; n < orbit.length; n++) {
+    if (!(n & 127) && deep.stopped()) return false
+    const z = orbit[n], length = Math.hypot(z[0], z[1])
+    if (!(radius < limit / 2 && length + radius < safe)) break
+    if (n === task.maxIter) {
+      inside = true
+      break
+    }
+    if (deep.quadratic) {
+      // 共役と絶対値は軸をまたいでも距離を増やさない。
+      radius = (2 * length + radius) * radius + dc
+    } else {
+      const step = derive(z, c, radius, dc, n)
+      if (!step) break
+      const { matrix, error } = step
+      radius = maxSingularValue(matrix, 0) * radius + maxSingularValue(matrix, 2) * dc + Math.SQRT2 * error
+    }
+    radius = 1.0001 * radius + bound * 1e-10 + 1e-13
+  }
+  insideCache.set(orbit, { bound, limit, mask, inside })
+  return inside
 }
 
 function compose(first, second) {

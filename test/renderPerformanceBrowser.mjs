@@ -42,6 +42,11 @@ function fixedBenchView(x, y, power) {
   }
 }
 
+const insideSine = { type: 'custom', expression: '0.65*sin(z)+c', maxIter: 1000 }
+const panView = (power) => ({
+  ...fixedBenchView(10, 12, power), maxIter: 1000, movingCenter: true, shiftBits: Math.ceil(power * Math.log2(10)),
+})
+
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
   'mandelbrot-direct': {},
@@ -94,6 +99,20 @@ export const renderCases = {
     supersampling: 2, juliaRe: 0.2, juliaIm: 0.1, optIn: true },
   'deep-history-branch': { type: 'custom', expression: 'iflt(Re(z),0,z*z+c,z*z-c)+0.1*zDelay(n/2)', center: { x: 0.3, y: 0.4 },
     deep: true, optIn: true },
+  'deep-inside-sine': { ...fixedBenchView(10, 12, 6), ...insideSine },
+  'deep-inside-rotation': { ...fixedBenchView(10, 12, 13), type: 'custom', expression: '(0.65+0.6i)*z+c', maxIter: 1000 },
+  'deep-inside-ship': { ...fixedBenchView(10, 12, 13), type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c', maxIter: 1000 },
+  'deep-inside-control': { ...fixedBenchView(10, 12, 13), route: 'mandelbrot', maxIter: 1000 },
+  'deep-inside-julia': { ...fixedBenchView(10, 12, 13), ...insideSine, type: 'julia-custom',
+    juliaRe: 0.1, juliaIm: 0.12, supersampling: 2 },
+  'deep-inside-trap': { ...fixedBenchView(10, 12, 21), ...insideSine, route: 'trap', trapMode: 'distance_average' },
+  'deep-inside-period': { ...fixedBenchView(10, 12, 21), ...insideSine, route: 'period' },
+  'deep-pan-sine': { ...panView(350), ...insideSine },
+  'deep-pan-control': { ...panView(350), route: 'mandelbrot' },
+  'extreme-pan-sine': { ...panView(500), ...insideSine },
+  'extreme-pan-control': { ...panView(500), route: 'mandelbrot' },
+  'deep-integer-cancellation': { ...fixedBenchView(0, 0, 100), type: 'custom',
+    expression: '((64^10+4)-64^10)*z+c', maxIter: 256 },
   'deep-ad-sine-no-bla': { ...fixedBenchView(10, 40, 13), type: 'custom', expression: '0.5*sin(z)+c', maxIter: 1000 },
   'deep-ad-sine': { ...fixedBenchView(10, 40, 21), type: 'custom', expression: '0.5*sin(z)+c', maxIter: 1000 },
   'deep-ad-sine-long': { ...fixedBenchView(10, 40, 21), type: 'custom', expression: '0.5*sin(z)+c',
@@ -558,6 +577,13 @@ async function createRenderer(variant, spec, settings, device) {
     finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset && /\bconverge\s*\(/i.test(settings.iterationFunction)), z0: spec.z0 ?? [0, 0],
   }
   if (spec.fixedCenter) Object.assign(task, fixedZoomFrame(spec, width, height, fxp.FxP))
+  // 対ごとに同じ量だけ中心をずらす。極小の移動量は Number を経由しない。
+  function frameAt(trial) {
+    if (!spec.movingCenter || !trial) return task
+    const offset = BigInt(trial) << BigInt(task.precision - (spec.shiftBits ?? 16))
+    const shift = ([x, y]) => [new fxp.FxP(x.bigInt + offset, x.scale), y]
+    return { ...task, frameTopLeft: shift(task.frameTopLeft), frameBottomRight: shift(task.frameBottomRight) }
+  }
   if (spec.deep && spec.route !== 'mandelbrot') {
     // 角の座標を先に Number へ丸めると表示範囲が消えるため、固定小数点で加減する。
     if (!spec.fixedCenter) {
@@ -581,10 +607,7 @@ async function createRenderer(variant, spec, settings, device) {
     return {
       usesGpu,
       async render() {
-        // 参照の準備を計測するケースだけ、ペアごとに同じ量だけ中心をずらして再利用を避ける。
-        const offset = spec.movingCenter ? BigInt(trial++) << BigInt(task.precision - 16) : 0n
-        const shift = ([x, y]) => [new fxp.FxP(x.bigInt + offset, x.scale), y]
-        const frame = offset ? { ...task, frameTopLeft: shift(task.frameTopLeft), frameBottomRight: shift(task.frameBottomRight) } : task
+        const frame = frameAt(trial++)
         const result = usesGpu ? await gpu(device, frame, () => false, !spec.fullOrbit)
           : await cpu.process(spec.directOnly ? { ...frame, directOnly: true } : frame)
         const channel = spec.route === 'period' ? 'orbitPeriods' : spec.route === 'trap' ? 'otData' : 'values'
@@ -663,7 +686,7 @@ async function createRenderer(variant, spec, settings, device) {
       async render() {
         result = undefined
         const jobId = 'benchmark-' + ++serial
-        await renderer.process({ ...task, jobToken: jobId, jobId })
+        await renderer.process({ ...frameAt(serial - 1), jobToken: jobId, jobId })
         if (result?.error || result?.values?.length !== width * height) {
           throw new Error(result?.error ?? 'Mandelbrot did not return the requested WebGPU frame')
         }
@@ -689,7 +712,10 @@ async function createRenderer(variant, spec, settings, device) {
 async function compareCase(name, config, timer) {
   const spec = renderCases[name]
   const settings = settingsFor(spec, config.backend === 'cpu', config.workload, config.maxIter)
-  if (spec.movingCenter) settings.centerRealStep = 2 ** -16
+  if (spec.movingCenter) {
+    settings.centerRealStepBits = spec.shiftBits ?? 16
+    settings.centerRealStep = 2 ** -settings.centerRealStepBits || null
+  }
   const renderers = []
   try {
     // プリセットも実際に使った式を計測結果に残す。版によって異なる場合は両方を記録する。

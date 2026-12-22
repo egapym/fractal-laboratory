@@ -1,7 +1,7 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
-import { boundedInputLimit } from './customPerturbation.mjs'
+import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import {
@@ -231,8 +231,8 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
 }
 
 export async function renderCustomDeepGpu(device, task, stopped) {
-  const deep = new CustomDeepZoom(task, stopped, true)
-  const reference = deep.references[0]
+  const deep = new CustomDeepZoom(task, stopped, true, undefined, true)
+  const reference = deep.insideReference ?? deep.references[0]
   if (stopped()) return null
   if (!reference || task.requiredPrecision > MAX_DELTA_BITS) {
     if (!task.finalOnly) return { customCpuFallback: true }
@@ -279,9 +279,12 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       : null
   let prefix
   function checkedFormat() {
-    if (!checkedCandidate || task.requiredPrecision <= 95) return checkedCandidate
-    if (prefix === undefined) prefix = foldedPrefix(deep, reference, fixed, checkedCandidate)
-    return prefix ? { ...checkedCandidate, prefix: true } : null
+    if (!checkedCandidate) return null
+    // 二次近似から再開できる場合だけ一桁減らし、残余と桁の丸めを合わせて追跡する。
+    const short = { ...checkedCandidate, digits: checkedDigits - 1 }
+    if (prefix === undefined) prefix = foldedPrefix(deep, reference, fixed, short)
+    if (prefix) return { ...short, prefix: true }
+    return task.requiredPrecision <= 95 ? checkedCandidate : null
   }
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
   const primary = await selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
@@ -581,6 +584,10 @@ function parameters(deep, reference) {
   )
   // 履歴式・分岐式と局所モデルに先頭 BLA はない。行列の先頭に許容できる入力差分を置く。
   if ((deep.program.disk || deep.program.branchBound || steps) && !bla) params[16] = boundedInputLimit(deep, reference, 0.001)
+  if (reference === deep.insideReference || (
+    reference === deep.references[0] && !task.readEscapeZ && !task.convergenceSupersampling && !task.recordOrbit &&
+    bla?.length !== task.maxIter && orbitStaysInside(deep, reference)
+  )) params[13] = task.maxIter
   if (comparisons) params.set(comparisons, 34)
   steps?.forEach((m, i) => {
     params.set(m, 34 + 8 * i)
