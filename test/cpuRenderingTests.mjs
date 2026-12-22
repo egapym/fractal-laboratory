@@ -6,6 +6,7 @@ import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotFloat } from '../mandelbrotFloat.mjs'
 import { ORBIT_PERIOD_CPU_PIXEL, periodSharingRadius, renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { findOrbitPeriodLabels } from '../orbitPeriodLabels.mjs'
+import { createFoldedOrbitPair, PAIR_TAIL_START } from '../orbitPeriodSimd.mjs'
 import { bitmapTrapVisit, calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
 import { OrbitReplay } from '../orbitReplay.mjs'
 import {
@@ -245,6 +246,114 @@ test('Orbit Period CPU fast paths match the compiled iteration when refining GPU
     }, context, iterate, 1e20)
     assert.deepEqual(refined.rgba, cpu.rgba)
     assert.deepEqual(refined.orbitPeriods, cpu.orbitPeriods)
+  }
+})
+
+test('Orbit Period SIMD rounds both folded lanes like scalar JS, including a shared early escape', () => {
+  const pair = createFoldedOrbitPair(192)
+  assert.ok(pair, 'The test Node.js supports WebAssembly SIMD')
+  const { scratch, advance } = pair
+  for (const factor of [-2, 2]) {
+    for (const seeds of [
+      [0, -0, -0, 0, 0, -1, -0, 0],
+      [-0.45, -0.485, 0.6, 0.61, -0.45, -0.485, 0.6, 0.61],
+      [0, 5, 0, -0, -0.485, -0.485, 0.6, 0.6],
+      [Number.MIN_VALUE, -Number.MIN_VALUE, 0.125, -0.125, 0, -0, -0, 0],
+    ]) {
+      scratch.set([...seeds, 16, 16, factor < 0 ? -1 : 1, factor < 0 ? -1 : 1])
+      let [x, X, y, Y, c, C, d, D] = seeds
+      const first = 809, last = 1000
+      let n = 0
+      const suffix = []
+      for (; n <= last; n++) {
+        if (!(x * x + y * y <= 16 && X * X + Y * Y <= 16)) break
+        if (n >= first) suffix.push(x, X, y, Y)
+        if (n === last) { n++; break }
+        const nextX = x * x - y * y + c, next2X = X * X - Y * Y + C
+        y = factor * Math.abs(x) * Math.abs(y) + d
+        Y = factor * Math.abs(X) * Math.abs(Y) + D
+        x = nextX
+        X = next2X
+      }
+      assert.equal(advance(first, last), n)
+      assert.deepEqual(Array.from(scratch.subarray(0, 4)), [x, X, y, Y])
+      assert.deepEqual(Array.from(scratch.subarray(PAIR_TAIL_START, PAIR_TAIL_START + suffix.length)), suffix)
+    }
+  }
+})
+
+test('Folded Orbit Period SIMD preserves correction boundaries, subpixels and labels for Julia and the parameter plane', () => {
+  const task = {
+    ...baseTask, w: 13, h: 8, frameWidth: 17, frameHeight: 13, xOffset: 2, yOffset: 3,
+    frameTopLeft: [fxp.fromNumber(-0.53), fxp.fromNumber(-0.67)],
+    frameBottomRight: [fxp.fromNumber(-0.44), fxp.fromNumber(-0.56)],
+    maxIter: 1000, requiredPrecision: 19, periodRotation: 0.2, showPeriodLabels: true,
+  }
+  for (const iterationFunction of ['(|Re(z)| - i*|Im(z)|)^2 + c', 'fold(z)^2+c']) {
+    const iterate = compileIterationFunction(iterationFunction)
+    for (const rendering of [
+      { fractalType: 'custom', supersampling: 0, z0Real: 0, z0Imag: 0 },
+      { fractalType: 'julia-custom', supersampling: 2, juliaComponents: 'imag', juliaIm: 0.54 },
+      { fractalType: 'julia-custom', supersampling: 0, juliaComponents: 'real', juliaRe: -0.5 },
+    ]) {
+      const frame = { ...task, ...rendering, iterationFunction }
+      const cpu = renderOrbitPeriod(frame, context, (...args) => iterate(...args), 1e20)
+      const rgba = cpu.rgba.slice(), labels = cpu.orbitPeriods.slice()
+      for (let i = 0; i < labels.length; i++) {
+        // 連続区間・穴・奇数幅の末尾を混在させて、補正対象外への書き込みを検査する。
+        if (i % 7 !== 3) { rgba[4 * i + 3] = ORBIT_PERIOD_CPU_PIXEL; labels[i] = 0 }
+      }
+      const gpu = renderOrbitPeriod({ ...frame, periodGpuRgba: rgba, periodGpuLabels: labels }, context, iterate, 1e20)
+      assert.deepEqual(gpu.rgba, cpu.rgba)
+      assert.deepEqual(gpu.orbitPeriods, cpu.orbitPeriods)
+      const plain = renderOrbitPeriod({ ...frame, showPeriodLabels: false }, context, iterate, 1e20)
+      assert.deepEqual(plain.rgba, cpu.rgba)
+      assert.equal(plain.orbitPeriods, null)
+    }
+  }
+})
+
+test('Generic Orbit Period evaluation matches each double-precision operation and preserves history and lazy forms', () => {
+  for (const expression of [
+    '0.36*z*z*z+c+0.15*(c*c+c)',
+    'z*z*z-0.36*z+c',
+    '0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c',
+    'iflt(Re(z),0,0.48*z+0.2*sin(8*c)+c,-0.48*z+0.2*sin(8*c)+c)',
+    '0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c',
+    'let(q,sin(c),iflt(Re(z),0,0.3*z+q,0.2*z-q))',
+    'sin(1/c)+z+0.00001*n',
+  ]) {
+    const standard = compileIterationFunction(expression)
+    const period = standard.orbitPeriodEvaluator()
+    assert.equal(standard.autonomous, period.autonomous)
+    for (const [cr, ci] of [[0.13, -0.32], [0.4, 0.3], [0.13, -0.32], [+0, -0], [-0, +0]]) {
+      const history = { z: [] }, optimizedHistory = { z: [] }
+      for (let n = 0; n < 30; n++) {
+        const re = n % 3 ? Math.sin(n) : -0, im = Math.cos(n)
+        const expected = standard(re, im, cr, ci, n, history)
+        const actual = period(re, im, cr, ci, n, optimizedHistory)
+        assert.deepEqual(Array.from(actual), Array.from(expected), `${expression}, step ${n}`)
+      }
+      assert.deepEqual(optimizedHistory, history)
+    }
+  }
+})
+
+test('Generic Orbit Period reuses independent functions only with the same signed coordinates', () => {
+  const formula = '0.3*z+sin(2*c)+sin(z)'
+  const compiled = compileIterationFunction(formula)
+  const period = compiled.orbitPeriodEvaluator()
+  const original = Math.sin
+  let calls = 0
+  try {
+    Math.sin = x => { calls++; return original(x) }
+    for (let n = 0; n < 10; n++) period(n / 13, 0.1, -0, 0.2, n)
+    // sin(z) は10回、sin(2*c) は同じ c で1回だけ評価する。
+    assert.equal(calls, 11)
+    period(0.1, 0.1, +0, 0.2, 10)
+    assert.equal(calls, 13)
+  } finally {
+    Math.sin = original
   }
 })
 

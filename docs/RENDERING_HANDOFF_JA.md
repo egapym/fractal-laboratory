@@ -1,8 +1,73 @@
 # カスタム関数の高速描画 引き継ぎメモ
 
-2026-12-23 第 21 追試。ディープズーム共通の固定小数点変換と画素座標の復元を短縮した。GPU の判定・配色・CPU 退避は従来どおり。全式・全モード・全倍率での同速は未達。
+2026-12-23 第 23 追試。Orbit Period / Orbit Period (Labels) の汎用 CPU 反復評価を変更し、プリセット名や固定の式に依存せず、同じ画素で不変の部分式と一時作業領域を再利用する。GPU の周期判定・配色・ラベルの描画は変更していない。
 
 目標は、カスタム式でも通常 Mandelbrot に近い速度で、通常描画、Julia、Orbit Trap、Orbit Period、Buddhabrot とその派生モードを深い倍率まで使えるようにすること。速度を優先する。非発散領域の誤判定、未完了フレーム、CPU への意図しない切り替えは独立に検査し、Smooth や最終色の差も記録する。任意の式・座標・モードでの同速や完全一致は未達。
+
+## 第 23 追試：任意式の軌道周期評価（基準は第 22 追試適用直後）
+
+### 調査と方式
+
+- 前回の倍精度 SIMD は折り返し二次式向け。GPU と CPU の併走も、帯分割できる固定精度 GPU バッチが対象だった。今回の任意入力式では 384×288 の動的多項式・Sine/Exp 混合式で GPU 計算は約 0.1 ms、完了はおよそ 90〜170 ms。未知の周期を近似で確定するのではなく、未確定画素に必須な倍精度 CPU 反復を短縮した。
+- [LLVM のループ不変式移動](https://llvm.org/docs/Passes.html#licm-loop-invariant-code-motion) と同じく、構文木で `c` と数値リテラルにだけ依存すると追えた純粋な部分式を見つける。一定以上の計算を、同じ `c` の最初の評価時だけ実行する。`z`、`n`、履歴、ローカル束縛を含む部分式やフォームそのものは再利用しない。枝を先に評価せず、実際に到達した枝だけを評価する。複素座標の各成分に `Object.is` を使い、+0 と -0 を区別する。
+- 通常の加減乗算では、式ごとではなく演算ノードごとに二成分の作業領域を持つ。演算順序、倍精度、履歴の軌道点はそのまま。周期評価側が結果を次の反復前に使い切るときにだけ有効にし、局所値を保持できるフォームでは一時領域を共用しない。[V8 の割り当て最適化](https://v8.dev/blog/disabling-escape-analysis) を前提にせず、実機で別々に比較。多項式では作業領域再利用、超越式・枝では主に反復不変式の再使用が効いた。反復不変式の再利用だけでは動的多項式が91.3→95.0 ms、作業領域だけでは超越式が178.1→163.3 msで、片方だけでは改善が揃わなかった。
+- `converge`、既存のプリセット専用高速化、高倍率の固定小数点・摂動経路、他モードは従来どおり。通常の式評価器の結果の寿命も維持した。GPU の演算や不確定な画素数は変更しない。
+
+### 変更前後（M5 / Chrome 159.0.8154.113 / Metal）
+
+| 任意入力した式（最大 1,000 反復、履歴式は 384） | レンダラー完了（ms） |
+| --- | ---: |
+| `z*z*z-0.36*z+c` | 102.7 → 61.3 |
+| `0.36*z*z*z+c+0.15*(c*c+c)` | 172.2 → 153.2 |
+| `0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c` | 191.0 → 103.6 |
+| 同じ超越式の Julia・SS 2×2 | 731.4 → 418.5 |
+| `iflt(Re(z),0,0.48*z+0.2*sin(8*c)+c,-0.48*z+0.2*sin(8*c)+c)` | 84.0 → 66.1 |
+| `0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c` | 91.3 → 65.9 |
+| 同じサイズ・画角の通常 Mandelbrot の Orbit Period | 4.2 → 4.2 |
+
+2 ウォームアップ・7 対、384×288（履歴式は192×144）。ラベルなしの多項式は172.2→137.7 ms、超越式は192.3→105.1 ms。前回のBurning Ship元リンクは120.4→120.6 msで実質同じ。GPU計算は任意の例で約0.12 msのまま。同条件の Mandelbrot にはまだ届かない。局所変数に強く依存する式、収束式、すでに GPU だけで完了する描画、深い摂動処理は今回の短縮を期待しない。
+
+- 実アプリの1174×936・Canvas 50%（377×440）で任意入力式の共有設定を復元した5対。Render timeは多項式のラベルあり 235→207 ms、なし223→199 ms。超越式はあり244→178 ms、なし245→173 ms。分岐159→141 ms、履歴225→183 ms。SwiftShader の3対では動的多項式91.6→57.7 ms、超越式175.1→98.8 ms、分岐70.2→57.7 ms、履歴90.0→63.4 ms。
+
+### 再現と精度
+
+コミットされていない第22追試の変更を含む基準を、着手時に `--save-baseline "$bench/before"` で保存した。
+`node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$bench/before" --backend native --cases period-user-polynomial,period-user-polynomial-plain,period-user-polynomial-dynamic,period-user-sine,period-user-sine-plain,period-user-sine-julia,period-user-branch,period-user-history,period-user-mandelbrot,burning-ship-period-permalink --warmup 2 --rounds 7`
+
+Metal の周期17条件・1,290,690画素で、前後の RGBA・周期配列・ラベル合成が一致。非二次多項式では周期45まである画面も比較した。標準 Mandelbrot で以前からあった倍精度 CPU との差1画素は増えていない。実アプリ7条件・35対ではラベルなし・ありのRGBA、周期データ、座標グリッド、ホイール後の最終画面が一致した。CPU 補正中に中断しても Worker が一度だけ返却され、同じ画像を再描画できた。過去の4リンクと通常・Julia・Trap・Period・Buddhabrot・Anti の深い36条件・1,106,464画素も前後一致。SwiftShader も別の4条件で旧版・直接CPU版と全画素一致。Node.js 166件、Chrome の7回帰スイート、esbuild と terser の縮小バンドルで WebGPU 周期ラベル・ホイール・両 Worker の起動を確認。他の実GPU、Safari・モバイルは未確認。比較・候補の詳細は[第23追試の記録](benchmarks/rendering-period-generic-2026-12-23.json)に記載。
+
+## 第 22 追試：Orbit Period の GPU と CPU 補正を並行化（基準 1f61544）
+
+### 元画角の診断と採用範囲
+
+- ユーザーのリンクは Burning Ship `(|Re(z)| - i*|Im(z)|)^2 + c`、倍率約 44.67、1,000 反復、脱出半径 4、Smooth ON、Orbit Period (Labels)、グリッド ON、WebGPU ON、Canvas 50%、SS なし。1174×936（DPR 1）では 377×440 画素、必要精度 19 ビットで、深い摂動経路ではなく 48 小数ビットの周期用 WebGPU を使う。元リンクのスケール 58 の中心・倍率およびキャンバス両端の整数をベンチマークに記録した。
+- 165,880 画素のうち 123,644 画素（74.54%）は周期候補が確定せず、補正 Worker が GPU の読み戻し完了を待っていた。ラベルなしでも補正数は同じ。GPU は以前と同じ計算のまま、大きい非対称の固定精度バッチは最初の帯だけ小さく読み戻し、次の帯の計算中に CPU 補正を開始する。停止時には返答待ちの Worker を通常描画に貸し戻さない。SwiftShader・対称行を共有する処理・深い摂動経路は従来どおり。
+- 折り返し二次式の倍精度補正は [WebAssembly 標準 SIMD](https://webassembly.github.io/spec/core/) の2レーンで長い独立軌道を一緒に進める。GPU で確定済みの画素は再計算しない。平方・差・積・加算の丸めと末尾3周の最短周期判定を保ち、片側が脱出したらもう片側を同じ点から従来の JS で続ける。SS は同じ画素内の横の標本、SS なしは隣り合う補正画素を組にする。対応しない環境では JS のまま。CSP や配信依存を追加していない。
+- [WGSL の数値型](https://gpuweb.github.io/gpuweb/wgsl/#floating-point-types) は実行時の倍精度型を持たない。f32 で既存の補正を置き換える案は精度保証がないため使わない。正確な固定小数点の平方共有は元画角 156.6 → 159.3 ms、JS だけの並列反復は 151.7 → 154.4 ms。GPU グループを 8×8 から 32×2 に変えると元画角 110.2 → 107.2 ms だが他条件が悪化し不採用。ラベルの連結領域を横区間で集計する案も元画角では 2.32 → 2.26 ms にとどまり、細片の画面では 6.96 → 10.97 ms と退行したため戻した。ラベル付き表示の短縮は周期の計算・補正による。
+
+### 変更前後
+
+Apple M5 / Chrome 159.0.8154.113 / Metal、2 ウォームアップ・9 対。完了は読み戻し・CPU 補正を含み、Canvas 合成を除く。
+
+| 条件 | 完了（ms） | GPU 計算（ms） |
+| --- | ---: | ---: |
+| 元画角 Orbit Period (Labels) | 158.0 → 124.9 | 37.0 → 37.5 |
+| 元画角 Orbit Period（ラベルなし） | 154.9 → 117.9 | 34.8 → 34.4 |
+| 元画角 Orbit Period (Labels)・SS 2×2 | 318.3 → 265.3 | 61.1 → 83.4 |
+| 同画角 Mandelbrot（周期ラベル） | 15.6 → 15.5 | 13.5 → 13.7 |
+| 同画角 Mandelbrot（通常配色） | 4.3 → 4.4 | 2.0 → 1.9 |
+| 既定 Burning Ship 周期・SS なし / 2×2 | 76.7 → 69.9 / 224.9 → 201.3 | 24.7 → 23.4 / 93.3 → 91.6 |
+| 深い 2⁸⁶ / 10³⁵⁰ 倍の既存の周期ケース | 1.4 → 1.4 / 4.2 → 4.2 | 0.6 → 0.6 / 約0.01 → 約0.01 |
+
+ペア比の中央値で元画角はラベルあり約 25.5%、ラベルなし約 24.0% の短縮。SS 2×2 は GPU 単体が重い測定を含む一方、完了は短縮。通常 Mandelbrot と同速ではない。補正画素数、超深度用の参照計算、式ごとの GPU 適用範囲は変更しない。履歴式・特殊関数の汎用的な改善は今回の対象外。
+
+- 1174×936 の実アプリで同じリンクを開き直した9対の Render time はラベルあり **169 → 148 ms**、なし **168 → 150 ms**。元画像とホイール後の画像、周期配列、ラベルを重ねた Canvas、別の座標グリッド Canvas は変更前後で一致。SwiftShader の3対はラベルあり 402.6 → 383.3 ms、なし 408.2 → 390.3 ms、標準の周期対照 121.5 → 121.3 ms。SwiftShader でも元画角3条件のRGBAと周期配列は旧版・直接CPU版に一致。
+
+### 再現と精度
+
+`node test/renderPerformanceBenchmark.mjs --baseline 1f61544 --backend native --cases burning-ship-period-permalink,burning-ship-period-permalink-plain,burning-ship-period-permalink-ss2,burning-ship-period-permalink-mandelbrot,burning-ship-period-permalink-normal,burning-ship-period-labels,burning-ship-period-supersampled,tricorn-period-labels,exponential-period-labels,newton-period-labels,deep-orbit-radius-period-86,deep-coordinate-core-period --warmup 2 --rounds 9`
+
+元画角のラベルあり・なし・SS 2×2 は全画素の RGBA と周期配列が、旧版と独立した倍精度 CPU 直接計算の両方に一致。周期の10条件・745,442画素、過去の4リンクと通常・Julia・Trap・Period・Buddhabrot・Anti を含む深い36条件・1,106,464画素で変更前後の差なし。部分固定 Julia・通常 Mandelbrot で元からある CPU/GPU 差は増えていない。停止後に Worker の返却を待ち、同じ画角をもう一度正常に描けた。Node.js 164 件と Chrome 7 スイート、WebAssembly が利用できない条件での JS 退避、公開用相当の縮小バンドルと両 Worker の起動を確認した。ほかの実 GPU・OS・Safari・モバイルは未検証。[第22追試の記録](benchmarks/rendering-period-refinement-2026-12-23.json)。
 
 ## 第 21 追試：ディープズーム共通の座標と参照値（基準 88d5552）
 

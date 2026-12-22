@@ -624,6 +624,32 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   }
   const rgba = new Uint8ClampedArray(w * h * 4)
   const orbitPeriods = task.showPeriodLabels ? new Uint8Array(w * h) : null
+  // 固定精度でも判定が残りやすい大きい画角では、最初の読み戻しを小さくして
+  // CPU 補正を次の GPU 計算と重ねる。対称行の合成、軽い画像、ソフトGPUは従来どおり。
+  const overlap = variant && variant !== 'mandelbrot' && !rowPlan && hardwareGpu(device) &&
+    tilesPerReadback > 1 && rows * 3 < h && (navigator.hardwareConcurrency || 4) >= 4
+  const workerLimit = Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2))
+  let early = null, refinedRows = 0, cancelRefinement = false
+  const refine = (start, end, workers) => {
+    const marks = new Uint32Array(end - start)
+    let needsCpu = 0
+    for (let y = start; y < end; y++) {
+      let marked = 0
+      for (let i = y * w; i < (y + 1) * w; i++) {
+        const alpha = 4 * i + 3
+        if (rgba[alpha] === ORBIT_PERIOD_CPU_PIXEL) marked++
+        else if (orbitPeriods) {
+          orbitPeriods[i] = rgba[alpha]
+          rgba[alpha] = 255
+        }
+      }
+      marks[y - start] = marked
+      needsCpu += marked
+    }
+    return needsCpu ? refineOnCpu({ ...task, h: end - start, yOffset: task.yOffset + start },
+      rgba.subarray(start * w * 4, end * w * 4), orbitPeriods?.subarray(start * w, end * w),
+      marks, needsCpu, () => cancelRefinement || shouldStop(), borrowWorker, workers) : null
+  }
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
   try {
@@ -651,9 +677,12 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     device.queue.writeBuffer(coordinates, 0, axes)
     if (rowData) device.queue.writeBuffer(coordinates, axes.byteLength, rowData)
     device.queue.writeBuffer(palette, 0, colors)
-    for (let y = 0; y < renderHeight; y += readbackRows) {
-      if (shouldStop()) return null
-      const count = Math.min(readbackRows, renderHeight - y)
+    for (let y = 0; y < renderHeight; ) {
+      if (shouldStop()) {
+        cancelRefinement = true
+        return null
+      }
+      const count = Math.min(overlap && !y ? 2 * rows : readbackRows, renderHeight - y)
       const encoder = device.createCommandEncoder()
       // タイルごとの出力を同じ読み戻しバッファに集め、マッピング待ちをまとめる。
       for (let row = 0; row < count; row += rows) {
@@ -693,14 +722,25 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
         rgba.set(pixels, y * w * 4)
       }
       readback.unmap()
+      if (overlap && !y && !shouldStop()) {
+        refinedRows = count
+        early = refine(0, count, workerLimit)?.then(() => null, (error) => error)
+      }
+      y += count
     }
+  } catch (error) {
+    cancelRefinement = true
+    throw error
   } finally {
     const validation = device.popErrorScope()
     const allocation = device.popErrorScope()
     for (const buffer of buffers) buffer.destroy()
     const errors = await Promise.all([validation, allocation])
     const failure = errors.find(Boolean)
-    if (failure) throw new Error(failure.message)
+    if (failure) {
+      cancelRefinement = true
+      throw new Error(failure.message)
+    }
   }
   if (shouldStop()) return null
   if (rowPlan?.oppositeColumns) {
@@ -716,29 +756,18 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
       }
     }
   }
-  let needsCpu = 0
-  const markedRows = variant === 'mandelbrot' ? null : new Uint32Array(h)
+  const result = { rgba, orbitPeriods }
   if (orbitPeriods || variant !== 'mandelbrot') {
-    for (let y = 0; y < h; y++) {
-      let marked = 0
-      for (let i = y * w; i < (y + 1) * w; i++) {
-        const alpha = 4 * i + 3
-        if (rgba[alpha] === ORBIT_PERIOD_CPU_PIXEL) {
-          marked++
-        } else if (orbitPeriods) {
-          orbitPeriods[i] = rgba[alpha]
-          rgba[alpha] = 255
-        }
-      }
-      if (markedRows) {
-        markedRows[y] = marked
-        needsCpu += marked
-      }
+    try {
+      const tail = refine(refinedRows, h, early ? Math.max(1, (navigator.hardwareConcurrency || 4) - workerLimit) : undefined)
+      if ((tail && !(await tail)) || shouldStop()) return null
+      const error = await early
+      if (error) throw error
+      if (shouldStop()) return null
+    } finally {
+      cancelRefinement = true
     }
   }
-  const result = needsCpu
-    ? await refineOnCpu(task, rgba, orbitPeriods, markedRows, needsCpu, shouldStop, borrowWorker)
-    : { rgba, orbitPeriods }
   if (result && mirrorRefinement) {
     rowPlan.mirrors.forEach((target, i) => {
       if (!mirrorRefinement[i]) return
@@ -812,13 +841,13 @@ function writeFloat(target, offset, value) {
   target[offset] = value
 }
 
-async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop, borrowWorker) {
+async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop, borrowWorker, limit = navigator.hardwareConcurrency || 4) {
   const { w, h } = task
   const samples = Math.max(1, task.supersampling || 1)
   // GPU で短周期を除いた後の画素は長い反復が多いため、少数でもワーカーに分散する。
   const specialized = getPeriodFunction(task.iterationFunction)
   const pixelsPerWorker = specialized ? 3000 : 12_000
-  const workerCount = Math.min(h, navigator.hardwareConcurrency || 4, Math.ceil((markedPixels * samples ** 2) / pixelsPerWorker))
+  const workerCount = Math.min(h, limit, Math.ceil((markedPixels * samples ** 2) / pixelsPerWorker))
   // 密度を目安に小分けし、各ワーカーが計算を終えた順に次の帯を受け取る。
   const slices = workerCount * (specialized ? 8 : 3)
   const bounds = [markedRows.findIndex((count) => count > 0)]

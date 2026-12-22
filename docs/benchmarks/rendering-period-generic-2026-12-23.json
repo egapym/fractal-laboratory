@@ -1,0 +1,5651 @@
+{
+  "baseline": {
+    "head": "1f61544",
+    "dirty": true,
+    "kind": "post-round-22 snapshot",
+    "sha256": {
+      "orbitPeriod.mjs": "ddde0996708f8917b6072ef083af07ea7705d2b72cd5c5e5dc913cd30489a1e5",
+      "orbitPeriodWebGPU.mjs": "a5d01f3f89b67c760464d10a1236d176b5d1a507d6ab2d312a3f113bbe1afa9f",
+      "orbitPeriodSimd.mjs": "446c3cf1472e653e99c0e92c83cc93b8d6f5b6466361c39e4286753b04275b0e",
+      "customFunctionParser.mjs": "d5ba98c83c013a0cd2c6859410cabeb593bdab514f3b5144d4ebdbbe4f6521d8"
+    }
+  },
+  "native": {
+    "chrome": "Chrome/159.0.8154.113",
+    "backend": "native",
+    "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "isFallbackAdapter": false
+    },
+    "timestamps": true,
+    "results": [
+      {
+        "name": "period-user-polynomial",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.36*z*z*z+c+0.15*(c*c+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "before": {
+            "wallMs": 173.59999990463257,
+            "gpuMs": 0.128167
+          },
+          "after": {
+            "wallMs": 150.59999990463257,
+            "gpuMs": 0.12907
+          }
+        },
+        "samples": [
+          {
+            "before": {
+              "wallMs": 170.20000004768372,
+              "gpuMs": 0.130912
+            },
+            "after": {
+              "wallMs": 140.59999990463257,
+              "gpuMs": 0.127788
+            }
+          },
+          {
+            "after": {
+              "wallMs": 153.20000004768372,
+              "gpuMs": 0.130663
+            },
+            "before": {
+              "wallMs": 165.29999995231628,
+              "gpuMs": 0.12804
+            }
+          },
+          {
+            "before": {
+              "wallMs": 180.09999990463257,
+              "gpuMs": 0.13129
+            },
+            "after": {
+              "wallMs": 138.10000014305115,
+              "gpuMs": 0.128331
+            }
+          },
+          {
+            "after": {
+              "wallMs": 142.79999995231628,
+              "gpuMs": 0.128039
+            },
+            "before": {
+              "wallMs": 170.79999995231628,
+              "gpuMs": 0.128082
+            }
+          },
+          {
+            "before": {
+              "wallMs": 201.20000004768372,
+              "gpuMs": 0.127582
+            },
+            "after": {
+              "wallMs": 168.09999990463257,
+              "gpuMs": 0.127081
+            }
+          },
+          {
+            "after": {
+              "wallMs": 176.79999995231628,
+              "gpuMs": 0.128373
+            },
+            "before": {
+              "wallMs": 172.20000004768372,
+              "gpuMs": 0.128123
+            }
+          },
+          {
+            "before": {
+              "wallMs": 180.69999980926514,
+              "gpuMs": 0.130456
+            },
+            "after": {
+              "wallMs": 155.30000019073486,
+              "gpuMs": 0.127832
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 172.20000004768372,
+          "afterMs": 153.20000004768372,
+          "changePercent": -16.39344262752752
+        },
+        "gpu": {
+          "beforeMs": 0.128123,
+          "afterMs": 0.128039,
+          "changePercent": -0.39268862378705194
+        }
+      },
+      {
+        "name": "period-user-polynomial-plain",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.36*z*z*z+c+0.15*(c*c+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "after": {
+            "wallMs": 145.19999980926514,
+            "gpuMs": 0.131206
+          },
+          "before": {
+            "wallMs": 175.60000014305115,
+            "gpuMs": 0.133414
+          }
+        },
+        "samples": [
+          {
+            "after": {
+              "wallMs": 135.70000004768372,
+              "gpuMs": 0.135373
+            },
+            "before": {
+              "wallMs": 166.79999995231628,
+              "gpuMs": 0.127081
+            }
+          },
+          {
+            "before": {
+              "wallMs": 180.60000014305115,
+              "gpuMs": 0.128123
+            },
+            "after": {
+              "wallMs": 137.70000004768372,
+              "gpuMs": 0.129623
+            }
+          },
+          {
+            "after": {
+              "wallMs": 153.59999990463257,
+              "gpuMs": 0.134664
+            },
+            "before": {
+              "wallMs": 169.19999980926514,
+              "gpuMs": 0.128623
+            }
+          },
+          {
+            "before": {
+              "wallMs": 172.20000004768372,
+              "gpuMs": 0.131248
+            },
+            "after": {
+              "wallMs": 137.20000004768372,
+              "gpuMs": 0.12879
+            }
+          },
+          {
+            "after": {
+              "wallMs": 139,
+              "gpuMs": 0.131456
+            },
+            "before": {
+              "wallMs": 169.70000004768372,
+              "gpuMs": 0.128206
+            }
+          },
+          {
+            "before": {
+              "wallMs": 175.5,
+              "gpuMs": 0.138123
+            },
+            "after": {
+              "wallMs": 135.90000009536743,
+              "gpuMs": 0.128665
+            }
+          },
+          {
+            "after": {
+              "wallMs": 145.89999985694885,
+              "gpuMs": 0.132498
+            },
+            "before": {
+              "wallMs": 177.10000014305115,
+              "gpuMs": 0.129706
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 172.20000004768372,
+          "afterMs": 137.70000004768372,
+          "changePercent": -18.64508388100914
+        },
+        "gpu": {
+          "beforeMs": 0.128623,
+          "afterMs": 0.131456,
+          "changePercent": 2.1525604058409087
+        }
+      },
+      {
+        "name": "period-user-polynomial-dynamic",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "z*z*z-0.36*z+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "before": {
+            "wallMs": 114.29999995231628,
+            "gpuMs": 0.11829
+          },
+          "after": {
+            "wallMs": 65.60000014305115,
+            "gpuMs": 0.118539
+          }
+        },
+        "samples": [
+          {
+            "before": {
+              "wallMs": 102.69999980926514,
+              "gpuMs": 0.118956
+            },
+            "after": {
+              "wallMs": 61.299999952316284,
+              "gpuMs": 0.118164
+            }
+          },
+          {
+            "after": {
+              "wallMs": 65.20000004768372,
+              "gpuMs": 0.118707
+            },
+            "before": {
+              "wallMs": 102.29999995231628,
+              "gpuMs": 0.120206
+            }
+          },
+          {
+            "before": {
+              "wallMs": 101.29999995231628,
+              "gpuMs": 0.123748
+            },
+            "after": {
+              "wallMs": 61.40000009536743,
+              "gpuMs": 0.118291
+            }
+          },
+          {
+            "after": {
+              "wallMs": 61,
+              "gpuMs": 0.124123
+            },
+            "before": {
+              "wallMs": 100.59999990463257,
+              "gpuMs": 0.118664
+            }
+          },
+          {
+            "before": {
+              "wallMs": 102.90000009536743,
+              "gpuMs": 0.122956
+            },
+            "after": {
+              "wallMs": 60.90000009536743,
+              "gpuMs": 0.11804
+            }
+          },
+          {
+            "after": {
+              "wallMs": 60.5,
+              "gpuMs": 0.123165
+            },
+            "before": {
+              "wallMs": 106.70000004768372,
+              "gpuMs": 0.118331
+            }
+          },
+          {
+            "before": {
+              "wallMs": 103.5,
+              "gpuMs": 0.118331
+            },
+            "after": {
+              "wallMs": 62.10000014305115,
+              "gpuMs": 0.117957
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 102.69999980926514,
+          "afterMs": 61.299999952316284,
+          "changePercent": -39.99999986178633
+        },
+        "gpu": {
+          "beforeMs": 0.118956,
+          "afterMs": 0.118291,
+          "changePercent": -0.6657923938262922
+        }
+      },
+      {
+        "name": "period-user-sine",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "after": {
+            "wallMs": 104.30000019073486,
+            "gpuMs": 0.12079
+          },
+          "before": {
+            "wallMs": 189.70000004768372,
+            "gpuMs": 0.118373
+          }
+        },
+        "samples": [
+          {
+            "after": {
+              "wallMs": 103.59999990463257,
+              "gpuMs": 0.120123
+            },
+            "before": {
+              "wallMs": 191.89999985694885,
+              "gpuMs": 0.118749
+            }
+          },
+          {
+            "before": {
+              "wallMs": 191,
+              "gpuMs": 0.123831
+            },
+            "after": {
+              "wallMs": 103.90000009536743,
+              "gpuMs": 0.11829
+            }
+          },
+          {
+            "after": {
+              "wallMs": 103.60000014305115,
+              "gpuMs": 0.123748
+            },
+            "before": {
+              "wallMs": 194.79999995231628,
+              "gpuMs": 0.117998
+            }
+          },
+          {
+            "before": {
+              "wallMs": 188,
+              "gpuMs": 0.120706
+            },
+            "after": {
+              "wallMs": 103,
+              "gpuMs": 0.118165
+            }
+          },
+          {
+            "after": {
+              "wallMs": 103,
+              "gpuMs": 0.124206
+            },
+            "before": {
+              "wallMs": 189.59999990463257,
+              "gpuMs": 0.119164
+            }
+          },
+          {
+            "before": {
+              "wallMs": 192.79999995231628,
+              "gpuMs": 0.123456
+            },
+            "after": {
+              "wallMs": 104.79999995231628,
+              "gpuMs": 0.118373
+            }
+          },
+          {
+            "after": {
+              "wallMs": 108.70000004768372,
+              "gpuMs": 0.122706
+            },
+            "before": {
+              "wallMs": 189.20000004768372,
+              "gpuMs": 0.118456
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 191,
+          "afterMs": 103.60000014305115,
+          "changePercent": -45.64315353825952
+        },
+        "gpu": {
+          "beforeMs": 0.119164,
+          "afterMs": 0.120123,
+          "changePercent": 1.1570623752620968
+        }
+      },
+      {
+        "name": "period-user-sine-plain",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "before": {
+            "wallMs": 189.10000014305115,
+            "gpuMs": 0.119249
+          },
+          "after": {
+            "wallMs": 103.79999995231628,
+            "gpuMs": 0.118707
+          }
+        },
+        "samples": [
+          {
+            "before": {
+              "wallMs": 190.90000009536743,
+              "gpuMs": 0.122207
+            },
+            "after": {
+              "wallMs": 103.60000014305115,
+              "gpuMs": 0.118039
+            }
+          },
+          {
+            "after": {
+              "wallMs": 104,
+              "gpuMs": 0.123373
+            },
+            "before": {
+              "wallMs": 190,
+              "gpuMs": 0.118373
+            }
+          },
+          {
+            "before": {
+              "wallMs": 192.29999995231628,
+              "gpuMs": 0.122248
+            },
+            "after": {
+              "wallMs": 103.79999995231628,
+              "gpuMs": 0.118956
+            }
+          },
+          {
+            "after": {
+              "wallMs": 105.10000014305115,
+              "gpuMs": 0.120957
+            },
+            "before": {
+              "wallMs": 188.60000014305115,
+              "gpuMs": 0.11804
+            }
+          },
+          {
+            "before": {
+              "wallMs": 197.70000004768372,
+              "gpuMs": 0.11929
+            },
+            "after": {
+              "wallMs": 108.39999985694885,
+              "gpuMs": 0.11779
+            }
+          },
+          {
+            "after": {
+              "wallMs": 106.79999995231628,
+              "gpuMs": 0.11829
+            },
+            "before": {
+              "wallMs": 201.40000009536743,
+              "gpuMs": 0.117789
+            }
+          },
+          {
+            "before": {
+              "wallMs": 198.20000004768372,
+              "gpuMs": 0.124164
+            },
+            "after": {
+              "wallMs": 109.90000009536743,
+              "gpuMs": 0.118874
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 192.29999995231628,
+          "afterMs": 105.10000014305115,
+          "changePercent": -45.263157894736835
+        },
+        "gpu": {
+          "beforeMs": 0.11929,
+          "afterMs": 0.118874,
+          "changePercent": -1.2574398524603847
+        }
+      },
+      {
+        "name": "period-user-sine-julia",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "julia-custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.14,
+          "juliaIm": 0.004,
+          "smooth": true,
+          "supersampling": 2
+        },
+        "first": {
+          "after": {
+            "wallMs": 400.09999990463257,
+            "gpuMs": 0.159248
+          },
+          "before": {
+            "wallMs": 688.7999999523163,
+            "gpuMs": 0.158539
+          }
+        },
+        "samples": [
+          {
+            "after": {
+              "wallMs": 407.7000000476837,
+              "gpuMs": 0.159165
+            },
+            "before": {
+              "wallMs": 704.7999999523163,
+              "gpuMs": 0.157622
+            }
+          },
+          {
+            "before": {
+              "wallMs": 724,
+              "gpuMs": 0.158038
+            },
+            "after": {
+              "wallMs": 418.5,
+              "gpuMs": 0.159206
+            }
+          },
+          {
+            "after": {
+              "wallMs": 416,
+              "gpuMs": 0.159206
+            },
+            "before": {
+              "wallMs": 727.5,
+              "gpuMs": 0.157498
+            }
+          },
+          {
+            "before": {
+              "wallMs": 731.4000000953674,
+              "gpuMs": 0.157665
+            },
+            "after": {
+              "wallMs": 429.30000019073486,
+              "gpuMs": 0.159082
+            }
+          },
+          {
+            "after": {
+              "wallMs": 416.60000014305115,
+              "gpuMs": 0.159122
+            },
+            "before": {
+              "wallMs": 759.2999999523163,
+              "gpuMs": 0.210622
+            }
+          },
+          {
+            "before": {
+              "wallMs": 765.5,
+              "gpuMs": 0.160788
+            },
+            "after": {
+              "wallMs": 441,
+              "gpuMs": 0.159706
+            }
+          },
+          {
+            "after": {
+              "wallMs": 432.7999999523163,
+              "gpuMs": 0.159455
+            },
+            "before": {
+              "wallMs": 743.7000000476837,
+              "gpuMs": 0.157455
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 731.4000000953674,
+          "afterMs": 418.5,
+          "changePercent": -42.19613259668509
+        },
+        "gpu": {
+          "beforeMs": 0.157665,
+          "afterMs": 0.159206,
+          "changePercent": 0.8987410014904995
+        }
+      },
+      {
+        "name": "period-user-branch",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "iflt(Re(z),0,0.48*z+0.2*sin(8*c)+c,-0.48*z+0.2*sin(8*c)+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "before": {
+            "wallMs": 100.09999990463257,
+            "gpuMs": 0.125958
+          },
+          "after": {
+            "wallMs": 73.40000009536743,
+            "gpuMs": 0.125373
+          }
+        },
+        "samples": [
+          {
+            "before": {
+              "wallMs": 86,
+              "gpuMs": 1.012651
+            },
+            "after": {
+              "wallMs": 66.79999995231628,
+              "gpuMs": 0.126914
+            }
+          },
+          {
+            "after": {
+              "wallMs": 65.39999985694885,
+              "gpuMs": 0.130956
+            },
+            "before": {
+              "wallMs": 84,
+              "gpuMs": 0.126165
+            }
+          },
+          {
+            "before": {
+              "wallMs": 83.70000004768372,
+              "gpuMs": 0.129373
+            },
+            "after": {
+              "wallMs": 66.09999990463257,
+              "gpuMs": 0.126248
+            }
+          },
+          {
+            "after": {
+              "wallMs": 63.39999985694885,
+              "gpuMs": 0.141831
+            },
+            "before": {
+              "wallMs": 83.89999985694885,
+              "gpuMs": 0.130831
+            }
+          },
+          {
+            "before": {
+              "wallMs": 84.79999995231628,
+              "gpuMs": 0.125707
+            },
+            "after": {
+              "wallMs": 67.40000009536743,
+              "gpuMs": 0.125873
+            }
+          },
+          {
+            "after": {
+              "wallMs": 65.09999990463257,
+              "gpuMs": 0.130998
+            },
+            "before": {
+              "wallMs": 85.59999990463257,
+              "gpuMs": 0.125706
+            }
+          },
+          {
+            "before": {
+              "wallMs": 83.20000004768372,
+              "gpuMs": 0.125998
+            },
+            "after": {
+              "wallMs": 66.40000009536743,
+              "gpuMs": 0.125332
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 84,
+          "afterMs": 66.09999990463257,
+          "changePercent": -22.142857313156128
+        },
+        "gpu": {
+          "beforeMs": 0.126165,
+          "afterMs": 0.126914,
+          "changePercent": 0.1320531076232756
+        }
+      },
+      {
+        "name": "period-user-history",
+        "settings": {
+          "width": 192,
+          "height": 144,
+          "maxIter": 384,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "after": {
+            "wallMs": 83.40000009536743,
+            "gpuMs": 0.041874
+          },
+          "before": {
+            "wallMs": 101.29999995231628,
+            "gpuMs": 0.042165
+          }
+        },
+        "samples": [
+          {
+            "after": {
+              "wallMs": 67.5,
+              "gpuMs": 0.044125
+            },
+            "before": {
+              "wallMs": 93.10000014305115,
+              "gpuMs": 0.042
+            }
+          },
+          {
+            "before": {
+              "wallMs": 90.90000009536743,
+              "gpuMs": 0.041791
+            },
+            "after": {
+              "wallMs": 66.40000009536743,
+              "gpuMs": 0.041665
+            }
+          },
+          {
+            "after": {
+              "wallMs": 65.29999995231628,
+              "gpuMs": 0.044624
+            },
+            "before": {
+              "wallMs": 91,
+              "gpuMs": 0.041749
+            }
+          },
+          {
+            "before": {
+              "wallMs": 91.30000019073486,
+              "gpuMs": 0.042
+            },
+            "after": {
+              "wallMs": 65.90000009536743,
+              "gpuMs": 0.041832
+            }
+          },
+          {
+            "after": {
+              "wallMs": 65.80000019073486,
+              "gpuMs": 0.044958
+            },
+            "before": {
+              "wallMs": 91.30000019073486,
+              "gpuMs": 0.041917
+            }
+          },
+          {
+            "before": {
+              "wallMs": 92,
+              "gpuMs": 0.041541
+            },
+            "after": {
+              "wallMs": 65.79999995231628,
+              "gpuMs": 0.041916
+            }
+          },
+          {
+            "after": {
+              "wallMs": 66.29999995231628,
+              "gpuMs": 0.045541
+            },
+            "before": {
+              "wallMs": 88.29999995231628,
+              "gpuMs": 0.048415
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 91.30000019073486,
+          "afterMs": 65.90000009536743,
+          "changePercent": -27.820372445021125
+        },
+        "gpu": {
+          "beforeMs": 0.041917,
+          "afterMs": 0.044125,
+          "changePercent": 0.9027226113959674
+        }
+      },
+      {
+        "name": "period-user-mandelbrot",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "mandelbrot",
+          "iterationFunction": "z^2+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "before": {
+            "wallMs": 16.09999990463257,
+            "gpuMs": 10.871875
+          },
+          "after": {
+            "wallMs": 9.399999856948853,
+            "gpuMs": 7.845465
+          }
+        },
+        "samples": [
+          {
+            "before": {
+              "wallMs": 4.200000047683716,
+              "gpuMs": 3.167242
+            },
+            "after": {
+              "wallMs": 4.299999952316284,
+              "gpuMs": 3.370614
+            }
+          },
+          {
+            "after": {
+              "wallMs": 3.8999998569488525,
+              "gpuMs": 3.032494
+            },
+            "before": {
+              "wallMs": 4.200000047683716,
+              "gpuMs": 3.163535
+            }
+          },
+          {
+            "before": {
+              "wallMs": 4.200000047683716,
+              "gpuMs": 3.292158
+            },
+            "after": {
+              "wallMs": 4.5,
+              "gpuMs": 3.55178
+            }
+          },
+          {
+            "after": {
+              "wallMs": 4.200000047683716,
+              "gpuMs": 3.346323
+            },
+            "before": {
+              "wallMs": 4.400000095367432,
+              "gpuMs": 3.31724
+            }
+          },
+          {
+            "before": {
+              "wallMs": 4.300000190734863,
+              "gpuMs": 3.284034
+            },
+            "after": {
+              "wallMs": 4.200000047683716,
+              "gpuMs": 3.280992
+            }
+          },
+          {
+            "after": {
+              "wallMs": 3.799999952316284,
+              "gpuMs": 2.964081
+            },
+            "before": {
+              "wallMs": 4.299999952316284,
+              "gpuMs": 3.395072
+            }
+          },
+          {
+            "before": {
+              "wallMs": 3.5999999046325684,
+              "gpuMs": 2.91554
+            },
+            "after": {
+              "wallMs": 4.200000047683716,
+              "gpuMs": 3.338615
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 4.200000047683716,
+          "afterMs": 4.200000047683716,
+          "changePercent": -2.325584618963883
+        },
+        "gpu": {
+          "beforeMs": 3.284034,
+          "afterMs": 3.338615,
+          "changePercent": 0.8767228177641639
+        }
+      },
+      {
+        "name": "burning-ship-period-permalink",
+        "settings": {
+          "width": 377,
+          "height": 440,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.48531741778295184,
+            "y": 0.6135120810191961
+          },
+          "zoom": 44.67176432680302,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "(|Re(z)| - i*|Im(z)|)^2 + c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "after": {
+            "wallMs": 106.59999990463257,
+            "gpuMs": 17.885977
+          },
+          "before": {
+            "wallMs": 114.29999995231628,
+            "gpuMs": 27.675286
+          }
+        },
+        "samples": [
+          {
+            "after": {
+              "wallMs": 131.5,
+              "gpuMs": 33.589362
+            },
+            "before": {
+              "wallMs": 132.10000014305115,
+              "gpuMs": 37.109309
+            }
+          },
+          {
+            "before": {
+              "wallMs": 123.5,
+              "gpuMs": 27.777201
+            },
+            "after": {
+              "wallMs": 112.5,
+              "gpuMs": 18.773171
+            }
+          },
+          {
+            "after": {
+              "wallMs": 120.60000014305115,
+              "gpuMs": 24.62229
+            },
+            "before": {
+              "wallMs": 119.30000019073486,
+              "gpuMs": 26.897464
+            }
+          },
+          {
+            "before": {
+              "wallMs": 119.5,
+              "gpuMs": 26.597929
+            },
+            "after": {
+              "wallMs": 132.39999985694885,
+              "gpuMs": 37.397389
+            }
+          },
+          {
+            "after": {
+              "wallMs": 132.10000014305115,
+              "gpuMs": 36.300362
+            },
+            "before": {
+              "wallMs": 120.39999985694885,
+              "gpuMs": 27.595787
+            }
+          },
+          {
+            "before": {
+              "wallMs": 112.09999990463257,
+              "gpuMs": 17.889435
+            },
+            "after": {
+              "wallMs": 114.09999990463257,
+              "gpuMs": 21.801626
+            }
+          },
+          {
+            "after": {
+              "wallMs": 119.80000019073486,
+              "gpuMs": 29.166513
+            },
+            "before": {
+              "wallMs": 124.29999995231628,
+              "gpuMs": 29.880043
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 120.39999985694885,
+          "afterMs": 120.60000014305115,
+          "changePercent": 1.08968981579034
+        },
+        "gpu": {
+          "beforeMs": 27.595787,
+          "afterMs": 29.166513,
+          "changePercent": -2.387981837911013
+        }
+      }
+    ]
+  },
+  "swift": {
+    "chrome": "Chrome/159.0.8154.113",
+    "backend": "swift",
+    "adapter": {
+      "vendor": "google",
+      "architecture": "swiftshader",
+      "isFallbackAdapter": true
+    },
+    "timestamps": true,
+    "results": [
+      {
+        "name": "period-user-polynomial-dynamic",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "z*z*z-0.36*z+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "before": {
+            "wallMs": 145.5,
+            "gpuMs": 1.444292
+          },
+          "after": {
+            "wallMs": 99.70000004768372,
+            "gpuMs": 1.426375
+          }
+        },
+        "samples": [
+          {
+            "after": {
+              "wallMs": 56.59999990463257,
+              "gpuMs": 1.50675
+            },
+            "before": {
+              "wallMs": 91.59999990463257,
+              "gpuMs": 1.462167
+            }
+          },
+          {
+            "before": {
+              "wallMs": 89.39999985694885,
+              "gpuMs": 1.461792
+            },
+            "after": {
+              "wallMs": 57.700000047683716,
+              "gpuMs": 1.41025
+            }
+          },
+          {
+            "after": {
+              "wallMs": 58.299999952316284,
+              "gpuMs": 1.452709
+            },
+            "before": {
+              "wallMs": 92.29999995231628,
+              "gpuMs": 1.618167
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 91.59999990463257,
+          "afterMs": 57.700000047683716,
+          "changePercent": -36.836403052616426
+        },
+        "gpu": {
+          "beforeMs": 1.462167,
+          "afterMs": 1.452709,
+          "changePercent": -3.5259462358529836
+        }
+      },
+      {
+        "name": "period-user-sine",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "after": {
+            "wallMs": 137.59999990463257,
+            "gpuMs": 1.388958
+          },
+          "before": {
+            "wallMs": 221.29999995231628,
+            "gpuMs": 1.424625
+          }
+        },
+        "samples": [
+          {
+            "before": {
+              "wallMs": 206.90000009536743,
+              "gpuMs": 1.872125
+            },
+            "after": {
+              "wallMs": 110.79999995231628,
+              "gpuMs": 1.910709
+            }
+          },
+          {
+            "after": {
+              "wallMs": 98.79999995231628,
+              "gpuMs": 1.79925
+            },
+            "before": {
+              "wallMs": 175.09999990463257,
+              "gpuMs": 1.857458
+            }
+          },
+          {
+            "before": {
+              "wallMs": 173.40000009536743,
+              "gpuMs": 1.799542
+            },
+            "after": {
+              "wallMs": 97,
+              "gpuMs": 1.722958
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 175.09999990463257,
+          "afterMs": 98.79999995231628,
+          "changePercent": -44.05997696271543
+        },
+        "gpu": {
+          "beforeMs": 1.857458,
+          "afterMs": 1.79925,
+          "changePercent": -3.1337451506305958
+        }
+      },
+      {
+        "name": "period-user-branch",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "iflt(Re(z),0,0.48*z+0.2*sin(8*c)+c,-0.48*z+0.2*sin(8*c)+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "before": {
+            "wallMs": 131.20000004768372,
+            "gpuMs": 1.58075
+          },
+          "after": {
+            "wallMs": 112.10000014305115,
+            "gpuMs": 1.562833
+          }
+        },
+        "samples": [
+          {
+            "after": {
+              "wallMs": 57.80000019073486,
+              "gpuMs": 2.105875
+            },
+            "before": {
+              "wallMs": 71.10000014305115,
+              "gpuMs": 2.135417
+            }
+          },
+          {
+            "before": {
+              "wallMs": 70,
+              "gpuMs": 1.624583
+            },
+            "after": {
+              "wallMs": 57,
+              "gpuMs": 2.128583
+            }
+          },
+          {
+            "after": {
+              "wallMs": 57.69999980926514,
+              "gpuMs": 1.63425
+            },
+            "before": {
+              "wallMs": 70.20000004768372,
+              "gpuMs": 2.034917
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 70.20000004768372,
+          "afterMs": 57.69999980926514,
+          "changePercent": -18.571428571428573
+        },
+        "gpu": {
+          "beforeMs": 2.034917,
+          "afterMs": 2.105875,
+          "changePercent": -1.3834300279523704
+        }
+      },
+      {
+        "name": "period-user-history",
+        "settings": {
+          "width": 192,
+          "height": 144,
+          "maxIter": 384,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "first": {
+          "after": {
+            "wallMs": 132.29999995231628,
+            "gpuMs": 0.419708
+          },
+          "before": {
+            "wallMs": 145.69999980926514,
+            "gpuMs": 0.406666
+          }
+        },
+        "samples": [
+          {
+            "before": {
+              "wallMs": 90.39999985694885,
+              "gpuMs": 0.393833
+            },
+            "after": {
+              "wallMs": 65.70000004768372,
+              "gpuMs": 0.467291
+            }
+          },
+          {
+            "after": {
+              "wallMs": 63.39999985694885,
+              "gpuMs": 0.52
+            },
+            "before": {
+              "wallMs": 90,
+              "gpuMs": 0.48325
+            }
+          },
+          {
+            "before": {
+              "wallMs": 87.39999985694885,
+              "gpuMs": 0.394042
+            },
+            "after": {
+              "wallMs": 62.799999952316284,
+              "gpuMs": 0.490792
+            }
+          }
+        ],
+        "wall": {
+          "beforeMs": 90,
+          "afterMs": 63.39999985694885,
+          "changePercent": -28.14645302619725
+        },
+        "gpu": {
+          "beforeMs": 0.394042,
+          "afterMs": 0.490792,
+          "changePercent": 18.652068262436106
+        }
+      }
+    ]
+  },
+  "alternatives": {
+    "memoOnly": [
+      {
+        "name": "period-user-polynomial",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.36*z*z*z+c+0.15*(c*c+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 150.79999995231628,
+          "afterMs": 155.5,
+          "changePercent": 0.8032130436755658
+        },
+        "gpu": {
+          "beforeMs": 0.128663,
+          "afterMs": 0.129371,
+          "changePercent": 0.5502747487622806
+        }
+      },
+      {
+        "name": "period-user-polynomial-dynamic",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "z*z*z-0.36*z+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 91.29999995231628,
+          "afterMs": 95,
+          "changePercent": 3.7117902310470408
+        },
+        "gpu": {
+          "beforeMs": 0.119124,
+          "afterMs": 0.119123,
+          "changePercent": -0.000844487607143396
+        }
+      },
+      {
+        "name": "period-user-sine",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 167.09999990463257,
+          "afterMs": 100.79999995231628,
+          "changePercent": -39.33933933933934
+        },
+        "gpu": {
+          "beforeMs": 0.123374,
+          "afterMs": 0.11879,
+          "changePercent": -3.7155316355147683
+        }
+      },
+      {
+        "name": "period-user-sine-julia",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "julia-custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.14,
+          "juliaIm": 0.004,
+          "smooth": true,
+          "supersampling": 2
+        },
+        "wall": {
+          "beforeMs": 630.2999999523163,
+          "afterMs": 384.40000009536743,
+          "changePercent": -40.72948329623854
+        },
+        "gpu": {
+          "beforeMs": 0.157581,
+          "afterMs": 0.15929,
+          "changePercent": 1.1623116947315548
+        }
+      },
+      {
+        "name": "period-user-branch",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "iflt(Re(z),0,0.48*z+0.2*sin(8*c)+c,-0.48*z+0.2*sin(8*c)+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 70.90000009536743,
+          "afterMs": 58.39999985694885,
+          "changePercent": -19.157608590900388
+        },
+        "gpu": {
+          "beforeMs": 0.125915,
+          "afterMs": 0.125831,
+          "changePercent": -0.395003989540299
+        }
+      },
+      {
+        "name": "period-user-history",
+        "settings": {
+          "width": 192,
+          "height": 144,
+          "maxIter": 384,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 87.20000004768372,
+          "afterMs": 73.59999990463257,
+          "changePercent": -15.483119599588457
+        },
+        "gpu": {
+          "beforeMs": 0.041916,
+          "afterMs": 0.041625,
+          "changePercent": -0.10090332500480859
+        }
+      }
+    ],
+    "scratchOnly": [
+      {
+        "name": "period-user-polynomial",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.36*z*z*z+c+0.15*(c*c+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 162.79999995231628,
+          "afterMs": 129.60000014305115,
+          "changePercent": -21.263669483342696
+        },
+        "gpu": {
+          "beforeMs": 0.128164,
+          "afterMs": 0.128454,
+          "changePercent": 0.3240974624023618
+        }
+      },
+      {
+        "name": "period-user-polynomial-dynamic",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "z*z*z-0.36*z+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 99.20000004768372,
+          "afterMs": 59.30000019073486,
+          "changePercent": -39.314516110134456
+        },
+        "gpu": {
+          "beforeMs": 0.118416,
+          "afterMs": 0.119039,
+          "changePercent": 0.5269602668580786
+        }
+      },
+      {
+        "name": "period-user-sine",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 178.10000014305115,
+          "afterMs": 163.29999995231628,
+          "changePercent": -8.0853453586756
+        },
+        "gpu": {
+          "beforeMs": 0.119456,
+          "afterMs": 0.118332,
+          "changePercent": -1.011116416610136
+        }
+      },
+      {
+        "name": "period-user-sine-julia",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "julia-custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.14,
+          "juliaIm": 0.004,
+          "smooth": true,
+          "supersampling": 2
+        },
+        "wall": {
+          "beforeMs": 678.5999999046326,
+          "afterMs": 638.2000000476837,
+          "changePercent": -5.21662243765455
+        },
+        "gpu": {
+          "beforeMs": 0.157373,
+          "afterMs": 0.157289,
+          "changePercent": -0.15869086384958653
+        }
+      },
+      {
+        "name": "period-user-branch",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "iflt(Re(z),0,0.48*z+0.2*sin(8*c)+c,-0.48*z+0.2*sin(8*c)+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 76.60000014305115,
+          "afterMs": 79,
+          "changePercent": 1.849405358080558
+        },
+        "gpu": {
+          "beforeMs": 0.125456,
+          "afterMs": 0.125041,
+          "changePercent": 0.06722312475493375
+        }
+      },
+      {
+        "name": "period-user-history",
+        "settings": {
+          "width": 192,
+          "height": 144,
+          "maxIter": 384,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 89.70000004768372,
+          "afterMs": 84.19999980926514,
+          "changePercent": -7.570621522806453
+        },
+        "gpu": {
+          "beforeMs": 0.041791,
+          "afterMs": 0.041915,
+          "changePercent": 0
+        }
+      }
+    ],
+    "repeatability": [
+      {
+        "name": "period-user-polynomial",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.36*z*z*z+c+0.15*(c*c+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 151.5,
+          "afterMs": 130.09999990463257,
+          "changePercent": -14.182058056414949
+        },
+        "gpu": {
+          "beforeMs": 0.13054,
+          "afterMs": 0.128623,
+          "changePercent": -1.4685153975792842
+        }
+      },
+      {
+        "name": "period-user-polynomial-dynamic",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "z*z*z-0.36*z+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 90.80000019073486,
+          "afterMs": 57.5,
+          "changePercent": -36.24454157450786
+        },
+        "gpu": {
+          "beforeMs": 0.121123,
+          "afterMs": 0.118248,
+          "changePercent": -2.3365333861177007
+        }
+      },
+      {
+        "name": "period-user-sine",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 168.89999985694885,
+          "afterMs": 95.10000014305115,
+          "changePercent": -43.9737470701792
+        },
+        "gpu": {
+          "beforeMs": 0.119039,
+          "afterMs": 0.122082,
+          "changePercent": 2.66324685699868
+        }
+      },
+      {
+        "name": "period-user-sine-julia",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "julia-custom",
+          "iterationFunction": "0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.14,
+          "juliaIm": 0.004,
+          "smooth": true,
+          "supersampling": 2
+        },
+        "wall": {
+          "beforeMs": 648.0999999046326,
+          "afterMs": 371.7000000476837,
+          "changePercent": -42.18622156644546
+        },
+        "gpu": {
+          "beforeMs": 0.157706,
+          "afterMs": 0.159289,
+          "changePercent": 1.0037665022256448
+        }
+      },
+      {
+        "name": "period-user-branch",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "iflt(Re(z),0,0.48*z+0.2*sin(8*c)+c,-0.48*z+0.2*sin(8*c)+c)",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 71.79999995231628,
+          "afterMs": 56.60000014305115,
+          "changePercent": -21.169916182952285
+        },
+        "gpu": {
+          "beforeMs": 0.127789,
+          "afterMs": 0.127123,
+          "changePercent": -0.8130144735302047
+        }
+      },
+      {
+        "name": "period-user-history",
+        "settings": {
+          "width": 192,
+          "height": 144,
+          "maxIter": 384,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 84.5,
+          "afterMs": 63.5,
+          "changePercent": -26.272189405542857
+        },
+        "gpu": {
+          "beforeMs": 0.042333,
+          "afterMs": 0.044583,
+          "changePercent": 5.837527300351342
+        }
+      },
+      {
+        "name": "period-user-mandelbrot",
+        "settings": {
+          "width": 384,
+          "height": 288,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.1,
+            "y": 0.08
+          },
+          "zoom": 1,
+          "escapeRadius": 4,
+          "fractalType": "mandelbrot",
+          "iterationFunction": "z^2+c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 4.099999904632568,
+          "afterMs": 4,
+          "changePercent": -0.000006113296746601549
+        },
+        "gpu": {
+          "beforeMs": 3.2507,
+          "afterMs": 3.171454,
+          "changePercent": -0.6254056652322482
+        }
+      },
+      {
+        "name": "burning-ship-period-permalink",
+        "settings": {
+          "width": 377,
+          "height": 440,
+          "maxIter": 1000,
+          "center": {
+            "x": -0.48531741778295184,
+            "y": 0.6135120810191961
+          },
+          "zoom": 44.67176432680302,
+          "escapeRadius": 4,
+          "fractalType": "custom",
+          "iterationFunction": "(|Re(z)| - i*|Im(z)|)^2 + c",
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaRe": -0.7,
+          "juliaIm": 0,
+          "smooth": true,
+          "supersampling": 0
+        },
+        "wall": {
+          "beforeMs": 113.5,
+          "afterMs": 120,
+          "changePercent": 4.986876684218422
+        },
+        "gpu": {
+          "beforeMs": 32.255841,
+          "afterMs": 32.774293,
+          "changePercent": 11.7136780917372
+        }
+      }
+    ]
+  },
+  "ui": [
+    {
+      "key": "polynomial-labels",
+      "viewport": [
+        1174,
+        936
+      ],
+      "pairs": [
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 235,
+            "gpuMapMs": 2.700000047683716,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 211,
+            "gpuMapMs": 1.5,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 239,
+            "gpuMapMs": 1.5,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 202,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 233,
+            "gpuMapMs": 1.5,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 207,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 229,
+            "gpuMapMs": 1.5,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 211,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 236,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 204,
+            "gpuMapMs": 1.4000000953674316,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 450,
+            "labels": [
+              2,
+              1,
+              3,
+              3,
+              3,
+              3,
+              2
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        }
+      ]
+    },
+    {
+      "key": "polynomial-plain",
+      "viewport": [
+        1174,
+        936
+      ],
+      "pairs": [
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 220,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 199,
+            "gpuMapMs": 1.0999999046325684,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 221,
+            "gpuMapMs": 5.400000095367432,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 191,
+            "gpuMapMs": 1.5,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 223,
+            "gpuMapMs": 1.4000000953674316,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 200,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 227,
+            "gpuMapMs": 1.5,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 195,
+            "gpuMapMs": 1.6000001430511475,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 229,
+            "gpuMapMs": 1.3000001907348633,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 209,
+            "gpuMapMs": 1.3999998569488525,
+            "workers": 18,
+            "correctedPixels": 61443,
+            "refinementReasons": [
+              22227,
+              0,
+              0,
+              39216,
+              0
+            ],
+            "colors": 46,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        }
+      ]
+    },
+    {
+      "key": "sine-labels",
+      "viewport": [
+        1174,
+        936
+      ],
+      "pairs": [
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 252,
+            "gpuMapMs": 2.299999952316284,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 174,
+            "gpuMapMs": 1.3000001907348633,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 242,
+            "gpuMapMs": 1.4000000953674316,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 176,
+            "gpuMapMs": 1.4000000953674316,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 243,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 180,
+            "gpuMapMs": 1.5,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 244,
+            "gpuMapMs": 1.3000001907348633,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 183,
+            "gpuMapMs": 14.700000047683716,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 247,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ],
+            "wheel": {
+              "ms": 319,
+              "colors": 57
+            }
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 178,
+            "gpuMapMs": 1.1999998092651367,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 56,
+            "labels": [
+              1
+            ],
+            "wheel": {
+              "ms": 249,
+              "colors": 57
+            }
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0,
+            "canvasAfterWheel": 0,
+            "gridAfterWheel": 0
+          }
+        }
+      ]
+    },
+    {
+      "key": "sine-plain",
+      "viewport": [
+        1174,
+        936
+      ],
+      "pairs": [
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 237,
+            "gpuMapMs": 1.5,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 174,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 246,
+            "gpuMapMs": 1.5999999046325684,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 176,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 245,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 172,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 250,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 171,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 239,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 173,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 32778,
+            "refinementReasons": [
+              4886,
+              0,
+              0,
+              27892,
+              0
+            ],
+            "colors": 9,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "grid": 0
+          }
+        }
+      ]
+    },
+    {
+      "key": "branch",
+      "viewport": [
+        1174,
+        936
+      ],
+      "pairs": [
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 159,
+            "gpuMapMs": 1.5,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 143,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 161,
+            "gpuMapMs": 1,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 141,
+            "gpuMapMs": 1.4000000953674316,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 164,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 152,
+            "gpuMapMs": 1.3999998569488525,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 158,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 136,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 155,
+            "gpuMapMs": 1.1999998092651367,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 139,
+            "gpuMapMs": 1.4000000953674316,
+            "workers": 9,
+            "correctedPixels": 33137,
+            "refinementReasons": [
+              5192,
+              0,
+              0,
+              27945,
+              0
+            ],
+            "colors": 57,
+            "labels": [
+              1
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        }
+      ]
+    },
+    {
+      "key": "history",
+      "viewport": [
+        1174,
+        936
+      ],
+      "pairs": [
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 225,
+            "gpuMapMs": 2.200000047683716,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 183,
+            "gpuMapMs": 1.7000000476837158,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 215,
+            "gpuMapMs": 1.2999999523162842,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 183,
+            "gpuMapMs": 1.4000000953674316,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 222,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 181,
+            "gpuMapMs": 1.1999998092651367,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 232,
+            "gpuMapMs": 1.2000000476837158,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 187,
+            "gpuMapMs": 1.6000001430511475,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 227,
+            "gpuMapMs": 1.5,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 185,
+            "gpuMapMs": 1.5,
+            "workers": 9,
+            "correctedPixels": 27756,
+            "refinementReasons": [
+              15159,
+              0,
+              0,
+              12597,
+              0
+            ],
+            "colors": 2,
+            "labels": []
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        }
+      ]
+    },
+    {
+      "key": "burning",
+      "viewport": [
+        1174,
+        936
+      ],
+      "pairs": [
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 173,
+            "gpuMapMs": 39.39999985694885,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 156,
+            "gpuMapMs": 23.799999952316284,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 214,
+            "gpuMapMs": 32.99999976158142,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 187,
+            "gpuMapMs": 28.90000009536743,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 153,
+            "gpuMapMs": 29.399999856948853,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 161,
+            "gpuMapMs": 27.799999952316284,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 162,
+            "gpuMapMs": 27.5,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 161,
+            "gpuMapMs": 29.300000190734863,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        },
+        {
+          "before": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 166,
+            "gpuMapMs": 29.40000009536743,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "after": {
+            "size": [
+              377,
+              440
+            ],
+            "backend": "WebGPU",
+            "timeMs": 166,
+            "gpuMapMs": 27.5,
+            "workers": 30,
+            "correctedPixels": 123644,
+            "refinementReasons": [
+              123644,
+              0,
+              0,
+              0,
+              0
+            ],
+            "colors": 309,
+            "labels": [
+              10,
+              10,
+              5
+            ]
+          },
+          "compare": {
+            "canvas": 0,
+            "raw": 0,
+            "periods": 0,
+            "grid": 0
+          }
+        }
+      ]
+    }
+  ],
+  "parity": {
+    "chrome": "Chrome/159.0.8154.113",
+    "adapter": {},
+    "rows": [
+      {
+        "name": "period-user-polynomial",
+        "w": 384,
+        "h": 288,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          28,
+          30,
+          31,
+          32,
+          34,
+          38,
+          39,
+          40,
+          41,
+          44,
+          45
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-polynomial-plain",
+        "w": 384,
+        "h": 288,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": null,
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-polynomial-dynamic",
+        "w": 384,
+        "h": 288,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          16,
+          17,
+          19
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-sine",
+        "w": 384,
+        "h": 288,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1,
+          2,
+          5,
+          7,
+          8,
+          9
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-sine-plain",
+        "w": 384,
+        "h": 288,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": null,
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-sine-julia",
+        "w": 384,
+        "h": 288,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-branch",
+        "w": 384,
+        "h": 288,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-history",
+        "w": 192,
+        "h": 144,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-history",
+        "w": 104,
+        "h": 74,
+        "over": {
+          "maxIter": 672,
+          "supersampling": 2,
+          "w": 104,
+          "h": 74
+        },
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-polynomial",
+        "w": 115,
+        "h": 83,
+        "over": {
+          "zoom": 17000000,
+          "center": {
+            "x": -0.16,
+            "y": 0.1
+          },
+          "w": 115,
+          "h": 83
+        },
+        "depth": 17000000,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          1
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-sine",
+        "w": 121,
+        "h": 97,
+        "over": {
+          "zoom": 24000000,
+          "center": {
+            "x": -0.12,
+            "y": 0.1
+          },
+          "juliaComponents": "real",
+          "juliaRe": -0.3,
+          "fractalType": "julia-custom",
+          "w": 121,
+          "h": 97
+        },
+        "depth": 24000000,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          1
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-mandelbrot",
+        "w": 384,
+        "h": 288,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23,
+          24,
+          27,
+          28,
+          30,
+          32,
+          33,
+          56
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 1,
+            "periods": 0
+          },
+          {
+            "rgba": 1,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "burning-ship-period-permalink",
+        "w": 377,
+        "h": 440,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          5,
+          10,
+          15,
+          17,
+          20,
+          23,
+          25,
+          28,
+          30,
+          33,
+          38,
+          40,
+          41,
+          43,
+          45,
+          46,
+          48,
+          53,
+          54,
+          56,
+          60,
+          61
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "burning-ship-period-permalink-plain",
+        "w": 377,
+        "h": 440,
+        "over": {},
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": null,
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "deep-coordinate-core-period",
+        "w": 68,
+        "h": 56,
+        "over": {
+          "w": 68,
+          "h": 56
+        },
+        "depth": 350,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "deep-orbit-radius-period-86",
+        "w": 96,
+        "h": 84,
+        "over": {
+          "w": 96,
+          "h": 84
+        },
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          1
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "deep-branch-period",
+        "w": 89,
+        "h": 64,
+        "over": {
+          "w": 89,
+          "h": 64
+        },
+        "depth": 13,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          1
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      }
+    ],
+    "cancel": {
+      "returned": 1,
+      "correct": true
+    }
+  },
+  "deep": {
+    "chrome": "Chrome/159.0.8154.113",
+    "hardware": {},
+    "results": [
+      {
+        "id": "deep-coordinate-core",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-core-branch",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-core-branch",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-core-history",
+        "mode": "plain",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-core-history",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 5,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-permalink",
+        "mode": "plain",
+        "ss": 0,
+        "w": 377,
+        "h": 440,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-permalink",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "extreme-fold-permalink",
+        "mode": "plain",
+        "ss": 0,
+        "w": 377,
+        "h": 440,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "extreme-fold-permalink",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-precision-edge-a",
+        "mode": "plain",
+        "ss": 0,
+        "w": 835,
+        "h": 440,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-precision-edge-a",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-precision-edge-b",
+        "mode": "plain",
+        "ss": 0,
+        "w": 835,
+        "h": 440,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-fold-precision-edge-b",
+        "mode": "plain",
+        "ss": 2,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "trap",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0,
+          "otData": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "period",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "rgba": 0,
+          "orbitPeriods": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "buddha",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          24,
+          24
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core",
+        "mode": "anti",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          0,
+          0
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "trap",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0,
+          "otData": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "period",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "rgba": 0,
+          "orbitPeriods": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "buddha",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          24,
+          24
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-julia",
+        "mode": "anti",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          0,
+          0
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "trap",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0,
+          "otData": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "period",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "oracle": 0,
+        "oracleErrors": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0
+        },
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "rgba": 0,
+          "orbitPeriods": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "buddha",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          24,
+          24
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-core-short",
+        "mode": "anti",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          24,
+          24
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "trap",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": true,
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "values": 0,
+          "signs": 0,
+          "smooth": 0,
+          "zreal": 0,
+          "zimag": 0,
+          "otData": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "period",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": true,
+        "accepted": [
+          null,
+          null
+        ],
+        "diff": {
+          "rgba": 0,
+          "orbitPeriods": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "buddha",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          10,
+          10
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      },
+      {
+        "id": "deep-coordinate-nonuniform",
+        "mode": "anti",
+        "ss": 0,
+        "w": 43,
+        "h": 29,
+        "fallback": false,
+        "accepted": [
+          10,
+          10
+        ],
+        "diff": {
+          "density": 0,
+          "visits": 0
+        }
+      }
+    ]
+  },
+  "swiftParity": {
+    "chrome": "Chrome/159.0.8154.113",
+    "adapter": {},
+    "rows": [
+      {
+        "name": "period-user-polynomial-dynamic",
+        "w": 129,
+        "h": 103,
+        "over": {
+          "w": 129,
+          "h": 103
+        },
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          6,
+          11,
+          14,
+          17
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-sine",
+        "w": 129,
+        "h": 103,
+        "over": {
+          "w": 129,
+          "h": 103,
+          "supersampling": 2
+        },
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-branch",
+        "w": 129,
+        "h": 103,
+        "over": {
+          "w": 129,
+          "h": 103
+        },
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0,
+          1
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      },
+      {
+        "name": "period-user-history",
+        "w": 109,
+        "h": 85,
+        "over": {
+          "w": 109,
+          "h": 85
+        },
+        "depth": 1,
+        "fallback": [
+          false,
+          false
+        ],
+        "allPeriods": [
+          0
+        ],
+        "ab": {
+          "rgba": 0,
+          "periods": 0,
+          "canvas": 0
+        },
+        "cpu": [
+          {
+            "rgba": 0,
+            "periods": 0
+          },
+          {
+            "rgba": 0,
+            "periods": 0
+          }
+        ]
+      }
+    ],
+    "cancel": {
+      "returned": 1,
+      "correct": true
+    }
+  },
+  "tests": {
+    "node": [
+      "ℹ tests 166",
+      "ℹ suites 0",
+      "ℹ pass 166",
+      "ℹ fail 0",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 3182.493042"
+    ],
+    "chrome": [
+      {
+        "url": "/test/test.html?suite=gpu-resources",
+        "pass": true,
+        "start": "PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampl"
+      },
+      {
+        "url": "/test/test.html?suite=gpu-rendering-diagnostics",
+        "pass": true,
+        "start": "PASS"
+      },
+      {
+        "url": "/test/orbitPeriodGpuBrowserTests.html",
+        "pass": true,
+        "start": "{"
+      },
+      {
+        "url": "/test/complexIterationBrowserTests.html",
+        "pass": true,
+        "start": "PASS: complex-angle rotation, 72 formula values, and 1198 escape and Buddhabrot orbit checks (CPU/WebGPU)"
+      },
+      {
+        "url": "/test/test.html?suite=buddhabrot-gpu-preview",
+        "pass": true,
+        "start": "PASS: Float32 readback, completion: 3 previews, exact density; Float32 readback, Stop: 1 previews, exact density; integer readback, completion: 3 previews, exact density; integer readback, Stop: 1 pre"
+      },
+      {
+        "url": "/test/test.html?suite=canvas-redraw&gpu=true",
+        "pass": true,
+        "start": "PASS: Julia ON (WebGPU)"
+      },
+      {
+        "url": "/test/test.html?suite=animation",
+        "pass": true,
+        "start": "PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image"
+      }
+    ],
+    "publication": {
+      "chrome": "Chrome/159.0.8154.113",
+      "pass": true,
+      "result": {
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU",
+        "originalColors": 56,
+        "submits": 1,
+        "draws": 1,
+        "zoomTime": "238ms"
+      },
+      "workers": {
+        "render": true,
+        "buddha": true
+      }
+    }
+  }
+}

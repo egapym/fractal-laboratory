@@ -79,6 +79,25 @@ const panView = (power) => ({
   ...fixedBenchView(10, 12, power), maxIter: 1000, movingCenter: true, shiftBits: Math.ceil(power * Math.log2(10)),
 })
 
+// 共有リンクを Mac の1174×936、Canvas 50%で開いたときの整数の端点も残す。
+const burningShipPeriodPermalink = {
+  type: 'custom', route: 'period', optIn: true,
+  expression: '(|Re(z)| - i*|Im(z)|)^2 + c', viewportSize: [377, 440],
+  fixedCenter: ['-139883221880557648', '-176832817885782342'], fixedZoom: '12875759435275052041', fixedScale: 58,
+  viewportFrame: {
+    precision: 58, requiredPrecision: 19,
+    topLeft: ['-152787586885849090', '-191893615239438136'], bottomRight: ['-126978856875266206', '-161772020532126548'],
+  },
+}
+
+const genericPeriod = { type: 'custom', route: 'period', optIn: true, viewportSize: [384, 288], maxIter: 1000,
+  center: { x: -0.1, y: 0.08 } }
+const genericPolynomial = { ...genericPeriod, expression: '0.36*z*z*z+c+0.15*(c*c+c)' }
+const genericSine = { ...genericPeriod, expression: '0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c' }
+const genericBranch = { ...genericPeriod, expression: 'iflt(Re(z),0,0.48*z+0.2*sin(8*c)+c,-0.48*z+0.2*sin(8*c)+c)' }
+const genericHistory = { ...genericPeriod, viewportSize: [192, 144], maxIter: 384,
+  expression: '0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c' }
+
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
   'mandelbrot-direct': {},
@@ -254,6 +273,20 @@ export const renderCases = {
   'extreme-fold-permalink': { ...EXTREME_FOLD_PERMALINK, type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c' },
   'extreme-fold-permalink-mandelbrot': { ...EXTREME_FOLD_PERMALINK, route: 'mandelbrot' },
   'deep-fold-permalink-mandelbrot': { ...FOLD_PERMALINK, route: 'mandelbrot' },
+  'period-user-polynomial': genericPolynomial,
+  'period-user-polynomial-plain': { ...genericPolynomial, labels: false },
+  'period-user-polynomial-dynamic': { ...genericPeriod, expression: 'z*z*z-0.36*z+c' },
+  'period-user-sine': genericSine,
+  'period-user-sine-plain': { ...genericSine, labels: false },
+  'period-user-sine-julia': { ...genericSine, type: 'julia-custom', juliaRe: -0.14, juliaIm: 0.004, supersampling: 2 },
+  'period-user-branch': genericBranch,
+  'period-user-history': genericHistory,
+  'period-user-mandelbrot': { ...genericPeriod, type: 'mandelbrot', expression: 'z^2+c' },
+  'burning-ship-period-permalink': burningShipPeriodPermalink,
+  'burning-ship-period-permalink-plain': { ...burningShipPeriodPermalink, labels: false },
+  'burning-ship-period-permalink-ss2': { ...burningShipPeriodPermalink, supersampling: 2 },
+  'burning-ship-period-permalink-mandelbrot': { ...burningShipPeriodPermalink, type: 'mandelbrot', expression: 'z^2+c' },
+  'burning-ship-period-permalink-normal': { ...burningShipPeriodPermalink, type: 'mandelbrot', route: 'mandelbrot', expression: 'z^2+c' },
   'deep-burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c', deep: true, optIn: true,
     fixedCenter: ['-4707305793869401297105611545301504986', '-93804078832300246994209757403861620'], fixedScale: 121,
     fixedZoom: '813082245154623842945682061024066273280000000000000000' },

@@ -418,7 +418,7 @@ const formulaValues = new Map([
 ])
 
 // CPU と WGSL で共有する変換済みの式を、数値・ペア・許可関数だけの文法で検証する。
-function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
+function parseFormulaEvaluation(code, optimized = false, allowLocals = false, periodOptions = null) {
   if (code.length > 16 * MAX_FORMULA_LENGTH) throw new Error('Iteration function is too complex')
   const tokens = code.matchAll(/\s+|Math\.(?:PI|E)\b|-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[a-z][a-z0-9]*|[^\s]/gi)
   const constantPairs = new WeakSet()
@@ -427,6 +427,32 @@ function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
     if (Array.isArray(value)) constantPairs.add(value)
     return Object.assign(() => value, { constant: value })
   }
+  let memoizedParameters = false
+  // c とリテラルから追える純粋な部分式だけを扱う。z、n、履歴、ローカル束縛、フォーム自体は追わない。
+  const parameterCost = node => node.constant !== undefined || node === formulaValues.get('c') ||
+    node === formulaValues.get('cReal') || node === formulaValues.get('cImag') ? 0 : node.parameterCost
+  function parameterNode(evaluate, left, right, work = 1) {
+    if (!periodOptions?.memo) return evaluate
+    const a = parameterCost(left), b = right ? parameterCost(right) : 0
+    if (a === undefined || b === undefined) return evaluate
+    const cost = a + b + work
+    if (cost >= 3) {
+      let version = -1, cached
+      const run = evaluate
+      evaluate = frame => {
+        if (frame.parameterVersion !== version) {
+          cached = run(frame)
+          version = frame.parameterVersion
+        }
+        return cached
+      }
+      memoizedParameters = true
+    }
+    evaluate.parameterCost = cost
+    return evaluate
+  }
+  // フォームのローカル値は中間結果を保持できるため、書き換える作業領域を共用しない。
+  const scratch = periodOptions?.scratch && !usesForms
   let token
   function advance() {
     do {
@@ -455,7 +481,7 @@ function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
       expect(']')
       if (real.constant !== undefined && imaginary.constant !== undefined) return constant([real.constant, imaginary.constant])
       if (real === formulaValues.get('cReal') && imaginary === formulaValues.get('cImag')) return formulaValues.get('c')
-      const pair = (frame) => [real(frame), imaginary(frame)]
+      const pair = parameterNode((frame) => [real(frame), imaginary(frame)], real, imaginary)
       if (imaginary.constant === 0) pair.real = real
       return pair
     }
@@ -529,7 +555,9 @@ function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
         }
       }
       if (left === formulaValues.get('z')) return (frame) => operation(frame.z)
-      return (frame) => operation(left(frame))
+      // 重い単項演算には、引数が c と定数だけから決まる場合に最初から再利用する価値がある。
+      const work = /^(complexAbs|complexAbs2|complexRe|complexIm|complexConj|complexFold)$/.test(name) ? 1 : 3
+      return parameterNode((frame) => operation(left(frame)), left, null, work)
     }
     expect(',')
     const right = read(depth + 1)
@@ -568,17 +596,21 @@ function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
     }
     if (name === 'complexMultiply' && left.constant?.[1] === 0) {
       const k = left.constant[0]
+      const pair = scratch ? [0, 0] : null
       const product = (frame) => {
         const v = right(frame)
-        return [k*v[0] - 0*v[1], k*v[1] + 0*v[0]]
+        if (!pair) return [k*v[0] - 0*v[1], k*v[1] + 0*v[0]]
+        pair[0] = k*v[0] - 0*v[1]
+        pair[1] = k*v[1] + 0*v[0]
+        return pair
       }
-      return Object.assign(product, { scaled: { k, operand: right } })
+      return Object.assign(parameterNode(product, left, right), { scaled: { k, operand: right } })
     }
     if (name === 'complexMultiply' && left === right) {
-      return (frame) => {
+      return parameterNode((frame) => {
         const value = left(frame)
         return complexMultiply(value, value)
-      }
+      }, left, right)
     }
     if (name === 'complexRotate' && right.constant !== undefined) {
       const angle = right.constant
@@ -586,26 +618,47 @@ function parseFormulaEvaluation(code, optimized = false, allowLocals = false) {
       const cos = Math.cos(theta)
       const sin = Math.sin(theta)
       const scale = Math.exp(-(Array.isArray(angle) ? angle[1] : 0))
-      return (frame) => rotateWithCoefficients(left(frame), cos, sin, scale)
+      return parameterNode((frame) => rotateWithCoefficients(left(frame), cos, sin, scale), left, right)
     }
     if (name === 'complexRotate' && right.real) {
       const angle = right.real
-      return (frame) => {
+      return parameterNode((frame) => {
         const value = left(frame)
         const theta = angle(frame)
         return rotateWithCoefficients(value, Math.cos(theta), Math.sin(theta), 1)
+      }, left, right, 3)
+    }
+    let run = frame => operation(left(frame), right(frame))
+    if (scratch && (name === 'complexAdd' || name === 'complexSubtract' || name === 'complexMultiply')) {
+      const pair = [0, 0]
+      run = name === 'complexAdd' ? frame => {
+        const a = left(frame), b = right(frame)
+        pair[0] = a[0] + b[0]
+        pair[1] = a[1] + b[1]
+        return pair
+      } : name === 'complexSubtract' ? frame => {
+        const a = left(frame), b = right(frame)
+        pair[0] = a[0] - b[0]
+        pair[1] = a[1] - b[1]
+        return pair
+      } : frame => {
+        const a = left(frame), b = right(frame)
+        pair[0] = a[0] * b[0] - a[1] * b[1]
+        pair[1] = a[0] * b[1] + a[1] * b[0]
+        return pair
       }
     }
-    return (frame) => operation(left(frame), right(frame))
+    return parameterNode(run, left, right)
   }
   advance()
   const evaluate = read()
   if (token !== undefined) throw new Error('Unexpected input after iteration function')
-  return { evaluate, constantPairs }
+  return { evaluate, constantPairs, memoizedParameters }
 }
 
-function compileFormulaEvaluation(code, optimized, usesHistory, convergence = null) {
-  const { evaluate, constantPairs } = parseFormulaEvaluation(code, optimized, convergence?.binding !== undefined)
+function compileFormulaEvaluation(code, optimized, usesHistory, convergence = null, periodOptions = null) {
+  const { evaluate, constantPairs, memoizedParameters } =
+    parseFormulaEvaluation(code, optimized, convergence?.binding !== undefined, periodOptions)
   const seed = convergence && parseFormulaEvaluation(convergence.seed, optimized).evaluate
   const residual = convergence && parseFormulaEvaluation(convergence.residual, optimized).evaluate
   const tolerance = convergence && parseFormulaEvaluation(convergence.tolerance, optimized).evaluate
@@ -634,7 +687,10 @@ function compileFormulaEvaluation(code, optimized, usesHistory, convergence = nu
       }
     : evaluate
   const frame = { z: [0, 0], c: [0, 0], index: 0, history: null }
+  if (memoizedParameters) frame.parameterVersion = 0
   const compiled = (zReal, zImag, cReal, cImag, n, history) => {
+    // 同じ座標でも +0 と -0 は同一視しない。分岐の部分式は初回に到達したときだけ評価する。
+    if (memoizedParameters && (!Object.is(frame.c[0], cReal) || !Object.is(frame.c[1], cImag))) frame.parameterVersion++
     frame.c[0] = cReal
     frame.c[1] = cImag
     frame.index = Number.isFinite(n) ? n : 0
@@ -762,14 +818,18 @@ export function compileIterationFunction(functionStr) {
   const convergence = parseConvergence(expr)
   const normalized = expr.toLowerCase().replace(/\s+/g, '')
   const optimized = matchAndCompilePattern(normalized)
-  const compiled =
-    optimized ??
-    compileFormulaEvaluation(
-      convergence?.step ?? parseExpression(expr),
-      analyzeComplexity(expr) <= 10,
-      usesIterationHistory(expr),
-      convergence,
+  const code = optimized ? null : convergence?.step ?? parseExpression(expr)
+  const optimizePower = !optimized && analyzeComplexity(expr) <= 10
+  const usesHistory = !optimized && usesIterationHistory(expr)
+  const compiled = optimized ?? compileFormulaEvaluation(code, optimizePower, usesHistory, convergence)
+  if (!optimized && !convergence) {
+    // 周期サンプラーだけが、次の反復で上書きできる中間結果をその場で消費する。
+    let period
+    compiled.orbitPeriodEvaluator = () => period ??= Object.assign(
+      compileFormulaEvaluation(code, optimizePower, usesHistory, null, { memo: true, scratch: true }),
+      { autonomous: compiled.autonomous },
     )
+  }
   compiled.isQuadratic = isQuadraticIteration(normalized)
   compiled.autonomous = isAutonomousIteration(expr)
   compiled.orbitVariant = getQuadraticOrbitVariant(normalized) ?? getPeriodFunction(normalized)

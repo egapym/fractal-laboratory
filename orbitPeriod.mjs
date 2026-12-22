@@ -2,6 +2,7 @@ import { coordinateMask } from './sharedCalculations.mjs'
 import { fromNumber, toNumber } from './fxp.mjs'
 import { isConvergenceIteration } from './customFunctionParser.mjs'
 import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
+import { createFoldedOrbitPair, PAIR_TAIL_START } from './orbitPeriodSimd.mjs'
 
 export const TOLERANCE_SQUARED = 1e-16
 export const REPEATS = 3
@@ -97,6 +98,30 @@ function createQuadraticSampler(task, first, real, imag, customAxis) {
   }
 }
 
+let foldedOrbitPair
+const getFoldedOrbitPair = () => {
+  if (foldedOrbitPair === undefined) foldedOrbitPair = createFoldedOrbitPair(REPEATS * MAX_ORBIT_PERIOD)
+  return foldedOrbitPair
+}
+
+// 2つの標本を同じ配列に持つSIMD末尾の比較。倍精度の差・二乗・加算の順序は変更しない。
+function detectPackedPeriod(tail, length, lane) {
+  const end = PAIR_TAIL_START + length * 4 + lane
+  const maxPeriod = Math.floor(length / REPEATS)
+  for (let period = 1; period <= maxPeriod; period++) {
+    let i = end - 4
+    const offset = period * 4
+    const start = end - (REPEATS - 1) * offset
+    for (; i >= start; i -= 4) {
+      const dr = tail[i] - tail[i - offset]
+      const di = tail[i + 2] - tail[i + 2 - offset]
+      if (dr * dr + di * di > TOLERANCE_SQUARED) break
+    }
+    if (i < start) return period
+  }
+  return 0
+}
+
 function createBurningShipSampler(task, first, real, imag, imagFactor) {
   const isJulia = task.fractalType === 'julia-custom'
   const mask = coordinateMask(isJulia, task)
@@ -105,20 +130,18 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
   const bailout = (task.escapeRadius ?? 4) ** 2
   const last = real.length - 1
 
-  return (re, screenIm) => {
-    const im = -screenIm
-    const cr = mask & 1 ? fixedRe : re
-    const ci = mask & 2 ? fixedIm : im
-    let zr = mask & 4 ? re : fixedRe
-    let zi = mask & 8 ? im : fixedIm
-    for (let n = 0; n < first; n++) {
+  const pairKernel = task.w * (task.supersampling || 1) >= 2 && first >= 256 && task.maxIter < 0x7fffffff
+    ? getFoldedOrbitPair() : null
+
+  function finish(cr, ci, zr, zi, n) {
+    for (; n < first; n++) {
       const rr = zr * zr
       const ii = zi * zi
       if (!(rr + ii <= bailout)) return -1
       zi = imagFactor * Math.abs(zr) * Math.abs(zi) + ci
       zr = rr - ii + cr
     }
-    for (let i = 0; i < last; i++) {
+    for (let i = n - first; i < last; i++) {
       const rr = zr * zr
       const ii = zi * zi
       if (!(rr + ii <= bailout)) return -1
@@ -132,6 +155,43 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
     imag[last] = zi
     return null
   }
+  const single = (re, screenIm) => {
+    const im = -screenIm
+    return finish(mask & 1 ? fixedRe : re, mask & 2 ? fixedIm : im,
+      mask & 4 ? re : fixedRe, mask & 8 ? im : fixedIm, 0)
+  }
+  if (pairKernel) {
+    const { scratch, advance } = pairKernel
+    const result = new Int8Array(2)
+    single.pair = (x, nextX, screenIm) => {
+      const im = -screenIm
+      const a = mask & 1 ? fixedRe : x, b = mask & 1 ? fixedRe : nextX
+      const c = mask & 2 ? fixedIm : im
+      scratch[0] = mask & 4 ? x : fixedRe
+      scratch[1] = mask & 4 ? nextX : fixedRe
+      scratch[2] = scratch[3] = mask & 8 ? im : fixedIm
+      scratch[4] = a
+      scratch[5] = b
+      scratch[6] = scratch[7] = c
+      scratch[8] = scratch[9] = bailout
+      scratch[10] = scratch[11] = imagFactor < 0 ? -1 : 1
+      const n = advance(first, task.maxIter)
+      if (n > task.maxIter) {
+        result[0] = detectPackedPeriod(scratch, real.length, 0)
+        result[1] = detectPackedPeriod(scratch, real.length, 1)
+      } else {
+        for (let lane = 0; lane < 2; lane++) {
+          for (let k = 0; k < n - first; k++) {
+            real[k] = scratch[PAIR_TAIL_START + k * 4 + lane]
+            imag[k] = scratch[PAIR_TAIL_START + k * 4 + lane + 2]
+          }
+          result[lane] = finish(lane ? b : a, c, scratch[lane], scratch[lane + 2], n) ?? detectPeriod(real, imag, real.length)
+        }
+      }
+      return result
+    }
+  }
+  return single
 }
 
 function createFloatSampler(task, iterate, sentinel, first, real, imag) {
@@ -152,7 +212,7 @@ function createFloatSampler(task, iterate, sentinel, first, real, imag) {
   const cosine = variant === 'cos'
   const tangent = variant === 'tan_squared'
   const exponential = variant === 'exp_square_imag'
-  const evaluate = tricorn || sine || cosine || tangent || exponential ? null : iterate
+  const evaluate = tricorn || sine || cosine || tangent || exponential ? null : iterate.orbitPeriodEvaluator?.() ?? iterate
   // 非周期の境界軌道が多い式は、比較の負荷を加えずに反復する。
   const skipRepeated = !tricorn && iterate.autonomous === true && task.maxIter >= 64
   const checkStride = task.periodGpuRgba ? 1 : 8
@@ -362,11 +422,40 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
     for (let x = 0; x < w; x++) {
       const offset = (y * w + x) * 4
       if (task.periodGpuRgba && rgba[offset + 3] !== ORBIT_PERIOD_CPU_PIXEL) continue
+      if (samples === 1 && trace.pair && x + 1 < w && (!task.periodGpuRgba || rgba[offset + 7] === ORBIT_PERIOD_CPU_PIXEL)) {
+        const pair = trace.pair(xs[x], xs[x + 1], ys[y])
+        for (let i = 0; i < 2; i++) {
+          const period = pair[i]
+          const color = colors[period + 1]
+          const j = offset + i * 4
+          rgba[j] = color[0]
+          rgba[j + 1] = color[1]
+          rgba[j + 2] = color[2]
+          rgba[j + 3] = 255
+          if (orbitPeriods && period > 0) orbitPeriods[offset / 4 + i] = period
+        }
+        x++
+        continue
+      }
       let red = 0
       let green = 0
       let blue = 0
       let pixelPeriod
       for (let sy = 0; sy < samples; sy++) {
+        if (samples > 1 && samples % 2 === 0 && trace.pair) {
+          for (let sx = 0; sx < samples; sx += 2) {
+            const pair = trace.pair(xs[x * samples + sx], xs[x * samples + sx + 1], ys[y * samples + sy])
+            for (let i = 0; i < 2; i++) {
+              const period = pair[i]
+              if (orbitPeriods && period !== pixelPeriod) pixelPeriod = pixelPeriod === undefined ? period : 0
+              const color = colors[period + 1]
+              red += color[0]
+              green += color[1]
+              blue += color[2]
+            }
+          }
+          continue
+        }
         for (let sx = 0; sx < samples; sx++) {
           const period = trace(xs[x * samples + sx], ys[y * samples + sy]) ?? detectPeriod(real, imag, length)
           if (orbitPeriods && period !== pixelPeriod) pixelPeriod = pixelPeriod === undefined ? period : 0
