@@ -361,6 +361,23 @@ test('記録しないCPU補正の終点は脱出・飽和・収束でも軌道�
   assert.equal(conversions, 2)
 })
 
+test('深い収束域の境界では不完全なGPU局所モデルを採用しない', () => {
+  const newton = functionPresets.find(p => p.label === 'Newton · Cube Roots of Unity').expr
+  const task = {
+    ...scene(newton, 0, 0),
+    w: 377, h: 440, frameWidth: 377, frameHeight: 440,
+    frameTopLeft: [1710304419504946914650327n, -891288317083742499296119n].map(v => new FxP(v, 84)),
+    frameBottomRight: [1710311893187795736833703n, -891279594483070133883161n].map(v => new FxP(v, 84)),
+    precision: 84, requiredPrecision: 36, maxIter: 1000,
+  }
+  assert.ok(needsCustomDeepZoom(task, true))
+  const deep = new CustomDeepZoom(task, context.shouldStop, true)
+  assert.equal(deep.allowResume, false)
+  assert.equal(deep.references.length, 0)
+  const interior = new CustomDeepZoom(scene(newton, 0.71, 0.32), context.shouldStop, true)
+  assert.ok(interior.references[0]?.converged)
+})
+
 test('自動生成した摂動と一次近似を高精度の画素別反復と比較する', async () => {
   for (const [formula, x, y] of [
     ['z^2+2*c', 0, 0.5],

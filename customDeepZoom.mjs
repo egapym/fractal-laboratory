@@ -124,7 +124,8 @@ export class CustomDeepZoom {
     if (task.directOnly || (this.extended && !gpu)) return
     if (gpu) {
       // 固定小数点の段階で小数点を移してから仮数を取り出す。極小値と巨大な倍率の積を作らない。
-      this.allowResume = !task.recordOrbit
+      // 収束域の境界では f32 の絶対座標へ戻すと、丸めで別の根に収束することがある。
+      this.allowResume = !task.recordOrbit && !convergence
       this.exponent = Math.max(0, task.requiredPrecision - 100)
       this.scaledStep = this.span.map((v, i) => toNumber(v, this.precision - this.exponent) / this.size[i])
     }
