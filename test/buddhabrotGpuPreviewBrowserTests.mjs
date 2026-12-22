@@ -139,14 +139,15 @@ async function checkAppDisplay() {
 
 // 通常の Worker から WebGPU に送られ、固定小数点の投影まで完了した標本だけを数える。
 async function checkDeepWorker() {
-  for (const [iterationFunction, mode, fractalType, power = 40] of [
+  for (const [iterationFunction, mode, fractalType, power = 40, rejected = false] of [
     ['c', 'antibuddha', 'custom'], ['c+5*n', 'buddha', 'custom'], ['z', 'antibuddha', 'julia-custom'],
     ['c', 'antibuddha', 'custom', 350],
+    ['0.5*z+0.125*zDelay(n/2)+c', 'buddha', 'custom', 45, true],
   ]) {
     const scale = Math.ceil(power * Math.log2(10)) + 64, unit = 1n << BigInt(scale)
     const value = n => ({ bigInt: String(n), scale })
     const fixedView = { center: [value(unit), value(0n)], zoom: value(unit * 10n ** BigInt(power)) }
-    const options = { ...params, width: 16, height: 12, samples: 256, sampleSeed: 79, maxIter: 3,
+    const options = { ...params, width: 16, height: 12, samples: 256, sampleSeed: 79, maxIter: rejected ? 128 : 3,
       zoom: 10 ** power, center: { x: 1, y: 0 }, fixedView, iterationFunction, mode, fractalType, workerCount: 1 }
     const runner = new BuddhabrotRunner(options)
     try {
@@ -159,7 +160,10 @@ async function checkDeepWorker() {
       const expected = await render(false)
       const actual = await render(true)
       assert(runner.deepGpuSamples > 0, 'No deep samples completed on WebGPU')
-      assert(expected.some(channel => channel.filter(Boolean).length > 64), 'Collapsed deep sampling range')
+      if (rejected) {
+        assert(runner.deepGpuSamples === options.samples, 'Rejected samples fell back to CPU')
+        assert(expected.every(channel => !channel.some(Boolean)), 'Expected no escaping orbits')
+      } else assert(expected.some(channel => channel.filter(Boolean).length > 64), 'Collapsed deep sampling range')
       assert(expected.every((channel, k) => channel.every((v, i) => v === actual[k][i])), 'Deep density mismatch')
     } finally { runner.terminate() }
   }

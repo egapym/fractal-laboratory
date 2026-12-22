@@ -128,9 +128,13 @@ export function createDeepTrajectory(opts, projection) {
     // 数値局所モデルは固定小数点ではなく倍精度の脱出判定を使うため、従来の独立した記録・照合を残す。
     const result = deep.program.local ? deep.direct(1, 1, null, record) : ref.result
     if (recorded !== ref.orbit.length || deep.stopped()) return null
-    const batch = await createOrbitBatch(device, deep, 2 * 1024 ** 2)
-    if (!batch) return null
     const keep = (result[0] === 2) === (opts.mode === 'antibuddha')
+    // 参照と脱出判定が一致すれば棄却する軌道では、同じ許容幅で成否だけを転送する。
+    // 一致しない標本は従来どおり CPU で再計算する。
+    const batch = await createOrbitBatch(device, deep, 2 * 1024 ** 2, !keep, null, {
+      compactRadius: fixedView ? 1e-12 : 0.01,
+    })
+    if (!batch) return null
     const end = recorded - (result[0] !== 2 && !result[4] ? 1 : 0)
     const pixelScale = toNumber(scale, precision + deep.exponent + 2)
     const dx = deep.scaledStep[0]

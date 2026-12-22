@@ -6,6 +6,7 @@
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGHTNESS, getDensityExposure } from './buddhabrotExposure.mjs'
 
+import { historyDiskTest } from './customDeltaShader.mjs'
 import { MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
@@ -341,10 +342,14 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
     if (${outsideOrbit('z')}) { continue; }
     ${prepared.setup}
 `
+    // 非脱出を確定できる標本は通常なら棄却し、Anti なら全反復の密度を計算する。
+    const diskTest = historyDiskTest(params.iterationFunction, historyRequirements, 'z', 'escapeRadiusSquared',
+      cacheOrbitDensity ? 'iter = iterationLimit;' : 'continue;')
     const escapePass = (limit) => `	    var escaped = false;
 	    var iter: u32 = 0u;
 ${historyDeclarations}
 ${historyInitialize}
+${limit === 'iterationLimit' || !cacheOrbitDensity ? diskTest : ''}
     // カスタム式で反復する。式は vec2<f32> を返す必要がある
     loop {
       if (iter >= ${limit}) { break; }

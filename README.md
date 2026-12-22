@@ -431,19 +431,27 @@ node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/bef
 the executable is outside the usual Chrome or Chromium installation locations.
 The browser and adapter type are verified before reporting each GPU run.
 
-Deep zoom cases are opt-in. Except for the three fixed-coordinate cases below, they use a zoom of `1e45` and default to 256
-iterations. The deep Anti-Buddhabrot case measures trajectory computation
-and projection for 1024 seeded samples of `c` in the current view. It excludes
-histogram accumulation and display. The other deep cases return the data
-used for coloring. The trap and period cases exercise bounded orbits.
+Deep zoom cases are opt-in. They default to a zoom of `1e45` and 256
+iterations unless the case specifies its own view or limit. Check the settings
+in `--json` for the exact workload. The two deep Buddhabrot cases measure
+trajectory computation and projection for 1024 seeded samples in the current
+view, excluding histogram accumulation and display. `deep-anti-buddhabrot`
+keeps every visit. `deep-history-buddhabrot` rejects every orbit.
 
 ```sh
 node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/before" --backend all --cases deep-tricorn,deep-sine,deep-smooth-ss,deep-trap,deep-period,deep-anti-buddhabrot
 ```
 
+Compare `history-direct` with `mandelbrot-direct` at ordinary zoom. At
+`1e100`, use `--cases deep-core-history,deep-core-mandelbrot-control --max-iter 3000`
+to match the iteration limits. Use `deep-trap-triangle`, `deep-trap-parabola`,
+and `deep-trap-escaped-average` with `--max-iter 1000` to compare readback
+for bounded and escaping orbits.
+
 For reference preparation, use `deep-prep-parameter-sine-cold`,
 `deep-prep-parameter-julia-cold`, `deep-prep-branch-trap-cold`,
-`deep-prep-branch-period-cold`, and `deep-prep-dependent-sine-cold`.
+`deep-prep-branch-period-cold`, `deep-prep-dependent-sine-cold`,
+`deep-prep-dependent-tan-cold`, and `deep-prep-dependent-zeta-cold`.
 These cases shift the real center by 2⁻¹⁶ per pair so an exact reference
 cannot carry over. Use `deep-core-sine-extreme` and `deep-core-zeta` to
 measure repeat rendering with the same center instead. Compare wall and GPU

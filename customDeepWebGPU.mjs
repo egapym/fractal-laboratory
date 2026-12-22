@@ -1,6 +1,7 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
+import { boundedInputLimit } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import {
@@ -578,6 +579,8 @@ function parameters(deep, reference) {
     ],
     24,
   )
+  // 履歴式と局所モデルに先頭 BLA はない。行列の先頭に許容できる入力差分を置く。
+  if ((deep.program.disk || steps) && !bla) params[16] = boundedInputLimit(deep, reference, 0.001)
   if (comparisons) params.set(comparisons, 34)
   steps?.forEach((m, i) => {
     params.set(m, 34 + 8 * i)

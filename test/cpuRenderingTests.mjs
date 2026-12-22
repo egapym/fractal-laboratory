@@ -561,6 +561,13 @@ test('軌道トラップの共有はしきい値・ゼロ距離・画像セル�
   assert.equal(range(bitmap, 2), 0) // v がセル境界のちょうど上
   assert.ok(range({ ...bitmap, ty: 0.12 }, 2) > 0)
 
+  const capture = { ...avg, mode: TRAP_MODE.CAPTURE_STEP, captureStep: 2 }
+  assert.ok(range({ ...capture, threshold: 0.5 }) > 0)
+  assert.equal(range({ ...capture, tx: 0.5 }), 0)
+  assert.equal(range({ ...capture, captureStep: 3 }), 0)
+  assert.equal(range({ ...avg, shape: TRAP_SHAPE.LINE, size: 0, threshold: 0.5 }), 0)
+  assert.equal(range({ ...avg, shape: TRAP_SHAPE.PARABOLA, size: 0.5, threshold: 0.5 }), 0)
+  assert.equal(range({ ...avg, shape: TRAP_SHAPE.TRIANGLE, tx: 0.5 }), 0)
   const tia = { mode: TRAP_MODE.TIA }
   assert.ok(range(tia) > 0)
   assert.equal(trapSharingRange([[0, 0], [1, 0], [1 + 5e-11, 0]], [1, 0], tia, 16, 1e-16), 0)

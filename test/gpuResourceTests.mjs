@@ -273,6 +273,10 @@ async function checkDeepOrbitReadback(device) {
       bitmapWidth: 1, bitmapHeight: 1, bitmapData: Uint8ClampedArray.of(255, 0, 0, 255) } }
     copies.length = 0
     const actual = await renderDeepOrbits(counted, trapTask, stopped)
+    assert(copies.reduce((a, b) => a + b, 0) === w*h*8, 'Unexpected shared capture size')
+    copies.length = 0
+    const full = await renderDeepOrbits(counted, trapTask, stopped, false)
+    assert(full.otData.every((v, i) => Object.is(v, actual.otData[i])), 'Shared capture differs from replay')
     const bytes = copies.reduce((a, b) => a + b, 0)
     assert(bytes === w*h*8*(captureStep === task.maxIter ? task.maxIter + 2 : captureStep + 3), 'Unexpected trap capture size')
     const reference = await cpu.process({ ...trapTask, directOnly: true })
@@ -281,6 +285,8 @@ async function checkDeepOrbitReadback(device) {
   }
   for (const [spec, supersampling] of [
     [{ mode: 'distance_average', shape: 'ring', size: 0.5 }, 0],
+    [{ mode: 'distance_average', shape: 'triangle', size: 0.5, angle: 0.37 }, 2],
+    [{ mode: 'distance_farthest', shape: 'parabola', size: 0.5, angle: 0.37 }, 0],
     [{ mode: 'distance_farthest', shape: 'point', threshold: 1.2 }, 0],
     [{ mode: 'distance_closest', shape: 'point' }, 0],
     [{ mode: 'capture_first', shape: 'point', threshold: 0.7 }, 0],
@@ -296,6 +302,19 @@ async function checkDeepOrbitReadback(device) {
     const reference = await renderDeepOrbits(counted, trapTask, stopped, false)
     for (const key of ['values', 'signs', 'smooth', 'otData'])
       assert(reference[key].every((value, i) => Object.is(value, actual[key]?.[i])), 'Certified trap parity ' + key)
+  }
+  // 軌道が脱出しても平均が同じなら、標本ごとに必要なのは成否と終点だけ。
+  for (const shape of ['point', 'bitmap']) {
+    const trapTask = { ...task, iterationFunction: 'z+0.05*c', supersampling: 2,
+      trapSpec: { mode: 'distance_average', shape, size: 2.5, bitmapWidth: 1, bitmapHeight: 1,
+        bitmapData: Uint8ClampedArray.of(255, 0, 0, 255) } }
+    copies.length = 0
+    const actual = await renderDeepOrbits(counted, trapTask, stopped)
+    assert(actual.values.every(v => v > 3), 'Expected escape')
+    assert(copies.reduce((a, b) => a + b, 0) === w*h*4*16, 'Unexpected terminal readback')
+    const full = await renderDeepOrbits(counted, trapTask, stopped, false)
+    for (const key of ['values', 'signs', 'smooth', 'otData'])
+      assert(full[key].every((v, i) => Object.is(v, actual[key]?.[i])), 'Escaped average ' + key)
   }
   // 物理テクセルをまたぐ場合と、量子化が別テクセルの色を選ぶ場合を別に検査する。
   const bitmapWidth = 4096, bitmapHeight = 2

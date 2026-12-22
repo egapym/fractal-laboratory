@@ -24,7 +24,7 @@ export async function checkCustomShaderParity(device) {
   const expressions = [
     'z*z + c', 'sin(z) + c', 'exp(z) + c', 'exp((z^2*Im(z))) + c', 'conj(z)^2 + c',
     'z*z + c + 0.01*sin(n)', 'z*z + c + 0.2*zDelay(5)',
-    'z*z + c - 0.15*zAt(20)', 'z/(c+1) + c',
+    '0.5*z+0.125*zDelay(5)+c', 'z*z + c - 0.15*zAt(20)', 'z/(c+1) + c',
     'z*z + 0.01*zeta(c)', 'z*1e21 + c',
   ]
   let cases = 0

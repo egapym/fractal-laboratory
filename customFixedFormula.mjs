@@ -55,6 +55,22 @@ function specialFunctions(m) {
     // 大きな中間値で指数が飽和しないよう、対数のまま補正する。
     return f.complexExp(sub(add(value, divide(correction, z)), f.complexLog(scale)))
   }
+  // 中心差分の実軸・虚軸の探査で片方の座標だけが変わる。
+  // k^(-s) の絶対値と角度を別々に、固定小数点の座標が一致する間だけ再利用する。
+  function termCache(evaluate) {
+    const rows = []
+    return (coordinate) => {
+      let row = rows.find((item) => item.coordinate === coordinate)
+      if (!row) {
+        row = { coordinate, terms: [] }
+        rows.unshift(row)
+        if (rows.length > 3) rows.pop()
+      }
+      return (k) => (row.terms[k] ??= evaluate(m.mul(coordinate, -logInt(k))))
+    }
+  }
+  const magnitudes = termCache(m.exp)
+  const angles = termCache(m.sincos)
   function zeta(s) {
     if (s[0] < 0n) {
       if (!s[1] && s[0] % (2n * unit) === 0n) return m.zero
@@ -63,20 +79,28 @@ function specialFunctions(m) {
       return divide(product(product(factor, sine), product(gamma(sub(one, s)), zeta(sub(one, s)))), [pi(), 0n])
     }
     const count = Math.min(2048, order + Number(abs(s[1]) / unit))
-    const term = (k) => f.complexExp(product(s, [-logInt(k), 0n]))
+    const cache = count <= 256
+    const magnitude = cache && magnitudes(s[0]), angle = cache && angles(s[1])
+    const term = (k) => {
+      if (!cache) return f.complexExp(product(s, [-logInt(k), 0n]))
+      const radius = magnitude(k)
+      const [cos, sin] = angle(k)
+      return [m.mul(radius, cos), m.mul(radius, sin)]
+    }
     let sum = m.zero
     for (let k = 1; k < count; k++) sum = add(sum, term(k))
     let tail = add([unit / 2n, 0n], divide(real(count), sub(s, one)))
-    let rising = divide(s, real(count))
+    // 分母が正の実整数なら、固定小数点の各成分をそのまま整数除算できる。
+    const divisor = BigInt(count), squared = divisor * divisor
+    let rising = [s[0] / divisor, s[1] / divisor]
     for (let k = 0; k < order; k++) {
       const { bernoulli, factorial } = coefficients[k]
       tail = add(
         tail,
         rising.map((x) => (x * bernoulli) / (unit * factorial)),
       )
-      rising = check(
-        divide(product(product(rising, add(s, real(2 * k + 1))), add(s, real(2 * k + 2))), real(count * count)),
-      )
+      const next = product(product(rising, add(s, real(2 * k + 1))), add(s, real(2 * k + 2)))
+      rising = check([next[0] / squared, next[1] / squared])
     }
     return add(sum, product(term(count), tail))
   }

@@ -23,6 +23,77 @@ export function spatialHistoryIndex(node) {
   )
 }
 
+// |z| とすべての履歴が R 以下のとき、次の点の絶対値を
+// quadratic * R² + linear * R + parameter * |c| + offset で上から押さえる。
+// 未記録の履歴は 0。添字の計算や複素べきなどを係数として解釈しない。
+function historyBound(tree) {
+  const bound = { quadratic: 0, linear: 0, parameter: 0, offset: 0 }
+  let remaining = 32
+  function visit(node, weight) {
+    if (--remaining < 0 || !(weight >= 1e-6 && weight <= 64)) return false
+    const [left, right] = node.args ?? node.items ?? []
+    if (node.name === 'complexAdd' || node.name === 'complexSubtract') {
+      return visit(left, weight) && visit(right, weight)
+    }
+    if (node.name === 'complexConj') return visit(left, weight)
+    if (node.name === 'complexMultiply') {
+      if (left.name === 'z' && right.name === 'z') bound.quadratic += weight
+      else {
+        const factor = left.type === 'tuple' && left.items[0].type === 'number' ? left : right
+        if (factor.type !== 'tuple' || !factor.items.every((v) => v.type === 'number')) return false
+        const scale = Math.hypot(...factor.items.map((v) => Number(v.value)))
+        if (!(scale >= 1e-6 && scale <= 64)) return false
+        return visit(factor === left ? right : left, weight * scale)
+      }
+    } else if (node.name === 'z' || node.name === 'complexZAt' || node.name === 'complexZDelay') {
+      bound.linear += weight
+    } else if (node.name === 'c' || (left?.name === 'cReal' && right?.name === 'cImag')) {
+      bound.parameter += weight
+    } else if (node.type === 'tuple' && node.items.every((v) => v.type === 'number')) {
+      const value = Math.hypot(...node.items.map((v) => Number(v.value)))
+      if (value > 64) return false
+      bound.offset += weight * value
+    } else return false
+    return true
+  }
+  return visit(tree, 1) && bound.linear < 1 && bound.offset <= 64 ? bound : null
+}
+
+// 差分の長さを入力差分の何倍まで許せるか、参照上で一度だけ計算する。
+// 二乗の変化は (2|z| + r)|δz| 以下。履歴は過去の最大値で押さえるため、
+// 反復番号で決まる添字を画素ごとに再評価せずに済む。
+export function boundedInputLimit(deep, ref, radius) {
+  const disk = deep.program.disk
+  const steps = ref.steps
+  if ((!disk && !steps) || ref.result[0] !== 2 || ref.orbit.length !== deep.task.maxIter + 1 ||
+      !(radius > 0 && radius <= 0.001 && deep.bailout <= 64 ** 2)) return 0
+  if (steps) radius = Math.min(radius, ref.radius * 0.5)
+  const safe = Math.sqrt(deep.bailout) * 0.999 - 2 * radius
+  let current = 1, peak = 1
+  for (let n = 0; n < ref.orbit.length; n++) {
+    const [x, y] = ref.orbit[n]
+    const length = Math.sqrt(x * x + y * y)
+    if (!(length < safe)) return 0
+    if (n === deep.task.maxIter) break
+    if (steps) {
+      // 局所モデルは GPU に送る行列の各行の絶対和で成分ごとの幅を進める。
+      // 途中再開・収束・相殺の可能性がある点は元の反復で確認する。
+      const m = steps[n]
+      if (!m || (length > 0 && length < 4 * radius)) return 0
+      current = 1.001 * Math.max(
+        (Math.abs(m[0]) + Math.abs(m[1])) * current + Math.abs(m[2]) + Math.abs(m[3]),
+        (Math.abs(m[4]) + Math.abs(m[5])) * current + Math.abs(m[6]) + Math.abs(m[7]),
+      )
+    } else {
+      current = 1.001 * (disk.quadratic * (2 * length + radius) * current + disk.linear * peak + disk.parameter)
+    }
+    peak = Math.max(peak, current)
+    if (!(peak < 1e12)) return 0
+  }
+  // GPU の判定は成分ごと。√2 と f32 の丸めを含めて半分にし、再正規化の手前に制限する。
+  return Math.min(1e8, radius * 2 ** Math.min(120, deep.exponent) / 2) / peak
+}
+
 function lower(tree) {
   const ops = []
   let comparisons = 0
@@ -202,7 +273,8 @@ function lower(tree) {
       }
     }
   }
-  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple }
+  const disk = history && !comparisons ? historyBound(tree) : null
+  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk }
 }
 
 // 参照値と有限差分を同じ演算列で伝播。積の差分には二次項も残す。

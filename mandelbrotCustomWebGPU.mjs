@@ -9,6 +9,7 @@ import { getIterationHistoryRequirements, isAutonomousStep, isConvergenceIterati
 import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { CONVERGED_FLAG, MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
+import { historyDiskTest } from './customDeltaShader.mjs'
 import { renderDeepOrbits } from './customOrbitGpu.mjs'
 import { canUseDeepOrbits, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
@@ -414,7 +415,7 @@ class CustomFractalPipeline {
     const iteration = compileIterationToWGSL(iterationFunction, { orbitHistory: !!historyRequirements.historySize })
 
     const shaderCode = this.generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples,
-      isAutonomousStep(iterationFunction), isQuadraticIteration(iterationFunction), packed)
+      isAutonomousStep(iterationFunction), isQuadraticIteration(iterationFunction), packed, iterationFunction)
 
     try {
       const shaderModule = device.createShaderModule({
@@ -488,7 +489,7 @@ class CustomFractalPipeline {
     }
   }
 
-  generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples, detectCycle, quadratic, packed) {
+  generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples, detectCycle, quadratic, packed, iterationFunction) {
     const ssScale = supersampling > 0 ? supersampling : 1
     const ssSamples = ssScale * ssScale
     const prepared = prepareOrbitIteration(iteration)
@@ -572,6 +573,7 @@ fn iterate(z_init: vec2<f32>, c: vec2<f32>) -> IterResult {
   ${quadratic ? `if (all(z_init == vec2<f32>(0.0)) && spec.bailout >= 4.0 && insideMainBulbs(c)) {
     return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
   }` : ''}
+  ${historyDiskTest(iterationFunction, historyRequirements, 'z_init', 'spec.bailout', 'return IterResult(2u,0u,0u,0.0,0.0);')}
   ${prepared.setup}
   var z = z_init;
   ${detectCycle ? 'var checkpoint = z_init;' : ''}

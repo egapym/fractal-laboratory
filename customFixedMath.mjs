@@ -89,6 +89,23 @@ export function fixedMath(precision) {
     }
     return sum << e
   }
+  // ±x の指数を同時に求める。縮約と各項の除算はゼロ方向に丸めるため、
+  // 符号を反転した級数と奇数次の項だけ符号が異なる。
+  function hyperbolicPair(x) {
+    logTwo ??= 2n * series(unit / 3n, false)
+    const e = x / logTwo
+    if (abs(e) > bits + 1024n) throw new RangeError('exp')
+    const r = x - e * logTwo
+    let term = unit, even = unit, odd = 0n
+    for (let k = 1; term !== 0n; k++) {
+      term = truncateProduct(term, r) / BigInt(k)
+      if (k & 1) odd += term
+      else even += term
+    }
+    const p = e < -bits - 1n ? 0n : (even + odd) << e
+    const q = e > bits + 1n ? 0n : (even - odd) >> e
+    return [(p + q) / 2n, (p - q) / 2n]
+  }
   function sincos(x) {
     const half = pi() / 2n
     const turns = -half < x && x < half ? 0n : x / half
@@ -147,10 +164,7 @@ export function fixedMath(precision) {
   function trig([x, y], cosine, hyperbolic, tangent = false) {
     if (hyperbolic) [x, y] = [y, x]
     const [c, s] = sincos(x)
-    const p = exp(y),
-      q = exp(-y)
-    const ch = (p + q) / 2n,
-      sh = (p - q) / 2n
+    const [ch, sh] = hyperbolicPair(y)
     if (tangent) {
       // 分子・分母を同じ三角・双曲線成分から組み立て、固定小数点での丸め順は維持する。
       const numerator = hyperbolic ? [mul(c, sh), mul(s, ch)] : [mul(s, ch), mul(c, sh)]
@@ -194,8 +208,8 @@ export function fixedMath(precision) {
     'Math.sin': (x) => sincos(x)[1],
     'Math.cos': (x) => sincos(x)[0],
     'Math.exp': exp,
-    'Math.cosh': (x) => (exp(x) + exp(-x)) / 2n,
-    'Math.sinh': (x) => (exp(x) - exp(-x)) / 2n,
+    'Math.cosh': (x) => hyperbolicPair(x)[0],
+    'Math.sinh': (x) => hyperbolicPair(x)[1],
   }
   return {
     unit,
@@ -208,6 +222,7 @@ export function fixedMath(precision) {
     real,
     pi,
     exp,
+    sincos,
     add,
     sub,
     mul,

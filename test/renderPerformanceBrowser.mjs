@@ -75,6 +75,9 @@ export const renderCases = {
   'burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c' },
   custom: { type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
   'medium-branch': { type: 'custom', expression: 'iflt(Re(z),0,z*z+c,z*z-c)', center: { x: 0.4, y: 0.1 }, deep: true, medium: true, optIn: true },
+  'history-direct': { type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', optIn: true },
+  'history-direct-julia': { type: 'julia-custom', expression: '0.5*z+0.125*zAt(n/2)+c', juliaRe: 0.2, juliaIm: 0.1, optIn: true },
+  'history-feedback': { type: 'custom', expression: 'z*z+c+0.2*zDelay(5)', optIn: true },
   'medium-history': { type: 'custom', expression: 'z*z+c+0.1*zDelay(n/2)', center: { x: 0.1, y: 0.4 }, deep: true, medium: true, optIn: true },
   'medium-zeta': { type: 'custom', expression: 'zeta(c)+z', center: { x: 0.1, y: 0.4 }, deep: true, medium: true, optIn: true },
   'medium-long-history': { type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, medium: true, optIn: true },
@@ -132,6 +135,10 @@ export const renderCases = {
     trapMode: 'distance_average', expression: 'iflt(Re(z),0,0.4*z+c+0.03*cos(c),0.5*z+c+0.01*tan(c))+0.000001*n', maxIter: 1000 },
   'deep-prep-branch-period-cold': { ...fixedBenchView(10, 40, 100), type: 'custom', route: 'period', movingCenter: true,
     expression: 'iflt(Re(z),0,0.4*z+c+0.03*cos(c),0.5*z+c+0.01*tan(c))+0.000001*n', maxIter: 1000 },
+  'deep-prep-dependent-zeta-cold': { ...fixedBenchView(-30, 10, 21), type: 'custom', movingCenter: true,
+    expression: '0.3*zeta(z+2)+c', maxIter: 1000 },
+  'deep-prep-dependent-tan-cold': { ...fixedBenchView(10, 40, 45), type: 'custom', movingCenter: true,
+    expression: '0.1*tan(z)+c+0.00001*n', maxIter: 1000 },
   'deep-prep-dependent-sine-cold': { ...fixedBenchView(10, 40, 350), type: 'custom', movingCenter: true,
     expression: '0.5*sin(z)+c+0.00001*n', maxIter: 1000 },
   'deep-fold-imag': { type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c', deep: true, optIn: true,
@@ -176,6 +183,14 @@ export const renderCases = {
     expression: '0.5*z+0.125*zAt(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
   'deep-trap-average-rotated-line': { type: 'custom', route: 'trap', trapMode: 'distance_average', trapShape: 'line', trapAngle: 0.37,
     expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-triangle': { type: 'custom', route: 'trap', trapMode: 'distance_average', trapShape: 'triangle', trapAngle: 0.37,
+    expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-parabola': { type: 'custom', route: 'trap', trapMode: 'distance_farthest', trapShape: 'parabola', trapAngle: 0.37,
+    expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-escaped-average': { type: 'custom', route: 'trap', trapMode: 'distance_average', bitmap: true, trapSize: 2.5,
+    expression: 'z+0.04991*c', ...fixedBenchView(10, 1, 13), supersampling: 0 },
+  'deep-trap-escaped-point': { type: 'custom', route: 'trap', trapMode: 'distance_average', trapShape: 'point',
+    expression: 'z+0.04991*c', ...fixedBenchView(10, 1, 13) },
   'deep-trap-tia-history': { type: 'custom', route: 'trap', trapMode: 'tia',
     expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
   'deep-trap-bitmap-nearest': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'distance_closest', trapSize: 2.5,
@@ -217,6 +232,9 @@ export const renderCases = {
     center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, fullOrbit: true, optIn: true },
   'deep-history-period': { type: 'custom', route: 'period', expression: '0.5*z+0.125*zDelay(n/2)+c',
     center: { x: 0.1, y: 0.4 }, deep: true, optIn: true },
+  'deep-history-buddhabrot': { type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', route: 'buddha', center: { x: 1, y: 0 }, deep: true, optIn: true, rejected: true },
+  'history-buddhabrot': { type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', route: 'buddha', optIn: true },
+  'history-anti-buddhabrot': { type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', route: 'buddha', mode: 'antibuddha', optIn: true },
   'deep-anti-buddhabrot': { type: 'custom', expression: 'c', route: 'buddha', mode: 'antibuddha', center: { x: 1, y: 0 }, deep: true, optIn: true },
   'deep-period': { type: 'custom', route: 'period', center: { x: -1, y: 0 }, deep: true, optIn: true },
   newton: { type: 'custom', preset: 'Newton · Cube Roots of Unity' },
@@ -453,7 +471,7 @@ async function createBuddhabrot(path, settings, device) {
 }
 
 // 深い取得領域の軌道計算・投影だけを比較する。乱数列は Worker と同一にする。
-async function createDeepBuddhabrot(path, settings, device) {
+async function createDeepBuddhabrot(path, settings, device, rejected) {
   const { createDeepTrajectory } = await import(path('buddhabrotDeepZoom.mjs'))
   const { getBuddhabrotProjection } = await import(path('buddhabrotProjection.mjs'))
   const { mixBuddhabrotSampleWord: mix } = await import(path('buddhabrotSampling.mjs'))
@@ -483,7 +501,7 @@ async function createDeepBuddhabrot(path, settings, device) {
         }
         start += count
       }
-      if (hits !== settings.samples * settings.maxIter || (device && !accepted)) throw new Error('Missing projected samples')
+      if (hits !== (rejected ? 0 : settings.samples * settings.maxIter) || (device && !accepted)) throw new Error('Missing projected samples')
     },
     close: () => batch?.dispose(),
   }
@@ -505,7 +523,7 @@ export function fixedZoomFrame(spec, width, height, FxP) {
 
 async function createRenderer(variant, spec, settings, device) {
   const path = (name) => '/' + variant + '/' + name
-  if (spec.route === 'buddha' && spec.deep) return createDeepBuddhabrot(path, settings, device)
+  if (spec.route === 'buddha' && spec.deep) return createDeepBuddhabrot(path, settings, device, spec.rejected)
   if (spec.route === 'buddha') return createBuddhabrot(path, settings, device)
 
   const fxp = await import(path('fxp.mjs'))

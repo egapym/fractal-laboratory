@@ -1,3 +1,5 @@
+import { perturbationProgram } from './customPerturbation.mjs'
+
 // 入力差分の指数を移動し、積の二次項だけ逆倍率を掛ける。係数は CPU の参照軌道から渡す。
 export function deltaShader(
   { ops, output, local, dynamic, comparisons },
@@ -196,9 +198,25 @@ export function deltaShader(
     }`
 }
 
+// 初期値も含めて脱出円の内側に閉じる小円を探す。二次項があると
+// 分岐を加えただけで直接描画の境界色が変わる場合があり、線形式だけに限る。
+export function historyDiskTest(formula, requirements, initial, bailout, action) {
+  if (!requirements.historySize && !requirements.zAt.length && !requirements.zDelay.length) return ''
+  const disk = perturbationProgram(formula)?.disk
+  if (!disk || disk.quadratic || disk.linear >= 0.999) return ''
+  return `
+  let diskRadius=min(0.999*sqrt(${bailout}),64.0);
+  let diskInput=${disk.parameter.toExponential()}*length(c)+${disk.offset.toExponential()};
+  if(diskRadius>=0.0001 && length(${initial})<diskRadius*0.999 &&
+     diskInput<diskRadius*${(0.999 - disk.linear).toExponential()}){
+    ${action}
+  }`
+}
+
 // fract の出力は常に [0,1) に入る。式全体の絶対値の上限から未脱出を確定できる場合は
 // 折り返し境界をまたぐ点も参照軌道や差分の符号には依存しない。
-export function boundedIteration({ ops, output }) {
+export function boundedIteration({ ops, output, disk, local }) {
+  if (disk || local) return 'if(params[16]>0.0 && all(abs(pixelDelta)<=vec2f(params[16]))){return vec4f(2,0,0,0);}'
   if (!ops?.some((op) => op.kind === 'fract')) return ''
   const bounds = [null, null, 'abs(parameter.x)', 'abs(parameter.y)']
   const lines = ['let parameter=c+dc*inv;']

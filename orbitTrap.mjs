@@ -207,6 +207,9 @@ export function bitmapTrapVisit(orbit, spec, bailout, minRadius) {
 export function trapSharingRange(orbit, c, spec, bailout, minRadius, samples = 1) {
   if (!spec) return 0
   const mode = spec.mode
+  const capture = mode === TRAP_MODE.CAPTURE_STEP
+  const step = spec.captureStep ?? 1
+  if (capture && (!Number.isInteger(step) || step <= 0 || step >= orbit.length)) return 0
   const tia = mode === TRAP_MODE.TIA
   const average = mode === TRAP_MODE.DISTANCE_AVERAGE
   const farthest = mode === TRAP_MODE.DISTANCE_FARTHEST
@@ -219,18 +222,22 @@ export function trapSharingRange(orbit, c, spec, bailout, minRadius, samples = 1
   const ring = shape === TRAP_SHAPE.RING || shape === TRAP_SHAPE.CIRCLE
   const line = shape === TRAP_SHAPE.LINE
   const square = shape === TRAP_SHAPE.SQUARE
-  const numericShape = point || cross || ring || line || square
+  const parabola = shape === TRAP_SHAPE.PARABOLA
+  const triangle = shape === TRAP_SHAPE.TRIANGLE
+  const numericShape = point || cross || ring || line || square || parabola || triangle
   if (!(bailout > 0 && bailout <= 64 ** 2) || !(minRadius >= 0 && minRadius < 1e-8) || samples > 32 ||
-      (!tia && !((numericShape && (average || farthest || closest || first)) || (average && bitmap)))) return 0
+      (!tia && !((numericShape && (average || farthest || closest || first || capture)) || ((average || capture) && bitmap)))) return 0
 
   const { cosA, sinA, bitmapTrapWidth: bwWorld, bitmapTrapHeight: bhWorld } = prepareTrap(spec)
   const tx = spec.tx ?? 0, ty = -(spec.ty ?? 0), size = spec.size ?? 1
   const threshold = spec.threshold ?? Infinity, start = spec.startIter ?? 0
   if (first && (!(threshold > 0) || !Number.isInteger(start) || start < 0)) return 0
-  const scale = Math.max(1, Math.sqrt(bailout), Math.abs(tx), Math.abs(ty), Math.abs(size), ...c.map(Math.abs))
-  if (!Number.isFinite(scale) || Number.isNaN(threshold) || ((cross || line || square) && size < 0)) return 0
+  const scale = Math.max(1, Math.sqrt(bailout), Math.abs(tx), Math.abs(ty), Math.abs(size), ...c.map(Math.abs), ...orbit.at(-1).map(Math.abs))
+  if (!Number.isFinite(scale) || Number.isNaN(threshold) || ((cross || line || square || triangle) && size < 0)) return 0
   const ulps = 64 * Number.EPSILON * scale
-  const distanceFactor = cross ? 2 / (size || 1) : 2
+  // 回転後の各成分は 2r 以内で変化する。放物線は平方差の上限、
+  // 三角形は折り返しと符号の分岐を固定した上で線形変換の上限を使う。
+  const distanceFactor = cross ? 2 / (size || 1) : parabola ? 2 + 16 * scale / Math.abs(size || 1) : triangle ? 4 : 2
   let radius = 1e-8, count = 0, summed = 0, extreme = closest ? Infinity : 0, high = 0
   let slope = 0, noise = 0, bitmapCount = 0, uSum = 0, vSum = 0
   const cDist = Math.sqrt(c[0] * c[0] + c[1] * c[1])
@@ -239,7 +246,7 @@ export function trapSharingRange(orbit, c, spec, bailout, minRadius, samples = 1
   const uFactor = 2 / bwWorld, vFactor = 2 / bhWorld
   const uRound = 64 * Number.EPSILON + ulps * uFactor, vRound = 64 * Number.EPSILON + ulps * vFactor
 
-  for (let n = tia ? 2 : 1; n < orbit.length; n++) {
+  for (let n = capture ? step : tia ? 2 : 1; n < orbit.length; n++) {
     const [x, y] = orbit[n]
     if (tia) {
       // TIA の分母は 2 min(|z-c|, |c|)。軌道と c の両方の変化を含め、
@@ -281,19 +288,35 @@ export function trapSharingRange(orbit, c, spec, bailout, minRadius, samples = 1
           (Math.min(u - bx / bw, (bx + 1) / bw - u) - uRound) / uFactor,
           (Math.min(v - by / bh, (by + 1) / bh - v) - vRound) / vFactor)
         d = 1 - bitmapData[(by * bw + bx) * 4 + 3] / 255
-        if (d < threshold) {
+        if (capture || d < threshold) {
           uSum += u
           vSum += v
           bitmapCount++
         }
       }
     } else {
-      if (line || square) {
+      if (line || square || parabola || (triangle && size)) {
         // 回転した線分・正方形までの距離も、軌道の移動距離を超えて変化しない。
         const re = dx * cosA - dy * sinA, im = -dx * sinA - dy * cosA
         if (line) {
-          const lx = re - (size ? Math.max(-size, Math.min(size, re)) : re)
+          const lx = re - Math.max(-size, Math.min(size, re))
           d = Math.sqrt(lx * lx + im * im)
+        } else if (parabola) {
+          d = Math.abs(im - (re * re) / (size || 1))
+        } else if (triangle) {
+          const k = Math.sqrt(3)
+          let px = Math.abs(re / size) - 1, py = im / size + 1 / k
+          const fold = px + k * py
+          radius = Math.min(radius, Math.abs(fold) * size / 8 - ulps)
+          if (fold > 0) {
+            const tmpX = 0.5 * (px - k * py)
+            py = 0.5 * (k * px - py)
+            px = tmpX
+          }
+          // Math.sign(0) だけ距離が 0 になる箇所は個別に判定する。
+          radius = Math.min(radius, Math.abs(py) * size / 4 - ulps)
+          px -= Math.max(-2, Math.min(0, px))
+          d = Math.sqrt(px * px + py * py) * size
         } else {
           const qx = Math.abs(re) - size, qy = Math.abs(im) - size
           d = Math.abs(Math.sqrt(Math.max(qx, 0) ** 2 + Math.max(qy, 0) ** 2) + Math.min(Math.max(qx, qy), 0))
@@ -303,9 +326,14 @@ export function trapSharingRange(orbit, c, spec, bailout, minRadius, samples = 1
         if (ring) d = Math.abs(d - size)
       }
       if (!Number.isFinite(d)) return 0
-      if (!closest) radius = Math.min(radius, (Math.abs(threshold - d) - ulps * distanceFactor) / distanceFactor)
+      if (!closest && !capture) radius = Math.min(radius, (Math.abs(threshold - d) - ulps * distanceFactor) / distanceFactor)
     }
     if (!(radius > minRadius * 2)) return 0
+    if (capture) {
+      count = 1
+      high = summed = d
+      break
+    }
     if (first && d <= threshold) {
       count = 1
       extreme = n + Math.min(1 - d / threshold, 0.9999)

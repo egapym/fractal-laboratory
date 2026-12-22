@@ -6,7 +6,7 @@ import { fixedFormula } from '../customFixedFormula.mjs'
 import { fixedMath } from '../customFixedMath.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
-import { buildBla, makeDelta, perturbationProgram } from '../customPerturbation.mjs'
+import { boundedInputLimit, buildBla, makeDelta, perturbationProgram } from '../customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes } from '../customQuadraticGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { FxP } from '../fxp.mjs'
@@ -100,6 +100,49 @@ test('符号付き級数は2の冪を先に除いてもゼロ方向の丸めを�
       assert.deepEqual(f.complexTan(z), math.divide(f.complexSin(z), f.complexCos(z), true))
       assert.deepEqual(f.complexTanh(z), math.divide(f.complexSinh(z), f.complexCosh(z), true))
     }
+  }
+})
+
+test('双曲線関数は正負の指数を別々に計算したときと同じ桁で丸める', () => {
+  for (const bits of [128, 397, 1295]) {
+    const { unit, exp, log, functions } = fixedMath(bits)
+    const ln2 = log(2n * unit)
+    for (const k of [0, 1, bits, bits + 1, bits + 2, bits + 1024]) {
+      for (const sign of [-1n, 1n]) {
+        const x = sign * (BigInt(k) * ln2 + unit / 3n)
+        assert.equal(functions['Math.cosh'](x), (exp(x) + exp(-x)) / 2n)
+        assert.equal(functions['Math.sinh'](x), (exp(x) - exp(-x)) / 2n)
+      }
+    }
+    assert.throws(() => functions['Math.sinh'](-BigInt(bits + 1026) * ln2), RangeError)
+  }
+})
+
+test('ゼータの実軸と虚軸の再利用は下位ビット、符号、項数を区別する', () => {
+  const { functions, unit } = fixedFormula('zeta(z)', 128).math
+  const h = 1n << 80n
+  for (const x of [0n, h, -h, 1n, 0n]) {
+    for (const y of [0n, h, -h, 1n, 0n]) {
+      const s = [2n * unit + x, unit + y]
+      const fresh = fixedFormula('zeta(z)', 128).math.functions.complexZeta(s)
+      assert.deepEqual(functions.complexZeta(s), fresh)
+    }
+  }
+})
+
+test('履歴と局所モデルの差分上限は脱出・未完了・座標依存の添字に適用しない', () => {
+  const formula = 'z*z+0.1*zDelay(n/2)+c'
+  assert.deepEqual(perturbationProgram(formula).disk, { quadratic: 1, linear: 0.1, parameter: 1, offset: 0 })
+  for (const expr of ['z+zDelay(1)', 'zAt(Re(c))*0.1+c', 'sin(z)+0.1*zAt(2)', '0.2*zDelay(n)+n*c']) {
+    assert.equal(perturbationProgram(expr).disk, null, expr)
+  }
+  for (const expr of [formula, '0.5*z+0.125*zAt(n/2)+c', '0.3*zeta(z+2)+c']) {
+    const deep = new CustomDeepZoom(scene(expr, expr.includes('zeta') ? -0.3 : 0.1, 0.4), context.shouldStop, true)
+    const ref = deep.references[0]
+    assert.ok(boundedInputLimit(deep, ref, 0.001) > Math.abs(deep.scaledStep[0]) * 8, expr)
+    assert.equal(boundedInputLimit(deep, { ...ref, result: [4] }, 0.001), 0)
+    assert.equal(boundedInputLimit(deep, { ...ref, orbit: ref.orbit.slice(1) }, 0.001), 0)
+    assert.equal(boundedInputLimit(deep, { ...ref, orbit: ref.orbit.with(1, [3.9999, 0]) }, 0.001), 0)
   }
 })
 
