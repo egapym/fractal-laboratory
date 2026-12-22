@@ -36,6 +36,13 @@ const shader = (program, extended, resume) => `
 ${resume && program.local ? continuation(resume) : ''}
 @group(0) @binding(0) var<storage,read> orbit:array<vec2f>;
 var<private> uncertain:bool;
+${extended ? `
+fn withinBla(d:vec2f,radius:f32,exponent:f32)->bool {
+  // 負の半径は安全側に丸めた2の指数。差分を再正規化した後もその時点の指数で比較する。
+  let power=radius+exponent;
+  if(power < -125.0){return false;}
+  return all(abs(d)<=vec2f(exp2(min(power,120.0))));
+}` : ''}
 fn trace(index:u32, subIndex:u32)->vec4f{
   let samples=u32(params[1]);
   let width=u32(params[2]);
@@ -72,12 +79,18 @@ fn trace(index:u32, subIndex:u32)->vec4f{
     }
     if(${!program.comparisons} && params[26]==0.0 && n%8u==0u){
       let k=34u+(n/8u)*10u;
-      if(k<arrayLength(&params) && params[k]>0.0 && max(abs(d.x),abs(d.y))<=params[k+1u]){
-        let vec=vec4f(d,dc);
-        d=vec2f(dot(vec,vec4f(params[k+2u],params[k+3u],params[k+4u],params[k+5u])),
-                dot(vec,vec4f(params[k+6u],params[k+7u],params[k+8u],params[k+9u])));
-        n+=u32(params[k])-1u;
-        continue;
+      if(k<arrayLength(&params) && params[k]>0.0){
+        ${extended ? 'let accepted=withinBla(d,params[k+1u],exponent);' : 'let accepted=max(abs(d.x),abs(d.y))<=params[k+1u];'}
+        if(accepted){
+          let vec=vec4f(d,dc);
+          let next=vec2f(dot(vec,vec4f(params[k+2u],params[k+3u],params[k+4u],params[k+5u])),
+                         dot(vec,vec4f(params[k+6u],params[k+7u],params[k+8u],params[k+9u])));
+          ${extended ? 'if(all(abs(next)<=vec2f(0x1.fffffep127))){' : ''}
+            d=next;
+            n+=u32(params[k])-1u;
+            continue;
+          ${extended ? '}' : ''}
+        }
       }
     }
     // 大きな指数を直接 f32 に変換せず、差分が成長した段階で仮数を揃え直す。
@@ -528,7 +541,7 @@ function parameters(deep, reference) {
   // 巨大な先頭 BLA の係数も、入力と出力の指数を分けて有限に保つ。
   const matrix = bla?.matrix ?? []
   const shift = Math.min(exponent, Math.max(0, Math.ceil(Math.log2(Math.max(1, ...matrix.map(Math.abs)))) - 64))
-  const blocks = exponent <= 100 ? bla?.blocks : null
+  const blocks = bla?.blocks
   const comparisons = deep.comparisonData(reference.orbit)
   const params = new Float32Array(
     34 + (comparisons?.length ?? 0) + (blocks?.length ?? 0) * 10 + (steps?.length ?? 0) * 8,
@@ -570,7 +583,13 @@ function parameters(deep, reference) {
     params.set(m, 34 + 8 * i)
   })
   blocks?.forEach((b, i) => {
-    params.set([b.length, b.radius * 2 ** (exponent - shift), ...b.matrix], 34 + i * 10)
+    let radius
+    if (exponent > 100) {
+      // 2の冪に切り下げ、f32 の丸めでも実際の許容半径を越えないようさらに1ビット余裕を取る。
+      radius = Math.floor(Math.log2(b.radius)) - 1
+      if (!(Number.isFinite(radius) && radius < 0) || !b.matrix.every((v) => Number.isFinite(Math.fround(v)))) return
+    } else radius = b.radius * 2 ** (exponent - shift)
+    params.set([b.length, radius, ...b.matrix], 34 + i * 10)
   })
   if (!params.every(Number.isFinite) || !params[6] || !params[7]) throw new Error('Custom offsets outside GPU range')
   return params

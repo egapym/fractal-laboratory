@@ -31,6 +31,17 @@ const DEEP_TRAP_CONTROL = { route: 'mandelbrot', deep: true, optIn: true,
   fixedCenter: ['30948500982134506872478106', '-123794003928538027489912422'],
   fixedScale: 88, fixedZoom: '3094850098213450687247810560000000000000' }
 
+// 小数の中心座標と極端な倍率でも、Number を経由せず画角を再現する。
+function adDeepView(x, y, power) {
+  const fixedScale = Math.ceil(power * Math.log2(10)) + 64
+  const unit = 1n << BigInt(fixedScale)
+  return {
+    deep: true, optIn: true, zoomPower: power, center: { x: x / 100, y: y / 100 },
+    fixedCenter: [String(BigInt(x) * unit / 100n), String(-BigInt(y) * unit / 100n)],
+    fixedScale, fixedZoom: String(10n ** BigInt(power) * unit),
+  }
+}
+
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
   'mandelbrot-direct': {},
@@ -74,6 +85,22 @@ export const renderCases = {
     supersampling: 2, juliaRe: 0.2, juliaIm: 0.1, optIn: true },
   'deep-history-branch': { type: 'custom', expression: 'iflt(Re(z),0,z*z+c,z*z-c)+0.1*zDelay(n/2)', center: { x: 0.3, y: 0.4 },
     deep: true, optIn: true },
+  'deep-ad-sine-no-bla': { ...adDeepView(10, 40, 13), type: 'custom', expression: '0.5*sin(z)+c', maxIter: 1000 },
+  'deep-ad-sine': { ...adDeepView(10, 40, 21), type: 'custom', expression: '0.5*sin(z)+c', maxIter: 1000 },
+  'deep-ad-sine-long': { ...adDeepView(10, 40, 21), type: 'custom', expression: '0.5*sin(z)+c',
+    viewportSize: [377, 440], maxIter: 10000 },
+  'deep-ad-tricorn': { ...adDeepView(10, 12, 21), type: 'custom', expression: 'conj(z)^2+c', maxIter: 1000 },
+  'deep-ad-tail-escape': { ...adDeepView(10, 2, 100), type: 'custom', expression: 'Re(z)+i*|Im(z)|+0.04397*c',
+    viewportSize: [377, 440], maxIter: 1000 },
+  'deep-ad-tail-normal-exp': { ...adDeepView(0, 0, 45), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
+    z0: [0.3, 0.2], supersampling: 2, maxIter: 1000 },
+  'deep-ad-tail-mixed': { ...adDeepView(0, 0, 100), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
+    z0: [0.3, 0.2], supersampling: 2, maxIter: 1000 },
+  'deep-ad-tail-extreme': { ...adDeepView(0, 0, 350), type: 'custom', expression: '2*z-(0.3+0.2i)+c+0*|n|',
+    z0: [0.3, 0.2], maxIter: 1400 },
+  'deep-ad-tail-control': { ...adDeepView(10, 2, 100), route: 'mandelbrot', viewportSize: [377, 440], maxIter: 1000 },
+  'deep-ad-history-control': { ...adDeepView(10, 40, 21), type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', maxIter: 1000 },
+  'deep-ad-branch-control': { ...adDeepView(10, 40, 21), type: 'custom', expression: 'iflt(Re(z),0,0.5*z+c,0.4*z+c)', maxIter: 1000 },
   'deep-fold-imag': { type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c', deep: true, optIn: true,
     fixedCenter: ['-37925802726909515151922587', '113173847219368349693697288'], fixedScale: 87,
     fixedZoom: '3662778792569409234897085146163170' },
@@ -214,14 +241,16 @@ function settingsFor(spec, cpu, workload, maxIter) {
     height: spec.viewportSize ? Math.round(spec.viewportSize[1] * Math.sqrt(workload)) : (periodSize ? 12 : 9) * size,
     maxIter: maxIter ?? spec.maxIter ?? (spec.fixedCenter ? 1000 : spec.deep ? 256 : periodSize ? 1000 : standardSize ? 384 : 256),
     center: spec.fixedCenter
-      ? { x: Number(spec.fixedCenter[0]) / 2**spec.fixedScale, y: -Number(spec.fixedCenter[1]) / 2**spec.fixedScale }
+      ? spec.center ?? { x: Number(spec.fixedCenter[0]) / 2**spec.fixedScale, y: -Number(spec.fixedCenter[1]) / 2**spec.fixedScale }
       : spec.center ?? { x: spec.rotateView || (period && spec.type?.startsWith('julia')) ? 0 : -0.5, y: spec.rotateView ? -0.5 : 0 },
-    zoom: spec.fixedZoom ? Number(spec.fixedZoom) / 2**spec.fixedScale : spec.deep ? 10 ** (spec.zoomPower ?? (spec.medium ? 6 : 45)) : 1,
+    zoom: spec.zoomPower != null ? 10 ** spec.zoomPower : spec.fixedZoom ? Number(spec.fixedZoom) / 2**spec.fixedScale :
+      spec.deep ? 10 ** (spec.medium ? 6 : 45) : 1,
+    ...(spec.zoomPower == null ? {} : { zoomPower: spec.zoomPower }),
     escapeRadius: 4,
     fractalType: spec.type ?? 'mandelbrot',
     iterationFunction: spec.expression ?? QUADRATIC,
-    z0Real: 0,
-    z0Imag: 0,
+    z0Real: spec.z0?.[0] ?? 0,
+    z0Imag: spec.z0?.[1] ?? 0,
     // リビジョン間で内部座標の規約が異なっても、同じ Julia 集合を描画する。
     juliaRe: spec.juliaRe ?? -0.7,
     juliaIm: spec.juliaIm ?? 0,
@@ -429,7 +458,7 @@ async function createDeepBuddhabrot(path, settings, device) {
 
 // 計測と原寸の画素検査で同じ固定小数点座標を使う。縮小時も元の精度と 48 ビットの余裕を保つ。
 export function fixedZoomFrame(spec, width, height, FxP) {
-  if (spec.viewportSize?.[0] === width && spec.viewportSize?.[1] === height) {
+  if (spec.viewportFrame && spec.viewportSize?.[0] === width && spec.viewportSize?.[1] === height) {
     const { precision, requiredPrecision, topLeft, bottomRight } = spec.viewportFrame
     const corner = (point) => point.map((v) => new FxP(BigInt(v), precision))
     return { frameTopLeft: corner(topLeft), frameBottomRight: corner(bottomRight), precision, requiredPrecision }
@@ -458,7 +487,7 @@ async function createRenderer(variant, spec, settings, device) {
     frameTopLeft: framePoint(center.x - halfWidth, center.y - halfHeight),
     frameBottomRight: framePoint(center.x + halfWidth, center.y + halfHeight),
     precision: 80, skipTopLeft: false,
-    finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset && /\bconverge\s*\(/i.test(settings.iterationFunction)), z0: [0, 0],
+    finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset && /\bconverge\s*\(/i.test(settings.iterationFunction)), z0: spec.z0 ?? [0, 0],
   }
   if (spec.fixedCenter) Object.assign(task, fixedZoomFrame(spec, width, height, fxp.FxP))
   if (spec.deep && spec.route !== 'mandelbrot') {

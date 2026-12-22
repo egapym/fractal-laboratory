@@ -205,7 +205,10 @@ export class CustomDeepZoom {
       }
     }
     const initial = frame.z
-    let checkpoint = initial
+    let checkpoint = initial, checkpointIndex = 0
+    // 参照点の固定小数点状態だけで次の点が決まる場合に限る。軌道配色や比較値は省略しない。
+    const reuseCycle = orbit && !record && !this.task.recordOrbit && this.autonomous &&
+      this.program && !this.program.local && !this.program.history && !this.program.comparisons
     let real = this.number(initial[0]),
       imag = this.number(initial[1])
     orbit?.push([real, imag])
@@ -214,6 +217,7 @@ export class CustomDeepZoom {
       return escaped(0, real, imag, initial)
     for (; frame.n < this.task.maxIter; frame.n++) {
       if ((frame.n & 127) === 0 && this.stopped()) return inside
+      const previous = frame.z
       const next = this.evaluate(frame)
       if (!next) return [frame.n + 4, 0, real, -imag, true]
       if (!orbit && !record && this.autonomous) {
@@ -228,6 +232,23 @@ export class CustomDeepZoom {
       if (Math.abs(real) >= limit || Math.abs(imag) >= limit) return overflow(frame.n)
       if (this.fixedBailout !== null && next[0] ** 2n + next[1] ** 2n > this.fixedBailout)
         return escaped(frame.n, real, imag, next)
+      if (reuseCycle) {
+        // 脱出・非有限の判定は先に行う。丸めた参照点ではなく、元の BigInt の完全一致を調べる。
+        const n = frame.n + 1
+        const fixed = next[0] === previous[0] && next[1] === previous[1]
+        if (fixed || (next[0] === checkpoint[0] && next[1] === checkpoint[1])) {
+          const period = fixed ? 1 : n - checkpointIndex
+          for (let i = n; i < this.task.maxIter; i++) {
+            if (!(i & 127) && this.stopped()) return inside
+            orbit.push(orbit[i + 1 - period])
+          }
+          return inside
+        }
+        if ((frame.n & (frame.n + 1)) === 0) {
+          checkpoint = next
+          checkpointIndex = n
+        }
+      }
     }
     return inside
   }

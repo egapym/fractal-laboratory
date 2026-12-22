@@ -79,6 +79,60 @@ async function checkScaledQuadratic(device) {
   return { name: 'deep-smooth-ss', w, h, requiredPrecision: 162, subpixels: 4 * w * h, maxSmoothDelta }
 }
 
+async function checkExponentBla(device) {
+  const w = 19, h = 13, cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const variants = []
+  for (const name of ['deep-ad-tail-normal-exp', 'deep-ad-tail-escape', 'deep-ad-tail-mixed', 'deep-ad-tail-extreme']) {
+    const spec = renderCases[name]
+    const task = { ...common, w, h, frameWidth: w, frameHeight: h, ...fixedZoomFrame(spec, w, h, FxP),
+      iterationFunction: spec.expression, maxIter: spec.maxIter, supersampling: spec.supersampling ?? 0,
+      z0Real: spec.z0?.[0] ?? 0, z0Imag: spec.z0?.[1] ?? 0, finalOnly: true }
+    const deep = new CustomDeepZoom(task, stopped, true)
+    if (!deep.references[0].bla?.blocks.some(Boolean)) throw new Error(name + ': fixture must have a later BLA')
+    let uploads = 0, scaled = 0
+    const counted = new Proxy(device, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target)
+        if (property !== 'queue') return typeof value === 'function' ? value.bind(target) : value
+        return new Proxy(value, {
+          get(queue, method) {
+            const operation = Reflect.get(queue, method, queue)
+            if (method !== 'writeBuffer') return typeof operation === 'function' ? operation.bind(queue) : operation
+            return (...args) => {
+              const data = args[2]
+              if (data instanceof Float32Array && data.length > 34 && data[12] === task.maxIter &&
+                  data[11] === task.escapeRadius ** 2) {
+                for (let i = 34; i + 9 < data.length; i += 10) {
+                  if (data[i] > 0) {
+                    uploads++
+                    scaled += Number(data[i + 1] < 0)
+                  }
+                }
+              }
+              return operation.apply(queue, args)
+            }
+          },
+        })
+      },
+    })
+    const actual = await renderCustomDeepGpu(counted, task, stopped)
+    if (!uploads || (deep.exponent > 100 ? scaled !== uploads : scaled !== 0) || actual?.values?.length !== w * h)
+      throw new Error(name + ': missing intermediate block or wrong radius encoding')
+    const direct = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+    const expected = cpu.renderDeepSamples(task, (x, y) => direct.direct(x, y))
+    for (const key of ['values', 'signs', 'smooth']) {
+      if (!expected[key].every((v, i) => Object.is(v, actual[key][i])))
+        throw new Error(name + ': fixed-point CPU mismatch in ' + key)
+    }
+    const escapes = new Set(actual.values).size
+    if (name.includes('tail-mixed') || name.includes('tail-extreme')) {
+      if (escapes < 2) throw new Error(name + ': expected multiple escape values')
+    }
+    variants.push({ name, exponent: deep.exponent, uploads, scaled, escapes, pixels: w * h })
+  }
+  return { name: 'exponent-bla', variants }
+}
+
 async function checkPeriod(device, iterationFunction, julia = false, options = {}) {
   const { w = 800, h = 600, center = [julia ? 0 : -0.5, 0], zoom = 1, expectCpuNearPole = false, ...overrides } = options
   const point = sign => [fromNumber(center[0] + sign * 2 / zoom, 80), fromNumber(center[1] + sign * 1.5 / zoom, 80)]
@@ -185,6 +239,7 @@ try {
   }
   if (!adapter.info.isFallbackAdapter && !/swiftshader/i.test(adapter.info.architecture)) {
     await check(report.deep, () => checkScaledQuadratic(device))
+    await check(report.deep, () => checkExponentBla(device))
   }
   for (const expr of ['sin(z) + c', 'cos(z) + c', 'tan(z)^2 + c', 'exp((z^2*Im(z))) + c']) {
     await check(report.period, () => checkPeriod(device, expr))

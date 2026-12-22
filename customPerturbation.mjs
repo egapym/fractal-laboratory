@@ -344,81 +344,87 @@ function diffAbs(x, d) {
 
 // 前進モードの自動微分。各行は実部・虚部に関する偏微分で、共役も扱える。
 // 各中間値の変動幅と一次近似からの剰余を別々に伝播し、相殺を過信しない。
-function jacobian({ ops, output }, z, c, radius, bound, index) {
-  const rows = [...z, ...c].map((value, i) => ({
-    value,
-    gradient: [0, 1, 2, 3].map((j) => Number(i === j)),
-    width: i < 2 ? radius : bound,
-    error: 0,
-  }))
-  for (const { kind, a, b } of ops) {
-    if (kind === 'const' || kind === 'index') {
-      rows.push({ value: kind === 'index' ? index : a, gradient: [0, 0, 0, 0], width: 0, error: 0 })
-      continue
+function makeJacobian({ ops, output: [re, im] }) {
+  const size = 4 + ops.length
+  // 一つの参照軌道では同じ作業領域を再利用する。合成後も残る行列は呼び出しごとに確保する。
+  const values = new Float64Array(size), widths = new Float64Array(size), errors = new Float64Array(size)
+  const gradients = new Float64Array(size * 4)
+  for (let i = 0; i < 4; i++) gradients[i * 4 + i] = 1
+  return (z, c, radius, bound, index) => {
+    values[0] = z[0]
+    values[1] = z[1]
+    values[2] = c[0]
+    values[3] = c[1]
+    widths[0] = widths[1] = radius
+    widths[2] = widths[3] = bound
+    for (let k = 0; k < ops.length; k++) {
+      const { kind, a, b } = ops[k]
+      const i = k + 4, g = i * 4
+      if (kind === 'const' || kind === 'index') {
+        values[i] = kind === 'index' ? index : a
+        widths[i] = errors[i] = 0
+        gradients[g] = gradients[g + 1] = gradients[g + 2] = gradients[g + 3] = 0
+        continue
+      }
+      // 分岐がある区間は固定小数点で求めた比較結果を毎回使う。
+      if (kind === 'test') return null
+      let value,
+        dx,
+        dy = 0,
+        remainder = 0
+      if (kind === 'fract') {
+        value = values[a] - Math.floor(values[a])
+        if (Math.min(value, 1 - value) <= widths[a] + 1e-14) return null
+        dx = 1
+      } else if (kind === 'abs' || kind === 'max') {
+        // 折り返し・分母の下限をまたぐ区間には線形近似を適用しない。
+        const threshold = kind === 'abs' ? 0 : values[b]
+        if (Math.abs(values[a] - threshold) <= widths[a]) return null
+        dx = values[a] > threshold ? 1 : kind === 'abs' ? -1 : 0
+        value = dx ? dx * values[a] : threshold
+      } else if (kind === 'hypot') {
+        value = Math.hypot(values[a], values[b])
+        const span = Math.hypot(widths[a], widths[b])
+        if (value <= span) return null
+        dx = values[a] / value
+        dy = values[b] / value
+        remainder = (span * span) / (2 * (value - span))
+      } else if (kind === '*') {
+        value = values[a] * values[b]
+        dx = values[b]
+        dy = values[a]
+        remainder = widths[a] * widths[b]
+      } else if (kind === '/') {
+        if (values[b] <= widths[b]) return null
+        value = values[a] / values[b]
+        dx = 1 / values[b]
+        dy = -value / values[b]
+        remainder = ((widths[a] + Math.abs(value) * widths[b]) * widths[b]) / (values[b] * (values[b] - widths[b]))
+      } else if (kind === '+' || kind === '-') {
+        dx = 1
+        dy = kind === '+' ? 1 : -1
+        value = values[a] + dy * values[b]
+      } else {
+        value = Math[kind](values[a])
+        if (kind === 'sin') dx = Math.cos(values[a])
+        if (kind === 'cos') dx = -Math.sin(values[a])
+        if (kind === 'sinh') dx = Math.cosh(values[a])
+        if (kind === 'cosh') dx = Math.sinh(values[a])
+        if (kind === 'exp') dx = value
+        const curvature = kind === 'sin' || kind === 'cos' ? 1 : Math.exp(Math.abs(values[a]) + widths[a])
+        remainder = 0.5 * curvature * widths[a] * widths[a]
+      }
+      values[i] = value
+      for (let j = 0; j < 4; j++) gradients[g + j] = dx * gradients[4 * a + j] + (dy ? dy * gradients[4 * b + j] : 0)
+      widths[i] = Math.abs(dx) * widths[a] + (dy ? Math.abs(dy) * widths[b] : 0) + remainder
+      errors[i] = Math.abs(dx) * errors[a] + (dy ? Math.abs(dy) * errors[b] : 0) + remainder
     }
-    // 分岐がある区間は固定小数点で求めた比較結果を毎回使う。
-    if (kind === 'test') return null
-    const x = rows[a],
-      y = rows[b]
-    let value,
-      dx,
-      dy = 0,
-      remainder = 0
-    if (kind === 'fract') {
-      value = x.value - Math.floor(x.value)
-      if (Math.min(value, 1 - value) <= x.width + 1e-14) return null
-      dx = 1
-    } else if (kind === 'abs' || kind === 'max') {
-      // 折り返し・分母の下限をまたぐ区間には線形近似を適用しない。
-      const threshold = kind === 'abs' ? 0 : y.value
-      if (Math.abs(x.value - threshold) <= x.width) return null
-      dx = x.value > threshold ? 1 : kind === 'abs' ? -1 : 0
-      value = dx ? dx * x.value : threshold
-    } else if (kind === 'hypot') {
-      value = Math.hypot(x.value, y.value)
-      const span = Math.hypot(x.width, y.width)
-      if (value <= span) return null
-      dx = x.value / value
-      dy = y.value / value
-      remainder = (span * span) / (2 * (value - span))
-    } else if (kind === '*') {
-      value = x.value * y.value
-      dx = y.value
-      dy = x.value
-      remainder = x.width * y.width
-    } else if (kind === '/') {
-      if (y.value <= y.width) return null
-      value = x.value / y.value
-      dx = 1 / y.value
-      dy = -value / y.value
-      remainder = ((x.width + Math.abs(value) * y.width) * y.width) / (y.value * (y.value - y.width))
-    } else if (kind === '+' || kind === '-') {
-      dx = 1
-      dy = kind === '+' ? 1 : -1
-      value = x.value + dy * y.value
-    } else {
-      value = Math[kind](x.value)
-      if (kind === 'sin') dx = Math.cos(x.value)
-      if (kind === 'cos') dx = -Math.sin(x.value)
-      if (kind === 'sinh') dx = Math.cosh(x.value)
-      if (kind === 'cosh') dx = Math.sinh(x.value)
-      if (kind === 'exp') dx = value
-      const curvature = kind === 'sin' || kind === 'cos' ? 1 : Math.exp(Math.abs(x.value) + x.width)
-      remainder = 0.5 * curvature * x.width * x.width
+    const matrix = new Array(8)
+    for (let j = 0; j < 4; j++) {
+      matrix[j] = gradients[4 * re + j]
+      matrix[4 + j] = gradients[4 * im + j]
     }
-    rows.push({
-      value,
-      gradient: x.gradient.map((g, i) => dx * g + (dy ? dy * y.gradient[i] : 0)),
-      width: Math.abs(dx) * x.width + (dy ? Math.abs(dy) * y.width : 0) + remainder,
-      error: Math.abs(dx) * x.error + (dy ? Math.abs(dy) * y.error : 0) + remainder,
-    })
-  }
-  const result = output.map((i) => rows[i])
-  const matrix = result.flatMap((row) => row.gradient)
-  return {
-    matrix,
-    error: Math.max(...result.map((row) => row.error)),
-    width: Math.max(...result.map((row) => row.width)),
+    return { matrix, error: Math.max(errors[re], errors[im]), width: Math.max(widths[re], widths[im]) }
   }
 }
 
@@ -435,13 +441,13 @@ export function transform(m, [x, y], [u, v]) {
 }
 
 // 一次近似を二分木状に合成し、区間内のどのステップでも未脱出と判断できる範囲を返す。
-function linearBlock(program, orbit, c, bound, bailout, start, inputRadius, maxRadius = 1e-12) {
+function linearBlock(derive, orbit, c, bound, bailout, start, inputRadius, maxRadius = 1e-12) {
   const stack = []
   let radius = inputRadius,
     error = 0,
     length = 0
   for (let n = start; n < orbit.length - 1; n++) {
-    const next = jacobian(program, orbit[n], c, radius, bound, n)
+    const next = derive(orbit[n], c, radius, bound, n)
     if (!next) break
     let matrix = next.matrix
     const gain = Math.max(Math.abs(matrix[0]) + Math.abs(matrix[1]), Math.abs(matrix[4]) + Math.abs(matrix[5]))
@@ -465,11 +471,12 @@ function linearBlock(program, orbit, c, bound, bailout, start, inputRadius, maxR
 // 先頭区間は全画素が共有できる。その後も差分が十分小さい点は途中の区間から再開できる。
 export function buildBla(program, orbit, c, bound, bailout) {
   if (program.history || program.comparisons || !(bound > 0 && bound < 1e-16) || orbit.length < 9) return null
-  const first = linearBlock(program, orbit, c, bound, bailout, 0, bound)
+  const derive = makeJacobian(program)
+  const first = linearBlock(derive, orbit, c, bound, bailout, 0, bound)
   const blocks = []
   const radius = Math.max(bound, 1e-24)
   for (let i = Math.max(8, Math.ceil((first?.length ?? 0) / 8) * 8); i + 8 < orbit.length; ) {
-    const block = linearBlock(program, orbit, c, bound, bailout, i, radius)
+    const block = linearBlock(derive, orbit, c, bound, bailout, i, radius)
     if (block) blocks[i / 8] = block
     i += block ? Math.ceil(block.length / 8) * 8 : 8
   }
@@ -480,5 +487,5 @@ export function buildBla(program, orbit, c, bound, bailout) {
 export function canShareTrajectory(program, orbit, c, bound, bailout) {
   if (!program || program.history || !(bound > 0 && bound < 1e-16)) return false
   if (!(Math.hypot(...orbit[0]) + 2 * bound < Math.sqrt(bailout))) return false
-  return linearBlock(program, orbit, c, bound, bailout, 0, bound, 1e-15)?.length === orbit.length - 1
+  return linearBlock(makeJacobian(program), orbit, c, bound, bailout, 0, bound, 1e-15)?.length === orbit.length - 1
 }

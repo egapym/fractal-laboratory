@@ -5,7 +5,7 @@ import { CustomDeepZoom, canPerturbOnGpu, needsCustomDeepZoom } from '../customD
 import { fixedFormula } from '../customFixedFormula.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
-import { makeDelta, perturbationProgram } from '../customPerturbation.mjs'
+import { buildBla, makeDelta, perturbationProgram } from '../customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes } from '../customQuadraticGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { FxP } from '../fxp.mjs'
@@ -95,6 +95,62 @@ test('自動生成した摂動と一次近似を高精度の画素別反復と�
       for (const key of ['values', 'signs', 'smooth']) assert.deepEqual(actual[key], expected[key], `${formula} ${key}`)
     }
   }
+})
+
+test('一次近似は同じ作業領域から独立した行列を保ち、折り返しをまたがない', () => {
+  const limit = 32, bound = 1e-25, c = [0.1, -0.2]
+  const orbit = [[0, 0]]
+  for (let n = 0; n < limit; n++) orbit.push(orbit[n].map((v, i) => 0.5 * v + c[i]))
+  const first = buildBla(perturbationProgram('0.5*z+c'), orbit, c, bound, 16)
+  const dz = 2 ** -limit, dc = 2 * (1 - dz)
+  assert.equal(first.length, limit)
+  assert.deepEqual(first.matrix, [dz, 0, dc, 0, 0, dz, 0, dc])
+
+  const folded = new CustomDeepZoom(scene('(Re(z) - i*|Im(z)|)^2 + c', 0.1, 0.2), context.shouldStop, true)
+  const fold = folded.references[0].bla
+  assert.equal(fold?.length, 0)
+  assert.ok(fold?.blocks[1]?.length >= 8)
+  assert.deepEqual(first.matrix, [dz, 0, dc, 0, 0, dz, 0, dc])
+})
+
+test('完全一致の参照周期は出力軌道とBLAを保ち、非自律の式と記録には適用しない', () => {
+  for (const [formula, reusable] of [
+    ['0.25*z+c', true],
+    ['-z+c', true],
+    ['z+0.002*n', false],
+    ['0.5*z+c+0.05*zDelay(2)', false],
+    ['iflt(Re(z),0,0.5*z+c,0.25*z+c)', false],
+    ['4.1+c', false],
+    ['1e20+c', false],
+  ]) {
+    const task = { ...scene(formula, 0.1, 0.2), maxIter: 512 }
+    const deep = new CustomDeepZoom(task, context.shouldStop, true)
+    const full = new CustomDeepZoom({ ...task, recordOrbit: true }, context.shouldStop, true)
+    const evaluate = deep.evaluate
+    let calls = 0
+    deep.evaluate = data => { calls++; return evaluate(data) }
+    deep.addReference(4, 4)
+    const a = deep.references[0], b = full.references[0]
+    assert.deepEqual(a.orbit, b.orbit, formula)
+    assert.deepEqual(a.result, b.result, formula)
+    assert.deepEqual(a.bla, buildBla(deep.program, b.orbit, b.c, deep.bound, deep.bailout), formula)
+    if (reusable) assert.ok(calls < task.maxIter / 2, formula)
+    else assert.equal(calls, b.orbit.length - 1, formula)
+
+    if (!reusable) continue
+    const visited = []
+    calls = 0
+    deep.direct(4, 4, [], n => visited.push(n))
+    assert.equal(calls, task.maxIter, formula)
+    assert.deepEqual(visited, Array.from({ length: task.maxIter + 1 }, (_, i) => i), formula)
+  }
+})
+
+test('参照軌道の周期の複製中にも停止を確認する', () => {
+  const task = { ...scene('-z+c', 0.1, 0.2), maxIter: 1024 }
+  let checks = 0
+  const deep = new CustomDeepZoom(task, () => ++checks >= 3, true)
+  assert.equal(deep.references[0].orbit.length, 257)
 })
 
 test('分岐と履歴式の固定小数点計算で Float64 以下の画素差を保持する', async () => {
