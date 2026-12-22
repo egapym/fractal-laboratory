@@ -14,6 +14,18 @@ const FOLD_PERMALINK = {
   },
 }
 
+// 新しい 2,000 反復のパーマリンク。中心・端点とも実アプリと同じ整数を使う。
+const EXTREME_FOLD_PERMALINK = {
+  deep: true, optIn: true, viewportSize: [377, 440], maxIter: 2000,
+  fixedCenter: ["-178925422984379821522264757624559529830198453090649673918","554540400575889534174530292559352535009952973721183653414"],
+  fixedScale: 189, fixedZoom: '104258131989192085195514079636755878648679384396547321063203628577798072029135973653195539131508',
+  viewportFrame: {
+    precision: 188, requiredPrecision: 140,
+    topLeft: ["-89462711492189910761132378812279764921004342386864043959","277270200287944767087265146279676267498084574472588508193"],
+    bottomRight: ["-89462711492189910761132378812279764909194110703785629959","277270200287944767087265146279676267511868399248595145221"],
+  },
+}
+
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
   'mandelbrot-direct': {},
@@ -64,6 +76,8 @@ export const renderCases = {
     fixedCenter: ['-303406421815276121215380696', '905390769672494241204208111'], fixedScale: 90,
     fixedZoom: '263065934005544714012537121814993432' },
   'deep-fold-permalink': { ...FOLD_PERMALINK, type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c' },
+  'extreme-fold-permalink': { ...EXTREME_FOLD_PERMALINK, type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c' },
+  'extreme-fold-permalink-mandelbrot': { ...EXTREME_FOLD_PERMALINK, route: 'mandelbrot' },
   'deep-fold-permalink-mandelbrot': { ...FOLD_PERMALINK, route: 'mandelbrot' },
   'deep-burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c', deep: true, optIn: true,
     fixedCenter: ['-4707305793869401297105611545301504986', '-93804078832300246994209757403861620'], fixedScale: 121,
@@ -137,7 +151,7 @@ function settingsFor(spec, cpu, workload, maxIter) {
   return {
     width: spec.viewportSize ? Math.round(spec.viewportSize[0] * Math.sqrt(workload)) : 16 * size,
     height: spec.viewportSize ? Math.round(spec.viewportSize[1] * Math.sqrt(workload)) : (periodSize ? 12 : 9) * size,
-    maxIter: maxIter ?? (spec.fixedCenter ? 1000 : spec.deep ? 256 : periodSize ? 1000 : standardSize ? 384 : 256),
+    maxIter: maxIter ?? spec.maxIter ?? (spec.fixedCenter ? 1000 : spec.deep ? 256 : periodSize ? 1000 : standardSize ? 384 : 256),
     center: spec.fixedCenter
       ? { x: Number(spec.fixedCenter[0]) / 2**spec.fixedScale, y: -Number(spec.fixedCenter[1]) / 2**spec.fixedScale }
       : spec.center ?? { x: spec.rotateView || (period && spec.type?.startsWith('julia')) ? 0 : -0.5, y: spec.rotateView ? -0.5 : 0 },

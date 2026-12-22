@@ -10,7 +10,7 @@ import { encodeSettings } from '../settingsState.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 const result = document.getElementById('result')
-const views = ['deep-fold-imag', 'deep-fold-inside', 'deep-burning-ship', 'deep-fold-permalink']
+const views = ['deep-fold-imag', 'deep-fold-inside', 'deep-burning-ship', 'deep-fold-permalink', 'extreme-fold-permalink']
 const stopped = () => false
 const common = {
   xOffset: 0, yOffset: 0, maxIter: 1000, escapeRadius: 4, smooth: true, supersampling: 0,
@@ -22,7 +22,7 @@ async function checkDeepZoom(device, name) {
   const ship = name === 'deep-burning-ship'
   const [w, h] = spec.viewportSize ?? (ship ? [1024, 640] : [1012, 636])
   const task = {
-    ...common, w, h, frameWidth: w, frameHeight: h, iterationFunction: spec.expression,
+    ...common, maxIter: spec.maxIter ?? common.maxIter, w, h, frameWidth: w, frameHeight: h, iterationFunction: spec.expression,
     ...fixedZoomFrame(spec, w, h, FxP), readEscapeZ: false,
   }
   const gpu = await renderCustomDeepGpu(device, task, stopped)
@@ -143,11 +143,11 @@ async function checkPeriod(device, iterationFunction, julia = false, options = {
 const links = document.createElement('p')
 links.append('Open in the app: ')
 for (const name of views) {
-  const { fixedCenter, fixedZoom, fixedScale, expression } = renderCases[name]
+  const { fixedCenter, fixedZoom, fixedScale, expression, maxIter } = renderCases[name]
   const fixed = bigInt => ({ bigInt, scale: fixedScale })
   const index = functionPresets.findIndex(entry => entry.expr === expression)
   const params = encodeSettings({
-    center: fixedCenter.map(fixed), zoom: fixed(fixedZoom), max_iter: common.maxIter, smooth: common.smooth,
+    center: fixedCenter.map(fixed), zoom: fixed(fixedZoom), max_iter: maxIter ?? common.maxIter, smooth: common.smooth,
     fractalType: 'custom', iterationFunction: expression, fractalLabel: functionPresets[index]?.label || expression,
     fractalDataPresetIndex: 'preset:' + index, z0: [0, 0], escapeRadius: common.escapeRadius,
     palette: { id: 'mandelbrot', density: '1', rotate: '0' },

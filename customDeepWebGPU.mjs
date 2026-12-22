@@ -1,7 +1,7 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
-import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
+import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import {
   CONVERGENCE_WGSL,
@@ -255,14 +255,20 @@ export async function renderCustomDeepGpu(device, task, stopped) {
   const fixed = fixedQuadratic(deep, hardware && packed && samples === 2)
   const compactFixed = fixed?.digits === 9
   // 折り返し帯で通常の摂動が多数失敗し、長い桁演算に切り替わる場合だけ使う。
-  // 130 ビットに収まる区間は先に GPU で判定し、不確かな画素は元の桁数で再計算する。
-  const checkedFixed =
+  // 必要精度に応じた桁数で先に GPU 判定し、不確かな画素は元の桁数で再計算する。
+  const checkedDigits = checkedQuadraticDigits(task.requiredPrecision)
+  const checkedCandidate =
     packed && samples === 1 && fixed?.variant === 'fold_imag_conjugate' &&
     task.fractalType === 'custom' && !deep.mask && !deep.initial.some(Boolean) &&
-    deep.bailout >= 4 && fixed.digits > 11 &&
-    task.requiredPrecision >= 70 && task.requiredPrecision <= 95 && task.maxIter >= 128
-      ? { ...fixed, digits: 11, checked: true }
+    deep.bailout >= 4 && checkedDigits && fixed.digits > checkedDigits && task.maxIter >= 128
+      ? { ...fixed, digits: checkedDigits, checked: true }
       : null
+  let prefix
+  function checkedFormat() {
+    if (!checkedCandidate || task.requiredPrecision <= 95) return checkedCandidate
+    if (prefix === undefined) prefix = foldedPrefix(deep, reference, fixed, checkedCandidate)
+    return prefix ? { ...checkedCandidate, prefix: true } : null
+  }
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
   const primary = await selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
   let pipeline = primary
@@ -285,8 +291,12 @@ export async function renderCustomDeepGpu(device, task, stopped) {
     const lanes = Math.min(capacity, available)
     const history = deep.bufferedHistory ? allocate(historyBytes * lanes, GPUBufferUsage.STORAGE) : null
     let refs, settings
-    function upload(ref, axes) {
+    function upload(ref, axes, seed) {
       const params = parameters(deep, ref)
+      if (seed) {
+        params[13] = seed.first
+        params[26] = seed.error
+      }
       params[33] = Number(!!fixed && fixed.multiple !== 1)
       const orbit = axes ?? new Float32Array(ref.orbit.length * 2)
       if (!axes) for (let i = 0; i < ref.orbit.length; i++) orbit.set(ref.orbit[i], 2 * i)
@@ -308,7 +318,8 @@ export async function renderCustomDeepGpu(device, task, stopped) {
     async function switchToFixed(format = fixed) {
       pipeline = await pipelineFor(device, deep, packed, null, format)
       if (stopped()) return
-      group = upload(reference, quadraticAxes(deep, format))
+      const seed = format.prefix ? prefix : null
+      group = upload(reference, quadraticAxes(deep, format, seed), seed)
       activeFixed = format
     }
     async function compute(y, count, indices) {
@@ -379,15 +390,17 @@ export async function renderCustomDeepGpu(device, task, stopped) {
       // 未確定画素だけ別の参照軌道で再投入する。既に確定した画素は保持する。
       let indices = null
       // 中心付近の長い軌道が画面を代表しないときだけ、小さい投入で再計算の必要性を調べる。
-      if (checkedFixed && count >= 32768 && reference.orbit.length >= task.maxIter / 2) {
+      if (checkedCandidate && count >= 32768 && reference.orbit.length >= task.maxIter / 2) {
         const pilot = Uint32Array.from({ length: 64 }, (_, i) =>
           Math.floor((Math.floor(i / 8) + 0.5) * height / 8) * w + Math.floor((i % 8 + 0.5) * w / 8))
         const probe = await compute(y, pilot.length, pilot)
         if (stopped()) return null
         const uncertain = probe.every((value) => !value)
         read.unmap()
-        if (uncertain) {
-          await switchToFixed(checkedFixed)
+        const format = uncertain ? checkedFormat() : null
+        if (stopped()) return null
+        if (format) {
+          await switchToFixed(format)
           if (stopped()) return null
         } else device.queue.writeBuffer(settings, 31 * 4, new Float32Array([0]))
       }
@@ -423,7 +436,9 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         }
         // 104 ビット版は少数でも GPU で補正する。桁数が多い場合は転送と乗算のコストを考慮する。
         if (fixed && !activeFixed && (compactFixed || missing * samples * samples >= 1024 || missing > count / 4)) {
-          await switchToFixed(missing >= 4096 ? checkedFixed ?? fixed : fixed)
+          const format = missing >= 4096 ? checkedFormat() ?? fixed : fixed
+          if (stopped()) return null
+          await switchToFixed(format)
           if (stopped()) return null
           if (fixed.multiple === 1 && missing > count / (compactFixed ? 2 : 16)) {
             indices = null

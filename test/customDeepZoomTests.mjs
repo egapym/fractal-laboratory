@@ -6,10 +6,11 @@ import { fixedFormula } from '../customFixedFormula.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
 import { makeDelta, perturbationProgram } from '../customPerturbation.mjs'
-import { fixedQuadratic, quadraticAxes } from '../customQuadraticGpu.mjs'
+import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes } from '../customQuadraticGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 const context = { shouldStop: () => false }
 const renderer = new MandelbrotCustom(context)
@@ -407,4 +408,38 @@ test('高倍率の一時領域の確保前に、サイズの違う未使用バ�
   assert.equal(allocated, 72 * mib)
   resized.finish(false)
   assert.equal(allocated, 0)
+})
+
+test('折り返し二次式の先頭区間をGPU用の座標軸から誤差上限内で復元する', () => {
+  const spec = renderCases['extreme-fold-permalink']
+  const [w, h] = spec.viewportSize
+  const task = {
+    ...scene(spec.expression, 0, 0, 38), w, h, frameWidth: w, frameHeight: h, maxIter: spec.maxIter,
+    ...fixedZoomFrame(spec, w, h, FxP),
+  }
+  const stopped = context.shouldStop
+  const deep = new CustomDeepZoom(task, stopped, true)
+  const full = fixedQuadratic(deep)
+  const short = { ...full, digits: checkedQuadraticDigits(task.requiredPrecision) }
+  const reference = deep.references[0]
+  const prefix = foldedPrefix(deep, reference, full, short)
+  assert.ok(prefix?.first >= 800 && prefix.first < 937)
+  const axes = quadraticAxes(deep, short, prefix)
+  const digits = short.digits
+  const fromLimb = (i) => {
+    let n = 0n
+    for (let k = 0; k < digits; k++) n = (n << 13n) + BigInt(axes[i * digits + k])
+    return new FxP(n, (digits - 1) * 13).withScale(deep.precision).bigInt
+  }
+  for (const [x, y] of [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1], [45, 321], [188, 220]]) {
+    const a = 6 + 5 * x, b = 6 + 5 * w + 3 * y
+    const seed = [0, 1].map((i) => fromLimb(4 + i) + fromLimb(a + 1 + i) + fromLimb(b + 1 + i)
+      + fromLimb(a + 3 + i) * BigInt(y - reference.y))
+    const frame = deep.frame(x, y)
+    for (; frame.n < prefix.first; frame.n++) frame.z = deep.evaluate(frame)
+    const distance = Math.hypot(...seed.map((value, i) => deep.number(value - frame.z[i])))
+    assert.ok(distance <= prefix.bound, `${x},${y}: ${distance} > ${prefix.bound}`)
+  }
+  const cross = new CustomDeepZoom({ ...scene(spec.expression, -1, 0, 38), maxIter: 2000 }, stopped, true)
+  assert.equal(foldedPrefix(cross, cross.references[0], fixedQuadratic(cross), short), null)
 })
