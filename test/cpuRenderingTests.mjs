@@ -6,7 +6,7 @@ import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotFloat } from '../mandelbrotFloat.mjs'
 import { ORBIT_PERIOD_CPU_PIXEL, periodSharingRadius, renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { findOrbitPeriodLabels } from '../orbitPeriodLabels.mjs'
-import { calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
+import { bitmapTrapVisit, calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
 import { OrbitReplay } from '../orbitReplay.mjs'
 import {
   COLOR_PATTERN, CustomOrbitTrapPalette, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, getPalette, initPallet, makeOrbitTrapColorFn,
@@ -564,4 +564,45 @@ test('軌道トラップの共有はしきい値・ゼロ距離・画像セル�
   const tia = { mode: TRAP_MODE.TIA }
   assert.ok(range(tia) > 0)
   assert.equal(trapSharingRange([[0, 0], [1, 0], [1 + 5e-11, 0]], [1, 0], tia, 16, 1e-16), 0)
+})
+
+
+test('ビットマップの一点読み戻しは不透明度、同距離の優先順、閾値と開始反復を保つ', () => {
+  const orbit = [[0, 0], [-0.49, 0.125], [-0.2, 0.125], [0.1, 0.125], [0.45, 0.125]]
+  const bitmapData = new Uint8ClampedArray(32)
+  ;[255, 255, 120, 120].forEach((a, i) => { bitmapData[(i + 4) * 4 + 3] = a })
+  const bitmap = { shape: TRAP_SHAPE.BITMAP, size: 1, bitmapWidth: 4, bitmapHeight: 2, bitmapData, threshold: 0.8 }
+  const check = (mode, index, extra = {}, points = orbit) => {
+    const spec = { ...bitmap, mode, ...extra }
+    const visit = bitmapTrapVisit(points, spec, 16, 1e-12)
+    assert.equal(visit?.index, index)
+    let n = 0
+    const expected = calculatePixelOrbitTrap(0, 0, ...points[0], () => points[++n], points.length - 1, spec, 4, -1)
+    assert.equal(index ? visit.readPoint(...points[index]) : visit.value, expected)
+  }
+  check(TRAP_MODE.DISTANCE_CLOSEST, 1)
+  check(TRAP_MODE.DISTANCE_FARTHEST, 4)
+  check(TRAP_MODE.DISTANCE_FARTHEST, 2, { threshold: 1 - 120 / 255 }) // 不等号は厳密
+  check(TRAP_MODE.CAPTURE_FIRST, 3, { startIter: 2, threshold: 1 - 120 / 255 }) // 等号も捕捉
+  check(TRAP_MODE.CAPTURE_FIRST, 0, { startIter: 2, threshold: 0.1 })
+  check(TRAP_MODE.CAPTURE_FIRST, 0, { threshold: 1.1 }, [[0, 0], [0.6, 0.125], ...orbit.slice(1)])
+  check(TRAP_MODE.DISTANCE_FARTHEST, 0, { bitmapData: new Uint8ClampedArray(32).fill(9), threshold: 1 })
+})
+
+test('ビットマップの一点は最終UVが変わっても正しく、異なるアルファと画像外は共有しない', () => {
+  const bitmapWidth = 4096
+  const bitmapData = new Uint8ClampedArray(bitmapWidth * 8).fill(255)
+  const orbit = [[0, 0], [0, 0.00005], [0.1, 0.00005]]
+  const spec = { shape: TRAP_SHAPE.BITMAP, bitmapWidth, bitmapHeight: 2, bitmapData, size: 1,
+    mode: TRAP_MODE.DISTANCE_CLOSEST, tx: 0.5 - 1000.5 / 4095 }
+  const visit = bitmapTrapVisit(orbit, spec, 16, 1e-12)
+  assert.equal(visit?.index, 1)
+  assert.equal(visit.value, undefined)
+  assert.notEqual(visit.readPoint(-1e-10, orbit[1][1]), visit.readPoint(1e-10, orbit[1][1]))
+
+  const seam = { ...spec, tx: 0.5 - 1001 / bitmapWidth }
+  assert.equal(bitmapTrapVisit(orbit, seam, 16, 1e-12)?.index, 1)
+  bitmapData[(bitmapWidth + 1000) * 4 + 3] = 128
+  assert.equal(bitmapTrapVisit(orbit, seam, 16, 1e-12), null)
+  assert.equal(bitmapTrapVisit(orbit, { ...spec, tx: 0.5 }, 16, 1e-12), null)
 })

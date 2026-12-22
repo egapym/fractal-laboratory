@@ -297,6 +297,31 @@ async function checkDeepOrbitReadback(device) {
     for (const key of ['values', 'signs', 'smooth', 'otData'])
       assert(reference[key].every((value, i) => Object.is(value, actual[key]?.[i])), 'Certified trap parity ' + key)
   }
+  // 物理テクセルをまたぐ場合と、量子化が別テクセルの色を選ぶ場合を別に検査する。
+  const bitmapWidth = 4096, bitmapHeight = 2
+  for (const [kind, expectedStride] of [['uv', 16], ['alpha', 8], ['fallback', 8 * (task.maxIter + 2)], ['escaped', 24]]) {
+    const escaped = kind === 'escaped'
+    const texel = kind === 'uv' || escaped ? 1000.5 / 4095 : 1001 / bitmapWidth
+    const bitmapData = new Uint8ClampedArray(bitmapWidth * bitmapHeight * 4)
+    for (let i = 0; i < bitmapWidth * bitmapHeight; i++) {
+      const left = i % bitmapWidth < 1001
+      bitmapData.set([left ? 12 : 248, 80, 191, kind === 'fallback' && left ? 127 : 255], i * 4)
+    }
+    const centered = sign => [point(sign)[0], fxp.fromNumber(sign * 1e-13, precision)]
+    const trapTask = { ...task, ...(escaped ? { frameTopLeft: centered(-1), frameBottomRight: centered(1), maxIter: 1000 } : {}),
+      iterationFunction: escaped ? 'z+0.04991*c' : 'c', trapSpec: { mode: kind === 'fallback' ? 'capture_first' : 'distance_closest', threshold: 0.4,
+        shape: 'bitmap', size: 2.5, tx: (escaped ? 0.04991 * 0.1 : 0.1) + (0.5 - texel) * 2.5, ty: escaped ? 0.0001 : -0.3999,
+        bitmapData, bitmapWidth, bitmapHeight } }
+    copies.length = 0
+    const actual = await renderDeepOrbits(counted, trapTask, stopped)
+    assert(copies.reduce((a, b) => a + b, 0) === w * h * expectedStride, 'Bitmap visit transfer: ' + kind)
+    if (kind === 'uv' || kind === 'fallback' || escaped) assert(new Set(actual.otData).size === 2, 'Expected nonuniform bitmap: ' + kind)
+    if (escaped) assert(actual.values.every(v => v > 3), 'Expected visible escaped trap colors')
+    const reference = await renderDeepOrbits(counted, trapTask, stopped, false)
+    for (const key of ['values', 'signs', 'smooth', 'otData'])
+      assert(reference[key].every((value, i) => Object.is(value, actual[key]?.[i])), 'Bitmap visit parity ' + kind + ' ' + key)
+  }
+
 }
 
 async function checkDeepScratchReuse(device) {

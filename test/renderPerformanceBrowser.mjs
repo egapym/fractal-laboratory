@@ -118,8 +118,33 @@ export const renderCases = {
     expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
   'deep-trap-tia-history': { type: 'custom', route: 'trap', trapMode: 'tia',
     expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-bitmap-nearest': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'distance_closest', trapSize: 2.5,
+    expression: '0.5*z+0.125*zDelay(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-bitmap-farthest': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'distance_farthest', trapSize: 2.5, trapThreshold: 0.95,
+    expression: '0.5*z+0.125*zAt(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-bitmap-capture-first': { type: 'julia-custom', route: 'trap', bitmap: true, trapMode: 'capture_first', trapSize: 2.5,
+    trapThreshold: 0.95, juliaRe: -0.5, juliaIm: 0.2, trapStart: 151,
+    expression: '0.5*z+0.125*zAt(n/2)+c', center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-bitmap-quantization-edge': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'distance_closest', trapSize: 2.5,
+    bitmapEdge: 'quantization', supersampling: 0, expression: 'c', center: { x: 0.1, y: 0.4 },
+    deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-bitmap-alpha-edge': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'distance_closest', trapSize: 2.5,
+    bitmapEdge: 'same-alpha', supersampling: 0, expression: 'c', center: { x: 0.1, y: 0.4 },
+    deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-bitmap-fallback-edge': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'capture_first', trapSize: 2.5,
+    trapThreshold: 0.4,
+    bitmapEdge: 'different-alpha', supersampling: 0, expression: 'c', center: { x: 0.1, y: 0.4 },
+    deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-bitmap-escaped-uv': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'distance_closest', trapSize: 2.5,
+    bitmapEdge: 'escaped-uv', supersampling: 0, expression: 'z+0.04991*c', center: { x: 0.1, y: 0 },
+    deep: true, zoomPower: 13, optIn: true },
+  'deep-trap-bitmap-escaped-first-ss2': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'capture_first', trapSize: 2.5,
+    trapThreshold: 0.4, trapStart: 150, trapTx: 0.85, trapTy: 0.15, expression: 'z+0.04991*c', center: { x: 0.1, y: 0 },
+    deep: true, zoomPower: 13, optIn: true },
   'deep-trap-standard-control': DEEP_TRAP_CONTROL,
   'deep-trap-standard-control-ss2': { ...DEEP_TRAP_CONTROL, supersampling: 2 },
+  'deep-trap-standard-zero-im': { ...DEEP_TRAP_CONTROL, fixedCenter: [DEEP_TRAP_CONTROL.fixedCenter[0], '0'] },
+  'deep-trap-standard-zero-im-ss2': { ...DEEP_TRAP_CONTROL, fixedCenter: [DEEP_TRAP_CONTROL.fixedCenter[0], '0'], supersampling: 2 },
   'deep-capture-history': { type: 'custom', route: 'trap', captureStep: 5, expression: '0.5*z+0.125*zDelay(n/2)+c',
     center: { x: 0.1, y: 0.4 }, deep: true, zoomPower: 13, optIn: true },
   'deep-capture-history-bitmap': { type: 'custom', route: 'trap', captureStep: 5, bitmap: true, expression: '0.5*z+0.125*zDelay(n/2)+c',
@@ -165,6 +190,18 @@ export const renderCases = {
   'rotate-buddhabrot': { route: 'buddha', type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },
 }
 
+// 4096列の画像なら量子化の境界で最終 RGB も変わる。中間の行境界は避ける。
+function bitmapEdgeTexture(edge) {
+  const bitmapWidth = 4096
+  const u = edge === 'quantization' || edge === 'escaped-uv' ? 1000.5 / 4095 : 1001 / bitmapWidth
+  const bitmapData = new Uint8ClampedArray(bitmapWidth * 2 * 4)
+  for (let i = 0; i < bitmapWidth * 2; i++) {
+    const column = i % bitmapWidth
+    bitmapData.set([column < 1001 ? 12 : 248, 80, 191, edge === 'different-alpha' && column < 1001 ? 127 : 255], 4 * i)
+  }
+  return { bitmapWidth, bitmapHeight: 2, bitmapData, tx: (edge === 'escaped-uv' ? 0.04991 * 0.1 : 0.1) + (0.5 - u) * 2.5, ty: edge === 'escaped-uv' ? 0.0001 : -0.3999 }
+}
+
 function settingsFor(spec, cpu, workload, maxIter) {
   const buddha = spec.route === 'buddha'
   const standardSize = !cpu && (!spec.route || spec.route === 'mandelbrot')
@@ -193,8 +230,11 @@ function settingsFor(spec, cpu, workload, maxIter) {
     ...(spec.bitmap ? {
       trapSpec: {
         mode: spec.trapMode ?? (spec.captureStep ? 'capture_step' : 'distance_closest'), captureStep: spec.captureStep,
-        shape: 'bitmap', size: spec.trapSize ?? 1, threshold: spec.trapThreshold, bitmapWidth: 2, bitmapHeight: 2,
-        bitmapData: Uint8ClampedArray.of(255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0),
+        shape: 'bitmap', size: spec.trapSize ?? 1, threshold: spec.trapThreshold, startIter: spec.trapStart,
+        ...(spec.bitmapEdge ? bitmapEdgeTexture(spec.bitmapEdge) : {
+          bitmapWidth: 2, bitmapHeight: 2, tx: spec.trapTx, ty: spec.trapTy,
+          bitmapData: Uint8ClampedArray.of(255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0),
+        }),
       },
     } : spec.route === 'trap' ? { trapSpec: {
       mode: spec.trapMode ?? (spec.captureStep ? 'capture_step' : 'distance_closest'), captureStep: spec.captureStep,

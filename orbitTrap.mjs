@@ -113,6 +113,96 @@ function prepareTrap(spec) {
   return prepared
 }
 
+// GPU から選ばれた一点を読み戻す場合も、従来と同じ倍精度の UV 量子化を使う。
+function encodeTrapUV(u, v) {
+  const uInt = Math.min(4095, Math.max(0, Math.round(u * 4095)))
+  const vInt = Math.min(4095, Math.max(0, Math.round(v * 4095)))
+  return -(uInt * 4096 + vInt + 1)
+}
+
+// すべての関連する訪問が画像外または同じテクセルに留まる半径を求める。
+// アルファ値が不変なら訪問の優先順も不変。最終 UV の量子化をまたぐ場合も一点で再現できる。
+export function bitmapTrapVisit(orbit, spec, bailout, minRadius) {
+  if (spec?.shape !== TRAP_SHAPE.BITMAP || !(bailout > 0 && bailout <= 64 ** 2) ||
+      !(minRadius >= 0 && minRadius < 1e-8)) return null
+  const { mode, bitmapWidth: bw, bitmapHeight: bh, bitmapData } = spec
+  const closest = mode === TRAP_MODE.DISTANCE_CLOSEST
+  const farthest = mode === TRAP_MODE.DISTANCE_FARTHEST
+  const first = mode === TRAP_MODE.CAPTURE_FIRST
+  if (!closest && !farthest && !first) return null
+  const { cosA, sinA, bitmapTrapWidth: width, bitmapTrapHeight: height } = prepareTrap(spec)
+  const tx = spec.tx ?? 0, ty = -(spec.ty ?? 0)
+  const threshold = spec.threshold ?? Infinity, start = spec.startIter ?? 0
+  const [endX, endY] = orbit.at(-1)
+  const scale = Math.max(1, Math.sqrt(bailout), Math.abs(tx), Math.abs(ty), width, height, Math.abs(endX), Math.abs(endY))
+  if (!(bitmapData instanceof Uint8Array || bitmapData instanceof Uint8ClampedArray) ||
+      !Number.isInteger(bw) || !Number.isInteger(bh) ||
+      !(bw > 0 && bh > 0 && width > 0 && height > 0) || bitmapData.length < 4 * bw * bh ||
+      !Number.isFinite(scale) || Number.isNaN(threshold) ||
+      (first && (!(threshold > 0) || !Number.isInteger(start) || start < 0))) return null
+  const uFactor = 2 / width, vFactor = 2 / height
+  const round = 64 * Number.EPSILON
+  const uRound = round * (1 + scale * uFactor), vRound = round * (1 + scale * vFactor)
+  const uAt = (x, y) => ((x - tx) * cosA - (y - ty) * sinA) / width + 0.5
+  const vAt = (x, y) => -((-(x - tx) * sinA - (y - ty) * cosA) / height) + 0.5
+  const readPoint = (x, y) => encodeTrapUV(uAt(x, y), vAt(x, y))
+  let radius = 1e-8, selected = 0, value = 0, visibleDistance = -Infinity, nearest = Infinity
+  for (let n = first ? start + 1 : 1; n < orbit.length; n++) {
+    const [x, y] = orbit[n]
+    const u = uAt(x, y), v = vAt(x, y)
+    if (!Number.isFinite(u) || !Number.isFinite(v)) return null
+    const inside = u >= 0 && u <= 1 && v >= 0 && v <= 1
+    let alpha = 0
+    if (inside) {
+      const bx = Math.min(Math.floor(u * bw), bw - 1), by = Math.min(Math.floor(v * bh), bh - 1)
+      const cellRadius = Math.min((Math.min(u - bx / bw, (bx + 1) / bw - u) - uRound) / uFactor,
+        (Math.min(v - by / bh, (by + 1) / bh - v) - vRound) / vFactor)
+      alpha = bitmapData[(by * bw + bx) * 4 + 3]
+      if (cellRadius < radius) {
+        // 色が異なっても、隣接する最大4テクセルが同じアルファなら訪問順は変わらない。
+        // 画像外は透明テクセルと同一視しない（UV を持つかどうかが異なる）。
+        const insideRadius = Math.min(radius, (Math.min(u, 1 - u) - uRound) / uFactor,
+          (Math.min(v, 1 - v) - vRound) / vFactor)
+        const du = uRound + uFactor * insideRadius, dv = vRound + vFactor * insideRadius
+        const x0 = Math.max(0, Math.floor((u - du) * bw)), x1 = Math.min(bw - 1, Math.floor((u + du) * bw))
+        const y0 = Math.max(0, Math.floor((v - dv) * bh)), y1 = Math.min(bh - 1, Math.floor((v + dv) * bh))
+        let uniform = insideRadius > 0 && x0 <= bx && bx <= x1 && y0 <= by && by <= y1 &&
+          x1 - x0 <= 1 && y1 - y0 <= 1
+        for (let y = y0; uniform && y <= y1; y++)
+          for (let x = x0; uniform && x <= x1; x++) uniform = bitmapData[(y * bw + x) * 4 + 3] === alpha
+        radius = uniform ? insideRadius : cellRadius
+      }
+    } else {
+      radius = Math.min(radius, Math.max((Math.max(-u, u - 1) - uRound) / uFactor,
+        (Math.max(-v, v - 1) - vRound) / vFactor))
+    }
+    if (!(radius > minRadius * 2)) return null
+    const d = 1 - alpha / 255
+    if (closest && d < nearest) {
+      nearest = value = d
+      selected = inside ? n : 0
+      if (d === 0) break // 同距離は最初の訪問。
+    } else if (farthest && d < threshold) {
+      value = Math.max(value, d)
+      if (alpha >= 10 && d >= visibleDistance) {
+        visibleDistance = d
+        selected = n // 可視の同距離は最後の訪問。
+      }
+    } else if (first && d <= threshold) {
+      selected = inside ? n : 0
+      value = n + Math.min(1 - d / threshold, 0.9999)
+      break
+    }
+  }
+  radius *= 0.5
+  if (!selected) return { radius, index: 0, value }
+  const [x, y] = orbit[selected]
+  const u = uAt(x, y), v = vAt(x, y)
+  const du = uFactor * radius + uRound, dv = vFactor * radius + vRound
+  const low = encodeTrapUV(u - du, v - dv), high = encodeTrapUV(u + du, v + dv)
+  return { radius, index: selected, readPoint, value: low === high ? low : undefined }
+}
+
 // 画素ごとの参照差がこの範囲に収まる場合、従来の軌道集計と同じ Float32 / UV 値になる。
 export function trapSharingRange(orbit, c, spec, bailout, minRadius, samples = 1) {
   if (!spec) return 0
@@ -274,13 +364,6 @@ export function trapSharingRange(orbit, c, spec, bailout, minRadius, samples = 1
 export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapSpec, escapeRadius = 4.0, imaginaryAxis = 1) {
   const mode = trapSpec.mode
   const convergence = escapeRadius === Infinity
-
-  // helper: UV を負の float にエンコード (BITMAP 用)
-  const encodeUV = (u, v) => {
-    const uInt = Math.min(4095, Math.max(0, Math.round(u * 4095)))
-    const vInt = Math.min(4095, Math.max(0, Math.round(v * 4095)))
-    return -(uInt * 4096 + vInt + 1)
-  }
 
   // TIA は形状不要のため個別処理
   if (mode === TRAP_MODE.TIA) {
@@ -533,18 +616,18 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
   switch (mode) {
     case TRAP_MODE.DISTANCE_CLOSEST:
       if (shape === TRAP_SHAPE.BITMAP && closestBitmapU !== null) {
-        return encodeUV(closestBitmapU, closestBitmapV)
+        return encodeTrapUV(closestBitmapU, closestBitmapV)
       }
       return Number.isFinite(dClosest) ? dClosest : 0.0
     case TRAP_MODE.DISTANCE_FARTHEST:
       if (shape === TRAP_SHAPE.BITMAP && farthestBitmapU !== null) {
-        return encodeUV(farthestBitmapU, farthestBitmapV)
+        return encodeTrapUV(farthestBitmapU, farthestBitmapV)
       }
       return dFarthest
     case TRAP_MODE.DISTANCE_AVERAGE:
       if (shape === TRAP_SHAPE.BITMAP) {
         if (avgBitmapCount > 0) {
-          return encodeUV(avgBitmapUSum / avgBitmapCount, avgBitmapVSum / avgBitmapCount)
+          return encodeTrapUV(avgBitmapUSum / avgBitmapCount, avgBitmapVSum / avgBitmapCount)
         }
         // サンプルがない場合にゼロを返すよう、数値の場合の処理へ進む。
       }
@@ -552,12 +635,12 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
       return dCount > 0 ? dSum / dCount : 0.0
     case TRAP_MODE.CAPTURE_FIRST:
       if (shape === TRAP_SHAPE.BITMAP && firstBitmapU !== null) {
-        return encodeUV(firstBitmapU, firstBitmapV)
+        return encodeTrapUV(firstBitmapU, firstBitmapV)
       }
       return capturedResult
     case TRAP_MODE.CAPTURE_STEP:
       if (shape === TRAP_SHAPE.BITMAP && stepBitmapU !== null) {
-        return encodeUV(stepBitmapU, stepBitmapV)
+        return encodeTrapUV(stepBitmapU, stepBitmapV)
       }
       return capturedResult
     default:
