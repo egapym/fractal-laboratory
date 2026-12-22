@@ -1,0 +1,2062 @@
+{
+  "date": "2026-12-23",
+  "baseline": "73155c1",
+  "environment": {
+    "machine": "Apple M5",
+    "adapter": "metal-3",
+    "vendor": "apple",
+    "cores": 10,
+    "chrome": "Chrome/159.0.8154.113"
+  },
+  "continuous": {
+    "viewport": [
+      1174,
+      936
+    ],
+    "canvas": [
+      377,
+      440
+    ],
+    "dpr": 1,
+    "secondsFromFirstProgressBeforeWindow": 1.3,
+    "windowSeconds": 3.4,
+    "realApp": true,
+    "counters": "completed attempts; per-seed paired trials alternate order",
+    "cases": [
+      {
+        "key": "edge-above",
+        "settings": {
+          "type": "mandelbrot",
+          "formula": "z^2 + c",
+          "zoom": 32000,
+          "range": "current",
+          "fixedView": true,
+          "mode": "buddha",
+          "seed": 2632147624,
+          "gpu": true,
+          "bands": "perTrajectory",
+          "center": {
+            "x": -0.743643887037151,
+            "y": -0.13182590420533
+          },
+          "renderPointBatchSize": 64,
+          "renderDelay": 0,
+          "maxIter": 1000,
+          "continuous": true
+        },
+        "medianPairedRatio": 5.765,
+        "before": {
+          "ratePerSecond": 80478.241,
+          "rangePerSecond": [
+            73398.07,
+            84091.114
+          ],
+          "uiRatePerSecond": 76381.26,
+          "firstProgressMs": 199.2,
+          "backend": [
+            "CPU"
+          ],
+          "workers": 10,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "after": {
+          "ratePerSecond": 451433.887,
+          "rangePerSecond": [
+            449830.857,
+            477598.194
+          ],
+          "uiRatePerSecond": 453374.284,
+          "firstProgressMs": 162.2,
+          "backend": [
+            "CPU"
+          ],
+          "workers": 10,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "runs": [
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632147624,
+            "before": {
+              "samplesPerSecond": 81515.125,
+              "firstProgressMs": 347.6,
+              "windowMs": 3368.7
+            },
+            "after": {
+              "samplesPerSecond": 449830.857,
+              "firstProgressMs": 159.5,
+              "windowMs": 3310.8
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632233915,
+            "before": {
+              "samplesPerSecond": 79441.358,
+              "firstProgressMs": 181.9,
+              "windowMs": 3329.5
+            },
+            "after": {
+              "samplesPerSecond": 477598.194,
+              "firstProgressMs": 234.7,
+              "windowMs": 3365.8
+            }
+          },
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632320206,
+            "before": {
+              "samplesPerSecond": 84091.114,
+              "firstProgressMs": 209.1,
+              "windowMs": 3332.1
+            },
+            "after": {
+              "samplesPerSecond": 452324.879,
+              "firstProgressMs": 164.9,
+              "windowMs": 3312
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632406497,
+            "before": {
+              "samplesPerSecond": 73398.07,
+              "firstProgressMs": 189.3,
+              "windowMs": 3336.6
+            },
+            "after": {
+              "samplesPerSecond": 450542.895,
+              "firstProgressMs": 154.4,
+              "windowMs": 3352.4
+            }
+          }
+        ]
+      },
+      {
+        "key": "edge-initial",
+        "settings": {
+          "type": "mandelbrot",
+          "formula": "z^2 + c",
+          "zoom": 32000,
+          "range": "initial",
+          "fixedView": true,
+          "mode": "buddha",
+          "seed": 2632147624,
+          "gpu": true,
+          "bands": "perTrajectory",
+          "rangeRadius": 4,
+          "zoomSample": 0.5,
+          "center": {
+            "x": -0.743643887037151,
+            "y": -0.13182590420533
+          },
+          "renderPointBatchSize": 64,
+          "renderDelay": 0,
+          "maxIter": 1000,
+          "continuous": true
+        },
+        "medianPairedRatio": 6.305,
+        "before": {
+          "ratePerSecond": 421789.731,
+          "rangePerSecond": [
+            388916.669,
+            434076.124
+          ],
+          "uiRatePerSecond": 386546.601,
+          "firstProgressMs": 213.3,
+          "backend": [
+            "CPU"
+          ],
+          "workers": 10,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "after": {
+          "ratePerSecond": 2660945.152,
+          "rangePerSecond": [
+            2571659.705,
+            2697324.661
+          ],
+          "uiRatePerSecond": 2445275.34,
+          "firstProgressMs": 247,
+          "backend": [
+            "CPU"
+          ],
+          "workers": 10,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "runs": [
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632147624,
+            "before": {
+              "samplesPerSecond": 388916.669,
+              "firstProgressMs": 191.1,
+              "windowMs": 3399.7
+            },
+            "after": {
+              "samplesPerSecond": 2697324.661,
+              "firstProgressMs": 436.7,
+              "windowMs": 3397.7
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632233915,
+            "before": {
+              "samplesPerSecond": 410587.647,
+              "firstProgressMs": 214.1,
+              "windowMs": 3398.3
+            },
+            "after": {
+              "samplesPerSecond": 2647971.501,
+              "firstProgressMs": 207.8,
+              "windowMs": 3396.6
+            }
+          },
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632320206,
+            "before": {
+              "samplesPerSecond": 434076.124,
+              "firstProgressMs": 212.5,
+              "windowMs": 3397.1
+            },
+            "after": {
+              "samplesPerSecond": 2673918.804,
+              "firstProgressMs": 204.4,
+              "windowMs": 3396.7
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632406497,
+            "before": {
+              "samplesPerSecond": 432991.815,
+              "firstProgressMs": 259,
+              "windowMs": 3396.6
+            },
+            "after": {
+              "samplesPerSecond": 2571659.705,
+              "firstProgressMs": 286.2,
+              "windowMs": 3399.4
+            }
+          }
+        ]
+      },
+      {
+        "key": "edge-cpu",
+        "settings": {
+          "type": "mandelbrot",
+          "formula": "z^2 + c",
+          "zoom": 32000,
+          "range": "current",
+          "fixedView": true,
+          "mode": "buddha",
+          "seed": 2632147624,
+          "gpu": false,
+          "bands": "perTrajectory",
+          "center": {
+            "x": -0.743643887037151,
+            "y": -0.13182590420533
+          },
+          "renderPointBatchSize": 64,
+          "renderDelay": 0,
+          "maxIter": 1000,
+          "continuous": true
+        },
+        "medianPairedRatio": 6.29,
+        "before": {
+          "ratePerSecond": 79909.632,
+          "rangePerSecond": [
+            75810.237,
+            85270.625
+          ],
+          "uiRatePerSecond": 80009.682,
+          "firstProgressMs": 161.4,
+          "backend": [
+            "CPU"
+          ],
+          "workers": 10,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "after": {
+          "ratePerSecond": 490345.773,
+          "rangePerSecond": [
+            465275.062,
+            509000.621
+          ],
+          "uiRatePerSecond": 505020.792,
+          "firstProgressMs": 188.95,
+          "backend": [
+            "CPU"
+          ],
+          "workers": 10,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "runs": [
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632147624,
+            "before": {
+              "samplesPerSecond": 79671.151,
+              "firstProgressMs": 187.7,
+              "windowMs": 3345
+            },
+            "after": {
+              "samplesPerSecond": 509000.621,
+              "firstProgressMs": 222.8,
+              "windowMs": 3383.1
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632233915,
+            "before": {
+              "samplesPerSecond": 85270.625,
+              "firstProgressMs": 162,
+              "windowMs": 3355.2
+            },
+            "after": {
+              "samplesPerSecond": 465275.062,
+              "firstProgressMs": 155.1,
+              "windowMs": 3324.7
+            }
+          },
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632320206,
+            "before": {
+              "samplesPerSecond": 75810.237,
+              "firstProgressMs": 160.8,
+              "windowMs": 3366.3
+            },
+            "after": {
+              "samplesPerSecond": 480974.443,
+              "firstProgressMs": 144.1,
+              "windowMs": 3345.5
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632406497,
+            "before": {
+              "samplesPerSecond": 80148.113,
+              "firstProgressMs": 137.2,
+              "windowMs": 3348.8
+            },
+            "after": {
+              "samplesPerSecond": 499717.102,
+              "firstProgressMs": 228.5,
+              "windowMs": 3358.1
+            }
+          }
+        ]
+      },
+      {
+        "key": "native-default",
+        "settings": {
+          "type": "mandelbrot",
+          "formula": "z^2 + c",
+          "zoom": 1,
+          "range": "current",
+          "fixedView": false,
+          "mode": "buddha",
+          "seed": 2632147624,
+          "gpu": true,
+          "bands": "perTrajectory",
+          "center": {
+            "x": -0.5,
+            "y": 0
+          },
+          "renderPointBatchSize": 64,
+          "renderDelay": 0,
+          "maxIter": 1000,
+          "continuous": true
+        },
+        "medianPairedRatio": 1.027,
+        "before": {
+          "ratePerSecond": 302519100.701,
+          "rangePerSecond": [
+            282939293.809,
+            319293108.738
+          ],
+          "uiRatePerSecond": 321836729.098,
+          "firstProgressMs": 21.25,
+          "backend": [
+            "WebGPU"
+          ],
+          "workers": 0,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "after": {
+          "ratePerSecond": 309286260.04,
+          "rangePerSecond": [
+            297824781.32,
+            323401554.025
+          ],
+          "uiRatePerSecond": 329851623.377,
+          "firstProgressMs": 17,
+          "backend": [
+            "WebGPU"
+          ],
+          "workers": 0,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "runs": [
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632147624,
+            "before": {
+              "samplesPerSecond": 286805064.48,
+              "firstProgressMs": 40.6,
+              "windowMs": 3396.2
+            },
+            "after": {
+              "samplesPerSecond": 320418362.248,
+              "firstProgressMs": 14.1,
+              "windowMs": 3396.1
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632233915,
+            "before": {
+              "samplesPerSecond": 318233136.922,
+              "firstProgressMs": 16.8,
+              "windowMs": 3394.4
+            },
+            "after": {
+              "samplesPerSecond": 298154157.833,
+              "firstProgressMs": 17,
+              "windowMs": 3396
+            }
+          },
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632320206,
+            "before": {
+              "samplesPerSecond": 282939293.809,
+              "firstProgressMs": 18.8,
+              "windowMs": 3395.7
+            },
+            "after": {
+              "samplesPerSecond": 323401554.025,
+              "firstProgressMs": 17,
+              "windowMs": 3397.6
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632406497,
+            "before": {
+              "samplesPerSecond": 319293108.738,
+              "firstProgressMs": 23.7,
+              "windowMs": 3395.6
+            },
+            "after": {
+              "samplesPerSecond": 297824781.32,
+              "firstProgressMs": 19.3,
+              "windowMs": 3395.3
+            }
+          }
+        ]
+      },
+      {
+        "key": "native-custom",
+        "settings": {
+          "type": "custom",
+          "formula": "conj(z)^2 + c",
+          "zoom": 1,
+          "range": "current",
+          "fixedView": false,
+          "mode": "buddha",
+          "seed": 2632147624,
+          "gpu": true,
+          "bands": "perTrajectory",
+          "center": {
+            "x": -0.5,
+            "y": 0
+          },
+          "renderPointBatchSize": 64,
+          "renderDelay": 0,
+          "maxIter": 1000,
+          "continuous": true
+        },
+        "medianPairedRatio": 1.014,
+        "before": {
+          "ratePerSecond": 147365613.416,
+          "rangePerSecond": [
+            140075574.944,
+            149629351.522
+          ],
+          "uiRatePerSecond": 158791450.599,
+          "firstProgressMs": 21.6,
+          "backend": [
+            "WebGPU"
+          ],
+          "workers": 0,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "after": {
+          "ratePerSecond": 149341265.955,
+          "rangePerSecond": [
+            142856603.545,
+            156315933.046
+          ],
+          "uiRatePerSecond": 161978262.627,
+          "firstProgressMs": 21.5,
+          "backend": [
+            "WebGPU"
+          ],
+          "workers": 0,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "runs": [
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632147624,
+            "before": {
+              "samplesPerSecond": 145884594.705,
+              "firstProgressMs": 39.2,
+              "windowMs": 3383.9
+            },
+            "after": {
+              "samplesPerSecond": 153834812.278,
+              "firstProgressMs": 31.7,
+              "windowMs": 3398.8
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632233915,
+            "before": {
+              "samplesPerSecond": 149629351.522,
+              "firstProgressMs": 12.9,
+              "windowMs": 3387.9
+            },
+            "after": {
+              "samplesPerSecond": 142856603.545,
+              "firstProgressMs": 21,
+              "windowMs": 3390.6
+            }
+          },
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632320206,
+            "before": {
+              "samplesPerSecond": 140075574.944,
+              "firstProgressMs": 22.3,
+              "windowMs": 3391.6
+            },
+            "after": {
+              "samplesPerSecond": 156315933.046,
+              "firstProgressMs": 20.6,
+              "windowMs": 3387.3
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632406497,
+            "before": {
+              "samplesPerSecond": 148846632.126,
+              "firstProgressMs": 20.9,
+              "windowMs": 3396.8
+            },
+            "after": {
+              "samplesPerSecond": 144847719.632,
+              "firstProgressMs": 22,
+              "windowMs": 3389.8
+            }
+          }
+        ]
+      },
+      {
+        "key": "edge-below",
+        "settings": {
+          "type": "mandelbrot",
+          "formula": "z^2 + c",
+          "zoom": 16000,
+          "range": "current",
+          "fixedView": false,
+          "mode": "buddha",
+          "seed": 2632147624,
+          "gpu": true,
+          "bands": "perTrajectory",
+          "center": {
+            "x": -0.743643887037151,
+            "y": -0.13182590420533
+          },
+          "renderPointBatchSize": 64,
+          "renderDelay": 0,
+          "maxIter": 1000,
+          "continuous": true
+        },
+        "medianPairedRatio": 1.049,
+        "before": {
+          "ratePerSecond": 59115195.509,
+          "rangePerSecond": [
+            56443100.187,
+            61848417.448
+          ],
+          "uiRatePerSecond": 63750646.662,
+          "firstProgressMs": 31.95,
+          "backend": [
+            "WebGPU"
+          ],
+          "workers": 0,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "after": {
+          "ratePerSecond": 61497660.644,
+          "rangePerSecond": [
+            58953354.065,
+            62092016.111
+          ],
+          "uiRatePerSecond": 66324084.482,
+          "firstProgressMs": 31.8,
+          "backend": [
+            "WebGPU"
+          ],
+          "workers": 0,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "runs": [
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632147624,
+            "before": {
+              "samplesPerSecond": 56443100.187,
+              "firstProgressMs": 34.1,
+              "windowMs": 3385.6
+            },
+            "after": {
+              "samplesPerSecond": 61007939.175,
+              "firstProgressMs": 33.2,
+              "windowMs": 3393.3
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632233915,
+            "before": {
+              "samplesPerSecond": 59386829.47,
+              "firstProgressMs": 31.4,
+              "windowMs": 3374.2
+            },
+            "after": {
+              "samplesPerSecond": 61987382.114,
+              "firstProgressMs": 32.1,
+              "windowMs": 3382.5
+            }
+          },
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632320206,
+            "before": {
+              "samplesPerSecond": 58843561.547,
+              "firstProgressMs": 32.1,
+              "windowMs": 3382.8
+            },
+            "after": {
+              "samplesPerSecond": 62092016.111,
+              "firstProgressMs": 31.5,
+              "windowMs": 3376.8
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632406497,
+            "before": {
+              "samplesPerSecond": 61848417.448,
+              "firstProgressMs": 31.8,
+              "windowMs": 3390.1
+            },
+            "after": {
+              "samplesPerSecond": 58953354.065,
+              "firstProgressMs": 26.2,
+              "windowMs": 3376.5
+            }
+          }
+        ]
+      },
+      {
+        "key": "cpu-default",
+        "settings": {
+          "type": "mandelbrot",
+          "formula": "z^2 + c",
+          "zoom": 1,
+          "range": "current",
+          "fixedView": false,
+          "mode": "buddha",
+          "seed": 2632147624,
+          "gpu": false,
+          "bands": "perTrajectory",
+          "center": {
+            "x": -0.5,
+            "y": 0
+          },
+          "renderPointBatchSize": 64,
+          "renderDelay": 0,
+          "maxIter": 1000,
+          "continuous": true
+        },
+        "medianPairedRatio": 0.989,
+        "before": {
+          "ratePerSecond": 16092614.843,
+          "rangePerSecond": [
+            15231905.686,
+            17274357.673
+          ],
+          "uiRatePerSecond": 16429658.789,
+          "firstProgressMs": 191.8,
+          "backend": [
+            "CPU"
+          ],
+          "workers": 10,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "after": {
+          "ratePerSecond": 15890549.732,
+          "rangePerSecond": [
+            15069488.579,
+            16742544.821
+          ],
+          "uiRatePerSecond": 15908009.862,
+          "firstProgressMs": 194.7,
+          "backend": [
+            "CPU"
+          ],
+          "workers": 10,
+          "hasCertifiedGpuWorkerSample": false,
+          "canvas": [
+            377,
+            440
+          ],
+          "stoppedAndMatched": true
+        },
+        "runs": [
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632147624,
+            "before": {
+              "samplesPerSecond": 17274357.673,
+              "firstProgressMs": 188.5,
+              "windowMs": 3351.1
+            },
+            "after": {
+              "samplesPerSecond": 15069488.579,
+              "firstProgressMs": 212.1,
+              "windowMs": 3335.8
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632233915,
+            "before": {
+              "samplesPerSecond": 15559716.023,
+              "firstProgressMs": 195.1,
+              "windowMs": 3338.3
+            },
+            "after": {
+              "samplesPerSecond": 16291285.151,
+              "firstProgressMs": 177.3,
+              "windowMs": 3374.7
+            }
+          },
+          {
+            "order": [
+              "before",
+              "after"
+            ],
+            "seed": 2632320206,
+            "before": {
+              "samplesPerSecond": 16625513.662,
+              "firstProgressMs": 211.4,
+              "windowMs": 3333.9
+            },
+            "after": {
+              "samplesPerSecond": 15489814.314,
+              "firstProgressMs": 140.7,
+              "windowMs": 3328.2
+            }
+          },
+          {
+            "order": [
+              "after",
+              "before"
+            ],
+            "seed": 2632406497,
+            "before": {
+              "samplesPerSecond": 15231905.686,
+              "firstProgressMs": 159.1,
+              "windowMs": 3350.5
+            },
+            "after": {
+              "samplesPerSecond": 16742544.821,
+              "firstProgressMs": 224.2,
+              "windowMs": 3329.9
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "historical": {
+    "before": "327784e8ddb126a70e130d66bdd157ccdcc9f9b7",
+    "after": "1f61544",
+    "same32kScene": true,
+    "beforeSamplesPerSecond": 62280000,
+    "afterSamplesPerSecond": 76300,
+    "sameAccuracy": false,
+    "offeredWorkerGpuAttempts": 8192,
+    "certifiedAt22500And32000": 0,
+    "thresholdZoomFor377px": 22251
+  },
+  "cli": [
+    {
+      "backend": "cpu",
+      "options": {
+        "baseline": "HEAD",
+        "backends": [
+          "cpu"
+        ],
+        "cases": [
+          "deep-buddha-sample-boundary",
+          "deep-anti-buddhabrot",
+          "deep-history-buddhabrot"
+        ],
+        "workload": 4,
+        "rounds": 7,
+        "warmup": 2,
+        "timeout": 600,
+        "json": true
+      },
+      "adapter": null,
+      "measurements": [
+        {
+          "name": "deep-buddha-sample-boundary",
+          "settings": {
+            "width": 754,
+            "height": 880,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.743643887037151,
+              "y": -0.13182590420533
+            },
+            "zoom": 32000,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "before": {
+              "wallMs": 164.29999995231628,
+              "gpuMs": null
+            },
+            "after": {
+              "wallMs": 28.600000143051147,
+              "gpuMs": null
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 151.5,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 24,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 23.699999809265137,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 151.10000014305115,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 150.60000014305115,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 23.799999952316284,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 23.399999856948853,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 150.60000014305115,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 151.20000004768372,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 23.699999809265137,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 24,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 151.20000004768372,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 150,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 23.299999952316284,
+                "gpuMs": null
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 151.10000014305115,
+            "afterMs": 23.699999809265137,
+            "changePercent": -84.31502330454825
+          },
+          "gpu": null
+        },
+        {
+          "name": "deep-anti-buddhabrot",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "after": {
+              "wallMs": 8.5,
+              "gpuMs": null
+            },
+            "before": {
+              "wallMs": 8.200000047683716,
+              "gpuMs": null
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 7.299999952316284,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 6.900000095367432,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 6.5,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 7.099999904632568,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.1000001430511475,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 6.699999809265137,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 6.700000047683716,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 6.400000095367432,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 6.299999952316284,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 6.599999904632568,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 6.5,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 6.200000047683716,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 6.299999952316284,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 6.5,
+                "gpuMs": null
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 6.599999904632568,
+            "afterMs": 6.400000095367432,
+            "changePercent": -3.076923810518706
+          },
+          "gpu": null
+        },
+        {
+          "name": "deep-history-buddhabrot",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "before": {
+              "wallMs": 986.0999999046326,
+              "gpuMs": null
+            },
+            "after": {
+              "wallMs": 1110.4000000953674,
+              "gpuMs": null
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 1027.2000000476837,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 808.9000000953674,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 821.5,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 851.5,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 795.7999999523163,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 647.5,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 636.5,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 777.5,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 777.2000000476837,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 634.0999999046326,
+                "gpuMs": null
+              }
+            },
+            {
+              "after": {
+                "wallMs": 632.7000000476837,
+                "gpuMs": null
+              },
+              "before": {
+                "wallMs": 777.9000000953674,
+                "gpuMs": null
+              }
+            },
+            {
+              "before": {
+                "wallMs": 771.7999999523163,
+                "gpuMs": null
+              },
+              "after": {
+                "wallMs": 632.7000000476837,
+                "gpuMs": null
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 777.9000000953674,
+            "afterMs": 636.5,
+            "changePercent": -18.41224911660725
+          },
+          "gpu": null
+        }
+      ]
+    },
+    {
+      "backend": "native",
+      "options": {
+        "baseline": "HEAD",
+        "backends": [
+          "native"
+        ],
+        "cases": [
+          "deep-buddha-sample-boundary",
+          "buddhabrot",
+          "anti-buddhabrot"
+        ],
+        "workload": 1,
+        "rounds": 5,
+        "warmup": 2,
+        "timeout": 600,
+        "json": true
+      },
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "measurements": [
+        {
+          "name": "deep-buddha-sample-boundary",
+          "settings": {
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.743643887037151,
+              "y": -0.13182590420533
+            },
+            "zoom": 32000,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "before": {
+              "wallMs": 52.90000009536743,
+              "gpuMs": 0.009542
+            },
+            "after": {
+              "wallMs": 10.899999856948853,
+              "gpuMs": 0.010082
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 38.5,
+                "gpuMs": 0.009916
+              },
+              "after": {
+                "wallMs": 7.5,
+                "gpuMs": 0.010082
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.299999952316284,
+                "gpuMs": 0.009624
+              },
+              "before": {
+                "wallMs": 38.5,
+                "gpuMs": 0.010041
+              }
+            },
+            {
+              "before": {
+                "wallMs": 38.5,
+                "gpuMs": 0.009916
+              },
+              "after": {
+                "wallMs": 7.300000190734863,
+                "gpuMs": 0.009958
+              }
+            },
+            {
+              "after": {
+                "wallMs": 7.099999904632568,
+                "gpuMs": 0.009666
+              },
+              "before": {
+                "wallMs": 38.59999990463257,
+                "gpuMs": 0.009834
+              }
+            },
+            {
+              "before": {
+                "wallMs": 37.799999952316284,
+                "gpuMs": 0.010375
+              },
+              "after": {
+                "wallMs": 7,
+                "gpuMs": 0.013124
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 38.5,
+            "afterMs": 7.299999952316284,
+            "changePercent": -81.03896116281484
+          },
+          "gpu": {
+            "beforeMs": 0.009916,
+            "afterMs": 0.009958,
+            "changePercent": 0.42355788624446333
+          }
+        },
+        {
+          "name": "buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 256,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "before": {
+              "wallMs": 26.100000143051147,
+              "gpuMs": 1.135924
+            },
+            "after": {
+              "wallMs": 8.300000190734863,
+              "gpuMs": 1.062052
+            }
+          },
+          "samples": [
+            {
+              "before": {
+                "wallMs": 4,
+                "gpuMs": 1.065425
+              },
+              "after": {
+                "wallMs": 3.0999999046325684,
+                "gpuMs": 0.429696
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.799999952316284,
+                "gpuMs": 0.274285
+              },
+              "before": {
+                "wallMs": 2.6999998092651367,
+                "gpuMs": 0.301282
+              }
+            },
+            {
+              "before": {
+                "wallMs": 2.700000047683716,
+                "gpuMs": 0.292991
+              },
+              "after": {
+                "wallMs": 2.8999998569488525,
+                "gpuMs": 0.292949
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.5,
+                "gpuMs": 0.261992
+              },
+              "before": {
+                "wallMs": 2.6000001430511475,
+                "gpuMs": 0.25895
+              }
+            },
+            {
+              "before": {
+                "wallMs": 2.5999999046325684,
+                "gpuMs": 0.295074
+              },
+              "after": {
+                "wallMs": 2.5,
+                "gpuMs": 0.261533
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 2.6999998092651367,
+            "afterMs": 2.799999952316284,
+            "changePercent": -3.846150319251662
+          },
+          "gpu": {
+            "beforeMs": 0.295074,
+            "afterMs": 0.274285,
+            "changePercent": -8.9607079082056
+          }
+        },
+        {
+          "name": "anti-buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 256,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": {
+            "after": {
+              "wallMs": 17.200000047683716,
+              "gpuMs": 0.604148
+            },
+            "before": {
+              "wallMs": 4,
+              "gpuMs": 1.080549
+            }
+          },
+          "samples": [
+            {
+              "after": {
+                "wallMs": 3.5,
+                "gpuMs": 1.114216
+              },
+              "before": {
+                "wallMs": 3.3999998569488525,
+                "gpuMs": 0.572441
+              }
+            },
+            {
+              "before": {
+                "wallMs": 3.799999952316284,
+                "gpuMs": 0.577648
+              },
+              "after": {
+                "wallMs": 2.8000001907348633,
+                "gpuMs": 0.57069
+              }
+            },
+            {
+              "after": {
+                "wallMs": 2.9000000953674316,
+                "gpuMs": 0.577315
+              },
+              "before": {
+                "wallMs": 2.8999998569488525,
+                "gpuMs": 0.742186
+              }
+            },
+            {
+              "before": {
+                "wallMs": 3.1000001430511475,
+                "gpuMs": 0.763104
+              },
+              "after": {
+                "wallMs": 3.4000000953674316,
+                "gpuMs": 0.771978
+              }
+            },
+            {
+              "after": {
+                "wallMs": 3.0999999046325684,
+                "gpuMs": 0.771851
+              },
+              "before": {
+                "wallMs": 3,
+                "gpuMs": 0.768393
+              }
+            }
+          ],
+          "wall": {
+            "beforeMs": 3.1000001430511475,
+            "afterMs": 3.0999999046325684,
+            "changePercent": 2.9411808017217655
+          },
+          "gpu": {
+            "beforeMs": 0.742186,
+            "afterMs": 0.771851,
+            "changePercent": 0.4500301278121954
+          }
+        }
+      ]
+    }
+  ],
+  "prototypes": [
+    {
+      "name": "projection",
+      "results": [
+        {
+          "key": "standard",
+          "count": 6144,
+          "lengths": 6137,
+          "visits": 805333,
+          "contributions": 6247,
+          "beforeMs": 294.979,
+          "afterMs": 221.407
+        },
+        {
+          "key": "anti",
+          "count": 6144,
+          "lengths": 7,
+          "visits": 7000,
+          "contributions": 132,
+          "beforeMs": 347.051,
+          "afterMs": 250.684
+        },
+        {
+          "key": "initial",
+          "count": 6144,
+          "lengths": 5946,
+          "visits": 10130,
+          "contributions": 0,
+          "beforeMs": 76.951,
+          "afterMs": 57.675
+        },
+        {
+          "key": "tricorn",
+          "count": 6144,
+          "lengths": 6144,
+          "visits": 67584,
+          "contributions": 6144,
+          "beforeMs": 35.687,
+          "afterMs": 28.847
+        },
+        {
+          "key": "history",
+          "count": 6144,
+          "lengths": 6144,
+          "visits": 1572864,
+          "contributions": 6144,
+          "beforeMs": 1479.569,
+          "afterMs": 1326.994
+        },
+        {
+          "key": "rotated",
+          "count": 6144,
+          "lengths": 6144,
+          "visits": 36864,
+          "contributions": 6144,
+          "beforeMs": 188.363,
+          "afterMs": 183.891
+        },
+        {
+          "key": "convergence",
+          "count": 6144,
+          "lengths": 6144,
+          "visits": 36864,
+          "contributions": 6144,
+          "beforeMs": 72.784,
+          "afterMs": 68.653
+        },
+        {
+          "key": "e350",
+          "count": 6144,
+          "lengths": 6144,
+          "visits": 786432,
+          "contributions": 6144,
+          "beforeMs": 859.592,
+          "afterMs": 562.808
+        }
+      ]
+    },
+    {
+      "name": "exact",
+      "results": [
+        {
+          "key": "standard",
+          "count": 2048,
+          "lengths": 2047,
+          "visits": 269736,
+          "contributions": 2073,
+          "beforeMs": 100.592,
+          "afterMs": 59.406
+        },
+        {
+          "key": "anti",
+          "count": 2048,
+          "lengths": 1,
+          "visits": 1000,
+          "contributions": 1,
+          "beforeMs": 117.051,
+          "afterMs": 53.982
+        },
+        {
+          "key": "initial",
+          "count": 2048,
+          "lengths": 1983,
+          "visits": 3150,
+          "contributions": 0,
+          "beforeMs": 24.472,
+          "afterMs": 11.127
+        },
+        {
+          "key": "tricorn",
+          "count": 2048,
+          "lengths": 2048,
+          "visits": 22528,
+          "contributions": 2048,
+          "beforeMs": 12.179,
+          "afterMs": 8.195
+        },
+        {
+          "key": "fold",
+          "count": 2048,
+          "lengths": 0,
+          "visits": 0,
+          "contributions": 0,
+          "beforeMs": 979.176,
+          "afterMs": 393.027
+        },
+        {
+          "key": "julia",
+          "count": 2048,
+          "lengths": 2048,
+          "visits": 38912,
+          "contributions": 2048,
+          "beforeMs": 18.659,
+          "afterMs": 11.38
+        },
+        {
+          "key": "history",
+          "count": 2048,
+          "lengths": 2048,
+          "visits": 524288,
+          "contributions": 2048,
+          "beforeMs": 488.853,
+          "afterMs": 425.984
+        },
+        {
+          "key": "rotated",
+          "count": 2048,
+          "lengths": 2048,
+          "visits": 12288,
+          "contributions": 2048,
+          "beforeMs": 63.059,
+          "afterMs": 61.459
+        },
+        {
+          "key": "convergence",
+          "count": 2048,
+          "lengths": 2048,
+          "visits": 12288,
+          "contributions": 2048,
+          "beforeMs": 24.743,
+          "afterMs": 23.122
+        },
+        {
+          "key": "e350",
+          "count": 2048,
+          "lengths": 2048,
+          "visits": 262144,
+          "contributions": 2048,
+          "beforeMs": 288.447,
+          "afterMs": 179.558
+        }
+      ]
+    },
+    {
+      "name": "bounded",
+      "results": [
+        {
+          "key": "standard",
+          "count": 4096,
+          "lengths": 4091,
+          "visits": 539328,
+          "contributions": 4167,
+          "predicted": [
+            27272,
+            1400
+          ],
+          "certifiedRatio": 0.951,
+          "beforeMs": 202.52,
+          "afterMs": 28.701
+        },
+        {
+          "key": "anti",
+          "count": 4096,
+          "lengths": 5,
+          "visits": 5000,
+          "contributions": 80,
+          "predicted": [
+            27349,
+            1323
+          ],
+          "certifiedRatio": 0.954,
+          "beforeMs": 230.192,
+          "afterMs": 31.317
+        },
+        {
+          "key": "initial",
+          "count": 4096,
+          "lengths": 3964,
+          "visits": 6699,
+          "contributions": 0,
+          "predicted": [
+            28672,
+            0
+          ],
+          "certifiedRatio": 1,
+          "beforeMs": 50.982,
+          "afterMs": 8.24
+        },
+        {
+          "key": "tricorn",
+          "count": 4096,
+          "lengths": 4096,
+          "visits": 45056,
+          "contributions": 4096,
+          "predicted": [
+            28672,
+            0
+          ],
+          "certifiedRatio": 1,
+          "beforeMs": 24.2,
+          "afterMs": 6.701
+        },
+        {
+          "key": "fold",
+          "count": 4096,
+          "lengths": 0,
+          "visits": 0,
+          "contributions": 0,
+          "predicted": [
+            28672,
+            0
+          ],
+          "certifiedRatio": 1,
+          "beforeMs": 1951.214,
+          "afterMs": 63.563
+        },
+        {
+          "key": "julia",
+          "count": 4096,
+          "lengths": 4096,
+          "visits": 77824,
+          "contributions": 4096,
+          "predicted": [
+            28672,
+            0
+          ],
+          "certifiedRatio": 1,
+          "beforeMs": 36.445,
+          "afterMs": 7.236
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "nodePassed": 166,
+    "pointOracle": {
+      "cases": 260,
+      "samples": 29120,
+      "visits": 164704,
+      "hits": 7421
+    },
+    "fixedBudgetWorkerImage": {
+      "cases": [
+        {
+          "id": "standard-current",
+          "samples": 256,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 258
+        },
+        {
+          "id": "anti-current",
+          "samples": 128,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 128
+        },
+        {
+          "id": "initial",
+          "samples": 4096,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 0
+        },
+        {
+          "id": "shifted-fixed",
+          "samples": 512,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 427
+        },
+        {
+          "id": "julia-real",
+          "samples": 128,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 128
+        },
+        {
+          "id": "burning-ship",
+          "samples": 128,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 128
+        },
+        {
+          "id": "rotated",
+          "samples": 128,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 128
+        },
+        {
+          "id": "history",
+          "samples": 128,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 128
+        },
+        {
+          "id": "ultra",
+          "samples": 128,
+          "pixels": 165880,
+          "differentDensities": 0,
+          "maxDensity": 0,
+          "sumDiff": 0,
+          "differentPixels": 0,
+          "maxColor": 0,
+          "nonzero": 128
+        }
+      ],
+      "comparedPixels": 1492920
+    },
+    "realAppStopRestart": [
+      {
+        "count": 37300,
+        "ui": 37300,
+        "backend": "CPU",
+        "width": 377,
+        "height": 440
+      },
+      {
+        "count": 116600,
+        "ui": 116600,
+        "backend": "CPU",
+        "width": 377,
+        "height": 440
+      }
+    ],
+    "chromeSuites": [
+      "cpu-worker",
+      "gpu-resources",
+      "buddhabrot-gpu-preview",
+      "buddhabrot-disk",
+      "buddhabrot-palette",
+      "buddhabrot-animation"
+    ]
+  },
+  "unverified": [
+    "Safari",
+    "mobile browsers",
+    "other physical GPUs",
+    "arbitrary formula and zoom throughput"
+  ]
+}

@@ -172,5 +172,49 @@ async function checkDeepWorker() {
   return 'deep Worker GPU and CPU density parity'
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}` }
+// GPU の短軌道融合結果を、workgroup 上限で分割する全軌道の直接計算と比較する。
+async function checkFusedTrajectories() {
+  const adapter = await navigator.gpu?.requestAdapter()
+  const device = await adapter.requestDevice()
+  const limited = new Proxy(device, { get(target, key) {
+    if (key === 'limits') return new Proxy(target.limits, { get(limits, field) {
+      return field === 'maxComputeWorkgroupsPerDimension' ? 16 : Reflect.get(limits, field, limits)
+    } })
+    const value = Reflect.get(target, key, target)
+    return typeof value === 'function' ? value.bind(target) : value
+  } })
+  const render = async (device, scene) => {
+    let completed = 0
+    const runner = new BuddhabrotWebGPU({
+      devicePromise: Promise.resolve(device),
+      onProgress: data => { completed += data.delta || 0 },
+    })
+    device.pushErrorScope('validation')
+    await runner.start(scene)
+    const error = await device.popErrorScope()
+    assert(!error && !runner._cpuRunner && completed === scene.samples, error?.message || 'Wrong seeded sample count')
+    const result = channels(runner)
+    runner.stop()
+    return result
+  }
+  try {
+    for (const spec of [
+      { iterationFunction: 'z^2+c', maxIter: 33 },
+      { fractalType: 'custom', iterationFunction: '0.72*sin(z)+0.4*sin(6*c)+0.1*exp(c)+c', maxIter: 256 },
+      { fractalType: 'custom', iterationFunction: '0.72*z+0.1*zDelay(2)+c' },
+      { fractalType: 'julia-custom', juliaComponents: 'real', juliaRe: -0.58, iterationFunction: 'conj(z)^2+c' },
+      { fractalType: 'custom', iterationFunction: 'z*z+c*i' },
+      { mode: 'antibuddha', iterationFunction: 'z^2+i*c', buddhaBandMode: 'perPoint' },
+    ]) {
+      const scene = { ...params, width: 53, height: 37, samples: 71_253, reusePipelines: true, ...spec }
+      const [fused, direct] = [await render(device, scene), await render(limited, scene)]
+      assert(direct.some(values => values.some(v => v > 0)), 'Missing visible density: ' + spec.iterationFunction)
+      assert(fused.every((values, ch) => values.every((v, i) => v === direct[ch][i])),
+        'Short/long trajectory density mismatch: ' + spec.iterationFunction)
+    }
+  } finally { device.destroy() }
+  return 'fused trajectories match seeded unpartitioned GPU density for both modes, Julia, history and transcendental orbits'
+}
+
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFusedTrajectories()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

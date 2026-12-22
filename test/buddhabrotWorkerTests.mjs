@@ -1,6 +1,7 @@
 import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import { BUDDHA_PALETTES } from '../buddhaPalettes.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
@@ -8,6 +9,7 @@ import { compileIterationFunction, isConvergenceIteration } from '../customFunct
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { insideMainBulbs } from '../sharedCalculations.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
+import { fromNumber } from '../fxp.mjs'
 
 const source = readFileSync(
   process.env.BUDDHA_WORKER_SOURCE || new URL('../buddhabrotWorker.mjs', import.meta.url),
@@ -27,6 +29,9 @@ function observe(workerSource) {
 const observedSource = observe(source)
 const referenceSource = process.env.BUDDHA_REFERENCE_WORKER
   ? observe(readFileSync(process.env.BUDDHA_REFERENCE_WORKER, 'utf8').replace(/^import .*$/gm, ''))
+  : null
+const referenceTrajectory = process.env.BUDDHA_REFERENCE_TRAJECTORY
+  ? (await import(pathToFileURL(process.env.BUDDHA_REFERENCE_TRAJECTORY))).createDeepTrajectory
   : null
 const base = {
   width: 160,
@@ -62,7 +67,7 @@ async function sample(options = {}, delay = 0, onYield = null, pointBatchSize = 
     compileIterationFunction,
     isConvergenceIteration,
     getBuddhabrotProjection,
-    createDeepTrajectory,
+    createDeepTrajectory: (options.useReferenceTrajectory && referenceTrajectory) || createDeepTrajectory,
     insideMainBulbs,
     mixBuddhabrotSampleWord,
     DEFAULT_RENDER_POINT_BATCH_SIZE,
@@ -474,3 +479,54 @@ console.log('PASS: gradient midpoints, endpoints, final band, both band modes an
   const julia = await sample({ ...opts, fractalType: 'julia-custom', iterationFunction: 'z' })
   assert.ok(julia.hits.size > 64)
 }
+
+// 境界付近の軌道、固定された取得範囲、色帯を変更せず高速に判定する。
+{
+  const center = { x: -0.743643887037151, y: -0.13182590420533 }
+  const asView = ({ x, y }, zoom) => ({
+    center: [fromNumber(x, 80).toJSON(), fromNumber(y, 80).toJSON()],
+    zoom: fromNumber(zoom, 80).toJSON(),
+  })
+  const opts = { center, zoom: 32_000, fixedView: asView(center, 32_000), width: 377, height: 440,
+    samples: 512, sampleSeed: 0x9ce362a8, maxIter: 1000, mode: 'buddha',
+    iterationFunction: 'z^2+c', z0Real: 0, paletteStops: BUDDHA_PALETTES[4], clockStep: 0 }
+  const cases = [
+    opts,
+    { ...opts, mode: 'antibuddha', buddhaBandMode: 'perPoint' },
+    { ...opts, mode: 'antibuddha', iterationFunction: 'conj(z)^2+c' },
+    { ...opts, mode: 'antibuddha', iterationFunction: '(|Re(z)|-i*|Im(z)|)^2+c' },
+    { ...opts, mode: 'antibuddha', iterationFunction: '(|Re(z)|+i*|Im(z)|)^2+c' },
+    { ...opts, mode: 'antibuddha', fractalType: 'julia-custom',
+      juliaRe: -0.7436, juliaIm: 0.1318, juliaComponents: 'real' },
+    { ...opts, iterationFunction: 'z^2+i*c', fixedSampling: asView({ x: 0, y: 0 }, 0.5),
+      samplingRadius: 4, samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5 },
+    { ...opts, iterationFunction: '0.5*z+c+0.1*zDelay(2)', mode: 'antibuddha', maxIter: 192 },
+  ]
+  for (const [index, scene] of cases.entries()) {
+    const actual = await sample(scene)
+    const exact = await sample({ ...scene, directOnly: true })
+    if (index === 0 || index === 1) assert.ok(actual.hits.size > 0, 'Deep trajectory produced no visible hits')
+    assert.equal(actual.progress.at(-1), scene.samples)
+    equalDensity(exact, actual, true)
+    if (referenceTrajectory) equalDensity(await sample({ ...scene, useReferenceTrajectory: true }), actual, true)
+    const projection = getBuddhabrotProjection(scene.iterationFunction, scene.fractalType)
+    const quickTrace = createDeepTrajectory(scene, projection)
+    const exactTrace = createDeepTrajectory({ ...scene, directOnly: true }, projection)
+    // 軌道点の画素番号・順序を、端と整数画素の直近を含めて比較する。
+    const quickPath = new Int32Array(2 * (scene.maxIter + 1))
+    const exactPath = new Int32Array(quickPath.length)
+    for (const rx of [0, 1 / 377, 0.5 - Number.EPSILON, 0.5, 0.5 + Number.EPSILON, 1]) {
+      for (const ry of [0, 1 / 440, 0.5, 1]) {
+        const expected = exactTrace(exactPath, rx, ry, 2 * rx - 1, 2 * ry - 1)
+        assert.equal(quickTrace(quickPath, rx, ry, 2 * rx - 1, 2 * ry - 1), expected, scene.iterationFunction)
+        assert.deepEqual(quickPath.subarray(0, 2 * expected), exactPath.subarray(0, 2 * expected), scene.iterationFunction)
+      }
+    }
+  }
+  const pending = { ...opts, continuous: true, clockStep: 40 }
+  const stopped = await sample(pending, 0, (context) => context.self.onmessage({ data: { cmd: 'stop' } }))
+  assert.equal(stopped.waits.length, 1)
+  assert.ok(!stopped.progress.includes(opts.samples))
+  equalDensity(await sample({ ...opts, continuous: true }), await sample(opts), true)
+}
+console.log('PASS: deep Buddha/Anti fixed-point trajectory, density, band and continuous-stop parity')

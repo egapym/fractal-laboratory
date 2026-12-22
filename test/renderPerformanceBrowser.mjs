@@ -380,6 +380,12 @@ export const renderCases = {
   'history-lag-anti': { type: 'custom', expression: 'z*z+c+0.1*zDelay(n/2)', route: 'buddha', mode: 'antibuddha', optIn: true },
   'history-fixed-anti': { type: 'custom', expression: '0.5*z+0.125*zDelay(5)+c', route: 'buddha', mode: 'antibuddha', optIn: true },
   'history-anti-buddhabrot': { type: 'custom', expression: '0.5*z+0.125*zDelay(n/2)+c', route: 'buddha', mode: 'antibuddha', optIn: true },
+  // Continuous の比較に使った境界画角。有限の同じ乱数列で軌道・投影を個別計測する。
+  'deep-buddha-sample-boundary': { type: 'mandelbrot', route: 'buddha', deep: true, optIn: true,
+    viewportSize: [377, 440], maxIter: 1000, fixedScale: 80,
+    center: { x: -0.743643887037151, y: -0.13182590420533 },
+    fixedCenter: [-899010295637796494245888n, -159367739287868157198336n],
+    fixedZoom: 32000n << 80n, mixedTrajectories: true },
   'deep-anti-buddhabrot': { type: 'custom', expression: 'c', route: 'buddha', mode: 'antibuddha', center: { x: 1, y: 0 }, deep: true, optIn: true },
   'deep-period': { type: 'custom', route: 'period', center: { x: -1, y: 0 }, deep: true, optIn: true },
   newton: { type: 'custom', preset: 'Newton · Cube Roots of Unity' },
@@ -654,7 +660,8 @@ async function createDeepBuddhabrot(path, settings, device, spec) {
           }
           start += count
         }
-        if (hits !== (spec.rejected ? 0 : settings.samples * settings.maxIter) || (device && !accepted)) throw new Error('Missing projected samples')
+        if (spec.mixedTrajectories ? hits <= 0 : hits !== (spec.rejected ? 0 : settings.samples * settings.maxIter) || (device && !accepted))
+          throw new Error('Missing projected samples')
       } finally {
         if (!shared) batch?.dispose()
       }

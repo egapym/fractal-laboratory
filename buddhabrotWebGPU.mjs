@@ -232,6 +232,7 @@ export class BuddhabrotWebGPU {
     // 簡易 WGSL カーネルを組み立てる。
     // CPU 版と完全一致ではないが、GPU 側での加算処理を行える。
     let quadratic = true
+    let slowAutonomousOrbit = false
     let customWGSLIteration = null
     let historyRequirements = { zAt: [], zDelay: [], supportedOnGpu: true }
     let customIterationSupported =
@@ -240,6 +241,9 @@ export class BuddhabrotWebGPU {
       try {
         const parser = await import('./customFunctionParser.mjs')
         quadratic = parser.isQuadraticIteration(params.iterationFunction)
+        // 安価な多項式まで周期検査を加えると逆に遅くなる。軌道依存の超越関数を含む自律式に絞る。
+        slowAutonomousOrbit = parser.isAutonomousIteration(params.iterationFunction) &&
+          /\b(?:sin|cos|tan|sinh|cosh|tanh|exp|log)\s*\([^()]*\bz\b/i.test(params.iterationFunction)
         historyRequirements = parser.getIterationHistoryRequirements(params.iterationFunction, this.maxIter)
         if (!historyRequirements.supportedOnGpu) {
           throw new Error('GPU history exceeds the supported iteration count')
@@ -308,7 +312,7 @@ export class BuddhabrotWebGPU {
     const cacheOrbitDensity = params.mode === 'antibuddha' || params.mode === 'anti'
     const manySamples = (params.samples || this.samples) >= 32768
     const compactSamples = this.maxIter > 32 && manySamples &&
-      len <= maxGroups * 64 && len * 8 <= (device.limits?.maxStorageBufferBindingSize || 134217728)
+      len <= maxGroups * 64 && len * 4 <= (device.limits?.maxStorageBufferBindingSize || 134217728)
     const testMainBulbs = quadratic && !coordinateMask(false, params) && !cacheOrbitDensity && fractalType !== 'julia' && fractalType !== 'julia-custom' &&
       (params.z0Real ?? 0) === 0 && (params.z0Imag ?? 0) === 0 && Math.abs(params.escapeRadius ?? 4) >= 2
     // 色は軌道上のステップだけで決まる。多数のサンプルが共有する先頭部分を GPU 自身の丸めで求める。
@@ -345,11 +349,17 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
     // 非脱出を確定できる標本は通常なら棄却し、Anti なら全反復の密度を計算する。
     const diskTest = historyDiskTest(params.iterationFunction, historyRequirements, 'z', 'escapeRadiusSquared',
       cacheOrbitDensity ? 'iter = iterationLimit;' : 'continue;')
-    const escapePass = (limit) => `	    var escaped = false;
+    const escapePass = (limit) => {
+      const checksCycle = limit === 'iterationLimit' && compactSamples && !cacheOrbitDensity && !convergence &&
+        !customWGSLIteration.helpers && this.maxIter >= 256 && slowAutonomousOrbit
+      return `	    var escaped = false;
 	    var iter: u32 = 0u;
 ${historyDeclarations}
 ${historyInitialize}
 ${limit === 'iterationLimit' || !cacheOrbitDensity ? diskTest : ''}
+    ${checksCycle ? `var anchor = bitcast<vec2<u32>>(z);
+    var checkpoint = 16u;
+    var stride = 16u;` : ''}
     // カスタム式で反復する。式は vec2<f32> を返す必要がある
     loop {
       if (iter >= ${limit}) { break; }
@@ -365,8 +375,81 @@ ${historyAfter('iter')}
       }
       z = _tmp_iter;
       iter = iter + 1u;
+      ${checksCycle ? `if ((iter & 15u) == 0u) {
+        // 現在点の両成分がビット単位で一致した自律式だけが未脱出と確定できる。
+        let here = bitcast<vec2<u32>>(z);
+        if (all(here == anchor)) { break; }
+        if (iter == checkpoint) {
+          anchor = here;
+          stride = stride * 2u;
+          checkpoint = checkpoint + stride;
+        }
+      }` : ''}
     }
 `
+    }
+
+    const replay = `	  // 採用した軌道を z0 からたどり直す。
+    z = select(vec2<f32>(u.z0x, u.z0y), sample, (vec2u(u.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
+${historyReset}
+    ${perTrajectory ? 'let trajectoryColor = sampleColor(iter);' : ''}
+    if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
+      let pcoords0 = coordToIndex(sample.x, sample.y);
+      let fx0 = pcoords0.x;
+      let fy0 = pcoords0.y;
+      if (!(fx0 < 0.0 || fy0 < 0.0 || fx0 >= f32(u.width) || fy0 >= f32(u.height))) {
+        let px0 = u32(fx0);
+        let py0 = u32(fy0);
+        let idx0 = py0 * u.width + px0;
+        addDensity(idx0, ${perTrajectory ? 'trajectoryColor' : 'sampleColor(0u)'}.xyz);
+      }
+    }
+    // CPU と同様に採用した全点を再計算する。画素が重なっていても倍率によって動きが見えるため、後続の色を捨てない。
+    ${cacheOrbitDensity ? `
+    // 直近の2画素をローカルに保持する。静止・2画素間を移動する軌道でも量子化した色をすべて蓄積し、追い出し時と終了時だけアトミック加算する。
+    var cachedPixel0 = 0xffffffffu;
+    var cachedPixel1 = 0xffffffffu;
+    var cachedColor0 = vec3<u32>(0u);
+    var cachedColor1 = vec3<u32>(0u);
+    ` : ''}
+    for (var oi: u32 = 0u; oi < iter; oi = oi + 1u) {
+      // 一時変数へ評価してから妥当性を確認する
+      let n = f32(oi);
+${historyBefore('oi')}
+      ${wgslIterationStep(prepared.iteration, '_tmp_iter')}
+${historyAfter('oi')}
+      if (${outsideOrbit('_tmp_iter')}) {
+        // 脱出点は密度の累積対象から除く。
+        break;
+      }
+      z = _tmp_iter;
+      let pcoords = coordToIndex(z.x, z.y);
+      let fx_px = pcoords.x;
+      let fy_py = pcoords.y;
+      if (!(fx_px < 0.0 || fy_py < 0.0 || fx_px >= f32(u.width) || fy_py >= f32(u.height))) {
+        let px = u32(fx_px);
+        let py = u32(fy_py);
+        let idx = py * u.width + px;
+        let contribVec = ${perTrajectory ? 'trajectoryColor' : 'sampleColor(oi)'};
+        ${cacheOrbitDensity ? `
+        if (idx == cachedPixel0) {
+          accumulateLocal(idx, &cachedColor0, contribVec.xyz);
+        } else if (idx == cachedPixel1) {
+          accumulateLocal(idx, &cachedColor1, contribVec.xyz);
+        } else {
+          if (cachedPixel1 != 0xffffffffu) { addDensity(cachedPixel1, cachedColor1); }
+          cachedPixel1 = cachedPixel0;
+          cachedColor1 = cachedColor0;
+          cachedPixel0 = idx;
+          cachedColor0 = contribVec.xyz;
+        }
+        ` : 'addDensity(idx, contribVec.xyz);'}
+      }
+    }
+    ${cacheOrbitDensity ? `
+    if (cachedPixel0 != 0xffffffffu) { addDensity(cachedPixel0, cachedColor0); }
+    if (cachedPixel1 != 0xffffffffu) { addDensity(cachedPixel1, cachedColor1); }
+    ` : ''}`
 
     // customWGSLIteration を使って統一形式の WGSL カーネルを作る
     let wgsl
@@ -488,7 +571,7 @@ fn coordToIndex(x: f32, y: f32) -> vec2<f32> {
 ${compactSamples ? `
 @group(0) @binding(6) var<storage, read_write> sampleIds: array<u32>;
 @group(0) @binding(7) var<storage, read_write> sampleCounts: array<atomic<u32>>;
-override queueKind: u32 = 0u;
+
 @compute @workgroup_size(64)
 fn classify(@builtin(global_invocation_id) gid: vec3<u32>) {
   let id = gid.x + u.invocationOffset;
@@ -496,13 +579,13 @@ fn classify(@builtin(global_invocation_id) gid: vec3<u32>) {
 ${sampleCoordinates}
     ${testMainBulbs ? 'if (insideMainBulbs(c)) { continue; }' : ''}
 ${escapePass('min(32u, iterationLimit)')}
-  // 残ったサンプルは脱出までの長さでまとめ、密度への加算時に元の軌道をたどる。
+  // 短い軌道は脱出の選別と同じパスで投影する。未確定の軌道だけを再計算用キューに渡す。
   if (escaped || iter >= iterationLimit) {
+    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { continue; }
+    ${replay}
+  } else {
     let slot = atomicAdd(&sampleCounts[0], 1u);
     sampleIds[slot] = id;
-  } else {
-    let slot = atomicAdd(&sampleCounts[1], 1u);
-    sampleIds[u.width * u.height + slot] = id;
   }
   }
 }
@@ -512,8 +595,8 @@ ${escapePass('min(32u, iterationLimit)')}
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 ${compactSamples ? `
   let slot = gid.x + u.invocationOffset;
-  if (slot >= atomicLoad(&sampleCounts[queueKind])) { return; }
-  let id = sampleIds[slot + queueKind * u.width * u.height];
+  if (slot >= atomicLoad(&sampleCounts[0])) { return; }
+  let id = sampleIds[slot];
 ` : `
   let id = gid.x + u.invocationOffset;
   if (id >= min(u.invocations, u.invocationEnd)) { return; }
@@ -522,67 +605,8 @@ ${sampleCoordinates}
     ${testMainBulbs && !compactSamples ? 'if (insideMainBulbs(c)) { continue; }' : ''}
 ${escapePass('iterationLimit')}
 	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { continue; }
-	  // 採用した軌道を z0 からたどり直す。
-    z = select(vec2<f32>(u.z0x, u.z0y), sample, (vec2u(u.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
-${historyReset}
-    ${perTrajectory ? 'let trajectoryColor = sampleColor(iter);' : ''}
-    if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
-      let pcoords0 = coordToIndex(sample.x, sample.y);
-      let fx0 = pcoords0.x;
-      let fy0 = pcoords0.y;
-      if (!(fx0 < 0.0 || fy0 < 0.0 || fx0 >= f32(u.width) || fy0 >= f32(u.height))) {
-        let px0 = u32(fx0);
-        let py0 = u32(fy0);
-        let idx0 = py0 * u.width + px0;
-        addDensity(idx0, ${perTrajectory ? 'trajectoryColor' : 'sampleColor(0u)'}.xyz);
-      }
-    }
-    // CPU と同様に採用した全点を再計算する。画素が重なっていても倍率によって動きが見えるため、後続の色を捨てない。
-    ${cacheOrbitDensity ? `
-    // 直近の2画素をローカルに保持する。静止・2画素間を移動する軌道でも量子化した色をすべて蓄積し、追い出し時と終了時だけアトミック加算する。
-    var cachedPixel0 = 0xffffffffu;
-    var cachedPixel1 = 0xffffffffu;
-    var cachedColor0 = vec3<u32>(0u);
-    var cachedColor1 = vec3<u32>(0u);
-    ` : ''}
-    for (var oi: u32 = 0u; oi < iter; oi = oi + 1u) {
-      // 一時変数へ評価してから妥当性を確認する
-      let n = f32(oi);
-${historyBefore('oi')}
-      ${wgslIterationStep(prepared.iteration, '_tmp_iter')}
-${historyAfter('oi')}
-      if (${outsideOrbit('_tmp_iter')}) {
-        // 脱出点は密度の累積対象から除く。
-        break;
-      }
-      z = _tmp_iter;
-      let pcoords = coordToIndex(z.x, z.y);
-      let fx_px = pcoords.x;
-      let fy_py = pcoords.y;
-      if (!(fx_px < 0.0 || fy_py < 0.0 || fx_px >= f32(u.width) || fy_py >= f32(u.height))) {
-        let px = u32(fx_px);
-        let py = u32(fy_py);
-        let idx = py * u.width + px;
-        let contribVec = ${perTrajectory ? 'trajectoryColor' : 'sampleColor(oi)'};
-        ${cacheOrbitDensity ? `
-        if (idx == cachedPixel0) {
-          accumulateLocal(idx, &cachedColor0, contribVec.xyz);
-        } else if (idx == cachedPixel1) {
-          accumulateLocal(idx, &cachedColor1, contribVec.xyz);
-        } else {
-          if (cachedPixel1 != 0xffffffffu) { addDensity(cachedPixel1, cachedColor1); }
-          cachedPixel1 = cachedPixel0;
-          cachedColor1 = cachedColor0;
-          cachedPixel0 = idx;
-          cachedColor0 = contribVec.xyz;
-        }
-        ` : 'addDensity(idx, contribVec.xyz);'}
-      }
-    }
-    ${cacheOrbitDensity ? `
-    if (cachedPixel0 != 0xffffffffu) { addDensity(cachedPixel0, cachedColor0); }
-    if (cachedPixel1 != 0xffffffffu) { addDensity(cachedPixel1, cachedColor1); }
-    ` : ''}
+${replay}
+
   }
 }
 `

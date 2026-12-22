@@ -1,12 +1,20 @@
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { fixedFormula } from './customFixedFormula.mjs'
 import { fixedEscapeCheck } from './customFixedMath.mjs'
-import { getParsedIteration, isAutonomousIteration } from './customFunctionParser.mjs'
+import { getParsedIteration, getQuadraticOrbitVariant, isAutonomousIteration } from './customFunctionParser.mjs'
 import { createOrbitBatch } from './customOrbitGpu.mjs'
 import { FxP, fromJSON, toNumber } from './fxp.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
-// 取得領域と投影領域は独立している。画素番号が確定するまでは絶対座標を Number に戻さない。
+// 区間全体で同じ画素・画面外に入る場合だけ確定する。未確定は -2。
+function boundedPixel(value, error, size) {
+  const low = value - error, high = value + error
+  if (high < 0 || low >= size) return -1
+  const pixel = Math.floor(low)
+  return low >= 0 && high < size && pixel === Math.floor(high) ? pixel : -2
+}
+
+// 取得領域と投影領域は独立している。固定小数点を基準に、誤差内で変わらない画素だけを倍精度で確定する。
 export function createDeepTrajectory(opts, projection) {
   const { width, height, maxIter, fixedView, fixedSampling, juliaFixed } = opts
   const precision =
@@ -35,7 +43,8 @@ export function createDeepTrajectory(opts, projection) {
     ? [fixed(juliaFixed[0]), -fixed(juliaFixed[1])]
     : [opts.juliaRe ?? 0, opts.juliaIm ?? 0].map(literal)
   const initial = [opts.z0Real ?? 0, opts.z0Imag ?? 0].map(literal)
-  const escapes = fixedEscapeCheck(convergence ? null : math.abs(literal(opts.escapeRadius ?? 4)))
+  const radius = convergence ? null : math.abs(literal(opts.escapeRadius ?? 4))
+  const escapes = fixedEscapeCheck(radius)
   const limit = literal(1e20), min = -limit
   const outside = ([x, y]) => x <= min || x >= limit || y <= min || y >= limit || escapes(x, y)
   const [xx, xy, yx, yy, tx, ty] = [
@@ -52,18 +61,31 @@ export function createDeepTrajectory(opts, projection) {
   const shiftY = (span * BigInt(height)) / 2n
   const right = span * BigInt(width)
   const bottom = span * BigInt(height)
-  function project(points, n, [x, y], reference = false) {
+  // 正確に画面内へ入る整数範囲を先に求める。範囲外の点の座標積・除算を省く。
+  const shift = BigInt(2 * precision + 2)
+  const validProjection = scale > 0n && height > 0
+  const realLow = validProjection ? display[0] - shiftX / scale : 0n
+  const realHigh = validProjection ? display[0] + (shiftX - 1n) / scale : 0n
+  const imagLow = validProjection ? -display[1] - (shiftY - 1n) / scale : 0n
+  const imagHigh = validProjection ? -display[1] + shiftY / scale : 0n
+  function project(points, n, x, y, reference = false) {
     if (!projection.identity) [x, y] = [mul(xx, x) + mul(xy, y) + tx, mul(yx, x) + mul(yy, y) + ty]
-    const u = shiftX + (x - display[0]) * scale
-    const v = shiftY - (y + display[1]) * scale
-    if (reference) {
-      points[n * 2] = toNumber(u, 2 * precision + 2)
-      points[n * 2 + 1] = toNumber(v, 2 * precision + 2)
+    if (reference || !validProjection) {
+      const u = shiftX + (x - display[0]) * scale
+      const v = shiftY - (y + display[1]) * scale
+      points[n * 2] = reference ? toNumber(u, 2 * precision + 2) : u < 0n || u >= right ? -1 : Number(u / span)
+      points[n * 2 + 1] = reference ? toNumber(v, 2 * precision + 2) : v < 0n || v >= bottom ? -1 : Number(v / span)
       return
     }
-    // 深い倍率の画面外座標は Int32 に格納すると表示域へ折り返すため、除算前に判定する。
-    points[n * 2] = u < 0n || u >= right ? -1 : Number(u / span)
-    points[n * 2 + 1] = v < 0n || v >= bottom ? -1 : Number(v / span)
+    // 範囲内の座標は非負なので、2 の冪での切り捨て除算と右シフトが一致する。
+    points[n * 2] = x < realLow || x > realHigh ? -1 : Number((shiftX + (x - display[0]) * scale) >> shift)
+    points[n * 2 + 1] = y < imagLow || y > imagHigh ? -1 : Number((shiftY - (y + display[1]) * scale) >> shift)
+  }
+
+  const trajectory = []
+  function renderTrajectory(points, count) {
+    for (let i = 0; i < count; i++) project(points, i, trajectory[2 * i], trajectory[2 * i + 1])
+    return count
   }
 
   function repeatPoint(points, count, end) {
@@ -75,9 +97,9 @@ export function createDeepTrajectory(opts, projection) {
     return count
   }
 
-  function trace(points, randomX, randomY, dx, dy) {
-    const x = source[0] + (opts.samplingRadius ? literal(dx) : mul(half, literal(2 * randomX - 1)))
-    const y = -source[1] + (opts.samplingRadius ? literal(dy) : mul(vertical, literal(1 - 2 * randomY)))
+  const sampleX = (random, dx) => source[0] + (opts.samplingRadius ? literal(dx) : mul(half, literal(2 * random - 1)))
+  const sampleY = (random, dy) => -source[1] + (opts.samplingRadius ? literal(dy) : mul(vertical, literal(1 - 2 * random)))
+  function direct(points, x, y) {
     const frame = {
       c: [mask & 1 ? fixedC[0] : x, mask & 2 ? fixedC[1] : y],
       z: [mask & 4 ? x : initial[0], mask & 8 ? y : initial[1]],
@@ -86,24 +108,149 @@ export function createDeepTrajectory(opts, projection) {
     }
     if (outside(frame.z)) return 0
     let count = 0
-    if (isJulia) project(points, count++, frame.z)
+    if (isJulia) {
+      trajectory[0] = frame.z[0]
+      trajectory[1] = frame.z[1]
+      count = 1
+    }
     for (; frame.n < maxIter; frame.n++) {
       const z = evaluate(frame)
-      if (!z || outside(z)) return opts.mode === 'antibuddha' ? 0 : count
-      project(points, count++, z)
+      if (!z || outside(z)) return opts.mode === 'antibuddha' ? 0 : renderTrajectory(points, count)
+      trajectory[2 * count] = z[0]
+      trajectory[2 * count + 1] = z[1]
+      count++
       if (stationary || (autonomous && z[0] === frame.z[0] && z[1] === frame.z[1])) {
         // 固定点の残りの訪問も同じ回数・順序でヒストグラムへ渡す。
         if (opts.mode !== 'antibuddha') return 0
+        renderTrajectory(points, count)
         return repeatPoint(points, count, count + maxIter - frame.n - 1)
       }
       frame.z = z
     }
-    return opts.mode === 'antibuddha' ? count : 0
+    return opts.mode === 'antibuddha' ? renderTrajectory(points, count) : 0
+  }
+
+  // 既知の二次式は同じ固定小数点の乗算・切り捨てを使い、脱出判定に平方を共用する。
+  // Tricorn は先に共役してから積を丸める。通常式・実虚折り返しでは倍化してから積を丸める。
+  const bits = BigInt(precision)
+  const kind = getQuadraticOrbitVariant(formula)
+  const cross =
+    kind === 'mandelbrot' ? (x, y) => (2n * x * y) >> bits :
+    kind === 'tricorn' ? (x, y) => ((x * -y) >> bits) * 2n :
+    kind === 'burning_ship' ? (x, y) => (2n * math.abs(x) * math.abs(y)) >> bits :
+    kind === 'burning_ship_conjugate' ? (x, y) => -((2n * math.abs(x) * math.abs(y)) >> bits) : null
+  const quadratic = cross && radius !== null && radius <= 64n * unit && Number.isSafeInteger(maxIter) && maxIter >= 0
+  const squareRadius = quadratic ? radius * radius : 0n
+  const anti = opts.mode === 'antibuddha'
+  const pixelScale = toNumber(scale, precision + 2)
+  const displayR = toNumber(display[0], precision)
+  const displayI = toNumber(display[1], precision)
+  const attemptBound = !opts.directOnly && quadratic && projection.identity && validProjection && precision <= 480 &&
+    pixelScale > 0 && pixelScale <= 2 ** 38 && width <= 2 ** 20 && height <= 2 ** 20 &&
+    Math.abs(displayR) < 8 && Math.abs(displayI) < 8
+  const unit8 = unit * 8n
+  const bailout = quadratic ? toNumber(squareRadius, precision * 2) : 0
+  // IEEE 754 の基本演算、固定座標の変換、固定小数点の積の切り捨てを覆う余裕。
+  // 許可範囲では座標は ±8 以内、反復中は脱出半径64以内、固定側の量子は最大 2^-192。
+  const rounding = 16 * Number.EPSILON
+  function bounded(points, cr, ci, zr, zi) {
+    if (!attemptBound || cr <= -unit8 || cr >= unit8 || ci <= -unit8 || ci >= unit8 ||
+      zr <= -unit8 || zr >= unit8 || zi <= -unit8 || zi >= unit8) return -1
+    let x = toNumber(zr, precision), y = toNumber(zi, precision)
+    const a = toNumber(cr, precision), b = toNumber(ci, precision)
+    const cSize = 1 + Math.abs(a) + Math.abs(b)
+    const cError = rounding * cSize
+    let error = rounding * (1 + Math.abs(x) + Math.abs(y)), count = 0
+    let uncertainProjection = false
+    for (let n = 0; n <= maxIter; n++) {
+      if (!(error < 0.05)) return -1
+      const xx = x * x, yy = y * y
+      const q = xx + yy
+      // sqrt 自体の精度には依存せず、平方を比較してノルムの上界であることを検証する。
+      const magnitude = q < 1e-24 ? 1e-11 : Math.sqrt(q) * (1 + rounding)
+      if (!(magnitude * magnitude >= q * (1 + 4 * Number.EPSILON))) return -1
+      // (z+δ)²-z²=2zδ+δ²。共役・絶対値の折り返しは誤差を増幅しない。
+      const drift = (2 * magnitude + error) * error * (1 + rounding)
+      const qError = drift + rounding * (1 + q + bailout)
+      const diff = q - bailout
+      if (Math.abs(diff) <= qError) return -1
+      if (diff > 0) return anti ? 0 : uncertainProjection ? -1 : count
+      if (n || isJulia) {
+        if (!uncertainProjection) {
+          const u = width / 2 + (x - displayR) * pixelScale
+          const v = height / 2 - (y + displayI) * pixelScale
+          // 桁落ちする中心座標との差も、座標の絶対誤差を先に囲ってから画素へ変換する。
+          const guard = (error + rounding * (4 + magnitude + Math.abs(displayR) + Math.abs(displayI))) *
+            pixelScale * (1 + rounding) + rounding * (width + height + 1)
+          const xPixel = boundedPixel(u, guard, width)
+          const yPixel = boundedPixel(v, guard, height)
+          if (xPixel === -2 || yPixel === -2) uncertainProjection = true
+          points[2 * count] = xPixel
+          points[2 * count + 1] = yPixel
+        }
+        count++
+      }
+      if (n === maxIter) break
+      error = (drift + cError + rounding * (cSize + q)) * (1 + rounding)
+      y = (kind === 'tricorn' ? -2 * x * y : kind === 'mandelbrot' ? 2 * x * y :
+        (kind === 'burning_ship' ? 2 : -2) * Math.abs(x) * Math.abs(y)) + b
+      x = xx - yy + a
+    }
+    return anti ? uncertainProjection ? -1 : count : 0
+  }
+  function trace(points, randomX, randomY, dx, dy) {
+    const x = sampleX(randomX, dx)
+    const y = sampleY(randomY, dy)
+    if (!quadratic) return direct(points, x, y)
+    const cr = mask & 1 ? fixedC[0] : x
+    const ci = mask & 2 ? fixedC[1] : y
+    let zr = mask & 4 ? x : initial[0]
+    let zi = mask & 8 ? y : initial[1]
+    if (cr <= min || cr >= limit || ci <= min || ci >= limit || zr <= min || zr >= limit || zi <= min || zi >= limit)
+      return direct(points, x, y)
+    const predictedLength = bounded(points, cr, ci, zr, zi)
+    if (predictedLength >= 0) return predictedLength
+    let count = 0
+    let anchorR = zr, anchorI = zi, anchorAt = 0, span = 8
+    for (let n = 0; n <= maxIter; n++) {
+      const rr = zr * zr
+      const ii = zi * zi
+      if (rr + ii > squareRadius) return anti ? 0 : renderTrajectory(points, count)
+      if (n || isJulia) {
+        trajectory[2 * count] = zr
+        trajectory[2 * count + 1] = zi
+        count++
+      }
+      if (n === maxIter) break
+      if (n && (n & 7) === 0) {
+        const cycle = n - anchorAt
+        // 同じ c に対して両成分が完全一致したときだけ残りの周期を共用する。
+        if (zr === anchorR && zi === anchorI) {
+          if (!anti) return 0
+          renderTrajectory(points, count)
+          const end = count + maxIter - n
+          for (; count < end; count++) {
+            points[count * 2] = points[(count - cycle) * 2]
+            points[count * 2 + 1] = points[(count - cycle) * 2 + 1]
+          }
+          return count
+        }
+        if (cycle === span) {
+          anchorR = zr
+          anchorI = zi
+          anchorAt = n
+          span *= 2
+        }
+      }
+      zi = cross(zr, zi) + ci
+      zr = (rr >> bits) - (ii >> bits) + cr
+    }
+    return anti ? renderTrajectory(points, count) : 0
   }
 
   // 取得範囲の中心からの変位のみを GPU に送り、投影の基準位置を固定小数点で一度だけ求める。
   trace.prepareGpu = async (device, stopped) => {
-    if (!sampling || opts.samplingRadius || stopped()) return null
+    if (opts.directOnly || !sampling || opts.samplingRadius || stopped()) return null
     const requiredPrecision = fromJSON(sampling.zoom).bits() + Math.ceil(Math.log2(width)) + 5
     if (requiredPrecision > MAX_DELTA_BITS || maxIter > 100000) return null
     const edge = (sign) => [
@@ -129,7 +276,7 @@ export function createDeepTrajectory(opts, projection) {
     const reference = new Float64Array(2 * (task.maxIter + 1))
     let recorded = 0
     const record = (n, _x, _y, z) => {
-      project(reference, n, z, true)
+      project(reference, n, z[0], z[1], true)
       recorded++
     }
     // 参照軌道の固定小数点座標を計算した時点で投影する。倍精度からの再構築や同じ式の再評価は不要。

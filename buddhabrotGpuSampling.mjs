@@ -1,6 +1,6 @@
 /** Fractal Laboratory プロジェクトの一部。ライセンスは GPL-3.0。 */
-// 高速・低速キューには元のサンプル ID を入れ、乱数座標を再生成しない。
-// 再計算は n、zAt、zDelay の履歴を含む元の状態から始める。
+// 未確定の軌道は元のサンプル ID をキューに残す。
+// 再計算には同じ乱数列を使い、n、zAt、zDelay の履歴も元の状態から始める。
 export function createGpuSamplingPipelines(device, code, buffers, capacity, compact, highBuffers = [], colorCount = 0) {
   let ids, counts, colors
   const destroy = () => {
@@ -10,10 +10,10 @@ export function createGpuSamplingPipelines(device, code, buffers, capacity, comp
   }
   try {
     if (compact) {
-      ids = device.createBuffer({ label: 'Buddhabrot sample IDs', size: capacity * 8, usage: GPUBufferUsage.STORAGE })
+      ids = device.createBuffer({ label: 'Buddhabrot sample IDs', size: capacity * 4, usage: GPUBufferUsage.STORAGE })
       counts = device.createBuffer({
         label: 'Buddhabrot sample counts',
-        size: 8,
+        size: 4,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       })
     }
@@ -35,9 +35,8 @@ export function createGpuSamplingPipelines(device, code, buffers, capacity, comp
     ]) : null
     const passes = compact
       ? [
-          makePass('classify', {}, [entries[0], entries[6], entries[7]]),
-          makePass('main', { queueKind: 0 }),
-          makePass('main', { queueKind: 1 }),
+          makePass('classify', {}),
+          makePass('main', {}),
         ]
       : [makePass('main', {})]
     return { passes, counts, prepareColors, destroy }
