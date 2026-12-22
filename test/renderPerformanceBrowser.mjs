@@ -183,6 +183,17 @@ export const renderCases = {
     expression: 'iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)', maxIter: 1000 },
   'deep-core-fold': { ...fixedBenchView(10, 12, 100), type: 'custom',
     expression: '(Re(z) - i*|Im(z)|)^2 + c', maxIter: 1000 },
+  'deep-special-magnitude-cold': { ...fixedBenchView(10, 40, 350), type: 'custom', movingCenter: true,
+    expression: '0.5*z+0.01*|z|*(1+i)+c+0.00001*n', maxIter: 1000 },
+  'deep-special-sqrt-julia-cold': { ...fixedBenchView(10, 40, 100), type: 'julia-custom', movingCenter: true,
+    expression: '0.1*sqrt(z+2)+c+0.00001*n', juliaRe: 0.1, juliaIm: 0.2, maxIter: 240 },
+  'deep-special-zeta-precision': { ...fixedBenchView(10, 10, 350), type: 'custom', coldPrecision: true,
+    expression: '0.1*zeta(c+2)+2*z+c', maxIter: 48 },
+  'deep-special-zeta-julia-precision': { ...fixedBenchView(10, 10, 350), type: 'julia-custom', coldPrecision: true,
+    expression: '0.1*zeta(c+2)+2*z+c', juliaRe: 0.1, juliaIm: 0.2, maxIter: 48 },
+  'deep-special-gamma-precision': { ...fixedBenchView(10, 10, 500), type: 'custom', coldPrecision: true,
+    expression: '0.02*(c+2)!+2*z+c', maxIter: 48 },
+  'deep-special-mandelbrot-control': { ...fixedBenchView(10, 10, 350), route: 'mandelbrot', maxIter: 48 },
   'deep-core-mandelbrot-control': { ...fixedBenchView(10, 40, 100), route: 'mandelbrot', maxIter: 1000 },
   'deep-core-direct-history': { ...fixedBenchView(10, 40, 350), type: 'custom', directOnly: true,
     expression: '0.5*z+c+0.125*zDelay(n/2)', viewportSize: [25, 14], maxIter: 112 },
@@ -621,7 +632,15 @@ async function createRenderer(variant, spec, settings, device) {
   if (spec.fixedCenter) Object.assign(task, fixedZoomFrame(spec, width, height, fxp.FxP))
   // 対ごとに同じ量だけ中心をずらす。極小の移動量は Number を経由しない。
   function frameAt(trial) {
-    if (!spec.movingCenter || !trial) return task
+    if (!trial) return task
+    if (spec.coldPrecision) {
+      // 同じ画角で必要な桁だけを変え、式の高精度前計算をキャッシュなしで計る。
+      const precision = task.precision + trial
+      return { ...task, precision,
+        frameTopLeft: task.frameTopLeft.map(coord => coord.withScale(precision)),
+        frameBottomRight: task.frameBottomRight.map(coord => coord.withScale(precision)) }
+    }
+    if (!spec.movingCenter) return task
     const offset = BigInt(trial) << BigInt(task.precision - (spec.shiftBits ?? 16))
     const shift = ([x, y]) => [new fxp.FxP(x.bigInt + offset, x.scale), y]
     return { ...task, frameTopLeft: shift(task.frameTopLeft), frameBottomRight: shift(task.frameBottomRight) }
@@ -754,6 +773,7 @@ async function createRenderer(variant, spec, settings, device) {
 async function compareCase(name, config, timer) {
   const spec = renderCases[name]
   const settings = settingsFor(spec, config.backend === 'cpu', config.workload, config.maxIter)
+  if (spec.coldPrecision) settings.precisionStepBits = 1
   if (spec.movingCenter) {
     settings.centerRealStepBits = spec.shiftBits ?? 16
     settings.centerRealStep = 2 ** -settings.centerRealStepBits || null

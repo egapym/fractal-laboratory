@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { borrowDeepGpuScratch } from '../customDeepGpuScratch.mjs'
 import { CustomDeepZoom, canPerturbOnGpu, needsCustomDeepZoom } from '../customDeepZoom.mjs'
@@ -188,6 +189,42 @@ test('双曲線関数は正負の指数を別々に計算したときと同じ�
       }
     }
     assert.throws(() => functions['Math.sinh'](-BigInt(bits + 1026) * ln2), RangeError)
+  }
+})
+
+test('高精度の平方根は軸上と完全平方の前後を厳密に切り捨てる', () => {
+  const { magnitude } = fixedMath(256)
+  for (const size of [1, 23, 63, 64, 65, 127, 128, 256, 661, 1153]) {
+    const k = (1n << BigInt(size)) + 1n
+    assert.equal(magnitude([3n * k, 4n * k]), 5n * k)
+    assert.equal(magnitude([0n, -k]), k)
+    assert.equal(magnitude([-k, 0n]), k)
+    for (const offset of [-1n, 1n]) {
+      const x = 3n * k, y = 4n * k + offset
+      const squared = x * x + y * y
+      const root = magnitude([x, -y])
+      assert.ok(root * root <= squared && squared < (root + 1n) ** 2n)
+    }
+  }
+})
+
+test('ゼータと階乗は係数表の再利用や項数切り替え後も既存の固定小数点の全桁を保つ', () => {
+  const references = new Map([
+    [128, '14f9c74218fee3c844551c81bd57780ff4a9608382ec8ef8ca903eacd828ba84'],
+    [1024, 'd9a328956906cd4703b8577507651dd192d1516d7a9f84dfb3a33326395b4e98'],
+    [1300, 'd09e209297aacddc48144652e74a0dc7067dc61ca7a8068d1fd973b884b08b20'],
+    [1760, '9474a5e45e43bcf1e91d964db1ad70917d08f9c4c334d156f906de914d77c3e7'],
+  ])
+  // 正・反射側、軸付近、旧 256 項の前後と、キャッシュ上限外を含む変更前の値。
+  for (const bits of [128, 1024, 1300, 1760, 128]) {
+    const { math } = fixedFormula('zeta(z)+(z)!', bits)
+    const values = []
+    for (const [x, y] of [['2.125', '0.3125'], ['-0.625', '0.21875'], ['-1.125', '-0.171875'], ['0.875', '0'], ['0', '0.3125']]) {
+      const z = [math.literal(x), math.literal(y)]
+      values.push(...math.functions.complexFactorial(z), ...math.functions.complexZeta(z))
+    }
+    const digest = createHash('sha256').update(values.join(',')).digest('hex')
+    assert.equal(digest, references.get(bits))
   }
 })
 

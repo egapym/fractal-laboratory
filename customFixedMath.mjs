@@ -44,7 +44,15 @@ export function fixedMath(precision) {
   }
   function integerSqrt(value) {
     if (value === 0n) return 0n
-    let root = 1n << BigInt(Math.ceil(value.toString(2).length / 2))
+    const size = value.toString(2).length
+    let root = 1n << BigInt(Math.ceil(size / 2))
+    if (size >= 128 && value > 0n) {
+      // 上位 51～52 ビットから初期値だけを求め、整数の平方で上界を検証する。
+      const shift = BigInt(Math.ceil((size - 52) / 2))
+      const top = Number(value >> (2n * shift))
+      const estimate = BigInt(Math.floor(Math.sqrt(top)) + 1) << shift
+      if (estimate * estimate >= value) root = estimate
+    }
     for (;;) {
       const next = (root + value / root) / 2n
       if (next >= root) return root
@@ -69,6 +77,7 @@ export function fixedMath(precision) {
     return piValue
   }
   function log(x) {
+    if (x === unit) return 0n
     if (x <= 0n) throw new RangeError('log')
     const e = BigInt(x.toString(2).length - 1) - bits
     const v = x >> e
@@ -76,6 +85,7 @@ export function fixedMath(precision) {
     return 2n * series(div(v - unit, v + unit), false) + e * logTwo
   }
   function exp(x) {
+    if (x === 0n) return unit
     logTwo ??= 2n * series(unit / 3n, false)
     const e = -logTwo < x && x < logTwo ? 0n : x / logTwo
     if (e > bits + 1024n) throw new RangeError('exp')
@@ -92,6 +102,7 @@ export function fixedMath(precision) {
   // ±x の指数を同時に求める。縮約と各項の除算はゼロ方向に丸めるため、
   // 符号を反転した級数と奇数次の項だけ符号が異なる。
   function hyperbolicPair(x) {
+    if (x === 0n) return [unit, 0n]
     logTwo ??= 2n * series(unit / 3n, false)
     const e = x / logTwo
     if (abs(e) > bits + 1024n) throw new RangeError('exp')
@@ -107,6 +118,7 @@ export function fixedMath(precision) {
     return [(p + q) / 2n, (p - q) / 2n]
   }
   function sincos(x) {
+    if (x === 0n) return [unit, 0n]
     const half = pi() / 2n
     const turns = -half < x && x < half ? 0n : x / half
     const r = turns === 0n ? x : x - turns * half
@@ -128,14 +140,15 @@ export function fixedMath(precision) {
     ][quadrant]
   }
   function arg([x, y]) {
-    if (x === 0n) return y === 0n ? 0n : y < 0n ? -pi() / 2n : pi() / 2n
+    if (y === 0n) return x < 0n ? pi() : 0n
+    if (x === 0n) return y < 0n ? -pi() / 2n : pi() / 2n
     const r = integerSqrt(x * x + y * y)
     const t = div(abs(y), abs(x) + r)
     let angle = 4n * series(div(t, unit + sqrt(unit + mul(t, t))), true)
     if (x < 0n) angle = pi() - angle
     return y < 0n ? -angle : angle
   }
-  const magnitude = ([x, y]) => integerSqrt(x * x + y * y)
+  const magnitude = ([x, y]) => x === 0n ? abs(y) : y === 0n ? abs(x) : integerSqrt(x * x + y * y)
   const polar = (radius, angle) => sincos(angle).map((v) => mul(radius, v))
   const exponential = ([x, y]) => polar(exp(x), y)
   const logarithm = (z) => [log(magnitude(z)), arg(z)]

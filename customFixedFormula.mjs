@@ -11,31 +11,42 @@ import {
 } from './formulaForms.mjs'
 import { parseExprFromString } from './wgslCompiler.mjs'
 
-// 特殊関数は参照精度に応じて項数を増やす。ベルヌーイ数は正接数から整数演算で求める。
+// Brent–Harvey の三項漸化式。正接数には描画精度が混ざっていないため、小さい表は式をまたいで再利用する。
+const TANGENT_CACHE_LIMIT = 384
+let tangentCache = [0n, 1n]
+function tangentNumbers(order) {
+  if (order < tangentCache.length) return tangentCache
+  const tangent = [0n, 1n]
+  for (let k = 2; k <= order; k++) tangent.push(tangent[k - 1] * BigInt(k - 1))
+  for (let k = 2; k <= order; k++) {
+    tangent[k] *= 2n
+    for (let j = k + 1, offset = 1n; j <= order; j++, offset++)
+      tangent[j] = offset * tangent[j - 1] + (offset + 2n) * tangent[j]
+  }
+  if (order <= TANGENT_CACHE_LIMIT) tangentCache = tangent
+  return tangent
+}
+
+// 特殊関数は参照精度に応じて項数を増やす。ベルヌーイ係数の丸め方は旧実装と同じ。
 function specialFunctions(m) {
   const { unit, real, one, functions: f, add, sub, product, divide, integer, abs, log, pi, check } = m
   const order = Math.ceil(Number(m.bits) / 5) + 4
-  const tangent = [0n, 1n]
+  const tangent = tangentNumbers(order)
   const coefficients = []
   let factorial = 1n
   for (let k = 1; k <= order; k++) {
     const n = BigInt(2 * k)
-    if (k > 1) {
-      let choose = 1n,
-        total = 0n
-      for (let j = 1n; j < n - 1n; j++) {
-        choose = (choose * (n - 1n - j)) / j
-        if (j % 2n) total += choose * tangent[Number((j + 1n) / 2n)] * tangent[k - Number((j + 1n) / 2n)]
-      }
-      tangent.push(total)
-    }
     factorial *= n * (n - 1n)
     const two = 1n << n
     const bernoulli = ((k % 2 ? 1n : -1n) * unit * n * tangent[k]) / (two * (two - 1n))
-    coefficients.push({ gamma: bernoulli / (n * (n - 1n)), bernoulli, factorial })
+    coefficients.push({
+      gamma: bernoulli / (n * (n - 1n)), bernoulli, divisor: unit * factorial,
+      odd: real(2 * k - 1), even: real(2 * k),
+    })
   }
   const logs = []
   const logInt = (k) => (logs[k] ??= log(integer(k)))
+  let logTwoPi
   function gamma(z) {
     if (z[0] < 0n) {
       const angle = product(z, [pi(), 0n])
@@ -47,10 +58,11 @@ function specialFunctions(m) {
       z = add(z, one)
     }
     const value = sub(product(sub(z, [unit / 2n, 0n]), f.complexLog(z)), z)
-    value[0] += log(2n * pi()) / 2n
+    value[0] += (logTwoPi ??= log(2n * pi())) / 2n
     let correction = m.zero
+    const square = product(z, z)
     for (let i = order - 1; i >= 0; i--) {
-      correction = add([coefficients[i].gamma, 0n], divide(correction, product(z, z)))
+      correction = add([coefficients[i].gamma, 0n], divide(correction, square))
     }
     // 大きな中間値で指数が飽和しないよう、対数のまま補正する。
     return f.complexExp(sub(add(value, divide(correction, z)), f.complexLog(scale)))
@@ -74,12 +86,13 @@ function specialFunctions(m) {
   function zeta(s) {
     if (s[0] < 0n) {
       if (!s[1] && s[0] % (2n * unit) === 0n) return m.zero
-      const factor = f.complexExp(product(s, [log(2n * pi()), 0n]))
+      const factor = f.complexExp(product(s, [logTwoPi ??= log(2n * pi()), 0n]))
       const sine = f.complexSin(product(s, [pi() / 2n, 0n]))
       return divide(product(product(factor, sine), product(gamma(sub(one, s)), zeta(sub(one, s)))), [pi(), 0n])
     }
     const count = Math.min(2048, order + Number(abs(s[1]) / unit))
-    const cache = count <= 256
+    // 256 項付近で軸の再利用を一斉に捨てない。各軸 3 行の各成分は最大で約 2^19 ビット分まで。
+    const cache = count <= 512 && count * Number(m.bits) <= 2 ** 19
     const magnitude = cache && magnitudes(s[0]), angle = cache && angles(s[1])
     const term = (k) => {
       if (!cache) return f.complexExp(product(s, [-logInt(k), 0n]))
@@ -91,15 +104,15 @@ function specialFunctions(m) {
     for (let k = 1; k < count; k++) sum = add(sum, term(k))
     let tail = add([unit / 2n, 0n], divide(real(count), sub(s, one)))
     // 分母が正の実整数なら、固定小数点の各成分をそのまま整数除算できる。
-    const divisor = BigInt(count), squared = divisor * divisor
-    let rising = [s[0] / divisor, s[1] / divisor]
+    const countInt = BigInt(count), squared = countInt * countInt
+    let rising = [s[0] / countInt, s[1] / countInt]
     for (let k = 0; k < order; k++) {
-      const { bernoulli, factorial } = coefficients[k]
+      const { bernoulli, divisor, odd, even } = coefficients[k]
       tail = add(
         tail,
-        rising.map((x) => (x * bernoulli) / (unit * factorial)),
+        rising.map((x) => (x * bernoulli) / divisor),
       )
-      const next = product(product(rising, add(s, real(2 * k + 1))), add(s, real(2 * k + 2)))
+      const next = product(product(rising, add(s, odd)), add(s, even))
       rising = check([next[0] / squared, next[1] / squared])
     }
     return add(sum, product(term(count), tail))

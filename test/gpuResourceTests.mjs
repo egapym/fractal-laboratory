@@ -2,6 +2,7 @@ import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
+import { isConvergenceIteration } from '../customFunctionParser.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
 import { getPalette, initPallet } from '../palette.js'
 import { OrbitTrapWebGPU } from '../orbitTrapBitmapWebGPU.mjs'
@@ -126,7 +127,7 @@ async function checkCustomDeepZoom(device) {
     }
   }
   // 特殊関数を含む中間倍率の経路も、全画面を CPU に戻さず描く。
-  for (const iterationFunction of ['zeta(c)+z', '0.5*(z+0.5)!+c', 'converge(z+c,z-(z^3-1)/(3*z^2),z^3-1,1e-5)']) {
+  for (const iterationFunction of ['zeta(c)+z', '0.5*(z+0.5)!+c']) {
     const corner = sign => [new fxp.FxP(unit/10n + sign*unit/500000n, precision), new fxp.FxP(-2n*unit/5n + sign*unit/500000n, precision)]
     const task = { ...scene, w: 80, h: 64, frameWidth: 80, frameHeight: 64,
       iterationFunction, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), maxIter: 64,
@@ -139,11 +140,36 @@ async function checkCustomDeepZoom(device) {
       assert((actual.values[y*task.w+x] === 2) === (expected[0] === 2), iterationFunction + ' classification')
     }
   }
+  // 中間倍率で収束条件を共有できない画角では、f32 から再開せず CPU へ戻す。
+  // 同じ式でも収束域の内部に局所モデルを作れれば WebGPU を使い続けられる。
+  const newton = 'converge(z+c,z-(z^3-1)/(3*z^2),z^3-1,1e-5)'
+  const medium = sign => [
+    new fxp.FxP(unit / 10n + sign * unit / 500000n, precision),
+    new fxp.FxP(-2n * unit / 5n + sign * unit / 500000n, precision),
+  ]
+  const unsafe = { ...scene, w: 80, h: 64, frameWidth: 80, frameHeight: 64, iterationFunction: newton,
+    frameTopLeft: medium(-1n), frameBottomRight: medium(1n), maxIter: 64, requiredPrecision: 32, supersampling: 0 }
+  assert((await renderCustomDeepGpu(device, unsafe, stopped)).customCpuFallback, 'Uncertain Newton frame did not fall back')
+  const interior = sign => [
+    new fxp.FxP(71n * unit / 100n + sign * half, precision),
+    new fxp.FxP(-32n * unit / 100n + sign * half, precision),
+  ]
+  const safe = { ...unsafe, frameTopLeft: interior(-1n), frameBottomRight: interior(1n), requiredPrecision: 162 }
+  const safeDeep = new CustomDeepZoom({ ...safe, directOnly: true }, stopped)
+  const safeExpected = cpu.renderDeepSamples(safe, (x, y) => safeDeep.direct(x, y))
+  const safeActual = await renderCustomDeepGpu(device, safe, stopped)
+  for (const key of ['values', 'signs', 'smooth']) {
+    assert(safeExpected[key].every((value, i) => value === safeActual[key]?.[i]), 'Newton basin interior ' + key)
+  }
   for (const { expr } of functionPresets) {
     const task = { ...scene, iterationFunction: expr }
     const deep = new CustomDeepZoom(task, stopped)
     const expected = cpu.renderDeepSamples(task, (x, y) => deep.direct(x, y))
     const result = await renderCustomDeepGpu(device, task, stopped)
+    if (isConvergenceIteration(expr) && !new CustomDeepZoom(task, stopped, true).references.length) {
+      assert(result.customCpuFallback, expr + ' missing CPU fallback')
+      continue
+    }
     for (const key of ['values', 'signs', 'smooth']) {
       assert(expected[key].every((v, i) => v === result[key]?.[i]), expr + ' ' + key)
     }
