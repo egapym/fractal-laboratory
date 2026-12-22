@@ -7,7 +7,7 @@ import { fixedMath } from '../customFixedMath.mjs'
 import { compileIterationFunction, getParsedIteration } from '../customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
 import { boundedInputLimit, buildBla, makeDelta, orbitStaysInside, perturbationProgram } from '../customPerturbation.mjs'
-import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes } from '../customQuadraticGpu.mjs'
+import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from '../customQuadraticGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { compileIterationToWGSL } from '../wgslCompiler.mjs'
 import { FxP } from '../fxp.mjs'
@@ -756,7 +756,28 @@ test('高倍率の一時領域の確保前に、サイズの違う未使用バ�
   assert.equal(allocated, 0)
 })
 
-for (const [name, minimum] of [['deep-fold-permalink', 300], ['extreme-fold-permalink', 900]]) {
+test('GPU の省桁計算は本来の多桁経路が扱える範囲で使い、誤差を f32 の正規数で保持する', () => {
+  assert.equal(checkedQuadraticDigits(69), 0)
+  assert.equal(checkedQuadraticDigits(156), 14)
+  assert.equal(checkedQuadraticDigits(157), 14)
+  assert.equal(checkedQuadraticDigits(226), 0)
+  for (let required = 70; required <= 225; required++) {
+    const digits = checkedQuadraticDigits(required) - 1
+    const code = quadraticShader({ digits, variant: 'fold_imag_conjugate', mask: 0, checked: true, prefix: true })
+    for (const pattern of [/error\+0x1p-(\d+)/, /error\*0x1p-(\d+)/]) {
+      const exponent = Number(code.match(pattern)?.[1])
+      if (Number.isNaN(exponent)) continue
+      assert.ok(exponent <= 126, 'f32 正規数を外れる: ' + required)
+    }
+    const ceiling = code.match(/error<\(1e-4\*0x1p(\d+)\)/)?.[1]
+    if (ceiling) assert.ok(Number.isFinite(Math.fround(1e-4 * 2 ** Number(ceiling))))
+  }
+})
+
+for (const [name, minimum] of [
+  ['deep-fold-permalink', 300], ['extreme-fold-permalink', 900],
+  ['deep-fold-precision-edge-a', 600], ['deep-fold-precision-edge-b', 610],
+]) {
   test(`${name} の先頭区間を GPU 用の座標軸から誤差上限内で復元する`, () => {
     const spec = renderCases[name]
     const [w, h] = spec.viewportSize

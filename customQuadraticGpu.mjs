@@ -4,9 +4,12 @@
 const bits = 13
 const base = 1 << bits
 const half = base / 2
+const fullDigits = [16, 19, 22]
+const maxFractionalBits = (fullDigits.at(-1) - 1) * bits
 
 export function checkedQuadraticDigits(requiredPrecision) {
-  if (requiredPrecision < 70 || requiredPrecision > 156) return 0
+  // 省桁版の試行は固定小数点の本計算が扱える範囲まで。特定の倍率で突然打ち切らない。
+  if (requiredPrecision < 70 || requiredPrecision + 48 > maxFractionalBits) return 0
   return requiredPrecision <= 95 ? 11 : Math.ceil((requiredPrecision + 12) / bits) + 1
 }
 
@@ -16,7 +19,7 @@ export function fixedQuadratic(deep, scaledParameter = false) {
   // 倍精度で座標を区別できる範囲では小数部 104 ビットを使い、長い反復での積の数を抑える。
   const digits = deep.task.requiredPrecision <= 54 && deep.task.precision <= 104
     ? 9
-    : [16, 19, 22].find((n) => (n - 1) * bits >= Math.min(deep.precision, 21 * bits))
+    : fullDigits.find((n) => (n - 1) * bits >= Math.min(deep.precision, maxFractionalBits))
   if ((digits - 1) * bits < deep.task.requiredPrecision + 48) return null
   const limit = 64n << BigInt(deep.precision)
   if (
@@ -100,7 +103,8 @@ export function foldedPrefix(deep, reference, full, short) {
 }
 
 function checkedErrorShift(digits) {
-  return digits > 11 ? Math.max(0, bits * (digits - 1) - 7 - 96) : 0
+  // 逆倍率も f32 の正規数に保ち、再開判定で使う誤差上限が無限大にならないようにする。
+  return digits > 11 ? Math.min(124, Math.max(0, bits * (digits - 1) - 7 - 96)) : 0
 }
 
 // 入力は横軸と縦軸に分け、座標展開のコストを画素数ではなく幅と高さの和に抑える。

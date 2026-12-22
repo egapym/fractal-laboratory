@@ -296,21 +296,22 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const ref = deep.references[0]
   const period = task.periodRotation != null
   const fullReference = ref?.result[0] === 2 && ref.orbit.length === task.maxIter + 1
-  const legacyCompact = allowCompact && fullReference && deep.canReuseColor(task)
-  // 周期判定の許容範囲を求め、その範囲を GPU で確認できれば転送・画素別判定を省く。
-  // 元の一括描画の条件は変更せず、拡張は周期の成立・不成立を確認できた参照だけに適用する。
-  const periodRadius = allowCompact && !legacyCompact && period && fullReference &&
+  // 深い画角でも固定の旧しきい値より、周期・配色が変わらないと確認した幅を優先する。
+  // 実際の差分が旧しきい値をわずかに超えただけで、全画面の軌道を再送しない。
+  const periodRadius = allowCompact && period && fullReference &&
     !task.skipTopLeft && Number.isFinite(deep.bailout) ? Math.min(1e-8, periodSharingRadius(ref.orbit)) : 0
+  const sharePeriod = periodRadius > 0 && deep.bound * 32 < periodRadius
   // 閾値・画像セル・最終の量子化をまたがない軌道配色は、全点を転送せず参照の色を共有する。
   const samples = task.supersampling || 1
   const escapedReference = ref && !ref.result[4] && ref.result[0] === ref.orbit.length + 2 &&
     ref.orbit.length > 64 && Number.isFinite(ref.result[1]) && ref.result[1] < 1e30
-  const trapRadius = allowCompact && !legacyCompact && !period &&
+  const trapRadius = allowCompact && !period &&
     (fullReference || (escapedReference && task.trapSpec?.mode !== TRAP_MODE.TIA)) && !task.skipTopLeft
     ? trapSharingRange(ref.orbit, ref.c, task.trapSpec, deep.bailout, deep.bound * 32, samples) : 0
+  const legacyCompact = allowCompact && fullReference && !sharePeriod && !trapRadius && deep.canReuseColor(task)
   const visit = allowCompact && !legacyCompact && !period && (fullReference || escapedReference) && !task.skipTopLeft &&
     task.maxIter >= 64 && !trapRadius ? bitmapTrapVisit(ref.orbit, task.trapSpec, deep.bailout, deep.bound * 2) : null
-  const compact = legacyCompact || trapRadius > 0 || visit != null || (periodRadius > 0 && deep.bound * 32 < periodRadius)
+  const compact = legacyCompact || trapRadius > 0 || visit != null || sharePeriod
   // GPU に f32 で渡す際の丸めで、CPU が証明した半径を広げない。
   const compactRadius = legacyCompact ? 1e-15 : visit ? Math.min(visit.radius, task.fixedView ? 1e-12 : 0.01) * (1 - 1e-6) :
     trapRadius > 0 ? trapRadius * (1 - 1e-6) : periodRadius

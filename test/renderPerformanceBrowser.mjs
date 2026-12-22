@@ -26,6 +26,28 @@ const EXTREME_FOLD_PERMALINK = {
   },
 }
 
+// 2150×936 のビューを Canvas Scale 50% にしたときの隣接パーマリンク。必要精度 156 と 157 ビット。
+const FOLD_PRECISION_EDGE = [
+  { deep: true, optIn: true, viewportSize: [835, 440], maxIter: 1000,
+    fixedCenter: ["-6411593477123883095759470000202319016948114629201986913568701", "18829294611821759839001465540558733222892509715702877405280744"],
+    fixedScale: 204, fixedZoom: '115253101305506253874476820787731949997538418168044435745982573662443533714667372681075071427938212097597',
+    viewportFrame: {
+      precision: 204, requiredPrecision: 156,
+      topLeft: ["-6411593477123883095759470000202319016948126100580393260477789", "18829294611821759839001465540558733222892503670904675258406494"],
+      bottomRight: ["-6411593477123883095759470000202319016948103157823580566659613", "18829294611821759839001465540558733222892515760501079552154994"],
+    },
+  },
+  { deep: true, optIn: true, viewportSize: [835, 440], maxIter: 1000,
+    fixedCenter: ["-12823186954247766191518940000404638033896228521446223792072653", "37658589223643519678002931081117466445785019336923991985553211"],
+    fixedScale: 205, fixedZoom: '395214688963350222186292200007203273025074024251313712358139244726894136661565956009506060354390008648866',
+    viewportFrame: {
+      precision: 205, requiredPrecision: 157,
+      topLeft: ["-12823186954247766191518940000404638033896241902648638595047972", "37658589223643519678002931081117466445785012285751462029494361"],
+      bottomRight: ["-12823186954247766191518940000404638033896215140243808989097334", "37658589223643519678002931081117466445785026388096521941612061"],
+    },
+  },
+]
+
 // 軌道トラップと同じ中心・倍率・画面サイズの通常描画。
 const DEEP_TRAP_CONTROL = { route: 'mandelbrot', deep: true, optIn: true,
   fixedCenter: ['30948500982134506872478106', '-123794003928538027489912422'],
@@ -39,6 +61,16 @@ function fixedBenchView(x, y, power) {
     deep: true, optIn: true, zoomPower: power, center: { x: x / 100, y: y / 100 },
     fixedCenter: [String(BigInt(x) * unit / 100n), String(-BigInt(y) * unit / 100n)],
     fixedScale, fixedZoom: String(10n ** BigInt(power) * unit),
+  }
+}
+
+// 同じ 0 の画角を 2 倍ずらし、変位が旧軌道共有幅の内側と外側になるようにする。
+function orbitRadiusEdge(bits) {
+  const fixedScale = bits + 60
+  return {
+    deep: true, optIn: true, viewportSize: [192, 112], maxIter: 1000, center: { x: 0, y: 0 },
+    fixedCenter: ['0', '0'], fixedScale, fixedZoom: String(1n << BigInt(fixedScale + bits)),
+    type: 'custom', expression: '1.02*z+c',
   }
 }
 
@@ -172,6 +204,10 @@ export const renderCases = {
     expression: '0.1*tan(z)+c+0.00001*n', maxIter: 1000 },
   'deep-prep-dependent-sine-cold': { ...fixedBenchView(10, 40, 350), type: 'custom', movingCenter: true,
     expression: '0.5*sin(z)+c+0.00001*n', maxIter: 1000 },
+  'deep-fold-precision-edge-a': { ...FOLD_PRECISION_EDGE[0], type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c' },
+  'deep-fold-precision-edge-b': { ...FOLD_PRECISION_EDGE[1], type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c' },
+  'deep-fold-precision-edge-a-mandelbrot': { ...FOLD_PRECISION_EDGE[0], route: 'mandelbrot' },
+  'deep-fold-precision-edge-b-mandelbrot': { ...FOLD_PRECISION_EDGE[1], route: 'mandelbrot' },
   'deep-fold-imag': { type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c', deep: true, optIn: true,
     fixedCenter: ['-37925802726909515151922587', '113173847219368349693697288'], fixedScale: 87,
     fixedZoom: '3662778792569409234897085146163170' },
@@ -247,6 +283,12 @@ export const renderCases = {
   'deep-trap-bitmap-escaped-first-ss2': { type: 'custom', route: 'trap', bitmap: true, trapMode: 'capture_first', trapSize: 2.5,
     trapThreshold: 0.4, trapStart: 150, trapTx: 0.85, trapTy: 0.15, expression: 'z+0.04991*c', center: { x: 0.1, y: 0 },
     deep: true, zoomPower: 13, optIn: true },
+  'deep-orbit-radius-period-85': { ...orbitRadiusEdge(85), route: 'period' },
+  'deep-orbit-radius-period-86': { ...orbitRadiusEdge(86), route: 'period' },
+  'deep-orbit-radius-ring-85': { ...orbitRadiusEdge(85), route: 'trap', trapMode: 'distance_closest', trapThreshold: 2 },
+  'deep-orbit-radius-ring-86': { ...orbitRadiusEdge(86), route: 'trap', trapMode: 'distance_closest', trapThreshold: 2 },
+  'deep-orbit-radius-ring-ss2': { ...orbitRadiusEdge(85), route: 'trap', trapMode: 'distance_closest', trapThreshold: 2, supersampling: 2 },
+  'deep-orbit-radius-period-ss2': { ...orbitRadiusEdge(85), route: 'period', supersampling: 2 },
   'deep-trap-standard-control': DEEP_TRAP_CONTROL,
   'deep-trap-standard-control-ss2': { ...DEEP_TRAP_CONTROL, supersampling: 2 },
   'deep-trap-standard-zero-im': { ...DEEP_TRAP_CONTROL, fixedCenter: [DEEP_TRAP_CONTROL.fixedCenter[0], '0'] },

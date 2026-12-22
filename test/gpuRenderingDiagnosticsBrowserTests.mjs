@@ -1,4 +1,5 @@
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
+import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { FxP, fromNumber } from '../fxp.mjs'
@@ -10,7 +11,8 @@ import { encodeSettings } from '../settingsState.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 const result = document.getElementById('result')
-const views = ['deep-fold-imag', 'deep-fold-inside', 'deep-burning-ship', 'deep-fold-permalink', 'extreme-fold-permalink']
+const views = ['deep-fold-imag', 'deep-fold-inside', 'deep-burning-ship', 'deep-fold-permalink', 'extreme-fold-permalink',
+  'deep-fold-precision-edge-a', 'deep-fold-precision-edge-b']
 const stopped = () => false
 const common = {
   xOffset: 0, yOffset: 0, maxIter: 1000, escapeRadius: 4, smooth: true, supersampling: 0,
@@ -25,7 +27,21 @@ async function checkDeepZoom(device, name) {
     ...common, maxIter: spec.maxIter ?? common.maxIter, w, h, frameWidth: w, frameHeight: h, iterationFunction: spec.expression,
     ...fixedZoomFrame(spec, w, h, FxP), readEscapeZ: false,
   }
-  const gpu = await renderCustomDeepGpu(device, task, stopped)
+  const edge = name.startsWith('deep-fold-precision-edge-')
+  let gpu, prefixSteps = 0
+  const writeBuffer = device.queue.writeBuffer
+  try {
+    if (edge) device.queue.writeBuffer = function (buffer, offset, data, ...rest) {
+      if (offset === 0 && data instanceof Float32Array && data.length >= 34 &&
+          data[11] === task.escapeRadius ** 2 && data[12] === task.maxIter && data[26] > 0)
+        prefixSteps = Math.max(prefixSteps, data[13])
+      return writeBuffer.call(this, buffer, offset, data, ...rest)
+    }
+    gpu = await renderCustomDeepGpu(device, task, stopped)
+  } finally {
+    if (edge) device.queue.writeBuffer = writeBuffer
+  }
+  if (edge && prefixSteps < 600) throw new Error(name + ': did not resume the checked GPU kernel')
   if (gpu?.customCpuFallback || gpu?.values?.length !== w * h || gpu.values.includes(0))
     throw new Error(name + ': missing GPU frame or pixels')
 
@@ -53,7 +69,7 @@ async function checkDeepZoom(device, name) {
     }
   }
   if (name === 'deep-fold-inside' && inside < points.length * 0.9) throw new Error('Expected a mostly bounded frame')
-  return { name, w, h, requiredPrecision: task.requiredPrecision, samples: points.length, inside, maxSmoothDelta }
+  return { name, w, h, requiredPrecision: task.requiredPrecision, samples: points.length, inside, maxSmoothDelta, prefixSteps }
 }
 
 // 中心の移動前後を直接計算と比較する。相殺を含む式の正解には整数係数を直接指定する。
@@ -161,6 +177,50 @@ async function checkExponentBla(device) {
   return { name: 'exponent-bla', variants }
 }
 
+async function checkSharedOrbitRadius(device) {
+  const variants = []
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  for (const name of [
+    'deep-orbit-radius-period-85', 'deep-orbit-radius-period-86',
+    'deep-orbit-radius-ring-85', 'deep-orbit-radius-ring-86',
+    'deep-orbit-radius-period-ss2', 'deep-orbit-radius-ring-ss2',
+  ]) {
+    const spec = renderCases[name]
+    const [w, h] = spec.viewportSize
+    const period = spec.route === 'period'
+    const task = { ...common, ...fixedZoomFrame(spec, w, h, FxP), w, h, frameWidth: w, frameHeight: h,
+      finalOnly: true, iterationFunction: spec.expression, maxIter: spec.maxIter, supersampling: spec.supersampling ?? 0,
+      periodRotation: period ? 0 : null, showPeriodLabels: period,
+      trapSpec: period ? null : { shape: 'ring', size: 0.5, mode: spec.trapMode, threshold: spec.trapThreshold },
+    }
+    let bytes = 0, actual
+    const copy = GPUCommandEncoder.prototype.copyBufferToBuffer
+    try {
+      GPUCommandEncoder.prototype.copyBufferToBuffer = function (...args) {
+        bytes += args[4]
+        return copy.apply(this, args)
+      }
+      actual = await renderDeepOrbits(device, task, stopped)
+    } finally {
+      GPUCommandEncoder.prototype.copyBufferToBuffer = copy
+    }
+    const keys = period ? ['rgba', 'orbitPeriods'] : ['values', 'signs', 'smooth', 'otData']
+    if (bytes !== 8 * w * h * Math.max(1, task.supersampling) ** 2 || !actual?.[keys[0]])
+      throw new Error(name + ': unexpected full-orbit transfer or missing GPU result')
+    const points = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1], [w >> 1, h >> 1], [w - 2, h >> 1], [w >> 1, h - 2]]
+    for (const [x, y] of points) {
+      const expected = await cpu.process({ ...task, w: 1, h: 1, xOffset: x, yOffset: y, directOnly: true })
+      for (const key of keys) {
+        const stride = key === 'rgba' ? 4 : 1
+        if (!expected[key]?.every((value, i) => value === actual[key][stride * (y * w + x) + i]))
+          throw new Error(name + ': reference difference in ' + key)
+      }
+    }
+    variants.push({ name, bytes, samplesCompared: points.length })
+  }
+  return { name: 'shared-orbit-radius', variants }
+}
+
 async function checkPeriod(device, iterationFunction, julia = false, options = {}) {
   const { w = 800, h = 600, center = [julia ? 0 : -0.5, 0], zoom = 1, expectCpuNearPole = false, ...overrides } = options
   const point = sign => [fromNumber(center[0] + sign * 2 / zoom, 80), fromNumber(center[1] + sign * 1.5 / zoom, 80)]
@@ -266,6 +326,7 @@ try {
     await check(report.deep, () => checkDeepZoom(device, name))
   }
   await check(report.deep, () => checkInsideBounds(device))
+  await check(report.deep, () => checkSharedOrbitRadius(device))
   if (!adapter.info.isFallbackAdapter && !/swiftshader/i.test(adapter.info.architecture)) {
     await check(report.deep, () => checkScaledQuadratic(device))
     await check(report.deep, () => checkExponentBla(device))

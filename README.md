@@ -465,6 +465,17 @@ measure repeat rendering with the same center instead. Compare wall and GPU
 timings separately: changes to reference preparation can improve the former
 without changing the latter.
 
+Use `deep-orbit-radius-period-85` / `deep-orbit-radius-period-86` and
+`deep-orbit-radius-ring-85` / `deep-orbit-radius-ring-86` to compare
+orbit readback on either side of the former fixed sharing radius.
+The `-ss2` cases exercise the same frame with 2×2 supersampling.
+
+Use `--cases deep-fold-precision-edge-a,deep-fold-precision-edge-b` to
+compare two exact 835×440 frames on either side of the old 156-bit cutoff.
+The second asks for 157 bits. Append the `-mandelbrot` controls for the same
+view, or run the WebGPU rendering diagnosis to verify the GPU actually
+resumes from the checked fixed-point prefix and matches direct CPU samples.
+
 Use `--cases deep-burning-ship` for the boundary at approximately `3.0585e17`
 zoom with 1,000 iterations, Smooth on and supersampling off. This benchmark
 preserves the 73-bit precision request of a 1,024-pixel-wide view at smaller
