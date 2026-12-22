@@ -441,6 +441,15 @@ used for coloring. The trap and period cases exercise bounded orbits.
 node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/before" --backend all --cases deep-tricorn,deep-sine,deep-smooth-ss,deep-trap,deep-period,deep-anti-buddhabrot
 ```
 
+For reference preparation, use `deep-prep-parameter-sine-cold`,
+`deep-prep-parameter-julia-cold`, `deep-prep-branch-trap-cold`,
+`deep-prep-branch-period-cold`, and `deep-prep-dependent-sine-cold`.
+These cases shift the real center by 2⁻¹⁶ per pair so an exact reference
+cannot carry over. Use `deep-core-sine-extreme` and `deep-core-zeta` to
+measure repeat rendering with the same center instead. Compare wall and GPU
+timings separately: changes to reference preparation can improve the former
+without changing the latter.
+
 Use `--cases deep-burning-ship` for the boundary at approximately `3.0585e17`
 zoom with 1,000 iterations, Smooth on and supersampling off. This benchmark
 preserves the 73-bit precision request of a 1,024-pixel-wide view at smaller

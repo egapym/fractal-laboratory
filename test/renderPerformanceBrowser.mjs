@@ -124,6 +124,16 @@ export const renderCases = {
     expression: 'iflt(Re(z),0,0.5*z+c,0.3*z+c)', viewportSize: [25, 14], maxIter: 112 },
   'deep-core-direct-sine': { ...fixedBenchView(10, 40, 45), type: 'custom', directOnly: true,
     expression: '0.5*sin(z)+c+0.0002*n', viewportSize: [15, 9], maxIter: 250 },
+  'deep-prep-parameter-sine-cold': { ...fixedBenchView(10, 40, 350), type: 'custom', movingCenter: true,
+    expression: '0.5*z+0.5*c+0.01*sin(2*c)+0.000001*n', maxIter: 1600 },
+  'deep-prep-parameter-julia-cold': { ...fixedBenchView(12, 0, 100), type: 'julia-custom', movingCenter: true,
+    juliaRe: 0.13, juliaIm: 0.04, expression: '0.5*z+0.08*cos(c)+0.01*exp(c)+0.001*tan(c)+c+0.000001*n', maxIter: 2000 },
+  'deep-prep-branch-trap-cold': { ...fixedBenchView(10, 40, 100), type: 'custom', route: 'trap', movingCenter: true,
+    trapMode: 'distance_average', expression: 'iflt(Re(z),0,0.4*z+c+0.03*cos(c),0.5*z+c+0.01*tan(c))+0.000001*n', maxIter: 1000 },
+  'deep-prep-branch-period-cold': { ...fixedBenchView(10, 40, 100), type: 'custom', route: 'period', movingCenter: true,
+    expression: 'iflt(Re(z),0,0.4*z+c+0.03*cos(c),0.5*z+c+0.01*tan(c))+0.000001*n', maxIter: 1000 },
+  'deep-prep-dependent-sine-cold': { ...fixedBenchView(10, 40, 350), type: 'custom', movingCenter: true,
+    expression: '0.5*sin(z)+c+0.00001*n', maxIter: 1000 },
   'deep-fold-imag': { type: 'custom', expression: '(Re(z) - i*|Im(z)|)^2 + c', deep: true, optIn: true,
     fixedCenter: ['-37925802726909515151922587', '113173847219368349693697288'], fixedScale: 87,
     fixedZoom: '3662778792569409234897085146163170' },
@@ -532,10 +542,16 @@ async function createRenderer(variant, spec, settings, device) {
     const gpu = usesGpu && (spec.route
       ? (await import(path('customOrbitGpu.mjs'))).renderDeepOrbits
       : (await import(path('customDeepWebGPU.mjs'))).renderCustomDeepGpu)
+    let trial = 0
     return {
       usesGpu,
       async render() {
-        const result = usesGpu ? await gpu(device, task, () => false, !spec.fullOrbit) : await cpu.process(spec.directOnly ? { ...task, directOnly: true } : task)
+        // 参照の準備を計測するケースだけ、ペアごとに同じ量だけ中心をずらして再利用を避ける。
+        const offset = spec.movingCenter ? BigInt(trial++) << BigInt(task.precision - 16) : 0n
+        const shift = ([x, y]) => [new fxp.FxP(x.bigInt + offset, x.scale), y]
+        const frame = offset ? { ...task, frameTopLeft: shift(task.frameTopLeft), frameBottomRight: shift(task.frameBottomRight) } : task
+        const result = usesGpu ? await gpu(device, frame, () => false, !spec.fullOrbit)
+          : await cpu.process(spec.directOnly ? { ...frame, directOnly: true } : frame)
         const channel = spec.route === 'period' ? 'orbitPeriods' : spec.route === 'trap' ? 'otData' : 'values'
         if (result?.[channel]?.length !== width * height) throw new Error('Missing deep render channel: ' + channel)
       },
@@ -638,6 +654,7 @@ async function createRenderer(variant, spec, settings, device) {
 async function compareCase(name, config, timer) {
   const spec = renderCases[name]
   const settings = settingsFor(spec, config.backend === 'cpu', config.workload, config.maxIter)
+  if (spec.movingCenter) settings.centerRealStep = 2 ** -16
   const renderers = []
   try {
     // プリセットも実際に使った式を計測結果に残す。版によって異なる場合は両方を記録する。

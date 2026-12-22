@@ -51,6 +51,9 @@ export function canPerturbOnGpu(view) {
 }
 
 let cachedFormula
+// Worker ごとに保持する参照準備の上限。分岐情報や局所行列も件数に数える。
+const preparationLimit = 32768
+const equalPreparation = (a, b) => a.every((v, i) => Object.is(v, b[i]))
 const zero = [0, 0]
 const inside = [2, 0, 0, 0]
 const overflow = (iteration) => [iteration + 4, 1e30, 1e20, 0]
@@ -67,9 +70,11 @@ const escaped = (iteration, x, y, point) => [
 ]
 
 export class CustomDeepZoom {
-  constructor(task, stopped, gpu = false) {
+  constructor(task, stopped, gpu = false, recordReference) {
     this.task = task
-    this.stopped = stopped
+    // Worker の停止通知は次の確認時に false を返し得る。中断済みの軌道は完了として扱わない。
+    let cancelled = false
+    this.stopped = () => (cancelled ||= stopped())
     this.precision = Math.max(
       128,
       (task.precision ?? task.frameTopLeft[0].scale) + 64,
@@ -85,6 +90,7 @@ export class CustomDeepZoom {
         source: task.iterationFunction,
         precision: this.precision,
         ...fixedFormula(task.iterationFunction, this.precision),
+        preparations: [],
       }
     }
     const { math, evaluate, convergence } = cachedFormula
@@ -93,6 +99,7 @@ export class CustomDeepZoom {
     this.evaluate = evaluate
     this.bailout = convergence ? Infinity : (task.escapeRadius ?? 4) ** 2
     const fixedRadius = convergence ? null : math.abs(math.literal(task.escapeRadius ?? 4))
+    this.fixedRadius = fixedRadius
     this.fixedEscapes = fixedEscapeCheck(fixedRadius)
     // 変換なしで有限とみなすのは、倍精度側の打ち切り値から十分に離れた点だけ。
     this.finiteLimit = math.integer(limit) >> 1n
@@ -112,6 +119,7 @@ export class CustomDeepZoom {
     this.step = this.span.map((v, i) => this.number(v) / this.size[i])
     this.bound = Math.hypot(...this.span.map((v) => this.number(v)))
     this.references = []
+    this.preparations = cachedFormula.preparations
     this.extended = task.requiredPrecision > CPU_DELTA_BITS
     if (task.directOnly || (this.extended && !gpu)) return
     if (gpu) {
@@ -132,19 +140,80 @@ export class CustomDeepZoom {
       this.bufferedHistory = gpu && this.program.dynamic && task.maxIter > MAX_DYNAMIC_HISTORY
       this.historySize = this.program.dynamic && !this.bufferedHistory ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
       this.delta = makeDelta(this.program)
-      this.addReference(Math.floor(task.w / 2), Math.floor(task.h / 2))
+      this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference)
     } else if (
       !task.trapSpec &&
       task.periodRotation == null &&
       task.requiredPrecision <= MAX_DELTA_BITS &&
       canUseLocalModel(task.iterationFunction, task.requiredPrecision, task.maxIter)
     ) {
-      const model = buildLocalModel(this, Math.floor(task.w / 2), Math.floor(task.h / 2))
+      const x = Math.floor(task.w / 2), y = Math.floor(task.h / 2)
+      // 局所モデルは探査幅と初回の変数マスクにも依存する。不完全なモデルは再開できる場合だけ再利用する。
+      const key = this.preparationKey(x, y, 'model').concat(this.bound, this.mask)
+      const cached = this.findPreparation(key)
+      const stable = cached?.ref
+      const usable = stable && (this.allowResume || stable.steps.length === task.maxIter ||
+        stable.converged || stable.result[0] !== 2)
+      const model = usable ? stable : buildLocalModel(this, x, y)
       if (model) {
-        this.references.push(model)
+        if (!usable) this.savePreparation(key, model)
+        this.references.push({ ...model, x, y })
         this.program = localProgram
       }
     }
+  }
+
+  preparationKey(x, y, kind) {
+    const { c, z } = this.frame(x, y)
+    // 近似した中心ではなく実際に式へ渡す固定小数点値を照合する。式と精度は別キャッシュ。
+    return [kind, ...c, ...z, this.task.maxIter, this.fixedRadius, this.bailout, this.exponent != null]
+  }
+
+  findPreparation(key) {
+    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key))
+    if (i < 0 || this.stopped()) return null
+    const entry = this.preparations[i]
+    if (i) this.preparations.unshift(this.preparations.splice(i, 1)[0])
+    return entry
+  }
+
+  savePreparation(key, ref, bound) {
+    if (this.stopped()) return
+    const weight = ref.orbit.length + (ref.steps?.length ?? 0) +
+      (ref.orbit.tests?.length ?? 0) + (ref.orbit.testParts?.length ?? 0) + Math.ceil(this.precision / 16)
+    if (weight > preparationLimit) return
+    const { preparations } = this
+    let total = weight + preparations.reduce((size, entry) => size + entry.weight, 0)
+    while (preparations.length >= 4 || total > preparationLimit) total -= preparations.pop().weight
+    preparations.unshift({ key, ref, weight, bound, blaReady: !this.task.recordOrbit })
+  }
+
+  blaBound() {
+    return this.extended ? Math.max(this.bound, 1e-240) : this.bound
+  }
+
+  prepareReference(x, y, record) {
+    // 高精度の各点を要求する場合、倍精度のキャッシュから復元してはいけない。
+    const key = !record && this.preparationKey(x, y, 'orbit')
+    const cached = key && this.findPreparation(key)
+    const bound = this.blaBound()
+    if (!cached) {
+      this.addReference(x, y, false, record)
+      if (key) this.savePreparation(key, this.references[0], bound)
+      return
+    }
+    const { orbit, c, result } = cached.ref
+    let bla = null
+    if (!this.task.recordOrbit && !this.stopped()) {
+      // 画角が変われば許容幅だけは再計算する。軌道自体は同じ固定小数点の初期値から始まる。
+      if (!cached.blaReady || !Object.is(cached.bound, bound)) {
+        cached.ref = { orbit, c, result, bla: buildBla(this.program, orbit, c, bound, this.bailout) }
+        cached.bound = bound
+        cached.blaReady = true
+      }
+      bla = cached.ref.bla
+    }
+    this.references.push({ x, y, orbit, c, result, bla })
   }
 
   // 境界の通過や角度に敏感なトラップは画素ごとに扱う。
@@ -287,14 +356,14 @@ export class CustomDeepZoom {
     return data
   }
 
-  addReference(x, y, supplemental = false) {
+  addReference(x, y, supplemental = false, record) {
     const orbit = []
-    const result = this.direct(x, y, orbit)
+    const result = this.direct(x, y, orbit, record)
     const c = this.frame(x, y).c.map((v) => this.number(v))
     const bla =
       this.task.recordOrbit || supplemental
         ? null
-        : buildBla(this.program, orbit, c, this.extended ? Math.max(this.bound, 1e-240) : this.bound, this.bailout)
+        : buildBla(this.program, orbit, c, this.blaBound(), this.bailout)
     const reference = { x, y, c, orbit, bla, result }
     if (supplemental) this.references.splice(1, 0, reference)
     else this.references.unshift(reference)

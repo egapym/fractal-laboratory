@@ -103,6 +103,92 @@ test('符号付き級数は2の冪を先に除いてもゼロ方向の丸めを�
   }
 })
 
+test('主参照は同じ固定座標で再利用し、BLAの幅や比較値の条件は別に扱う', () => {
+  const source = 'iflt(Re(z),0,0.4*z+c+0.01*sin(c),0.5*z+c+0.01*sin(c))+0.000001*n'
+  const task = { ...scene(source, 0.1, 0.4), maxIter: 93 }
+  const prepare = (overrides = {}, stop = context.shouldStop, gpu = true, record) =>
+    new CustomDeepZoom({ ...task, ...overrides }, stop, gpu, record)
+  const first = prepare()
+  const a = first.references[0]
+  assert.ok(a.orbit.testParts.length)
+  const options = { smooth: false, recordOrbit: true, xOffset: 1, w: task.w - 2 }
+  const second = prepare(options).references[0]
+  assert.equal(second.orbit, a.orbit)
+  assert.notEqual(second.x, a.x)
+  assert.equal(second.bla, null)
+  const shift = (edge, by) => [new FxP(edge[0].bigInt + by, precision), edge[1]]
+  const analytical = { ...task, iterationFunction: '0.45*sin(z)+c', maxIter: 96 }
+  const narrow = new CustomDeepZoom(analytical, context.shouldStop, true)
+  const extra = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) / 2n
+  const wider = new CustomDeepZoom({ ...analytical, frameTopLeft: shift(task.frameTopLeft, -extra),
+    frameBottomRight: shift(task.frameBottomRight, extra) }, context.shouldStop, true)
+  assert.equal(wider.references[0].orbit, narrow.references[0].orbit)
+  assert.ok(wider.references[0].bla.length)
+  assert.notEqual(wider.references[0].bla, narrow.references[0].bla)
+  assert.deepEqual(wider.references[0].bla, buildBla(wider.program, wider.references[0].orbit,
+    wider.references[0].c, wider.blaBound(), wider.bailout))
+  prepare()
+  for (const different of [
+    { frameTopLeft: shift(task.frameTopLeft, 1n), frameBottomRight: shift(task.frameBottomRight, 1n) },
+    { maxIter: 94 },
+    { escapeRadius: 4.1 },
+    { z0: [0.001, 0] },
+    { precision: precision + 1 },
+  ]) assert.notEqual(prepare(different).references[0].orbit, a.orbit)
+  const cpu = prepare({}, context.shouldStop, false).references[0].orbit
+  assert.ok(cpu.tests.length)
+  assert.equal(cpu.testParts.length, 0)
+  let checks = 0
+  // Worker の通知は間引かれるため、観測した一度だけ true を返す場合も記録しない。
+  const aborted = prepare({ maxIter: 98 }, () => ++checks === 1).references[0].orbit
+  assert.equal(aborted.length, 1)
+  const complete = prepare({ maxIter: 98 }).references[0].orbit
+  assert.equal(complete.length, 99)
+  assert.notEqual(complete, aborted)
+  const points = []
+  const recording = prepare(options, context.shouldStop, true, (n, re, im, z) => points.push([n, re, im, z]))
+  const expected = []
+  const result = recording.direct(second.x, second.y, null, (n, re, im, z) => expected.push([n, re, im, z]))
+  assert.deepEqual(points, expected)
+  assert.deepEqual(recording.references[0].result, result)
+  assert.notEqual(recording.references[0].orbit, second.orbit)
+})
+
+test('途中再開に依存する数値局所モデルを軌道色へ再利用しない', () => {
+  const task = scene('iflt(Re(z),0.25,0.5*z+c,0.1*zeta(z+2))', 0.25, 0)
+  const normal = new CustomDeepZoom(task, context.shouldStop, true)
+  assert.ok(normal.program.local)
+  assert.equal(normal.references[0].steps.length, 1)
+  const again = new CustomDeepZoom(task, context.shouldStop, true)
+  assert.equal(again.references[0].steps, normal.references[0].steps)
+  assert.equal(new CustomDeepZoom({ ...task, recordOrbit: true }, context.shouldStop, true).references.length, 0)
+})
+
+test('高コスト項の再利用はcを固定値で照合し、分岐の記録・履歴・局所変数を省かない', () => {
+  const a = fixedFormula('iflt(Re(z),0,sin(c),cos(c))+0.01*sin(zDelay(n/2))+0.02*sin(n/3)', 300)
+  const { math } = a
+  const opts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 1, 2]
+  const c = ['0.2', '0.4'].map(math.literal)
+  const history = []
+  for (const [n, offset] of opts.entries()) {
+    const z = [math.literal(n % 2 === 0 ? 0.1 : -0.1), 0n]
+    const frame = { c: [c[0] + BigInt(offset), c[1]], z, n, path: '', history }
+    const [x, y] = a.evaluate(frame)
+    const d = math.functions[z[0] < 0n ? 'complexSin' : 'complexCos'](frame.c)
+    const zh = n > 0 ? history[n - Math.floor(n / 2)] : z
+    const expected = math.add(math.add(d, math.product([math.literal(0.01), 0n], math.functions.complexSin(zh))),
+      math.product([math.literal(0.02), 0n], math.functions.complexSin(math.divide(math.real(n), math.real(3), true))))
+    assert.deepEqual([x, y], expected)
+    assert.equal(frame.path, z[0] < 0n ? 'L' : 'R')
+  }
+  const local = fixedFormula('let(k,z,sin(k))+sin(c)', 300)
+  for (const x of [0.1, 0.2, -0.1]) {
+    const z = [math.literal(x), 0n]
+    assert.deepEqual(local.evaluate({ c, z, n: 0, history: [] }),
+      math.add(math.functions.complexSin(z), math.functions.complexSin(c)))
+  }
+})
+
 test('固定小数点の脱出判定は内接・外接の境界と符号にかかわらず厳密', () => {
   for (const escapeRadius of [0, 4, 4.1, -4, 1e20]) {
     const deep = new CustomDeepZoom({ ...scene('c', 0, 0), escapeRadius, directOnly: true }, context.shouldStop)

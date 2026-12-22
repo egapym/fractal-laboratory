@@ -115,15 +115,19 @@ export function createDeepTrajectory(opts, projection) {
       frameBottomRight: edge(1n),
       recordOrbit: true,
     }
-    const deep = new CustomDeepZoom(task, stopped, true)
-    if (!deep.program) return null
-    const reference = new Float64Array(2 * deep.references[0].orbit.length)
+    const reference = new Float64Array(2 * (maxIter + 1))
     let recorded = 0
-    const result = deep.direct(1, 1, null, (n, _x, _y, z) => {
+    const record = (n, _x, _y, z) => {
       project(reference, n, z, true)
       recorded++
-    })
-    if (recorded !== deep.references[0].orbit.length || stopped()) return null
+    }
+    // 参照軌道の固定小数点座標を計算した時点で投影する。倍精度からの再構築や同じ式の再評価は不要。
+    const deep = new CustomDeepZoom(task, stopped, true, record)
+    if (!deep.program || deep.stopped()) return null
+    const ref = deep.references[0]
+    // 数値局所モデルは固定小数点ではなく倍精度の脱出判定を使うため、従来の独立した記録・照合を残す。
+    const result = deep.program.local ? deep.direct(1, 1, null, record) : ref.result
+    if (recorded !== ref.orbit.length || deep.stopped()) return null
     const batch = await createOrbitBatch(device, deep, 2 * 1024 ** 2)
     if (!batch) return null
     const keep = (result[0] === 2) === (opts.mode === 'antibuddha')

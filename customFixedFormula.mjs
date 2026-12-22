@@ -83,6 +83,53 @@ function specialFunctions(m) {
   return { complexFactorial: (z) => gamma(add(z, one)), complexZeta: zeta }
 }
 
+// 固定した c と定数だけを読む式。履歴、局所変数、分岐の記録、式の予算消費は外へ出さない。
+function onlyParameter(node) {
+  switch (node.type) {
+    case 'number':
+      return true
+    case 'ident':
+      return ['c', 'cReal', 'cImag', 'Math.PI', 'Math.E'].includes(node.name)
+    case 'tuple':
+      return node.items.every(onlyParameter)
+    case 'unary':
+      return onlyParameter(node.arg)
+    case 'binary':
+      return onlyParameter(node.left) && onlyParameter(node.right)
+    case 'call':
+      return !/^(?:form|complexZAt$|complexZDelay$)/.test(node.name) && node.args.every(onlyParameter)
+    default:
+      return false
+  }
+}
+
+const expensiveFixed = new Set([
+  'complexExp', 'complexLog', 'complexLog10', 'complexSqrt', 'complexAtanSqrt', 'complexArg', 'complexRotate',
+  'complexSin', 'complexCos', 'complexTan', 'complexSinh', 'complexCosh', 'complexTanh',
+  'Math.sin', 'Math.cos', 'Math.exp', 'Math.sinh', 'Math.cosh',
+])
+
+// 中心差分は同じ 5 通り程度の c を順不同で使う。固定小数点が一致した結果だけを再利用する。
+function memoParameter(evaluate) {
+  const recent = []
+  let last
+  return (frame) => {
+    const [x, y] = frame.c
+    if (last?.x === x && last.y === y) return last.result
+    for (const entry of recent) {
+      if (entry.x === x && entry.y === y) {
+        last = entry
+        return entry.result
+      }
+    }
+    const result = evaluate(frame)
+    last = { x, y, result }
+    recent.unshift(last)
+    if (recent.length > 8) recent.pop()
+    return result
+  }
+}
+
 export function fixedFormula(formula, precision) {
   const m = fixedMath(precision)
   const { unit, zero, one, add, sub, product, divide, real, check, functions, abs } = m
@@ -93,7 +140,7 @@ export function fixedFormula(formula, precision) {
   if (/complex(?:Factorial|Zeta)/.test(JSON.stringify(parsed))) Object.assign(functions, specialFunctions(m))
   const locals = []
   let comparisons = 0
-  let budget
+  let budget, e
   function spend(cost) {
     budget -= cost
     if (budget < 0) throw new RangeError('formula budget')
@@ -188,7 +235,7 @@ export function fixedFormula(formula, precision) {
     if (t.type === 'ident') {
       if (t.name.startsWith('formlocal')) return () => locals[Number(t.name.slice(9))]
       if (t.name === 'Math.PI') return m.pi
-      if (t.name === 'Math.E') return () => m.exp(unit)
+      if (t.name === 'Math.E') return () => (e ??= m.exp(unit))
       return {
         z: (f) => f.z,
         c: (f) => f.c,
@@ -260,10 +307,11 @@ export function fixedFormula(formula, precision) {
     }
     const operation = forms && t.name === 'complexDivide' ? functions.convergenceDivide : functions[t.name]
     if (!operation) throw new Error(`Unsupported fixed-point operation: ${t.name}`)
-    return (f) => {
+    const evaluate = (f) => {
       const result = operation(a(f), b?.(f))
       return Array.isArray(result) ? check(result) : result
     }
+    return expensiveFixed.has(t.name) && t.args.every(onlyParameter) ? memoParameter(evaluate) : evaluate
   }
   function build(code, binding = false) {
     forms = binding || /\bform/.test(code)
