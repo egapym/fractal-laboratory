@@ -1,7 +1,7 @@
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { fixedFormula } from './customFixedFormula.mjs'
 import { fixedEscapeCheck } from './customFixedMath.mjs'
-import { isAutonomousIteration } from './customFunctionParser.mjs'
+import { getParsedIteration, isAutonomousIteration } from './customFunctionParser.mjs'
 import { createOrbitBatch } from './customOrbitGpu.mjs'
 import { FxP, fromJSON, toNumber } from './fxp.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
@@ -11,8 +11,11 @@ export function createDeepTrajectory(opts, projection) {
   const { width, height, maxIter, fixedView, fixedSampling, juliaFixed } = opts
   const precision =
     Math.max(128, fixedView?.zoom.scale ?? 0, fixedSampling?.zoom.scale ?? 0, juliaFixed?.[0].scale ?? 0) + 64
-  const { evaluate, math, convergence } = fixedFormula(opts.iterationFunction || 'z^2+c', precision)
-  const autonomous = isAutonomousIteration(opts.iterationFunction || 'z^2+c')
+  const formula = opts.iterationFunction || 'z^2+c'
+  const { evaluate, math, convergence } = fixedFormula(formula, precision)
+  const autonomous = isAutonomousIteration(formula)
+  // c と定数だけの式は初回以降の全訪問が同じ位置。Julia の初期点は別に残す。
+  const stationary = autonomous && !/\b(?:z|zReal|zImag|iterIndex)\b/.test(getParsedIteration(formula).step)
   const { literal, unit, mul } = math
   const fixed = (value) => fromJSON(value).withScale(precision).bigInt
   const center = (view, fallback) => (view ? view.center.map(fixed) : [fallback.x, fallback.y].map(literal))
@@ -47,6 +50,8 @@ export function createDeepTrajectory(opts, projection) {
   const scale = zoom * BigInt(width)
   const shiftX = (span * BigInt(width)) / 2n
   const shiftY = (span * BigInt(height)) / 2n
+  const right = span * BigInt(width)
+  const bottom = span * BigInt(height)
   function project(points, n, [x, y], reference = false) {
     if (!projection.identity) [x, y] = [mul(xx, x) + mul(xy, y) + tx, mul(yx, x) + mul(yy, y) + ty]
     const u = shiftX + (x - display[0]) * scale
@@ -56,8 +61,18 @@ export function createDeepTrajectory(opts, projection) {
       points[n * 2 + 1] = toNumber(v, 2 * precision + 2)
       return
     }
-    points[n * 2] = u < 0n ? -1 : Number(u / span)
-    points[n * 2 + 1] = v < 0n ? -1 : Number(v / span)
+    // 深い倍率の画面外座標は Int32 に格納すると表示域へ折り返すため、除算前に判定する。
+    points[n * 2] = u < 0n || u >= right ? -1 : Number(u / span)
+    points[n * 2 + 1] = v < 0n || v >= bottom ? -1 : Number(v / span)
+  }
+
+  function repeatPoint(points, count, end) {
+    const x = points[2 * count - 2], y = points[2 * count - 1]
+    for (; count < end; count++) {
+      points[2 * count] = x
+      points[2 * count + 1] = y
+    }
+    return count
   }
 
   function trace(points, randomX, randomY, dx, dy) {
@@ -76,15 +91,10 @@ export function createDeepTrajectory(opts, projection) {
       const z = evaluate(frame)
       if (!z || outside(z)) return opts.mode === 'antibuddha' ? 0 : count
       project(points, count++, z)
-      if (autonomous && z[0] === frame.z[0] && z[1] === frame.z[1]) {
+      if (stationary || (autonomous && z[0] === frame.z[0] && z[1] === frame.z[1])) {
         // 固定点の残りの訪問も同じ回数・順序でヒストグラムへ渡す。
         if (opts.mode !== 'antibuddha') return 0
-        const end = count + maxIter - frame.n - 1
-        for (; count < end; count++) {
-          points[2 * count] = points[2 * count - 2]
-          points[2 * count + 1] = points[2 * count - 1]
-        }
-        return count
+        return repeatPoint(points, count, count + maxIter - frame.n - 1)
       }
       frame.z = z
     }
@@ -102,7 +112,8 @@ export function createDeepTrajectory(opts, projection) {
     ]
     const task = {
       ...opts,
-      iterationFunction: opts.iterationFunction || 'z^2+c',
+      iterationFunction: formula,
+      maxIter: stationary ? Math.min(1, maxIter) : maxIter,
       precision: precision - 64,
       requiredPrecision,
       w: 2,
@@ -115,7 +126,7 @@ export function createDeepTrajectory(opts, projection) {
       frameBottomRight: edge(1n),
       recordOrbit: true,
     }
-    const reference = new Float64Array(2 * (maxIter + 1))
+    const reference = new Float64Array(2 * (task.maxIter + 1))
     let recorded = 0
     const record = (n, _x, _y, z) => {
       project(reference, n, z, true)
@@ -174,7 +185,7 @@ export function createDeepTrajectory(opts, projection) {
             points[length * 2 + 1] = v < 0 || v >= height ? -1 : Math.floor(v)
             length++
           }
-          return length
+          return stationary && result[0] === 2 && length ? repeatPoint(points, length, length + maxIter - 1) : length
         }
       },
     }

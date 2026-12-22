@@ -59,14 +59,76 @@ function historyBound(tree) {
   return visit(tree, 1) && bound.linear < 1 && bound.offset <= 64 ? bound : null
 }
 
+// 参照上のどの反復でも分岐が変わらず、変位が許容幅に収まるかを調べる。
+// 初回の z が固定なら、比較値がちょうど 0 でも変位が 0 の場合だけ許す。
+function branchInputLimit(deep, { orbit, c }, radius) {
+  const { ops, output, comparisons } = deep.program
+  const width = Math.min(radius / 4, 1e-8)
+  const input = width / 32
+  if (!orbit.tests || deep.bound > input || Math.max(...c.map(Math.abs)) > 4) return 0
+  const margins = new Float64Array(comparisons).fill(Infinity)
+  const extent = [0, 0]
+  const safe = Math.sqrt(deep.bailout) * 0.999 - 4 * width
+  for (let n = 0; n < orbit.length; n++) {
+    const [x, y] = orbit[n]
+    const length = Math.sqrt(x * x + y * y)
+    if (!(length < safe) || (length > 0 && length < 4 * width)) return 0
+    if (n === orbit.length - 1) break
+    extent[0] = Math.max(extent[0], Math.abs(x))
+    extent[1] = Math.max(extent[1], Math.abs(y))
+    if (n > 0) {
+      for (let i = 0; i < comparisons; i++) margins[i] = Math.min(margins[i], Math.abs(orbit.tests[n]?.[i]))
+    }
+  }
+  // 各中間値の絶対値と変位を上から押さえる。積は二次の差分も含め、
+  // どちらの枝を選んでも同じ幅に戻る場合だけ一括判定する。
+  const magnitude = [...extent, ...c.map(Math.abs)]
+  const delta = [width, width, input, input]
+  const first = [deep.mask & 4 ? input : 0, deep.mask & 8 ? input : 0, input, input]
+  for (const { kind, a, b } of ops) {
+    let value, dx = 0, dy = 0
+    if (kind === 'test') {
+      const initial = Math.abs(orbit.tests[0]?.[b])
+      if (!(initial === 0 && first[a] === 0) && !(initial > 4 * first[a] + 1e-12)) return 0
+      if (!(margins[b] > 4 * delta[a] + 1e-12)) return 0
+      value = 0
+    } else if (kind === 'choose') {
+      value = Math.max(magnitude[b[0]], magnitude[b[1]])
+      magnitude.push(value)
+      for (const d of [first, delta]) d.push(Math.max(d[b[0]], d[b[1]]))
+      continue
+    } else if (kind === 'const') value = Math.abs(a)
+    else if (kind === 'index') value = orbit.length
+    else if (kind === '+' || kind === '-') {
+      value = magnitude[a] + magnitude[b]
+      dx = dy = 1
+    } else if (kind === '*') {
+      dx = magnitude[b]
+      dy = magnitude[a] + delta[a]
+      value = magnitude[a] * magnitude[b]
+    } else if (kind === 'sin' || kind === 'cos') value = dx = 1
+    else {
+      const x = magnitude[a] + delta[a]
+      value = Math[kind](x)
+      dx = kind === 'exp' ? value : kind === 'sinh' ? Math.cosh(x) : Math.sinh(x)
+    }
+    if (!(value < 1e6)) return 0
+    magnitude.push(value * 1.00001)
+    for (const d of [first, delta]) d.push(1.0001 * ((dx ? dx * d[a] : 0) + (dy ? dy * d[b] : 0)))
+  }
+  if (!output.every((i) => delta[i] < width)) return 0
+  return Math.min(1e8, input * 2 ** Math.min(120, deep.exponent) / 2)
+}
+
 // 差分の長さを入力差分の何倍まで許せるか、参照上で一度だけ計算する。
 // 二乗の変化は (2|z| + r)|δz| 以下。履歴は過去の最大値で押さえるため、
 // 反復番号で決まる添字を画素ごとに再評価せずに済む。
 export function boundedInputLimit(deep, ref, radius) {
   const disk = deep.program.disk
   const steps = ref.steps
-  if ((!disk && !steps) || ref.result[0] !== 2 || ref.orbit.length !== deep.task.maxIter + 1 ||
+  if (ref.result[0] !== 2 || ref.orbit.length !== deep.task.maxIter + 1 ||
       !(radius > 0 && radius <= 0.001 && deep.bailout <= 64 ** 2)) return 0
+  if (!disk && !steps) return deep.program.branchBound ? branchInputLimit(deep, ref, radius) : 0
   if (steps) radius = Math.min(radius, ref.radius * 0.5)
   const safe = Math.sqrt(deep.bailout) * 0.999 - 2 * radius
   let current = 1, peak = 1
@@ -274,7 +336,10 @@ function lower(tree) {
     }
   }
   const disk = history && !comparisons ? historyBound(tree) : null
-  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk }
+  // 分母、折り返し、履歴や座標に依存する添字は従来の標本別判定に任せる。
+  const branchBound = !history && comparisons > 0 && ops.length <= 128 &&
+    ops.every(({ kind }) => ['const', 'index', '+', '-', '*', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'test', 'choose'].includes(kind))
+  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk, branchBound }
 }
 
 // 参照値と有限差分を同じ演算列で伝播。積の差分には二次項も残す。

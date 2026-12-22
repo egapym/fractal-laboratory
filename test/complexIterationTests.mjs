@@ -9,7 +9,18 @@ import { compileIterationFunction, isConvergenceIteration, stepIterationNumber }
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
-import { compileIterationToWGSL, prepareOrbitIteration } from '../wgslCompiler.mjs'
+import { compileIterationToWGSL, historyPrefixSize, prepareOrbitIteration } from '../wgslCompiler.mjs'
+
+test('動的履歴は全参照が n を 2 の累乗で割る場合だけ末尾を省く', () => {
+  assert.equal(historyPrefixSize('zAt(n/2)+c', 1024), 512)
+  assert.equal(historyPrefixSize('zDelay(n/2)+c', 1024), 513)
+  assert.equal(historyPrefixSize('zAt(n/2)+zDelay(n/4)', 1024), 769)
+  assert.equal(historyPrefixSize('zAt(n/8)', 512), 512)
+  assert.equal(historyPrefixSize('zAt(n/2)', 128), 128)
+  for (const term of ['zDelay(n/z)', 'zAt(n/(2+c))', 'zAt(n/3)', 'zDelay(1)', 'zAt(Re(c))', 'zAt(n)']) {
+    assert.equal(historyPrefixSize('zAt(n/2)+' + term, 1024), 1024, term)
+  }
+})
 
 test('WebGPU evaluates a repeated c-only special function once per orbit', () => {
   const source = compileIterationToWGSL('(c+c)*zeta(c/2)+z')

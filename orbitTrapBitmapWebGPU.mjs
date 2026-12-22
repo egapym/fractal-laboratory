@@ -5,6 +5,7 @@
  */
 
 import { isAutonomousStep, usesIterationHistory } from './customFunctionParser.mjs'
+import { historyDiskTest } from './customDeltaShader.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import {
   COLOR_PATTERN, DEFAULT_ORBIT_TRAP_CYCLES, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, rgbToHsl,
@@ -206,7 +207,10 @@ export class OrbitTrapWebGPU {
     // ソフトウェアGPUでは一本化したループの分岐が従来の二走査より重い。
     iteration.fuseNearest = usesCustomStep(task) && !adapter?.isFallbackAdapter &&
       !/swiftshader/i.test(adapter?.architecture ?? '')
-    if (orbitHistory) iteration.historySize = 2 ** Math.ceil(Math.log2(task.maxIter))
+    if (orbitHistory) {
+      iteration.historySize = 2 ** Math.ceil(Math.log2(task.maxIter))
+      iteration.historyFormula = task.iterationFunction
+    }
     const pipeline = await this._getPipeline(device, iteration)
     const bitmapBuffer = this._ensureBitmapBuffer(device, trapSpec)
     const resources = this._ensureOutputResources(device, task.w, task.h, bitmapBuffer)
@@ -510,6 +514,10 @@ export class OrbitTrapWebGPU {
       if (i == 0u || (i & (i + 1u)) == 0u) { checkpoint = state; }
     }`
     const trapLoop = 'for (var i = 0u; i < spec.dims.z; i = i + 1u) {'
+    // 実部・虚部の座標は独立。対角線上で成分ごとの最大絶対値を取れば、
+    // 格子全体の c と初期値を上から押さえられる。全標本が内部なら配色は共通。
+    const diskTest = iteration.historySize && historyDiskTest(iteration.historyFormula, iteration, 'initial', 'spec.trap0.y',
+      'outPixels[idx] = spec.bitmap.w; return;')
     const fuseNearest = iteration.fuseNearest && iteration.detectCycle && !iteration.seed
     const trapResult = (value) => fuseNearest ? `vec2f(${value}, value)` : value
     const finishIteration = `
@@ -542,7 +550,7 @@ struct Spec {
 @group(0) @binding(1) var<storage, read_write> outPixels: array<u32>;
 @group(0) @binding(2) var<storage, read> bitmapPixels: array<u32>;
 
-${iteration.historySize ? orbitHistoryShader(iteration.historySize) : ''}
+${iteration.historySize ? orbitHistoryShader(iteration.historySize, iteration.historyFormula) : ''}
 ${getCustomFunctionWgslHelpers(sourceIteration)}
 ${declarations}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
@@ -592,7 +600,7 @@ fn hslToRgb(h: f32, s: f32, l: f32) -> u32 {
 }
 
 fn safeNext(z: vec2<f32>, c: vec2<f32>, n: f32) -> ${iteration.seed ? 'vec3<f32>' : 'vec2<f32>'} {
-  ${iteration.historySize ? 'orbitHistory[u32(n)] = z;' : ''}
+  ${iteration.historySize ? 'storeOrbitPoint(u32(n), z);' : ''}
   ${wgslIterationStep(iteration, 'z_next')}
   let valid = (z_next.x == z_next.x) && (z_next.y == z_next.y) &&
     abs(z_next.x) < ${MAX_VALID_VALUE_WGSL} && abs(z_next.y) < ${MAX_VALID_VALUE_WGSL};
@@ -1392,6 +1400,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let idx = gid.y * spec.dims.x + gid.x;
   let ssScale = max(spec.flags.y, 1u);
+  ${diskTest ? `
+  var bound = vec2f(0.0);
+  for (var k = 0u; k < ssScale; k++) {
+    let offset = select(0.0, (f32(k) + 0.5) / f32(ssScale), ssScale > 1u);
+    let point = ds2ToVec2(pixelToComplexDs(f32(gid.x) + offset, f32(gid.y) + offset));
+    bound = max(bound, abs(point));
+  }
+  let constants = ds2ToVec2(z0FromSpecDs());
+  let c = select(bound, constants, (vec2u(spec.extra.z) & vec2u(1u, 2u)) != vec2u(0u));
+  let initial = select(constants, bound, (vec2u(spec.extra.z) & vec2u(4u, 8u)) != vec2u(0u));
+  ${diskTest}` : ''}
   let sampleCount = f32(ssScale * ssScale);
   let sampleBitmapColors = ssScale > 1u && spec.dims.w != 5u && spec.extra.x == 7u;
   var totalIter = 0.0;

@@ -462,6 +462,13 @@ console.log('PASS: gradient midpoints, endpoints, final band, both band modes an
     ...fixedView, center: [value(unit + unit / 10n ** 38n), value(0n)],
   } })
   assert.equal(moved.hits.size, 0)
+  // 右端・下端より 2^32 画素以上離れた点を左端・上端へ折り返さない。
+  for (const [iterationFunction, axis] of [['c+1', 0], ['c-i', 1]]) {
+    const trace = createDeepTrajectory({ ...opts, mode: 'antibuddha', iterationFunction }, getBuddhabrotProjection('z*z+c'))
+    const points = new Int32Array(2 * opts.maxIter)
+    assert.equal(trace(points, 0.5, 0.5), opts.maxIter)
+    for (let i = 0; i < opts.maxIter; i++) assert.equal(points[2 * i + axis], -1, iterationFunction)
+  }
   const escaped = await sample({ ...opts, mode: 'buddha', iterationFunction: 'c + 5*n' })
   assert.ok(escaped.hits.size > 64)
   const julia = await sample({ ...opts, fractalType: 'julia-custom', iterationFunction: 'z' })

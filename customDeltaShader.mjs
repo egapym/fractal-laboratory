@@ -215,8 +215,8 @@ export function historyDiskTest(formula, requirements, initial, bailout, action)
 
 // fract の出力は常に [0,1) に入る。式全体の絶対値の上限から未脱出を確定できる場合は
 // 折り返し境界をまたぐ点も参照軌道や差分の符号には依存しない。
-export function boundedIteration({ ops, output, disk, local }) {
-  if (disk || local) return 'if(params[16]>0.0 && all(abs(pixelDelta)<=vec2f(params[16]))){return vec4f(2,0,0,0);}'
+export function boundedIteration({ ops, output, disk, local, branchBound }) {
+  if (disk || local || branchBound) return 'if(params[16]>0.0 && all(abs(pixelDelta)<=vec2f(params[16]))){return vec4f(2,0,0,0);}'
   if (!ops?.some((op) => op.kind === 'fract')) return ''
   const bounds = [null, null, 'abs(parameter.x)', 'abs(parameter.y)']
   const lines = ['let parameter=c+dc*inv;']

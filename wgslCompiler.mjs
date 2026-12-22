@@ -52,11 +52,47 @@ ${COMPLEX_FACTORIAL_WGSL}
 ${COMPLEX_ZETA_WGSL}
 `
 
+// n が 0〜size-1 の間に参照できる最大の履歴添字を求める。
+// n/2^k はこの範囲では f32 でも整数への切り捨てが正確。ほかの添字には全長を残す。
+export function historyPrefixSize(formula, size) {
+  if (!formula || size < 256) return size
+  const parsed = getParsedIteration(formula)
+  if (parsed.seed || LOWERED_FORM_PATTERN.test(parsed.step)) return size
+  let length = 0
+  const visit = (node) => {
+    if (!node || length >= size) return
+    if (node.name === 'complexZAt' || node.name === 'complexZDelay') {
+      const index = node.args[0]
+      const [numerator, denominator] = index.args ?? []
+      const divisor = Number(denominator?.items?.[0]?.value)
+      if (index.name !== 'complexDivide' || numerator?.items?.[0]?.name !== 'iterIndex' ||
+          numerator.items[1]?.value !== '0' || denominator?.items?.[0]?.type !== 'number' ||
+          denominator.items[1]?.value !== '0' ||
+          !(divisor >= 2 && divisor <= MAX_DYNAMIC_HISTORY && Number.isInteger(Math.log2(divisor)))) {
+        length = size
+        return
+      }
+      const step = Math.floor((size - 1) / divisor)
+      length = Math.max(length, node.name === 'complexZAt' ? step + 1 : size - step)
+      return
+    }
+    for (const child of node.args ?? node.items ?? [node.arg, node.left, node.right, node.target]) visit(child)
+  }
+  visit(parseExprFromString(parsed.step))
+  // 短い private 配列ではシェーダーの最適化により終点の丸めが変わることがある。
+  return length >= 128 ? length : size
+}
+
 // サンプルごとに n=0 から上書きする。未計算の点を読まないため配列の再初期化は不要。
-export function orbitHistoryShader(size) {
+export function orbitHistoryShader(size, formula) {
   if (!Number.isInteger(size) || size < 1 || size > MAX_DYNAMIC_HISTORY) throw new RangeError('GPU history size')
+  const length = historyPrefixSize(formula, size)
   return `
-var<private> orbitHistory: array<vec2f, ${size}>;
+var<private> orbitHistory: array<vec2f, ${length}>;
+
+fn storeOrbitPoint(i: u32, z: vec2f) {
+  ${length < size ? `if (i < ${length}u) { orbitHistory[i] = z; }` : 'orbitHistory[i] = z;'}
+}
 
 fn orbitHistoryAt(index: f32, n: f32) -> vec2f {
   let step = max(0.0, trunc(index));

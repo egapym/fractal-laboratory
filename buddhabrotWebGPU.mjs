@@ -284,7 +284,7 @@ export class BuddhabrotWebGPU {
         )
         .join('\n')
     const historyInitialize = clearDelayHistory('historyInit')
-    const historyBefore = (counter) => historyRequirements.historySize ? `orbitHistory[${counter}] = z;` :
+    const historyBefore = (counter) => historyRequirements.historySize ? `storeOrbitPoint(${counter}, z);` :
       [
         ...historyRequirements.zAt.map((index) => `      if (${counter} == ${index}u) { historyZAt_${index} = z; }`),
         ...historyRequirements.zDelay.map((index) =>
@@ -456,7 +456,7 @@ fn sampleColor(step: u32) -> vec4<u32> {
   return colorAtStep(step);
 }` : 'fn sampleColor(step: u32) -> vec4<u32> { return colorAtStep(step); }'}
 
-${historyRequirements.historySize ? orbitHistoryShader(historyRequirements.historySize) : ''}
+${historyRequirements.historySize ? orbitHistoryShader(historyRequirements.historySize, params.iterationFunction) : ''}
 ${getCustomFunctionWgslHelpers(customWGSLIteration)}
 ${customWGSLIteration.seed ? CONVERGENCE_WGSL : ''}
 

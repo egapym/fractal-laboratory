@@ -146,6 +146,24 @@ test('履歴と局所モデルの差分上限は脱出・未完了・座標依�
   }
 })
 
+test('深い分岐式は固定初期値での等号を許し、画素依存の等号や変位の拡大を除外する', () => {
+  const sine = 'iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)'
+  const check = (expr, x, extra = {}, zoom = 45) => {
+    const task = { ...scene(expr, x, 0.4, zoom), ...extra }
+    const deep = new CustomDeepZoom(task, context.shouldStop, true)
+    return boundedInputLimit(deep, deep.references[0], 0.001)
+  }
+  assert.ok(check(sine, 0.1) > 0)
+  assert.ok(check(sine, -0.1) > 0)
+  assert.equal(check(sine, 0.1, {}, 6), 0)
+  assert.equal(check(sine, 0, { fractalType: 'julia-custom', juliaRe: 0.1, juliaIm: 0.4 }), 0)
+  assert.equal(check('iflt(Re(c),1,5,0)', 1), 0)
+  assert.equal(check('iflt(Re(z),0,0.2*z+c,0.4*z+c)', 0), 0)
+  assert.equal(check('iflt(Re(c),0,z+c,0.2*z+c)', 0.1), 0)
+  assert.equal(check('iflt(Re(c),0,0.2*z+c,5*c)', 1), 0)
+  assert.equal(perturbationProgram('iflt(Re(c),0,0.2*tan(z)+c,c)').branchBound, false)
+})
+
 test('主参照は同じ固定座標で再利用し、BLAの幅や比較値の条件は別に扱う', () => {
   const source = 'iflt(Re(z),0,0.4*z+c+0.01*sin(c),0.5*z+c+0.01*sin(c))+0.000001*n'
   const task = { ...scene(source, 0.1, 0.4), maxIter: 93 }

@@ -142,6 +142,8 @@ async function checkDeepWorker() {
   for (const [iterationFunction, mode, fractalType, power = 40, rejected = false] of [
     ['c', 'antibuddha', 'custom'], ['c+5*n', 'buddha', 'custom'], ['z', 'antibuddha', 'julia-custom'],
     ['c', 'antibuddha', 'custom', 350],
+    ['2*z+c', 'buddha', 'custom', 45],
+    ['0.5*z+0.125*zDelay(n/2)+c', 'antibuddha', 'custom', 45],
     ['0.5*z+0.125*zDelay(n/2)+c', 'buddha', 'custom', 45, true],
   ]) {
     const scale = Math.ceil(power * Math.log2(10)) + 64, unit = 1n << BigInt(scale)
@@ -163,7 +165,7 @@ async function checkDeepWorker() {
       if (rejected) {
         assert(runner.deepGpuSamples === options.samples, 'Rejected samples fell back to CPU')
         assert(expected.every(channel => !channel.some(Boolean)), 'Expected no escaping orbits')
-      } else assert(expected.some(channel => channel.filter(Boolean).length > 64), 'Collapsed deep sampling range')
+      } else assert(expected.some(channel => channel.filter(Boolean).length > 64), 'Collapsed deep sampling range ' + iterationFunction)
       assert(expected.every((channel, k) => channel.every((v, i) => v === actual[k][i])), 'Deep density mismatch')
     } finally { runner.terminate() }
   }

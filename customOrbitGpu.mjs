@@ -114,7 +114,7 @@ export async function createOrbitBatch(
     deep.exponent,
   ])
   // 差分自体を使う捕捉点・終点や Buddhabrot の投影は省略しない。
-  if (compact && !bitmapVisit && !trapTerminal && !fixed && (deep.program.disk || steps)) {
+  if (compact && !bitmapVisit && !trapTerminal && !fixed && (deep.program.disk || deep.program.branchBound || steps)) {
     params[14] = boundedInputLimit(deep, ref, Math.min(compactRadius, ref.radius ?? 0.01))
   }
   if (comparisons) params.set(comparisons, 34)
@@ -167,7 +167,7 @@ export async function createOrbitBatch(
     const module = device.createShaderModule({
       code: fixed
         ? fixedOrbitShader(fixed)
-        : deltaShader(deep.program, deep.historySize) + shader(deep.bufferedHistory, layout, deep.program.disk || deep.program.local),
+        : deltaShader(deep.program, deep.historySize) + shader(deep.bufferedHistory, layout, deep.program.disk || deep.program.branchBound || deep.program.local),
     })
     const pipeline = await device.createComputePipelineAsync({
       layout: 'auto',

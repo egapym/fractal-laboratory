@@ -574,6 +574,16 @@ async function checkOrbitTrapCapture(device) {
     })
     assert(rgba.length === 4 && rgba.every((v, i) => v === [159, 128, 159, 255][i]),
       `Orbit Trap fused closest/escape: got ${rgba}`)
+    // +0*n は数値を保ちつつ内部判定を外す。境界では全標本の結果が必要。
+    const history = {
+      ...task, fractalType: 'custom', w: 17, h: 9, frameWidth: 17, frameHeight: 9,
+      frameTopLeft: point(-2, -1), frameBottomRight: point(2, 1),
+      trapSpec: { shape: 'ring', mode: 'distance_average', size: 0.5 },
+    }
+    const fast = await trap.render({ ...history, iterationFunction: '0.5*z+0.125*zAt(n/2)+c' })
+    const full = await trap.render({ ...history, iterationFunction: '0.5*z+0.125*zAt(n/2+0)+c+0*n' })
+    assert(fast.rgba.every((value, i) => value === full.rgba[i]), 'Orbit Trap history SS')
+    assert(new Set(new Uint32Array(fast.rgba.buffer)).size > 1, 'Orbit Trap history boundary')
   } finally {
     trap._destroyOutputResources()
     trap._destroyBitmapBuffer()

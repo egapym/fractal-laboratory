@@ -552,7 +552,7 @@ ${doSmooth ? '@group(0) @binding(2) var<storage, read_write> smoothValues: array
 @group(0) @binding(5) var<storage, read_write> zimagBuffer: array<f32>;
 `}
 
-${historyRequirements.historySize ? orbitHistoryShader(historyRequirements.historySize) : ''}
+${historyRequirements.historySize ? orbitHistoryShader(historyRequirements.historySize, iterationFunction) : ''}
 ${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 ${quadratic ? MAIN_BULBS_WGSL : ''}
@@ -590,7 +590,7 @@ ${historyInitialize}
 
     // カスタム反復式
     let n = f32(iter);
-${historyRequirements.historySize ? 'orbitHistory[u32(iter)] = z;' : historyBefore}
+${historyRequirements.historySize ? 'storeOrbitPoint(u32(iter), z);' : historyBefore}
     ${wgslIterationStep(prepared.iteration, 'z_next')}
     ${iteration.seed ? `if (converged) {
       let sameSign = (z.x >= 0.0) == (z.y <= 0.0);

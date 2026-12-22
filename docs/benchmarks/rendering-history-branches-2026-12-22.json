@@ -1,0 +1,5098 @@
+{
+  "baseline": {
+    "kind": "snapshot",
+    "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+    "dirty": false
+  },
+  "machine": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M5"
+  },
+  "chrome": "Chrome/159.0.8154.113",
+  "node": "26.15.0",
+  "runner": "test/renderPerformanceBenchmark.mjs",
+  "units": "ms",
+  "pairs": [
+    "before wall",
+    "after wall",
+    "before GPU",
+    "after GPU"
+  ],
+  "benchmarks": {
+    "history": {
+      "warmup": 2,
+      "rounds": 9,
+      "workload": 1,
+      "maxIter": 1000,
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "timestamps": true,
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "cases": {
+        "mandelbrot-direct": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [8.8, 13.9, 3.3955, 3.557167],
+          "median": [2.8, 3, 1.47551, 1.81164],
+          "pairs": [
+            [3.6, 4.7, 2.430167, 3.403333],
+            [3.7, 3.5, 2.448875, 2.366],
+            [3.1, 3.3, 1.374917, 1.848667],
+            [2.6, 2.6, 1.392125, 1.256084],
+            [2.6, 2.5, 1.374625, 1.515791],
+            [2.5, 2.6, 1.213328, 1.442679],
+            [2.8, 3, 1.508548, 1.467301],
+            [2.6, 3.4, 1.47551, 2.116982],
+            [3.4, 3, 1.91792, 1.81164]
+          ]
+        },
+        "history-lag-direct": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z+c+0.1*zDelay(n/2)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [23.3, 11.4, 12.65069, 6.104057],
+          "median": [9.7, 7.6, 8.41074, 6.315157],
+          "pairs": [
+            [9.4, 7.8, 8.100342, 6.414482],
+            [9.6, 7.3, 8.205958, 6.159166],
+            [9.8, 8.1, 8.592934, 6.654761],
+            [10, 8.2, 8.7323, 6.83604],
+            [10, 7.5, 8.531105, 6.30824],
+            [9.6, 7.6, 8.344741, 6.315157],
+            [10, 7.8, 8.539692, 6.347585],
+            [9.7, 7.3, 8.314286, 6.091512],
+            [9.7, 7.5, 8.41074, 6.189216]
+          ]
+        },
+        "history-at-direct": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z+c+0.1*zAt(n/2)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [12.8, 10.8, 8.277454, 6.189716],
+          "median": [10.4, 8, 8.829522, 6.517384],
+          "pairs": [
+            [9.7, 7.4, 8.424077, 6.161562],
+            [9.5, 7.8, 8.448784, 6.535551],
+            [10.3, 7.7, 8.697984, 6.282683],
+            [10.6, 8, 9.123805, 6.518926],
+            [10.1, 8, 8.498282, 6.511842],
+            [10.5, 8, 9.056057, 6.405345],
+            [10.9, 7.9, 9.082556, 6.517384],
+            [10.4, 8.3, 8.829522, 6.562925],
+            [10.7, 8.2, 8.998058, 6.656796]
+          ]
+        },
+        "history-direct": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [10.8, 7, 1.972523, 1.655449],
+          "median": [3.4, 3, 2.090186, 1.616492],
+          "pairs": [
+            [3.4, 3, 2.000439, 1.494121],
+            [3.4, 3, 2.04477, 1.618576],
+            [3.4, 2.9, 2.093144, 1.593202],
+            [3.5, 2.9, 2.092186, 1.524704],
+            [3.3, 3, 2.081686, 1.64895],
+            [3.3, 2.8, 2.030897, 1.585036],
+            [3.5, 2.9, 2.090186, 1.645325],
+            [3.4, 3, 2.141726, 1.616492],
+            [3.7, 3.1, 2.218057, 1.625033]
+          ]
+        },
+        "history-direct-julia": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "0.5*z+0.125*zAt(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": 0.2,
+            "juliaIm": 0.1,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [5.2, 7.2, 0.018999, 0.021334],
+          "median": [1.2, 1.2, 0.020999, 0.021291],
+          "pairs": [
+            [1.2, 1.1, 0.019083, 0.019082],
+            [1.2, 1.2, 0.018791, 0.021291],
+            [1.3, 1.2, 0.047665, 0.021291],
+            [1.1, 1.2, 0.020999, 0.021375],
+            [1.2, 1.2, 0.019, 0.02125],
+            [1.2, 1.1, 0.018709, 0.01925],
+            [1.2, 1.2, 0.021625, 0.026457],
+            [1.1, 1.4, 0.021, 0.021333],
+            [1.2, 1.2, 0.021167, 0.02125]
+          ]
+        },
+        "history-lag-trap": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z+c+0.1*zDelay(n/2)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "first": [17.9, 15.6, 6.461984, 5.074131],
+          "median": [8.6, 7.5, 7.834214, 6.611941],
+          "pairs": [
+            [8.1, 7.3, 7.375638, 6.371237],
+            [8.4, 6.8, 7.834214, 5.982033],
+            [8.2, 7.4, 7.464928, 6.362487],
+            [8.3, 7.5, 7.401012, 6.884187],
+            [9.1, 7.3, 8.415413, 6.391403],
+            [8.6, 7.7, 7.80913, 7.019934],
+            [9.6, 7.5, 8.751491, 6.611941],
+            [9.5, 7.8, 8.716909, 7.124808],
+            [8.7, 8.4, 8.123251, 7.6098]
+          ]
+        },
+        "history-linear-trap": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zAt(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "first": [39.4, 15.3, 28.522232, 2.844123],
+          "median": [13.8, 1.5, 13.29238, 0.97586],
+          "pairs": [
+            [21.8, 2.8, 21.217051, 2.147802],
+            [20, 2.1, 19.23379, 1.477394],
+            [15.2, 2, 14.667443, 1.45556],
+            [14, 1.5, 13.513044, 0.97586],
+            [13.3, 1.6, 12.902928, 1.137983],
+            [13.2, 1.3, 12.810471, 0.838779],
+            [13.8, 1.3, 13.29238, 0.860695],
+            [13.1, 1.3, 12.740598, 0.891153],
+            [13.2, 1.2, 12.758306, 0.852404]
+          ]
+        },
+        "history-linear-trap-ss2": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "first": [122.5, 18.5, 112.959443, 7.933795],
+          "median": [116.2, 8.6, 115.502571, 7.914712],
+          "pairs": [
+            [110.1, 8.6, 109.292332, 7.859755],
+            [110.9, 9.1, 110.338275, 8.487411],
+            [117.1, 9.5, 116.417223, 8.86024],
+            [117.7, 8.7, 116.912883, 7.914712],
+            [123.5, 8.6, 122.857541, 7.835547],
+            [119.8, 10.5, 119.123516, 9.845225],
+            [116.2, 8.6, 115.502571, 7.765631],
+            [111, 8.6, 110.384941, 7.899838],
+            [111, 8.5, 110.375858, 7.916838]
+          ]
+        },
+        "history-julia-trap-ss2": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "0.5*z+0.125*zAt(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "first": [157.6, 1.1, 156.345907, 0.010583],
+          "median": [162.7, 0.6, 161.990611, 0.010458],
+          "pairs": [
+            [163.6, 1.2, 162.86264, 0.010583],
+            [166.2, 0.9, 165.41931, 0.009957],
+            [165.1, 0.7, 164.405991, 0.0105],
+            [160.3, 0.7, 159.517774, 0.009875],
+            [167.4, 0.6, 166.64379, 0.0105],
+            [157.1, 0.6, 156.495278, 0.009874],
+            [162.7, 0.5, 161.990611, 0.0105],
+            [158, 0.5, 157.516055, 0.009875],
+            [159.4, 0.5, 158.695871, 0.010458]
+          ]
+        },
+        "history-buddhabrot": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [14.3, 12.2, 0.482035, 0.47591],
+          "median": [1.9, 1.9, 0.451202, 0.447452],
+          "pairs": [
+            [2, 2, 0.450911, 0.450243],
+            [2, 2.1, 0.464243, 0.45366],
+            [1.9, 2, 0.461202, 0.447452],
+            [1.8, 1.9, 0.454284, 0.448492],
+            [1.9, 1.9, 0.449576, 0.443744],
+            [1.9, 1.8, 0.450451, 0.446492],
+            [1.9, 1.8, 0.4557, 0.447325],
+            [1.9, 1.8, 0.450995, 0.444285],
+            [2, 1.9, 0.451202, 0.450577]
+          ]
+        },
+        "history-anti-buddhabrot": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [22, 16.1, 7.610593, 6.146239],
+          "median": [9.2, 7.7, 7.526761, 6.186988],
+          "pairs": [
+            [9.2, 8.5, 7.526761, 6.812146],
+            [9.2, 7.9, 7.506386, 6.225988],
+            [9.2, 7.5, 7.511804, 6.044657],
+            [8.9, 7.7, 7.469095, 6.124782],
+            [9, 7.7, 7.475344, 6.207363],
+            [9.4, 7.7, 7.527512, 6.186988],
+            [9.3, 7.7, 7.584553, 6.172738],
+            [9.1, 7.7, 7.534887, 6.144157],
+            [9.6, 7.7, 7.98296, 6.246153]
+          ]
+        },
+        "history-at-anti": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zAt(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [17.6, 15.8, 7.735964, 6.064658],
+          "median": [9.6, 7.6, 7.80113, 6.032199],
+          "pairs": [
+            [9.1, 7.4, 7.532676, 6.007117],
+            [9.2, 7.5, 7.530012, 6.032199],
+            [8.9, 7.4, 7.553052, 5.990949],
+            [9.4, 7.9, 7.787341, 6.120449],
+            [9.7, 7.6, 7.916672, 6.072408],
+            [9.8, 7.6, 7.80113, 6.069116],
+            [9.6, 7.6, 7.827716, 5.99766],
+            [11.6, 8.4, 8.10746, 6.002657],
+            [9.9, 8.1, 7.852549, 6.037284]
+          ]
+        },
+        "history-lag-anti": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z+c+0.1*zDelay(n/2)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [15.3, 13.4, 4.504974, 3.372281],
+          "median": [6.3, 5, 4.495265, 3.291073],
+          "pairs": [
+            [6.7, 5.1, 4.678262, 3.217368],
+            [6.4, 5, 4.481014, 3.333409],
+            [6.2, 5.4, 4.510349, 3.416155],
+            [6.2, 4.9, 4.464806, 3.334531],
+            [6.3, 5.1, 4.495265, 3.291073],
+            [6.3, 4.9, 4.617804, 3.283702],
+            [6.1, 4.9, 4.579387, 3.295408],
+            [6.3, 5, 4.437557, 3.254242],
+            [6, 4.8, 4.408891, 3.27495]
+          ]
+        },
+        "history-fixed-anti": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(5)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [6.6, 15.1, 4.075479, 4.174936],
+          "median": [5.9, 5.9, 4.093812, 4.076563],
+          "pairs": [
+            [5.9, 5.9, 4.065147, 4.061065],
+            [5.9, 6.5, 4.063231, 4.046521],
+            [6.3, 5.9, 4.096688, 4.07927],
+            [6, 6, 4.089647, 4.068938],
+            [6, 5.8, 4.093812, 4.080438],
+            [5.7, 6, 4.125606, 4.076563],
+            [5.9, 5.7, 4.087855, 4.095106],
+            [6.9, 6.1, 4.159854, 4.092646],
+            [5.8, 5.9, 4.101231, 4.04773]
+          ]
+        },
+        "buddhabrot": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [10.4, 2.5, 0.486618, 0.48116],
+          "median": [2, 2, 0.46345, 0.449202],
+          "pairs": [
+            [1.9, 2, 0.491742, 0.455036],
+            [2, 2.1, 0.46345, 0.482452],
+            [2, 1.9, 0.457616, 0.442162],
+            [1.9, 1.9, 0.472992, 0.438661],
+            [2, 3.5, 0.483328, 0.4612],
+            [1.8, 1.9, 0.438827, 0.448119],
+            [1.8, 1.9, 0.440533, 0.443035],
+            [2, 2, 0.457452, 0.456326],
+            [2.3, 2.3, 0.477159, 0.449202]
+          ]
+        },
+        "anti-buddhabrot": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [3.6, 11, 1.747764, 1.734597],
+          "median": [3.6, 3.6, 1.768723, 1.760058],
+          "pairs": [
+            [3.7, 3.4, 1.77018, 1.777141],
+            [3.3, 3.5, 1.742556, 1.721723],
+            [3.5, 3.4, 1.758599, 1.777015],
+            [3.6, 3.7, 1.787933, 1.760058],
+            [3.4, 3.3, 1.760474, 1.752806],
+            [3.8, 3.6, 1.791013, 1.778058],
+            [3.9, 3.6, 1.768723, 1.748265],
+            [3.4, 3.6, 1.744433, 1.744057],
+            [4, 3.7, 1.79618, 1.780014]
+          ]
+        },
+        "sine-anti-buddhabrot": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [22.6, 8.5, 5.845327, 5.795036],
+          "median": [7.5, 7.6, 5.834534, 5.81162],
+          "pairs": [
+            [8.8, 7.9, 6.785896, 5.76262],
+            [7.7, 7.5, 5.856037, 5.80066],
+            [7.9, 7.7, 5.793705, 5.843244],
+            [7.5, 7.6, 5.834534, 5.81162],
+            [7.2, 7.3, 5.781703, 5.743913],
+            [7.3, 7.3, 5.771995, 5.824077],
+            [7.5, 7.9, 5.951325, 5.977576],
+            [7.4, 7.5, 5.778953, 6.0017],
+            [7.7, 7.8, 6.078533, 5.77016]
+          ]
+        }
+      }
+    },
+    "deep": {
+      "warmup": 2,
+      "rounds": 9,
+      "workload": 1,
+      "maxIter": 1000,
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "timestamps": true,
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "cases": {
+        "deep-core-branch": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [27.1, 18.1, 6.366208, 0.016333],
+          "median": [2.5, 0.7, 2.169768, 0.005749],
+          "pairs": [
+            [7.2, 1.1, 6.348792, 0.015583],
+            [7.4, 0.8, 6.438396, 0.015708],
+            [7.1, 0.7, 6.346364, 0.015873],
+            [5.1, 0.7, 4.365908, 0.015915],
+            [2.5, 0.8, 1.817014, 0.004875],
+            [2.4, 0.5, 1.744231, 0.004665],
+            [2.4, 0.5, 1.679737, 0.004542],
+            [2.1, 0.5, 1.810682, 0.004333],
+            [2.5, 0.4, 2.169768, 0.005749]
+          ]
+        },
+        "deep-core-mandelbrot-control": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [7.4, 5.3, 0.49203, 0.599644],
+          "median": [1.4, 1.4, 0.740213, 0.83662],
+          "pairs": [
+            [1.3, 1.4, 0.600144, 0.599519],
+            [1.3, 1.2, 0.60027, 0.599686],
+            [1.2, 1.3, 0.740213, 0.837411],
+            [1.4, 1.4, 0.837411, 0.83662],
+            [1.5, 1.4, 0.837452, 0.726256],
+            [1.2, 1.3, 0.668762, 0.668761],
+            [2.6, 1.8, 0.669262, 1.095425],
+            [1.7, 1.6, 1.0968, 1.095174],
+            [1.7, 1.6, 1.095675, 1.095175]
+          ]
+        },
+        "deep-ad-branch-control": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+21,
+            "zoomPower": 21,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.5*z+c,0.4*z+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [8.1, 4.7, 3.006316, 0.015541],
+          "median": [4.3, 0.4, 3.912969, 0.015624],
+          "pairs": [
+            [3.3, 0.7, 2.936654, 0.016124],
+            [4.3, 0.4, 3.908386, 0.015499],
+            [4.4, 0.5, 3.915011, 0.015415],
+            [4.3, 0.4, 3.912969, 0.015416],
+            [4.2, 0.3, 3.90872, 0.016041],
+            [4.6, 0.3, 4.197369, 0.015624],
+            [4.5, 0.5, 3.913221, 0.015833],
+            [4.3, 0.4, 3.907428, 0.016207],
+            [4.3, 0.4, 3.915428, 0.015499]
+          ]
+        },
+        "deep-branch-ss2": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2
+          },
+          "first": [82.4, 62.5, 15.23772, 0.031041],
+          "median": [5.9, 0.4, 5.453376, 0.006874],
+          "pairs": [
+            [6.1, 0.7, 5.454417, 0.006874],
+            [5.8, 0.4, 5.450874, 0.007083],
+            [5.8, 0.3, 5.429627, 0.006833],
+            [5.9, 0.3, 5.454501, 0.007082],
+            [5.9, 0.3, 5.432209, 0.006874],
+            [6, 0.5, 5.456876, 0.007167],
+            [6, 0.4, 5.453751, 0.006874],
+            [6.1, 0.5, 5.453376, 0.007207],
+            [5.9, 0.4, 5.452249, 0.006834]
+          ]
+        },
+        "deep-branch-trap": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_average",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "first": [15.2, 14.4, 0.878389, 0.002417],
+          "median": [1.5, 0.6, 0.878098, 0.002125],
+          "pairs": [
+            [1.8, 0.9, 0.877474, 0.009207],
+            [1.7, 0.9, 0.919514, 0.002167],
+            [1.5, 0.7, 0.877099, 0.002125],
+            [1.5, 0.7, 0.877391, 0.002334],
+            [1.5, 0.6, 0.87789, 0.002125],
+            [1.4, 0.6, 0.878139, 0.002125],
+            [1.5, 0.6, 0.941554, 0.002125],
+            [1.4, 0.5, 0.942055, 0.002208],
+            [1.3, 0.6, 0.878098, 0.002125]
+          ]
+        },
+        "deep-branch-period": {
+          "settings": {
+            "width": 160,
+            "height": 120,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 10000000000000,
+            "zoomPower": 13,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [8.3, 6.9, 1.319793, 0.003],
+          "median": [1.9, 0.6, 1.416123, 0.002707],
+          "pairs": [
+            [1.9, 0.6, 1.32046, 0.002583],
+            [2, 0.7, 1.320419, 0.002583],
+            [2, 0.6, 1.416707, 0.00275],
+            [2, 0.6, 1.416457, 0.002749],
+            [2, 0.6, 1.416123, 0.00275],
+            [1.7, 0.7, 1.319751, 0.002541],
+            [1.8, 0.7, 1.31921, 0.002542],
+            [1.9, 0.5, 1.416582, 0.00275],
+            [1.9, 0.6, 1.417207, 0.002707]
+          ]
+        },
+        "deep-prep-branch-period-cold": {
+          "settings": {
+            "width": 160,
+            "height": 120,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.4*z+c+0.03*cos(c),0.5*z+c+0.01*tan(c))+0.000001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": [4.1, 7.6, 1.108883, 1.040927],
+          "median": [3, 2.9, 1.176339, 1.123923],
+          "pairs": [
+            [2.8, 2.9, 1.165922, 1.123923],
+            [3.2, 2.5, 1.185714, 1.116341],
+            [3.1, 3, 1.166173, 1.116258],
+            [2.6, 3.1, 1.107841, 1.19413],
+            [2.7, 2.9, 1.176339, 1.193838],
+            [3.1, 2.6, 1.109382, 1.116091],
+            [2.7, 3.3, 1.247004, 1.194589],
+            [3, 2.7, 1.185547, 1.194173],
+            [3.2, 2.9, 1.245754, 1.117008]
+          ]
+        },
+        "deep-prep-branch-trap-cold": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.4*z+c+0.03*cos(c),0.5*z+c+0.01*tan(c))+0.000001*n",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_average",
+              "shape": "ring",
+              "size": 0.5
+            },
+            "centerRealStep": 1.52587890625e-05
+          },
+          "first": [7.3, 3.1, 0.741394, 0.748393],
+          "median": [2.4, 2.4, 0.796779, 0.80332],
+          "pairs": [
+            [3, 3.1, 0.741061, 0.746768],
+            [2.4, 3.1, 0.795643, 0.747143],
+            [2.6, 2.7, 0.81685, 0.804309],
+            [2.4, 2.4, 0.799267, 0.803559],
+            [2.2, 2.6, 0.740363, 0.872612],
+            [2.2, 2.3, 0.796488, 0.80282],
+            [2.7, 2.3, 0.796779, 0.80332],
+            [2.3, 2.2, 0.861737, 0.802945],
+            [2.4, 2.2, 0.861112, 0.869237]
+          ]
+        },
+        "medium-branch": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.4,
+              "y": 0.1
+            },
+            "zoom": 1000000,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,z*z+c,z*z-c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [5.2, 5.2, 1.113149, 1.030693],
+          "median": [1.5, 1.5, 1.213981, 1.115816],
+          "pairs": [
+            [1.5, 1.4, 1.112983, 1.113691],
+            [1.4, 1.5, 1.118899, 1.115025],
+            [1.5, 1.5, 1.214899, 1.133483],
+            [1.5, 1.5, 1.214107, 1.216981],
+            [1.5, 1.4, 1.114316, 1.114858],
+            [1.5, 1.4, 1.113442, 1.115816],
+            [1.6, 1.5, 1.215147, 1.115567],
+            [1.6, 1.7, 1.214273, 1.215856],
+            [1.6, 1.6, 1.213981, 1.215774]
+          ]
+        },
+        "deep-core-zeta": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.3,
+              "y": 0.1
+            },
+            "zoom": 1e+21,
+            "zoomPower": 21,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.3*zeta(z+2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [59.4, 60.5, 0.017083, 0.007458],
+          "median": [0.6, 0.6, 0.016084, 0.015875],
+          "pairs": [
+            [0.6, 0.6, 0.016082, 0.01625],
+            [0.6, 0.6, 0.016208, 0.015875],
+            [0.7, 0.6, 0.016209, 0.015958],
+            [0.6, 0.6, 0.016084, 0.015916],
+            [0.6, 0.6, 0.016084, 0.015875],
+            [0.5, 0.6, 0.016082, 0.011209],
+            [0.5, 0.4, 0.015958, 0.015874],
+            [0.5, 0.4, 0.015917, 0.016084],
+            [0.4, 0.4, 0.016084, 0.015875]
+          ]
+        },
+        "deep-anti-buddhabrot": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [11.9, 2.5, 2.502961, 0.009042],
+          "median": [8.9, 1.7, 2.453462, 0.009],
+          "pairs": [
+            [8.4, 1.9, 2.453462, 0.009167],
+            [9, 1.6, 2.48317, 0.0095],
+            [9, 1.7, 2.540919, 0.009],
+            [8.9, 1.7, 2.482212, 0.009458],
+            [9.1, 1.7, 2.513752, 0.009209],
+            [9.9, 1.5, 2.150799, 0.006417],
+            [7.8, 1.8, 1.450894, 0.006249],
+            [7.5, 1.5, 1.331897, 0.005249],
+            [6.8, 1.5, 1.120524, 0.004875]
+          ]
+        },
+        "deep-history-buddhabrot": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [0.4, 6, 0.003542, 0.004291],
+          "median": [0.3, 0.3, 0.004166, 0.004167],
+          "pairs": [
+            [0.3, 0.4, 0.004167, 0.004167],
+            [0.3, 0.2, 0.004166, 0.004208],
+            [0.2, 0.6, 0.004167, 0.004167],
+            [0.2, 0.3, 0.004125, 0.004208],
+            [0.3, 0.2, 0.004167, 0.004167],
+            [0.3, 0.2, 0.004125, 0.004208],
+            [0.3, 0.3, 0.004166, 0.004208],
+            [0.2, 0.3, 0.004167, 0.003417],
+            [0.2, 0.2, 0.003417, 0.003375]
+          ]
+        }
+      }
+    },
+    "newton": {
+      "warmup": 2,
+      "rounds": 9,
+      "workload": 1,
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "timestamps": true,
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "cases": {
+        "mandelbrot-direct": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [6.6, 12.9, 1.67025, 1.711708],
+          "median": [2.4, 1.9, 0.715833, 0.706375],
+          "pairs": [
+            [3.3, 3.8, 1.69175, 2.31],
+            [3.4, 3, 2.029833, 1.642042],
+            [3, 3.5, 1.692375, 1.618292],
+            [2.7, 1.9, 1.5315, 0.7125],
+            [2.4, 2, 0.683209, 0.706375],
+            [1.9, 1.9, 0.715833, 0.706],
+            [1.9, 1.9, 0.64375, 0.623792],
+            [1.9, 1.7, 0.658542, 0.655834],
+            [1.9, 1.8, 0.620792, 0.632166]
+          ]
+        },
+        "formula-zeta-newton": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": 0.5,
+              "y": -17.5
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "slope(s) = (zeta(s+0.002)-zeta(s-0.002))/0.004;\nconverge(z+c,res,zeta(z),z-res/slope(z),2e-5)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [185.5, 97, 171.717323, 89.200639],
+          "median": [85.7, 86.5, 83.713862, 83.20498],
+          "pairs": [
+            [85.7, 86.4, 83.713862, 83.635823],
+            [87.1, 90.1, 84.367588, 87.536788],
+            [86.9, 86.5, 83.851095, 83.898177],
+            [85.7, 86.7, 83.115897, 81.47834],
+            [90.6, 89, 86.730468, 85.955397],
+            [83.3, 88, 81.188761, 82.291952],
+            [83.1, 84.8, 81.251677, 83.20498],
+            [90.7, 82.8, 88.857186, 81.249593],
+            [83, 83.1, 81.13172, 81.225969]
+          ]
+        },
+        "formula-zeta-origin": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "slope(s) = (zeta(s+0.002)-zeta(s-0.002))/0.004;\nconverge(z+c,res,zeta(z),z-res/slope(z),2e-5)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [67.4, 65.7, 64.030481, 62.281258],
+          "median": [66.2, 66.1, 63.525114, 64.152313],
+          "pairs": [
+            [64.3, 68.6, 62.372131, 66.046326],
+            [67.8, 68.2, 65.272046, 65.429002],
+            [66.2, 64.5, 63.525114, 62.829249],
+            [66.7, 63.6, 64.893217, 61.938512],
+            [64.6, 63.9, 62.935914, 62.252134],
+            [65, 64.6, 63.312909, 62.985789],
+            [64.7, 70.7, 63.014122, 68.90424],
+            [67.6, 66.1, 65.380211, 64.152313],
+            [69, 66.3, 66.388487, 64.443059]
+          ]
+        },
+        "formula-bessel-far": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": 10,
+              "y": -2
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "j(x) = iflt(abs2(x),64,series(k,-x*x/4,22,1/(k*(k+0))),def(a,j,(0-(2*j-1)^2)/(8*j),\nlet(w,iflt(Re(x),0,-x,x), r,1/w, t,w-pi*0.25, q,-r*r, sqrt(2*r/pi)*(cos(t)*series(k,q,8,a(2*k-1)*a(2*k)) - sin(t)*a(1)*r*series(k,q,7,a(2*k)*a(2*k+1))))));\nh(x) = iflt(abs2(x),64,x/2*series(k,-x*x/4,22,1/(k*(k+1))),def(a,j,(4-(2*j-1)^2)/(8*j),\nlet(w,iflt(Re(x),0,-x,x), r,1/w, t,w-pi*0.75, q,-r*r, iflt(Re(x),0,-1,1)*sqrt(2*r/pi)*(cos(t)*series(k,q,8,a(2*k-1)*a(2*k)) - sin(t)*a(1)*r*series(k,q,7,a(2*k)*a(2*k+1))))));\nconverge(z+c,res,j(z),z+res/h(z),1e-5)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [16.3, 26.5, 9.239984, 9.199817],
+          "median": [11, 11.3, 9.274983, 9.395774],
+          "pairs": [
+            [11, 11.3, 9.31715, 9.421315],
+            [11, 11.5, 9.278484, 9.50473],
+            [11.2, 11.3, 9.274983, 9.395774],
+            [11.3, 11.5, 9.241484, 9.448939],
+            [11.3, 11.3, 9.3094, 9.444023],
+            [11.9, 11.4, 9.622563, 9.23915],
+            [11, 11.4, 9.212359, 9.303399],
+            [10.8, 10.9, 9.121153, 9.187318],
+            [10.7, 10.7, 9.160193, 9.226609]
+          ]
+        },
+        "formula-bessel-newton": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "j(x) = iflt(abs2(x),64,series(k,-x*x/4,22,1/(k*(k+0))),def(a,j,(0-(2*j-1)^2)/(8*j),\nlet(w,iflt(Re(x),0,-x,x), r,1/w, t,w-pi*0.25, q,-r*r, sqrt(2*r/pi)*(cos(t)*series(k,q,8,a(2*k-1)*a(2*k)) - sin(t)*a(1)*r*series(k,q,7,a(2*k)*a(2*k+1))))));\nh(x) = iflt(abs2(x),64,x/2*series(k,-x*x/4,22,1/(k*(k+1))),def(a,j,(4-(2*j-1)^2)/(8*j),\nlet(w,iflt(Re(x),0,-x,x), r,1/w, t,w-pi*0.75, q,-r*r, iflt(Re(x),0,-1,1)*sqrt(2*r/pi)*(cos(t)*series(k,q,8,a(2*k-1)*a(2*k)) - sin(t)*a(1)*r*series(k,q,7,a(2*k)*a(2*k+1))))));\nconverge(z+c,res,j(z),z+res/h(z),1e-5)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [11.2, 11.2, 6.506526, 6.672106],
+          "median": [9.1, 9.2, 6.914477, 7.117934],
+          "pairs": [
+            [8.9, 8.5, 7.0956, 6.934269],
+            [9.1, 8.3, 7.143349, 6.593691],
+            [11.4, 11.3, 6.914477, 7.381721],
+            [8.7, 8.6, 6.835228, 6.693773],
+            [10, 9.3, 7.960045, 7.16339],
+            [10.4, 10.4, 6.687023, 6.504776],
+            [8.5, 9.8, 6.542275, 7.17489],
+            [8.9, 8.9, 6.871271, 7.117934],
+            [9.1, 9.2, 7.231598, 7.446177]
+          ]
+        },
+        "newton": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 384,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [3.2, 6.9, 0.284288, 0.284871],
+          "median": [1.8, 1.9, 0.285621, 0.285871],
+          "pairs": [
+            [1.7, 2.3, 0.285995, 0.353328],
+            [1.9, 2.3, 0.285411, 0.289328],
+            [2, 1.8, 0.285579, 0.286786],
+            [2.2, 1.9, 0.354079, 0.284496],
+            [2.1, 1.9, 0.285121, 0.285871],
+            [1.7, 2, 0.287705, 0.285205],
+            [1.8, 1.8, 0.284996, 0.285538],
+            [1.7, 1.9, 0.285996, 0.284746],
+            [1.8, 1.8, 0.285621, 0.285912]
+          ]
+        }
+      }
+    },
+    "large": {
+      "warmup": 2,
+      "rounds": 5,
+      "workload": 4,
+      "maxIter": 1000,
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "timestamps": true,
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "cases": {
+        "mandelbrot-direct": {
+          "settings": {
+            "width": 1920,
+            "height": 1080,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [13.2, 22.4, 5.260417, 8.458625],
+          "median": [6.7, 6.7, 2.796617, 2.912773],
+          "pairs": [
+            [6, 5.9, 2.081667, 2.063291],
+            [5.6, 5.8, 1.93675, 1.953708],
+            [6.8, 7.5, 2.855612, 3.239196],
+            [9.2, 9.6, 5.371051, 5.398173],
+            [6.7, 6.7, 2.796617, 2.912773]
+          ]
+        },
+        "history-at-direct": {
+          "settings": {
+            "width": 1920,
+            "height": 1080,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z+c+0.1*zAt(n/2)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [51.9, 41.3, 40.690766, 29.915471],
+          "median": [30.5, 20.1, 25.860252, 15.754562],
+          "pairs": [
+            [30.5, 24.5, 26.500329, 20.716842],
+            [29.8, 20.6, 25.860252, 16.640533],
+            [31.4, 19.8, 26.388445, 15.754562],
+            [30.6, 20.1, 25.587052, 15.038375],
+            [29.6, 20.1, 25.02332, 14.922669]
+          ]
+        },
+        "history-lag-direct": {
+          "settings": {
+            "width": 1920,
+            "height": 1080,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z+c+0.1*zDelay(n/2)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [33.3, 24, 24.144679, 15.220661],
+          "median": [30.1, 19.8, 25.269447, 15.100229],
+          "pairs": [
+            [30.2, 20.2, 25.269447, 15.100229],
+            [31.4, 20.7, 26.740009, 15.42789],
+            [30.1, 19.6, 25.358446, 15.063103],
+            [29.5, 19.7, 24.61225, 14.978812],
+            [29.7, 19.8, 24.442127, 15.153769]
+          ]
+        },
+        "history-linear-trap-ss2": {
+          "settings": {
+            "width": 1280,
+            "height": 720,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "first": [448.6, 30.1, 436.74942, 16.071172],
+          "median": [442.3, 17, 441.347306, 16.107379],
+          "pairs": [
+            [477, 19.7, 475.474453, 17.629648],
+            [442.8, 17, 441.648719, 16.107379],
+            [442.3, 16.8, 441.259809, 15.983797],
+            [433.7, 17, 432.576858, 15.997131],
+            [442.3, 17.2, 441.347306, 16.329667]
+          ]
+        },
+        "history-julia-trap-ss2": {
+          "settings": {
+            "width": 1280,
+            "height": 720,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "0.5*z+0.125*zAt(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "first": [656.6, 16.6, 645.599524, 0.042666],
+          "median": [634.6, 0.9, 633.587124, 0.032958],
+          "pairs": [
+            [651.2, 1, 650.026789, 0.033124],
+            [634.6, 0.8, 633.587124, 0.032374],
+            [641.3, 1, 640.172939, 0.033042],
+            [627.8, 0.8, 626.810518, 0.032583],
+            [622.2, 0.9, 621.238061, 0.032958]
+          ]
+        },
+        "deep-anti-buddhabrot": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [27.5, 6.4, 2.143388, 0.002667],
+          "median": [24.9, 5.3, 2.141468, 0.002375],
+          "pairs": [
+            [23.9, 5.3, 2.141468, 0.002334],
+            [28.5, 5.1, 2.17576, 0.002625],
+            [24.9, 5.5, 2.1358, 0.002375],
+            [27, 5.2, 2.147384, 0.002625],
+            [24.4, 5.3, 2.129135, 0.002292]
+          ]
+        },
+        "deep-core-branch": {
+          "settings": {
+            "width": 320,
+            "height": 180,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [23.6, 16.1, 4.990716, 0.008208],
+          "median": [5.5, 0.7, 4.979799, 0.007709],
+          "pairs": [
+            [5.7, 0.7, 4.980758, 0.007791],
+            [5.5, 0.7, 4.979799, 0.007709],
+            [5.5, 0.6, 4.980632, 0.00775],
+            [5.4, 0.7, 4.979466, 0.007542],
+            [5.6, 0.7, 4.979716, 0.007667]
+          ]
+        },
+        "deep-core-mandelbrot-control": {
+          "settings": {
+            "width": 320,
+            "height": 180,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [10.4, 8.7, 1.190357, 1.190647],
+          "median": [1.9, 1.9, 1.178398, 1.190648],
+          "pairs": [
+            [2.1, 1.9, 1.178232, 1.19044],
+            [1.9, 2.1, 1.178398, 1.190815],
+            [1.8, 1.9, 1.178107, 1.190232],
+            [2, 1.9, 1.190107, 1.190648],
+            [1.8, 1.9, 1.178482, 1.190856]
+          ]
+        }
+      }
+    },
+    "swift": {
+      "warmup": 2,
+      "rounds": 3,
+      "workload": 1,
+      "maxIter": 256,
+      "backend": "swift",
+      "adapter": {
+        "vendor": "google",
+        "architecture": "swiftshader",
+        "isFallbackAdapter": true
+      },
+      "timestamps": true,
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "cases": {
+        "deep-core-branch": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [133.1, 127.6, 13.339917, 0.397083],
+          "median": [14.3, 2.9, 13.261917, 0.32725],
+          "pairs": [
+            [14.3, 2.5, 13.261917, 0.32725],
+            [15.4, 2.9, 14.531042, 0.356292],
+            [14, 2.9, 12.3785, 0.269125]
+          ]
+        },
+        "deep-branch-ss2": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2
+          },
+          "first": [65.3, 20.5, 46.9085, 0.564542],
+          "median": [46.9, 2.5, 45.620916, 0.712875],
+          "pairs": [
+            [46.9, 2.5, 45.620916, 0.717292],
+            [45.6, 2.6, 45.018, 0.712875],
+            [47.8, 2.5, 47.290708, 0.588917]
+          ]
+        },
+        "deep-branch-period": {
+          "settings": {
+            "width": 160,
+            "height": 120,
+            "maxIter": 256,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 10000000000000,
+            "zoomPower": 13,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [61.1, 51.4, 13.922334, 0.377541],
+          "median": [15.8, 2.9, 14.5635, 0.250917],
+          "pairs": [
+            [16.5, 2.9, 14.879542, 0.272625],
+            [14.9, 3.6, 13.494875, 0.250917],
+            [15.8, 2.5, 14.5635, 0.227042]
+          ]
+        },
+        "history-linear-trap": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 256,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zAt(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "first": [696.1, 690, 68.185458, 15.529083],
+          "median": [69.7, 16.4, 68.470084, 15.675208],
+          "pairs": [
+            [69.7, 16.2, 68.999709, 15.522958],
+            [69.7, 16.4, 68.470084, 15.675208],
+            [68.3, 17.5, 67.587333, 16.030042]
+          ]
+        },
+        "history-julia-trap-ss2": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 256,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "julia-custom",
+            "iterationFunction": "0.5*z+0.125*zAt(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "bitmap",
+              "size": 1,
+              "bitmapWidth": 2,
+              "bitmapHeight": 2,
+              "bitmapData": {
+                "0": 255,
+                "1": 0,
+                "2": 0,
+                "3": 255,
+                "4": 0,
+                "5": 255,
+                "6": 0,
+                "7": 128,
+                "8": 0,
+                "9": 0,
+                "10": 255,
+                "11": 255,
+                "12": 0,
+                "13": 0,
+                "14": 0,
+                "15": 0
+              }
+            }
+          },
+          "first": [1217.3, 10.1, 1215.990292, 8.813458],
+          "median": [1242.5, 10.6, 1241.562, 9.907],
+          "pairs": [
+            [1242.5, 10.6, 1241.562, 9.907],
+            [1235.8, 9.5, 1234.340375, 8.760917],
+            [1261.8, 10.6, 1260.892208, 9.938166]
+          ]
+        },
+        "history-anti-buddhabrot": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 256,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 100000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [771.2, 600.4, 80.334375, 81.411501],
+          "median": [700.7, 549.9, 78.452708, 80.35025],
+          "pairs": [
+            [700.7, 551.9, 78.452708, 80.35025],
+            [705.4, 543.8, 78.609791, 80.272],
+            [696.6, 549.9, 76.610917, 83.685333]
+          ]
+        },
+        "deep-anti-buddhabrot": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 256,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [8.2, 3.6, 0.465167, 0.2315],
+          "median": [6.2, 2.9, 0.261917, 0.060167],
+          "pairs": [
+            [6.2, 2.8, 0.314543, 0.064625],
+            [6.1, 2.9, 0.242584, 0.04425],
+            [6.4, 2.9, 0.261917, 0.060167]
+          ]
+        }
+      }
+    },
+    "cpu": {
+      "warmup": 2,
+      "rounds": 5,
+      "workload": 1,
+      "maxIter": 112,
+      "backend": "cpu",
+      "adapter": null,
+      "timestamps": false,
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "cases": {
+        "deep-core-direct-branch": {
+          "settings": {
+            "width": 25,
+            "height": 14,
+            "maxIter": 112,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.5*z+c,0.3*z+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [32, 25.2, null, null],
+          "median": [20, 19, null, null],
+          "pairs": [
+            [21, 20.8, null, null],
+            [20.6, 20.5, null, null],
+            [19.3, 18.9, null, null],
+            [20, 19, null, null],
+            [19, 19, null, null]
+          ]
+        },
+        "deep-anti-buddhabrot": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 112,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [1.8, 1.6, null, null],
+          "median": [1.1, 1, null, null],
+          "pairs": [
+            [1.2, 1.1, null, null],
+            [1.1, 1.1, null, null],
+            [1.1, 1, null, null],
+            [1.2, 1, null, null],
+            [1.1, 1, null, null]
+          ]
+        },
+        "deep-history-buddhabrot": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 112,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [63, 53.6, null, null],
+          "median": [56.5, 47.9, null, null],
+          "pairs": [
+            [57.3, 47.9, null, null],
+            [56.5, 47.4, null, null],
+            [55.1, 47, null, null],
+            [57.1, 48.2, null, null],
+            [56.2, 47.9, null, null]
+          ]
+        }
+      }
+    },
+    "repro": {
+      "warmup": 2,
+      "rounds": 9,
+      "workload": 1,
+      "maxIter": 1000,
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "timestamps": true,
+      "baseline": {
+        "kind": "commit",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "cases": {
+        "mandelbrot-direct": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [8.1, 12.7, 3.458417, 3.337625],
+          "median": [2.4, 2.4, 1.084208, 1.112958],
+          "pairs": [
+            [2.3, 2.5, 1.039333, 1.180541],
+            [2.4, 2.4, 1.087459, 1.062375],
+            [2.4, 2.3, 1.095916, 1.077292],
+            [2.3, 2.4, 1.084208, 1.131708],
+            [2.4, 2.5, 1.069833, 1.112958],
+            [3.3, 4.8, 1.924792, 3.522459],
+            [4.8, 4.8, 3.033926, 3.340458],
+            [2.5, 2.3, 1.079343, 0.98302],
+            [2.2, 2.4, 0.93215, 0.95319]
+          ]
+        },
+        "history-lag-direct": {
+          "settings": {
+            "width": 960,
+            "height": 540,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "z*z+c+0.1*zDelay(n/2)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [17.8, 12, 7.598438, 6.911178],
+          "median": [13.4, 10.9, 12.129467, 9.637309],
+          "pairs": [
+            [14.7, 11.4, 13.343241, 10.113924],
+            [13.2, 10.5, 11.791863, 9.369762],
+            [13.4, 10.9, 12.129467, 9.767195],
+            [13.5, 10.6, 12.233919, 9.494838],
+            [13.3, 10.8, 11.987894, 9.553605],
+            [13.4, 10.8, 12.046449, 9.637309],
+            [13.8, 11.5, 12.578925, 10.058206],
+            [13.9, 11.5, 12.434639, 10.251489],
+            [13.3, 11.1, 11.901205, 9.522667]
+          ]
+        },
+        "history-linear-trap-ss2": {
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "0.5*z+0.125*zDelay(n/2)+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2,
+            "trapSpec": {
+              "mode": "distance_closest",
+              "shape": "ring",
+              "size": 0.5
+            }
+          },
+          "first": [151.3, 36.1, 137.793878, 21.517052],
+          "median": [111.3, 8.7, 110.599438, 7.930296],
+          "pairs": [
+            [115.1, 9.1, 114.019385, 7.930296],
+            [116.1, 8.7, 115.243826, 7.78684],
+            [111.2, 8.7, 110.389565, 7.839588],
+            [112.5, 10.2, 112.020999, 9.455023],
+            [111.4, 8.6, 110.616229, 7.939087],
+            [111.3, 8.4, 110.599438, 7.77759],
+            [110.2, 8.6, 109.530453, 8.045795],
+            [109, 8.4, 108.315514, 7.818006],
+            [110, 9.8, 109.386039, 9.37094]
+          ]
+        },
+        "deep-core-branch": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [20.6, 15.6, 1.376396, 0.004375],
+          "median": [1.8, 0.6, 1.360604, 0.003834],
+          "pairs": [
+            [2.2, 0.9, 1.361021, 0.003834],
+            [2, 0.6, 1.36073, 0.003791],
+            [1.9, 0.6, 1.360021, 0.003875],
+            [1.9, 0.6, 1.360604, 0.003791],
+            [1.8, 0.6, 1.360604, 0.003958],
+            [1.8, 0.5, 1.360105, 0.003834],
+            [1.8, 0.4, 1.360562, 0.003916],
+            [1.8, 0.4, 1.360189, 0.003791],
+            [1.7, 0.4, 1.361271, 0.003833]
+          ]
+        },
+        "deep-core-mandelbrot-control": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": 1e+100,
+            "zoomPower": 100,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "first": [5.5, 4.2, 0.33737, 0.337786],
+          "median": [0.9, 0.9, 0.337495, 0.337578],
+          "pairs": [
+            [0.9, 0.9, 0.337828, 0.337662],
+            [0.9, 0.9, 0.33762, 0.337495],
+            [1, 0.9, 0.337619, 0.337662],
+            [0.8, 0.9, 0.337495, 0.33812],
+            [0.8, 0.9, 0.337703, 0.337453],
+            [0.9, 0.9, 0.337328, 0.337412],
+            [0.9, 0.8, 0.337495, 0.338078],
+            [0.8, 0.9, 0.337495, 0.33737],
+            [0.9, 0.8, 0.337412, 0.337578]
+          ]
+        },
+        "deep-branch-ss2": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 0.1,
+              "y": 0.4
+            },
+            "zoom": null,
+            "zoomPower": 350,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 2
+          },
+          "first": [65.4, 61.9, 5.457792, 0.007291],
+          "median": [6, 0.5, 5.455709, 0.007084],
+          "pairs": [
+            [6.1, 0.8, 5.455709, 0.007209],
+            [6.1, 0.8, 5.452917, 0.007166],
+            [6.3, 0.6, 5.458833, 0.007],
+            [6.2, 0.5, 5.455876, 0.007417],
+            [5.9, 0.5, 5.452709, 0.006791],
+            [5.9, 0.5, 5.456958, 0.007084],
+            [5.9, 0.4, 5.456709, 0.006792],
+            [5.9, 0.7, 5.454667, 0.007125],
+            [6, 0.5, 5.45525, 0.006833]
+          ]
+        },
+        "deep-anti-buddhabrot": {
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 1024,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "first": [10.3, 2.5, 0.563241, 0.002292],
+          "median": [5.9, 1.5, 0.533367, 0.002375],
+          "pairs": [
+            [6.5, 1.7, 0.562948, 0.002792],
+            [7.1, 1.5, 0.5622, 0.002834],
+            [6, 1.7, 0.541076, 0.002208],
+            [5.9, 1.5, 0.533367, 0.002583],
+            [5.9, 1.5, 0.532866, 0.002125],
+            [5.9, 1.5, 0.532409, 0.002542],
+            [5.9, 1.6, 0.533409, 0.002167],
+            [5.8, 1.5, 0.532284, 0.002375],
+            [5.9, 1.5, 0.532368, 0.002125]
+          ]
+        }
+      }
+    }
+  },
+  "images": {
+    "direct": {
+      "adapter": "metal-3",
+      "cases": 184,
+      "pixels": 562120,
+      "changes": {
+        "values": 0,
+        "smooth": 0,
+        "signs": 0,
+        "zreal": 0,
+        "zimag": 0,
+        "rgba": 0
+      }
+    },
+    "history": {
+      "adapter": "metal-3",
+      "cases": 240,
+      "pixels": 733200,
+      "changes": {
+        "values": 0,
+        "smooth": 0,
+        "signs": 0,
+        "zreal": 0,
+        "zimag": 0,
+        "rgba": 0
+      },
+      "formulas": [
+        "0.5*z+0.125*zAt(n/2)+c",
+        "0.5*z+0.125*zDelay(n/2)+c",
+        "z*z+c+0.1*zDelay(n/2)",
+        "z*z+c+0.1*zAt(n/2)",
+        "0.5*z+0.125*zDelay(n/4)+c",
+        "z*z+c-0.11*zAt(n/8)",
+        "0.3*conj(z)+0.1*zAt(n/4)-0.2*zDelay(n/2)+c",
+        "0.3*z+0.2*zDelay(5)+c",
+        "z*z+c+0.1*zDelay(n/3)",
+        "0.5*z+0.12*zAt(30)+0.1*zAt(n/2)+c",
+        "z*z+c+0.1*zAt(Re(c))",
+        "zDelay(n/2)*0.3+0.2*z+c+0.1"
+      ],
+      "settings": [
+        {
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 1024
+        },
+        {
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 511
+        },
+        {
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 2048
+        },
+        {
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 33
+        },
+        {
+          "isJulia": true,
+          "juliaC": [
+            -0.22,
+            0.45
+          ],
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 1024
+        },
+        {
+          "isJulia": true,
+          "juliaC": [
+            -0.22,
+            0.45
+          ],
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 511
+        },
+        {
+          "isJulia": true,
+          "juliaC": [
+            -0.22,
+            0.45
+          ],
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 2048
+        },
+        {
+          "isJulia": true,
+          "juliaC": [
+            -0.22,
+            0.45
+          ],
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 33
+        },
+        {
+          "isJulia": true,
+          "juliaC": [
+            1.5,
+            0
+          ],
+          "juliaComponents": "real",
+          "bailout": 4,
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 1024
+        },
+        {
+          "isJulia": true,
+          "juliaC": [
+            1.5,
+            0
+          ],
+          "juliaComponents": "real",
+          "bailout": 4,
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 511
+        },
+        {
+          "isJulia": true,
+          "juliaC": [
+            1.5,
+            0
+          ],
+          "juliaComponents": "real",
+          "bailout": 4,
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 2048
+        },
+        {
+          "isJulia": true,
+          "juliaC": [
+            1.5,
+            0
+          ],
+          "juliaComponents": "real",
+          "bailout": 4,
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 33
+        },
+        {
+          "z0": [
+            4.0001,
+            0
+          ],
+          "bailout": 16,
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 1024
+        },
+        {
+          "z0": [
+            4.0001,
+            0
+          ],
+          "bailout": 16,
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 511
+        },
+        {
+          "z0": [
+            4.0001,
+            0
+          ],
+          "bailout": 16,
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 2048
+        },
+        {
+          "z0": [
+            4.0001,
+            0
+          ],
+          "bailout": 16,
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 33
+        },
+        {
+          "z0": [
+            0,
+            0
+          ],
+          "bailout": 1,
+          "readEscapeZ": false,
+          "doSmooth": false,
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 1024
+        },
+        {
+          "z0": [
+            0,
+            0
+          ],
+          "bailout": 1,
+          "readEscapeZ": false,
+          "doSmooth": false,
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 511
+        },
+        {
+          "z0": [
+            0,
+            0
+          ],
+          "bailout": 1,
+          "readEscapeZ": false,
+          "doSmooth": false,
+          "w": 65,
+          "h": 47,
+          "ss": 0,
+          "max_iter": 2048
+        },
+        {
+          "z0": [
+            0,
+            0
+          ],
+          "bailout": 1,
+          "readEscapeZ": false,
+          "doSmooth": false,
+          "w": 65,
+          "h": 47,
+          "ss": 2,
+          "max_iter": 33
+        }
+      ],
+      "origin": [
+        -2.5,
+        -1.25
+      ],
+      "step": 0.06153846153846154
+    },
+    "newton": {
+      "adapter": "metal-3",
+      "cases": 74,
+      "pixels": 5615408,
+      "changes": {
+        "values": 0,
+        "smooth": 0,
+        "signs": 0,
+        "zreal": 0,
+        "zimag": 0,
+        "rgba": 0
+      },
+      "repeat": {
+        "values": 0,
+        "smooth": 0,
+        "signs": 0,
+        "zreal": 0,
+        "zimag": 0,
+        "rgba": 0
+      }
+    },
+    "trap": {
+      "adapter": "metal-3",
+      "cases": 144,
+      "pixels": 212040,
+      "multicolor": 94,
+      "beforeVsAfter": 0,
+      "afterVsRepeat": 0,
+      "modes": [
+        "capture_first",
+        "capture_step",
+        "distance_average",
+        "distance_closest",
+        "distance_farthest",
+        "tia"
+      ],
+      "shapes": [
+        "bitmap",
+        "parabola",
+        "point",
+        "ring",
+        "triangle"
+      ]
+    },
+    "branch": {
+      "adapter": "metal-3",
+      "cases": 52,
+      "pixels": 34320,
+      "beforeVsAfter": {
+        "orbitPeriods": 0,
+        "otData": 0,
+        "rgba": 0,
+        "signs": 0,
+        "smooth": 0,
+        "values": 0,
+        "zimag": 0,
+        "zreal": 0
+      },
+      "afterVsRepeat": {
+        "orbitPeriods": 0,
+        "otData": 0,
+        "rgba": 0,
+        "signs": 0,
+        "smooth": 0,
+        "values": 0,
+        "zimag": 0,
+        "zreal": 0
+      },
+      "beforeCpuData": {
+        "orbitPeriods": 0,
+        "otData": 0,
+        "signs": 45,
+        "smooth": 0,
+        "values": 0,
+        "zimag": 0,
+        "zreal": 0
+      },
+      "afterCpuData": {
+        "orbitPeriods": 0,
+        "otData": 0,
+        "signs": 45,
+        "smooth": 0,
+        "values": 0,
+        "zimag": 0,
+        "zreal": 0
+      },
+      "fullCpuFrames": 50,
+      "cpuRgbaDifferences": 0,
+      "sampledCpu": [
+        {
+          "n": 5,
+          "beforeDifferent": 0,
+          "afterDifferent": 0
+        },
+        {
+          "n": 5,
+          "beforeDifferent": 0,
+          "afterDifferent": 0
+        }
+      ],
+      "powers": [
+        13,
+        21,
+        45,
+        100,
+        350
+      ],
+      "settings": [
+        {
+          "name": "sine",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 9,
+          "h": 7,
+          "power": 13,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 64,
+          "supersampling": 0
+        },
+        {
+          "name": "sine negative",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 7,
+          "h": 5,
+          "power": 13,
+          "center": [
+            -0.1,
+            -0.4
+          ],
+          "maxIter": 48,
+          "supersampling": 2
+        },
+        {
+          "name": "Julia",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 7,
+          "h": 5,
+          "power": 13,
+          "center": [
+            0,
+            0
+          ],
+          "maxIter": 64,
+          "supersampling": 0,
+          "fractalType": "julia-custom",
+          "juliaRe": 0.1,
+          "juliaIm": 0.4
+        },
+        {
+          "name": "boundary",
+          "iterationFunction": "iflt(Re(c),1,5,0)",
+          "w": 19,
+          "h": 13,
+          "power": 13,
+          "center": [
+            1,
+            0
+          ],
+          "maxIter": 48,
+          "supersampling": 0
+        },
+        {
+          "name": "nested",
+          "iterationFunction": "iflt(Re(c),1,iflt(Im(c),0,5,6),0)",
+          "w": 19,
+          "h": 13,
+          "power": 13,
+          "center": [
+            1,
+            0
+          ],
+          "maxIter": 48,
+          "supersampling": 0
+        },
+        {
+          "name": "trap",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 7,
+          "h": 5,
+          "power": 13,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 48,
+          "supersampling": 0,
+          "trapSpec": {
+            "mode": "distance_average",
+            "shape": "ring",
+            "size": 0.5
+          }
+        },
+        {
+          "name": "period",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 7,
+          "h": 5,
+          "power": 13,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 48,
+          "supersampling": 0,
+          "periodRotation": 0,
+          "showPeriodLabels": true
+        },
+        {
+          "name": "escape",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 11,
+          "h": 7,
+          "power": 13,
+          "center": [
+            3,
+            -1
+          ],
+          "maxIter": 96,
+          "supersampling": 2
+        },
+        {
+          "name": "late",
+          "iterationFunction": "iflt(n,45,0.5*z+c,5*c)",
+          "w": 15,
+          "h": 11,
+          "power": 13,
+          "center": [
+            1,
+            0
+          ],
+          "maxIter": 76,
+          "supersampling": 0
+        },
+        {
+          "name": "close",
+          "iterationFunction": "iflt(Re(c),0,5,0.5*z+c)",
+          "w": 15,
+          "h": 11,
+          "power": 13,
+          "center": [
+            0,
+            0
+          ],
+          "maxIter": 32,
+          "supersampling": 0
+        },
+        {
+          "name": "SS large",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 160,
+          "h": 90,
+          "power": 350,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 1000,
+          "supersampling": 2
+        },
+        {
+          "name": "regular large",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 160,
+          "h": 90,
+          "power": 100,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 1000,
+          "supersampling": 0
+        }
+      ]
+    },
+    "buddha-all": {
+      "adapter": "metal-3",
+      "cases": 109,
+      "pixels": 1983037,
+      "densityChanges": [
+        0,
+        0,
+        0
+      ],
+      "rgbaChanges": 0,
+      "cpu": [
+        {
+          "name": "Mandelbrot short",
+          "beforeVsCpu": {
+            "density": [
+              {
+                "count": 4913,
+                "max": 97.87327575683594,
+                "nonzero": 4230
+              },
+              {
+                "count": 18193,
+                "max": 82.42623901367188,
+                "nonzero": 18187
+              },
+              {
+                "count": 18193,
+                "max": 59.77488327026367,
+                "nonzero": 18187
+              }
+            ],
+            "rgba": 17743
+          },
+          "afterVsCpu": {
+            "density": [
+              {
+                "count": 4913,
+                "max": 97.87327575683594,
+                "nonzero": 4230
+              },
+              {
+                "count": 18193,
+                "max": 82.42623901367188,
+                "nonzero": 18187
+              },
+              {
+                "count": 18193,
+                "max": 59.77488327026367,
+                "nonzero": 18187
+              }
+            ],
+            "rgba": 17743
+          }
+        },
+        {
+          "name": "Sine",
+          "beforeVsCpu": {
+            "density": [
+              {
+                "count": 5566,
+                "max": 31.975360870361328,
+                "nonzero": 4330
+              },
+              {
+                "count": 16829,
+                "max": 37.56427764892578,
+                "nonzero": 15570
+              },
+              {
+                "count": 16829,
+                "max": 32.311845779418945,
+                "nonzero": 15568
+              }
+            ],
+            "rgba": 16131
+          },
+          "afterVsCpu": {
+            "density": [
+              {
+                "count": 5566,
+                "max": 31.975360870361328,
+                "nonzero": 4330
+              },
+              {
+                "count": 16829,
+                "max": 37.56427764892578,
+                "nonzero": 15570
+              },
+              {
+                "count": 16829,
+                "max": 32.311845779418945,
+                "nonzero": 15568
+              }
+            ],
+            "rgba": 16131
+          }
+        },
+        {
+          "name": "Escaping continuum",
+          "beforeVsCpu": {
+            "density": [
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 18029,
+                "max": 3.9853100776672363,
+                "nonzero": 17007
+              },
+              {
+                "count": 18029,
+                "max": 6.422187328338623,
+                "nonzero": 17007
+              }
+            ],
+            "rgba": 16275
+          },
+          "afterVsCpu": {
+            "density": [
+              {
+                "count": 0,
+                "max": 0,
+                "nonzero": 0
+              },
+              {
+                "count": 18029,
+                "max": 3.9853100776672363,
+                "nonzero": 17007
+              },
+              {
+                "count": 18029,
+                "max": 6.422187328338623,
+                "nonzero": 17007
+              }
+            ],
+            "rgba": 16275
+          }
+        }
+      ],
+      "sampleSeed": [
+        464367618
+      ],
+      "maxIter": [
+        32,
+        33,
+        112,
+        128,
+        256,
+        377,
+        513,
+        1000,
+        1024,
+        2048
+      ]
+    },
+    "db": {
+      "adapter": "metal-3",
+      "cases": 16,
+      "pixels": 59568,
+      "power": 45,
+      "center": [
+        1,
+        0
+      ],
+      "gpuSamplesOrder": [
+        "old GPU",
+        "new GPU",
+        "repeat GPU",
+        "new CPU",
+        "old CPU"
+      ],
+      "results": [
+        {
+          "name": "Julia c",
+          "expr": "c",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2041,
+            2041,
+            2041,
+            0,
+            0
+          ],
+          "fractalType": "julia-custom",
+          "juliaRe": 1,
+          "juliaIm": 0,
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "c outside",
+          "expr": "c+1",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2041,
+            2041,
+            2041,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "escape c",
+          "expr": "5*c",
+          "mode": "buddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2048,
+            2048,
+            2048,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "sin c",
+          "expr": "0.5*sin(c)+c",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2048,
+            2048,
+            2048,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 51,
+            "rgba": 51
+          },
+          "cpuBeforeVsAfter": {
+            "density": 51,
+            "rgba": 51
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "branch",
+          "expr": "iflt(Re(z),0,0.2*z+c,0.4*z+c)",
+          "mode": "buddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2048,
+            2048,
+            2048,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "edge",
+          "expr": "iflt(Re(c),1,5,0.5*z+c)",
+          "mode": "buddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            1024,
+            1024,
+            1024,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "anti edge",
+          "expr": "iflt(Re(c),1,5,0.5*z+c)",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            1020,
+            1020,
+            1020,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 5,
+            "rgba": 197
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 51,
+            "rgba": 848
+          },
+          "cpuBeforeVsAfter": {
+            "density": 51,
+            "rgba": 848
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "branch Julia",
+          "expr": "iflt(Re(z),0,0.2*z+c,0.4*z+c)",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2041,
+            2041,
+            2041,
+            0,
+            0
+          ],
+          "fractalType": "julia-custom",
+          "juliaRe": 0.25,
+          "juliaIm": 0.1,
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "discard history",
+          "expr": "0.5*z+0.125*zDelay(n/2)+c",
+          "mode": "buddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2048,
+            2048,
+            2048,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "discard anti",
+          "expr": "z+0.1*c",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "mixed edge",
+          "expr": "4*c",
+          "mode": "buddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "escaped edge anti",
+          "expr": "4*c",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "escape",
+          "expr": "z+c",
+          "mode": "buddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2041,
+            2041,
+            2041,
+            0,
+            0
+          ],
+          "testCenter": 1.1,
+          "beforeVsAfter": {
+            "density": 3,
+            "rgba": 3
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 51,
+            "rgba": 1608
+          },
+          "cpuBeforeVsAfter": {
+            "density": 51,
+            "rgba": 1608
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "anti constant",
+          "expr": "c",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2041,
+            2041,
+            2041,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "anti history",
+          "expr": "0.5*z+0.125*zDelay(n/2)+c",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2041,
+            2041,
+            2041,
+            0,
+            0
+          ],
+          "beforeVsAfter": {
+            "density": 9,
+            "rgba": 1583
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 51,
+            "rgba": 1608
+          },
+          "cpuBeforeVsAfter": {
+            "density": 51,
+            "rgba": 1608
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        },
+        {
+          "name": "Julia history",
+          "expr": "0.5*z+0.125*zAt(n/2)+c",
+          "mode": "antibuddha",
+          "w": 73,
+          "h": 51,
+          "maxIter": 48,
+          "samples": 2048,
+          "seed": 464367618,
+          "gpuSamples": [
+            2041,
+            2041,
+            2041,
+            0,
+            0
+          ],
+          "fractalType": "julia-custom",
+          "juliaRe": 0.25,
+          "juliaIm": 0.1,
+          "beforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsRepeat": {
+            "density": 0,
+            "rgba": 0
+          },
+          "beforeVsCpu": {
+            "density": 0,
+            "rgba": 0
+          },
+          "cpuBeforeVsAfter": {
+            "density": 0,
+            "rgba": 0
+          },
+          "afterVsCpu": {
+            "density": 0,
+            "rgba": 0
+          }
+        }
+      ]
+    },
+    "sw-branch-swift": {
+      "adapter": "swiftshader",
+      "cases": 22,
+      "pixels": 31008,
+      "beforeVsAfter": {
+        "orbitPeriods": 0,
+        "otData": 0,
+        "rgba": 0,
+        "signs": 0,
+        "smooth": 0,
+        "values": 0,
+        "zimag": 0,
+        "zreal": 0
+      },
+      "afterVsRepeat": {
+        "orbitPeriods": 0,
+        "otData": 0,
+        "rgba": 0,
+        "signs": 0,
+        "smooth": 0,
+        "values": 0,
+        "zimag": 0,
+        "zreal": 0
+      },
+      "beforeCpuData": {
+        "orbitPeriods": 0,
+        "otData": 0,
+        "signs": 15,
+        "smooth": 0,
+        "values": 0,
+        "zimag": 0,
+        "zreal": 0
+      },
+      "afterCpuData": {
+        "orbitPeriods": 0,
+        "otData": 0,
+        "signs": 15,
+        "smooth": 0,
+        "values": 0,
+        "zimag": 0,
+        "zreal": 0
+      },
+      "fullCpuFrames": 20,
+      "cpuRgbaDifferences": 0,
+      "sampledCpu": [
+        {
+          "n": 5,
+          "beforeDifferent": 0,
+          "afterDifferent": 0
+        },
+        {
+          "n": 5,
+          "beforeDifferent": 0,
+          "afterDifferent": 0
+        }
+      ],
+      "powers": [
+        13,
+        100,
+        350
+      ],
+      "settings": [
+        {
+          "name": "sine",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 9,
+          "h": 7,
+          "power": 13,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 64,
+          "supersampling": 0
+        },
+        {
+          "name": "sine negative",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 7,
+          "h": 5,
+          "power": 13,
+          "center": [
+            -0.1,
+            -0.4
+          ],
+          "maxIter": 48,
+          "supersampling": 2
+        },
+        {
+          "name": "Julia",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 7,
+          "h": 5,
+          "power": 13,
+          "center": [
+            0,
+            0
+          ],
+          "maxIter": 64,
+          "supersampling": 0,
+          "fractalType": "julia-custom",
+          "juliaRe": 0.1,
+          "juliaIm": 0.4
+        },
+        {
+          "name": "boundary",
+          "iterationFunction": "iflt(Re(c),1,5,0)",
+          "w": 19,
+          "h": 13,
+          "power": 13,
+          "center": [
+            1,
+            0
+          ],
+          "maxIter": 48,
+          "supersampling": 0
+        },
+        {
+          "name": "nested",
+          "iterationFunction": "iflt(Re(c),1,iflt(Im(c),0,5,6),0)",
+          "w": 19,
+          "h": 13,
+          "power": 13,
+          "center": [
+            1,
+            0
+          ],
+          "maxIter": 48,
+          "supersampling": 0
+        },
+        {
+          "name": "trap",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 7,
+          "h": 5,
+          "power": 13,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 48,
+          "supersampling": 0,
+          "trapSpec": {
+            "mode": "distance_average",
+            "shape": "ring",
+            "size": 0.5
+          }
+        },
+        {
+          "name": "period",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 7,
+          "h": 5,
+          "power": 13,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 48,
+          "supersampling": 0,
+          "periodRotation": 0,
+          "showPeriodLabels": true
+        },
+        {
+          "name": "escape",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 11,
+          "h": 7,
+          "power": 13,
+          "center": [
+            3,
+            -1
+          ],
+          "maxIter": 96,
+          "supersampling": 2
+        },
+        {
+          "name": "late",
+          "iterationFunction": "iflt(n,45,0.5*z+c,5*c)",
+          "w": 15,
+          "h": 11,
+          "power": 13,
+          "center": [
+            1,
+            0
+          ],
+          "maxIter": 76,
+          "supersampling": 0
+        },
+        {
+          "name": "close",
+          "iterationFunction": "iflt(Re(c),0,5,0.5*z+c)",
+          "w": 15,
+          "h": 11,
+          "power": 13,
+          "center": [
+            0,
+            0
+          ],
+          "maxIter": 32,
+          "supersampling": 0
+        },
+        {
+          "name": "SS large",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 160,
+          "h": 90,
+          "power": 350,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 1000,
+          "supersampling": 2
+        },
+        {
+          "name": "regular large",
+          "iterationFunction": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "w": 160,
+          "h": 90,
+          "power": 100,
+          "center": [
+            0.1,
+            -0.4
+          ],
+          "maxIter": 1000,
+          "supersampling": 0
+        }
+      ]
+    },
+    "sw-trap-swift": {
+      "adapter": "swiftshader",
+      "cases": 36,
+      "pixels": 52824,
+      "multicolor": 24,
+      "beforeVsAfter": 0,
+      "afterVsRepeat": 0,
+      "modes": [
+        "capture_first",
+        "capture_step",
+        "distance_average",
+        "distance_closest",
+        "distance_farthest",
+        "tia"
+      ],
+      "shapes": [
+        "bitmap",
+        "parabola",
+        "ring",
+        "triangle"
+      ]
+    }
+  },
+  "experiments": {
+    "n2": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "formula-zeta-newton": [
+          85.1,
+          82.6
+        ],
+        "formula-bessel-newton": [
+          8.9,
+          8.3
+        ],
+        "newton": [
+          2.1,
+          1.9
+        ],
+        "formula-zeta-origin": [
+          65.5,
+          64.6
+        ],
+        "formula-bessel-far": [
+          11.2,
+          11.3
+        ]
+      }
+    },
+    "n3": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "formula-zeta-newton": [
+          83.8,
+          84.9
+        ],
+        "formula-bessel-newton": [
+          8.8,
+          8.6
+        ],
+        "newton": [
+          2,
+          2.1
+        ],
+        "formula-zeta-origin": [
+          66.1,
+          62.8
+        ],
+        "formula-bessel-far": [
+          11.2,
+          11.2
+        ]
+      }
+    },
+    "n4": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "formula-zeta-newton": [
+          83.8,
+          84.4
+        ],
+        "formula-bessel-newton": [
+          8.2,
+          8.5
+        ],
+        "newton": [
+          1.7,
+          1.9
+        ],
+        "formula-zeta-origin": [
+          66,
+          659.7
+        ],
+        "formula-bessel-far": [
+          10.7,
+          10.9
+        ]
+      }
+    },
+    "n5": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "formula-zeta-newton": [
+          83.7,
+          81
+        ],
+        "formula-bessel-newton": [
+          8.5,
+          8.5
+        ],
+        "newton": [
+          2,
+          1.7
+        ],
+        "formula-zeta-origin": [
+          64.9,
+          31.3
+        ],
+        "formula-bessel-far": [
+          10.9,
+          10.9
+        ]
+      },
+      "worst": {
+        "label": "Newton · Zeta Zeros",
+        "x": -0.5,
+        "y": 0,
+        "zoom": 1,
+        "w": 960,
+        "h": 540,
+        "max_iter": 384,
+        "ss": 0,
+        "color": false,
+        "doSmooth": true,
+        "julia": false,
+        "changes": {
+          "values": 417828,
+          "smooth": 3580,
+          "signs": 234038,
+          "zreal": 504356,
+          "zimag": 510524,
+          "rgba": 418253
+        },
+        "repeat": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 0,
+          "zimag": 0,
+          "rgba": 0
+        }
+      }
+    },
+    "n6": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "formula-zeta-newton": [
+          84.1,
+          81.4
+        ],
+        "formula-bessel-newton": [
+          8.7,
+          9
+        ],
+        "newton": [
+          1.8,
+          2.1
+        ],
+        "formula-zeta-origin": [
+          66.5,
+          66.9
+        ],
+        "formula-bessel-far": [
+          11.4,
+          11.4
+        ]
+      }
+    },
+    "n7": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "formula-zeta-newton": [
+          87.6,
+          90.9
+        ],
+        "formula-bessel-newton": [
+          8.6,
+          8.3
+        ],
+        "newton": [
+          1.9,
+          1.8
+        ],
+        "formula-zeta-origin": [
+          65.3,
+          67.2
+        ],
+        "formula-bessel-far": [
+          10.8,
+          10.6
+        ]
+      }
+    },
+    "b3": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "history-anti-buddhabrot": [
+          9.9,
+          10.4
+        ],
+        "history-buddhabrot": [
+          2.1,
+          2.1
+        ],
+        "history-at-anti": [
+          9.4,
+          10
+        ],
+        "history-lag-anti": [
+          6.6,
+          21.1
+        ],
+        "history-fixed-anti": [
+          7.1,
+          7.3
+        ],
+        "anti-buddhabrot": [
+          3.8,
+          3.9
+        ],
+        "sine-anti-buddhabrot": [
+          7.1,
+          7.3
+        ]
+      }
+    },
+    "h1": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "history-lag-direct": [
+          9.3,
+          7.9
+        ],
+        "history-at-direct": [
+          8.2,
+          5.6
+        ],
+        "history-lag-trap": [
+          4.4,
+          3.4
+        ],
+        "history-linear-trap": [
+          14,
+          8.8
+        ],
+        "history-direct": [
+          2.4,
+          2.3
+        ],
+        "history-direct-julia": [
+          1.4,
+          1.3
+        ],
+        "history-anti-buddhabrot": [
+          10.4,
+          8.5
+        ],
+        "history-at-anti": [
+          20.8,
+          17.9
+        ],
+        "history-lag-anti": [
+          5.9,
+          4.8
+        ]
+      }
+    },
+    "t1": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": true
+      },
+      "rounds": 5,
+      "wallMs": {
+        "history-lag-trap": [
+          4.7,
+          4.6
+        ],
+        "history-linear-trap": [
+          8.7,
+          1.4
+        ],
+        "history-linear-trap-ss2": [
+          76.9,
+          8.3
+        ],
+        "history-julia-trap-ss2": [
+          116.7,
+          0.5
+        ]
+      }
+    },
+    "br2": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "deep-core-branch": [
+          7.2,
+          0.8
+        ],
+        "deep-ad-branch-control": [
+          4.6,
+          0.6
+        ],
+        "deep-branch-ss2": [
+          6,
+          0.6
+        ],
+        "deep-branch-trap": [
+          1.7,
+          0.8
+        ],
+        "deep-branch-period": [
+          2.1,
+          0.6
+        ],
+        "deep-prep-branch-period-cold": [
+          3.1,
+          3
+        ],
+        "deep-prep-branch-trap-cold": [
+          2.9,
+          2.8
+        ],
+        "medium-branch": [
+          0.7,
+          0.6
+        ]
+      }
+    },
+    "d1": {
+      "baseline": {
+        "kind": "snapshot",
+        "head": "56f911f7511557c2388133a32f3074c81dc31f92",
+        "dirty": false
+      },
+      "rounds": 5,
+      "wallMs": {
+        "deep-anti-buddhabrot": [
+          8.3,
+          1.8
+        ],
+        "deep-history-buddhabrot": [
+          0.3,
+          0.5
+        ]
+      }
+    },
+    "shortArray": [
+      {
+        "expr": "z*z+c-0.11*zAt(n/8)",
+        "w": 65,
+        "h": 47,
+        "ss": 2,
+        "max_iter": 33,
+        "changes": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 27,
+          "zimag": 30,
+          "rgba": 0
+        },
+        "inside": 405
+      },
+      {
+        "expr": "z*z+c-0.11*zAt(n/8)",
+        "isJulia": true,
+        "juliaC": [
+          -0.22,
+          0.45
+        ],
+        "w": 65,
+        "h": 47,
+        "ss": 2,
+        "max_iter": 33,
+        "changes": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 226,
+          "zimag": 225,
+          "rgba": 0
+        },
+        "inside": 645
+      },
+      {
+        "expr": "z*z+c-0.11*zAt(n/8)",
+        "isJulia": true,
+        "juliaC": [
+          1.5,
+          0
+        ],
+        "juliaComponents": "real",
+        "bailout": 4,
+        "w": 65,
+        "h": 47,
+        "ss": 2,
+        "max_iter": 33,
+        "changes": {
+          "values": 0,
+          "smooth": 0,
+          "signs": 0,
+          "zreal": 101,
+          "zimag": 74,
+          "rgba": 0
+        },
+        "inside": 0
+      }
+    ]
+  },
+  "checks": {
+    "node": 148,
+    "nodeFiles": [
+      "test/animationBuddhabrotTests.mjs",
+      "test/animationTests.mjs",
+      "test/buddhabrotAnimationCacheTests.mjs",
+      "test/buddhabrotContinuousTests.mjs",
+      "test/buddhabrotCpuColorMapTests.mjs",
+      "test/buddhabrotExposureTests.mjs",
+      "test/buddhabrotGpuSamplingTests.mjs",
+      "test/buddhabrotProjectionTests.mjs",
+      "test/buddhabrotRealtimeTests.mjs",
+      "test/buddhabrotRunnerTests.mjs",
+      "test/buddhabrotSamplingTests.mjs",
+      "test/buddhabrotSettingsTests.mjs",
+      "test/buddhabrotWorkerTests.mjs",
+      "test/complexIterationTests.mjs",
+      "test/cpuRenderingTests.mjs",
+      "test/customDeepZoomTests.mjs",
+      "test/customFunctionRenderabilityTests.mjs",
+      "test/gpuReadbackSchedulingTests.mjs",
+      "test/paletteEditorTests.mjs",
+      "test/randomIterationFunctionGeneratorTests.mjs",
+      "test/settingsStateTests.mjs",
+      "test/siteLocalizationTests.mjs",
+      "test/complexRotateTests.mjs",
+      "test/buddhabrotConvergenceTests.mjs"
+    ],
+    "browser": {
+      "/test/test.html?suite=gpu-resources": "PASS: selective escape-channel readback (standard/history/Julia, Smooth OFF/ON, SS OFF/2), reduced staging reuse and device-limit fallback, repeated renders, odd dimensions, resize, smooth, supersampling, history, bailout, map failure recovery, Mandelbrot channel readback, buffer reuse, 8016-byte reference boundary, deep-zoom final-only readback parity, optimized shader parity (SS OFF/2/4/8/16/32), custom iteration-limit parity, custom deep zoom and composited RGBA, deep scratch reuse/concurrency/stop/recovery, compact/short deep period and Orbit Trap transfers, Orbit Trap bitmap capture and nearest-color parity",
+      "/test/test.html?suite=gpu-rendering-diagnostics": "PASS",
+      "/test/orbitPeriodGpuBrowserTests.html": [
+        {
+          "supersampling": 0,
+          "rgbDifferences": 10,
+          "periodDifferences": 0,
+          "labeledDifferences": 10,
+          "cpuMs": 137,
+          "gpuMs": 32
+        },
+        {
+          "supersampling": 2,
+          "rgbDifferences": 29,
+          "periodDifferences": 0,
+          "labeledDifferences": 29,
+          "cpuMs": 542,
+          "gpuMs": 114
+        }
+      ],
+      "/test/complexIterationBrowserTests.html": "PASS: complex-angle rotation, 70 formula values, and 1198 escape and Buddhabrot orbit checks (CPU/WebGPU)",
+      "/test/test.html?suite=buddhabrot-gpu-preview": "PASS: Float32 readback, completion: 3 previews, exact density; Float32 readback, Stop: 1 previews, exact density; integer readback, completion: 3 previews, exact density; integer readback, Stop: 1 previews, exact density; app canvas updates during finite GPU rendering; completion and Stop retain image and restore View; deep Worker GPU and CPU density parity",
+      "/test/test.html?suite=canvas-redraw&gpu=true": "PASS: Julia ON (WebGPU)\nPASS: Julia OFF (WebGPU)\nPASS: z0 real (WebGPU)\nPASS: z0 imag (WebGPU)\nPASS: z0 none (WebGPU)\nPASS: z0 both (WebGPU)\nPASS: z0-real input 0.3 (WebGPU)\nPASS: z0-real input 0.4 (WebGPU)\nPASS: z0-imag input -0.1 (WebGPU)\nPASS: z0-imag input -0.2 (WebGPU)\nPASS: supersampling (WebGPU)\nPASS: fractalType (WebGPU)\nPASS: iterationFunction (WebGPU)\nPASS: Apply Coordinates (WebGPU)\nPASS: Reset Coordinates (WebGPU)\nPASS: Custom wheel zoom and Render time (WebGPU)",
+      "/test/test.html?suite=animation": "PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss",
+      "/test/test.html?suite=buddhabrot-animation": "PASS: CPU Buddhabrot animation, fixed-seed endpoint pixel parity, replay, playback Stop, setting invalidation, preparation Stop, Brightness/Gamma, View OFF/ON and wheel/drag after completion and Stop",
+      "/test/test.html?suite=cpu-worker": "PASS: four-tile batches, bitmap reuse/update, history, Julia, trap OFF/ON, transfer channels, cancellation, next job",
+      "/test/test.html?suite=buddhabrot-convergence": "PASS: 48 full-orbit density checks; stationary/periodic/subpixel/late-motion/escaping orbits, Preset-05, zoom, both band modes; real CPU workers/WebGPU, overflow and seeded subdivision",
+      "/test/test.html?suite=buddhabrot-orbit": "PASS: GPU false, main, hover, pan\nPASS: GPU false, main, hover, zoom\nPASS: GPU false, main, hover, pinch\nPASS: GPU false, main, pinned, pan\nPASS: GPU false, main, pinned, zoom\nPASS: GPU false, main, pinned, pinch\nPASS: GPU false, Julia, hover, pan\nPASS: GPU false, Julia, hover, zoom\nPASS: GPU false, Julia, hover, pinch\nPASS: GPU false, Julia, pinned, pan\nPASS: GPU false, Julia, pinned, zoom\nPASS: GPU false, Julia, pinned, pinch\nALL PASSED",
+      "/test/test.html?suite=julia-toggle&gpu=true": "PASS: 1500px, Julia component selection and restoration\nPASS: 1500px, GPU ON, 20 updates during sustained drag\nPASS: 1500px, GPU ON (fallback allowed), rapid toggles, source gestures, and final OFF\nPASS: 500px, Julia component selection and restoration\nPASS: 500px, GPU ON, 20 updates during sustained drag\nPASS: 500px, GPU ON (fallback allowed), rapid toggles, source gestures, and final OFF",
+      "/test/test.html?suite=buddhabrot-orbit&gpu=true": "PASS: GPU true, main, hover, pan\nPASS: GPU true, main, hover, zoom\nPASS: GPU true, main, hover, pinch\nPASS: GPU true, main, pinned, pan\nPASS: GPU true, main, pinned, zoom\nPASS: GPU true, main, pinned, pinch\nPASS: GPU true, Julia, hover, pan\nPASS: GPU true, Julia, hover, zoom\nPASS: GPU true, Julia, hover, pinch\nPASS: GPU true, Julia, pinned, pan\nPASS: GPU true, Julia, pinned, zoom\nPASS: GPU true, Julia, pinned, pinch\nALL PASSED"
+    },
+    "minified": true,
+    "workers": {
+      "render": true,
+      "buddha": true
+    }
+  },
+  "app": [
+    {
+      "settings": [
+        "lag",
+        "z*z+c+0.1*zDelay(n/2)",
+        1,
+        1000,
+        [
+          -0.5,
+          0
+        ]
+      ],
+      "pairsMs": [
+        [
+          44,
+          47
+        ],
+        [
+          20,
+          28
+        ],
+        [
+          20,
+          25
+        ],
+        [
+          20,
+          24
+        ],
+        [
+          21,
+          26
+        ]
+      ],
+      "medianMs": [
+        20,
+        25
+      ],
+      "diffPixels": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "lastDraw": {
+        "before": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 21,
+          "submits": 1,
+          "cpuSamples": 0,
+          "colors": 1044,
+          "formula": "z*z+c+0.1*zDelay(n/2)",
+          "maxIter": 1000,
+          "zoomMs": 8,
+          "zoomSubmits": 1
+        },
+        "after": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 26,
+          "submits": 1,
+          "cpuSamples": 0,
+          "colors": 1044,
+          "formula": "z*z+c+0.1*zDelay(n/2)",
+          "maxIter": 1000,
+          "zoomMs": 8,
+          "zoomSubmits": 1
+        },
+        "diff": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "settings": [
+        "trap",
+        "0.5*z+0.125*zAt(n/2)+c",
+        1,
+        1000,
+        [
+          -0.5,
+          0
+        ],
+        {
+          "shape": "ring",
+          "mode": "distance_closest",
+          "size": 0.5
+        }
+      ],
+      "pairsMs": [
+        [
+          39,
+          31
+        ],
+        [
+          26,
+          19
+        ],
+        [
+          37,
+          20
+        ],
+        [
+          24,
+          19
+        ],
+        [
+          28,
+          18
+        ]
+      ],
+      "medianMs": [
+        28,
+        19
+      ],
+      "diffPixels": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "lastDraw": {
+        "before": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 28,
+          "submits": 1,
+          "cpuSamples": 0,
+          "colors": 1495,
+          "formula": "0.5*z+0.125*zAt(n/2)+c",
+          "shape": "ring",
+          "mode": "distance_closest",
+          "maxIter": 1000,
+          "zoomMs": 166,
+          "zoomSubmits": 2
+        },
+        "after": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 18,
+          "submits": 1,
+          "cpuSamples": 0,
+          "colors": 1495,
+          "formula": "0.5*z+0.125*zAt(n/2)+c",
+          "shape": "ring",
+          "mode": "distance_closest",
+          "maxIter": 1000,
+          "zoomMs": 156,
+          "zoomSubmits": 2
+        },
+        "diff": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "settings": [
+        "branch",
+        "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+        1e+100,
+        1000,
+        [
+          0.1,
+          -0.4
+        ]
+      ],
+      "pairsMs": [
+        [
+          52,
+          38
+        ],
+        [
+          38,
+          34
+        ],
+        [
+          70,
+          30
+        ],
+        [
+          35,
+          32
+        ],
+        [
+          47,
+          33
+        ]
+      ],
+      "medianMs": [
+        47,
+        32
+      ],
+      "diffPixels": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "lastDraw": {
+        "before": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 47,
+          "submits": 1,
+          "cpuSamples": 0,
+          "colors": 1,
+          "formula": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "maxIter": 1000,
+          "zoomMs": 22,
+          "zoomSubmits": 1
+        },
+        "after": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 33,
+          "submits": 1,
+          "cpuSamples": 0,
+          "colors": 1,
+          "formula": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "maxIter": 1000,
+          "zoomMs": 16,
+          "zoomSubmits": 1
+        },
+        "diff": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "settings": [
+        "branch trap",
+        "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+        1e+100,
+        1000,
+        [
+          0.1,
+          -0.4
+        ],
+        {
+          "shape": "ring",
+          "mode": "distance_average",
+          "size": 0.5
+        }
+      ],
+      "pairsMs": [
+        [
+          56,
+          38
+        ],
+        [
+          44,
+          37
+        ],
+        [
+          50,
+          35
+        ],
+        [
+          55,
+          34
+        ],
+        [
+          47,
+          35
+        ]
+      ],
+      "medianMs": [
+        50,
+        35
+      ],
+      "diffPixels": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "lastDraw": {
+        "before": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 47,
+          "submits": 3,
+          "cpuSamples": 0,
+          "colors": 1,
+          "formula": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "shape": "ring",
+          "mode": "distance_average",
+          "maxIter": 1000,
+          "zoomMs": 173,
+          "zoomSubmits": 4
+        },
+        "after": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 35,
+          "submits": 3,
+          "cpuSamples": 0,
+          "colors": 1,
+          "formula": "iflt(Re(z),0,0.2*sin(z)+c,0.4*sin(z)+c)",
+          "shape": "ring",
+          "mode": "distance_average",
+          "maxIter": 1000,
+          "zoomMs": 161,
+          "zoomSubmits": 4
+        },
+        "diff": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "settings": [
+        "boundary",
+        "iflt(Re(c),1,5,0)",
+        1e+45,
+        384,
+        [
+          1,
+          0
+        ]
+      ],
+      "pairsMs": [
+        [
+          25,
+          26
+        ],
+        [
+          21,
+          30
+        ],
+        [
+          26,
+          26
+        ],
+        [
+          24,
+          24
+        ],
+        [
+          25,
+          28
+        ]
+      ],
+      "medianMs": [
+        25,
+        26
+      ],
+      "diffPixels": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "lastDraw": {
+        "before": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 25,
+          "submits": 1,
+          "cpuSamples": 0,
+          "colors": 2,
+          "formula": "iflt(Re(c),1,5,0)",
+          "maxIter": 384,
+          "zoomMs": 10,
+          "zoomSubmits": 1
+        },
+        "after": {
+          "width": 290,
+          "height": 322,
+          "backend": "WebGPU",
+          "ms": 28,
+          "submits": 1,
+          "cpuSamples": 0,
+          "colors": 2,
+          "formula": "iflt(Re(c),1,5,0)",
+          "maxIter": 384,
+          "zoomMs": 12,
+          "zoomSubmits": 1
+        },
+        "diff": [
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "appRepeat": [
+    {
+      "settings": [
+        "lag",
+        "z*z+c+0.1*zDelay(n/2)",
+        1,
+        1000,
+        [
+          -0.5,
+          0
+        ]
+      ],
+      "pairsMs": [
+        [
+          28,
+          30
+        ],
+        [
+          24,
+          30
+        ],
+        [
+          23,
+          23
+        ],
+        [
+          22,
+          23
+        ],
+        [
+          22,
+          23
+        ],
+        [
+          22,
+          20
+        ],
+        [
+          26,
+          26
+        ],
+        [
+          21,
+          25
+        ],
+        [
+          22,
+          21
+        ],
+        [
+          26,
+          24
+        ],
+        [
+          22,
+          21
+        ]
+      ],
+      "diffPixels": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "medianMs": [
+        22,
+        23
+      ],
+      "firstMapMedianMs": [
+        4.2,
+        4
+      ],
+      "pipelineMedianMs": [
+        0.5,
+        0.6
+      ]
+    },
+    {
+      "settings": [
+        "at",
+        "z*z+c+0.1*zAt(n/2)",
+        1,
+        1000,
+        [
+          -0.5,
+          0
+        ]
+      ],
+      "pairsMs": [
+        [
+          25,
+          25
+        ],
+        [
+          19,
+          26
+        ],
+        [
+          21,
+          23
+        ],
+        [
+          22,
+          24
+        ],
+        [
+          22,
+          25
+        ],
+        [
+          24,
+          30
+        ],
+        [
+          23,
+          26
+        ],
+        [
+          25,
+          23
+        ],
+        [
+          22,
+          23
+        ],
+        [
+          23,
+          23
+        ],
+        [
+          21,
+          23
+        ]
+      ],
+      "diffPixels": [
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "medianMs": [
+        22,
+        23
+      ],
+      "firstMapMedianMs": [
+        4.4,
+        4.1
+      ],
+      "pipelineMedianMs": [
+        0.5,
+        0.5
+      ]
+    }
+  ]
+}
