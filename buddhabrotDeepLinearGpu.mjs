@@ -1,6 +1,6 @@
 import { BUDDHA_ANALYTIC_WGSL } from './buddhabrotDeepAnalyticGpu.mjs'
 import { getParsedIteration } from './customFunctionParser.mjs'
-import { BUDDHA_GPU_VISITS as VISITS, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
+import { BUDDHA_GPU_VISITS as VISITS, BUDDHA_GPU_PATTERN_START as PATTERN, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
 import { parseExprFromString } from './wgslCompiler.mjs'
 
 const constant = value => [0, 0, 0, 0, value]
@@ -133,13 +133,23 @@ struct Params {
   maxIter:u32, mask:u32, julia:u32, anti:u32,
   view:vec4f,
 ${driven ? '  anchor:vec4f,' : ''}
+${analytic?.polynomial ? '  coefficients:array<vec4f,' + analytic.coefficients.length + '>,' : ''}
 }
 @group(0) @binding(0) var<storage,read> inputs:array<${driven ? 'u32' : 'vec2f'}>;
 @group(0) @binding(1) var<storage,read> p:Params;
 @group(0) @binding(2) var<storage,read_write> result:array<u32>;
 fn bound(v:vec2f)->f32 { return max(abs(v.x),abs(v.y)); }
 fn pow2(n:i32)->f32 { return bitcast<f32>(u32(n+127)<<23u); }
-${analytic ? BUDDHA_ANALYTIC_WGSL + analytic.code : ''}
+${slots>VISITS ? `
+fn centralCode(index:u32)->u32 {
+  let x=index%p.width;let y=index/p.width;
+  let cx=(p.width-1u)/2u;let cy=(p.height-1u)/2u;
+  if(x<cx||x>cx+1u||y<cy||y>cy+1u){return 4u;}
+  return x-cx+2u*(y-cy);
+}
+` : ''}
+
+${analytic ? BUDDHA_ANALYTIC_WGSL + (analytic.code ?? '') : ''}
 ${driven ? `
 fn escape(z:vec2f,error:f32,e:i32)->u32 {
   let anchor=p.anchor.xy;
@@ -213,6 +223,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   var runStart=0u;
   var runCount=0u;
   var runPixel=0xffffffffu;
+  ${slots>VISITS ? 'var patterned=false;var pattern=0u;' : ''}
   var count=0u;
   ${driven ? `
   count=p.mask;
@@ -261,14 +272,26 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
         else{
           let index=u32(y)*p.width+u32(x);
           // 同じ画素に連続する反復だけを圧縮し、転送後に元の反復番号で全訪問を復元する。
-          if(shown>0u&&runPixel==index&&count==runStart+runCount&&runCount<32768u){
+          let contiguous=shown>0u&&count==runStart+runCount;
+          if(contiguous&&runPixel==index&&runCount<${PATTERN}u${slots>VISITS ? '&&!patterned' : ''}){
             runCount++;
             result[base+2u+2u*(shown-1u)]=runStart|((runCount-1u)<<17u);
-          }else if(shown==${slots}u){uncertain=true;}
+          }${slots>VISITS ? `else if(contiguous&&runCount<16u&&centralCode(index)<4u&&(patterned||centralCode(runPixel)<4u)){
+            // 回転中の中心4画素について、既存の連続点も2bitずつの並びに変換できる。
+            if(!patterned){
+              pattern=(0x55555555u*centralCode(runPixel))&(0xffffffffu>>(32u-2u*runCount));
+            }
+            pattern|=centralCode(index)<<(2u*runCount);
+            runCount++;
+            patterned=true;
+            result[base+2u+2u*(shown-1u)]=runStart|((${PATTERN}u+runCount-1u)<<17u);
+            result[base+3u+2u*(shown-1u)]=pattern;
+          }` : ''}else if(shown==${slots}u){uncertain=true;}
           else{
             runStart=count;
             runCount=1u;
             runPixel=index;
+            ${slots>VISITS ? 'patterned=false;' : ''}
             result[base+2u+2u*shown]=count;
             result[base+3u+2u*shown]=index;
             shown++;
@@ -278,7 +301,34 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     }
     if(n!=0u||p.julia!=0u){count++;}
     if(n==p.maxIter){break;}
-    ${analytic ? `
+    ${analytic?.polynomial ? `
+    let extent=length(z)+error;
+    let magnitudeScale=pow2(clamp(e,-64,32));
+    if(e<=0 && extent*magnitudeScale<=0.001){
+      let extra=p.anchor.z*extent*extent*magnitudeScale;
+      let cpu=pow2(clamp(i32(p.anchor.w)-e,-90,64));
+      let rounding=1.2e-6*(p.aNorm*length(z)+length(c))+2e-9;
+      error=(p.aNorm*error+inputError+p.coefficients[0].z*extent+extra+rounding+cpu)*1.00002;
+      let terms=vec4f(z,c);
+      z=vec2f(dot(p.row0,terms),dot(p.row1,terms));
+    }else{
+      if(e>32||e< -24){return;}
+      let state=Ball(z*magnitudeScale,error*magnitudeScale);
+      // F(B+d,c)-F(B,c) = d*(a1+d*(a2+...))。係数は c の標本域全体を覆う。
+      let last=${analytic.coefficients.length-1}u;
+      var value=Ball(p.coefficients[last].xy,p.coefficients[last].z);
+      for(var i=last;i>0u;i--){
+        let coefficient=p.coefficients[i-1u];
+        value=bcadd(bcmul(value,state),Ball(coefficient.xy,coefficient.z),1.0);
+      }
+      let next=bcadd(bcmul(value,state),Ball(c*magnitudeScale,inputError*magnitudeScale),1.0);
+      if(!safeBall(next)){return;}
+      let normalizer=pow2(-e);
+      z=next.z*normalizer;
+      // 大域の固定演算誤差は 2^80 * 2^-192 未満。1e-25 の物理幅に含める。
+      error=(next.r+1e-25)*normalizer;
+    }
+    ` : analytic ? `
     let extent=${analytic.centered && !analytic.highOrder ? 'max(length(z)+error,length(c)+inputError)' : 'length(z)+error'};
     let magnitudeScale=pow2(clamp(e,-64,32));
     if(e<=0 && extent*magnitudeScale<=0.001){
@@ -332,7 +382,7 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
   // 非増幅・定数式では既存の摂動と軌道短縮が速い。
   const aNorm = norm(0)
   if (aNorm <= 1.0001 || preferExisting?.()) return null
-  const slots = analytic?.highOrder ? 16 : VISITS
+  const slots = analytic?.highOrder || analytic?.polynomial ? 16 : VISITS
   const capacity = buddhabrotSparseCapacity(device, slots)
   if (!(capacity > 0)) return null
   let cache = drivenInput ? drivenPipelineCache : pipelineCache
@@ -340,7 +390,8 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
   if (analytic) {
     if (!analyticPipelineCache.has(device)) analyticPipelineCache.set(device, new Map())
     cache = analyticPipelineCache.get(device)
-    key = analytic.code + ':' + Number(analytic.cubicRemainder) + ':' + Number(!!analytic.highOrder)
+    key = analytic.polynomial ? 'polynomial:' + analytic.coefficients.length :
+      analytic.code + ':' + Number(analytic.cubicRemainder) + ':' + Number(!!analytic.highOrder)
   }
   if (!cache.has(key)) {
     if (analytic && cache.size >= 24) cache.delete(cache.keys().next().value)
@@ -350,7 +401,7 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
   }
   const pipeline = await cache.get(key)
   if (stopped()) return null
-  const uniforms = new Uint32Array(drivenInput ? 28 : 24)
+  const uniforms = new Uint32Array((drivenInput ? 28 : 24) + (analytic?.polynomial ? 4 * analytic.coefficients.length : 0))
   new Float32Array(uniforms.buffer).set([...rows[0], ...rows[1], aNorm, norm(2), radius, projection])
   new Float32Array(uniforms.buffer).set(view, 20)
   uniforms.set([inputExponent, pixelExponent, width, height, maxIter - Number(leading), drivenInput ? Number(leading) : mask, Number(isJulia), Number(mode === 'antibuddha')], 12)
@@ -358,11 +409,12 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
     const fields = new Float32Array(uniforms.buffer)
     fields.set(anchor, 24)
     if (analytic) fields.set([analytic.remainder, analytic.roundingBits - precision], 26)
+    if (analytic?.polynomial) fields.set(analytic.coefficients.flat(), 28)
     const inputWords = analytic?.highOrder ? 9 : 6
     const coordinates = new Uint32Array(capacity * inputWords)
     const floats = new Float32Array(coordinates.buffer)
     return prepareBuddhabrotSparseGpu(device, {
-      pipeline, uniforms, capacity, width, coordinates, inputWords, inputStop: stopped, runLimit: maxIter + 1, slots,
+      pipeline, uniforms, capacity, width, height, coordinates, inputWords, inputStop: stopped, runLimit: maxIter + 1, slots,
       writeSample(target, offset, rx, ry) {
         const values = drivenInput(rx, ry)
         if (values) {
@@ -376,7 +428,7 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
     })
   }
   return prepareBuddhabrotSparseGpu(device, {
-    pipeline, uniforms, capacity, width, inputWords: 2, runLimit: maxIter + 1, slots,
+    pipeline, uniforms, capacity, width, height, inputWords: 2, runLimit: maxIter + 1, slots,
     coordinates: new Float32Array(capacity * 2),
     writeSample: (target, offset, rx, ry) => target.set(sample(rx, ry), offset),
   })

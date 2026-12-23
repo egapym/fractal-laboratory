@@ -175,6 +175,116 @@ export function getBuddhabrotCenteredAnalyticModel(formula, centers) {
   }
 }
 
+// B は固定点である必要はない。F(B+d,c) の d の多項式係数を、標本域全体の c を含む球で囲う。
+// 定数項はCPUで F(B,c)-B を厳密に求めるため、GPUで近い絶対座標同士を引かない。
+export function getBuddhabrotPolynomialModel(formula, center, parameter, parameterRadius, escapeRadius) {
+  const { seed, step } = getParsedIteration(formula)
+  if (seed !== undefined || step.length > 4096 || ![...center, ...parameter, parameterRadius, escapeRadius].every(Number.isFinite))
+    return null
+  const padding = 1.0000000000001
+  const guard = 32 * Number.EPSILON
+  const ball = (z, r = 0) => ({ z, r })
+  const size = b => norm(b.z) + b.r
+  const rounded = (z, r = 0) => ball(z, (r + guard * norm(z) + 1e-300) * padding)
+  const plus = (a, b, sign = 1) => ball(add(a.z, b.z, sign),
+    (a.r + b.r + guard * (size(a) + size(b)) + 1e-300) * padding)
+  const times = (a, b) => ball(multiply(a.z, b.z),
+    (size(a) * b.r + norm(b.z) * a.r + guard * size(a) * size(b) + 1e-300) * padding)
+  const empty = ball(zero)
+  const centerBall = rounded(center)
+  const parameterBall = rounded(parameter, parameterRadius)
+  const cBound = size(parameterBall) * padding
+  const zSmall = size(centerBall) + 0.002
+  const zFull = Math.max(zSmall, escapeRadius + 0.002)
+  if (!(cBound <= 16 && zFull <= 65 && parameterRadius >= 0 && parameterRadius < 0.01)) return null
+  // 固定小数点の切り捨てを別に評価する。実際の絶対座標の範囲で q * 2^-precision を上から囲う。
+  const checked = (coefficients, small, full) =>
+    coefficients.length <= 9 && coefficients.every(b => size(b) < 2 ** 48) &&
+    [small, full].every(([m, q]) => m < 2 ** 48 && q < 2 ** 80) ? { coefficients, small, full } : null
+  const combineBounds = (a, b, product) => {
+    const [m, q] = a, [n, r] = b
+    return product ? [m * n * padding, (2 * (m * r + n * q) + 8) * padding] :
+      [(m + n) * padding, (q + r) * padding]
+  }
+  function combine(a, b, product, sign = 1) {
+    if (!a || !b) return null
+    const x = a.coefficients, y = b.coefficients
+    const length = product ? x.length + y.length - 1 : Math.max(x.length, y.length)
+    if (length > 9) return null
+    const coefficients = Array.from({ length }, () => empty)
+    if (product) {
+      for (let i = 0; i < x.length; i++)
+        for (let j = 0; j < y.length; j++) coefficients[i + j] = plus(coefficients[i + j], times(x[i], y[j]))
+    } else {
+      for (let i = 0; i < length; i++) coefficients[i] = plus(x[i] ?? empty, y[i] ?? empty, sign)
+    }
+    return checked(coefficients, combineBounds(a.small, b.small, product), combineBounds(a.full, b.full, product))
+  }
+  // 元の10進リテラルは Number と固定小数点の両方で丸められる。後者は q に1量子を加える。
+  function numeric(n) {
+    if (n.type === 'unary' && (n.op === '+' || n.op === '-')) {
+      const x = numeric(n.arg)
+      return x === null ? null : n.op === '-' ? -x : x
+    }
+    if (n.type !== 'number' || n.value.length > 64) return null
+    const e = Number(n.value.toLowerCase().split('e')[1] ?? 0)
+    const x = Number(n.value)
+    return Math.abs(e) <= 128 && Number.isFinite(x) && Math.abs(x) <= 16 ? x : null
+  }
+  const constant = z => {
+    const a = rounded(z)
+    const m = size(a)
+    return checked([a], [m, 2], [m, 2])
+  }
+  let nodes = 0
+  function visit(n) {
+    if (!n || ++nodes > 48) return null
+    if (n.type === 'ident' && n.name === 'z') return checked([centerBall, ball([1, 0])], [zSmall, 0], [zFull, 0])
+    if (n.type === 'tuple' && n.items.length === 2) {
+      if (n.items[0].name === 'cReal' && n.items[1].name === 'cImag')
+        return checked([parameterBall], [cBound, 0], [cBound, 0])
+      const z = n.items.map(numeric)
+      return z.every(x => x !== null) ? constant(z) : null
+    }
+    if (n.type === 'number' || n.type === 'unary') {
+      const x = numeric(n)
+      return x === null ? null : constant([x, 0])
+    }
+    if (n.type !== 'call' || n.args.length !== 2) return null
+    const a = visit(n.args[0])
+    if (!a) return null
+    if (n.name === 'complexPower') {
+      const power = literal(n.args[1])
+      if (power !== 2 && power !== 3 && power !== 4) return null
+      const b = combine(a, a, true)
+      return power === 2 ? b : power === 3 ? combine(a, b, true) : combine(b, b, true)
+    }
+    const b = visit(n.args[1])
+    if (n.name === 'complexMultiply') return combine(a, b, true)
+    if (n.name === 'complexAdd' || n.name === 'complexSubtract')
+      return combine(a, b, false, n.name === 'complexAdd' ? 1 : -1)
+    return null
+  }
+  const model = visit(parseExprFromString(step))
+  if (!model || model.coefficients.length < 2) return null
+  // GPU の係数自身の f32 丸めも区間に含める。非常に小さい係数は半径を切り上げる。
+  const coefficients = model.coefficients.slice(1).map(b => {
+    const [x, y] = b.z.map(Math.fround)
+    const r = (b.r + Math.hypot(x - b.z[0], y - b.z[1]) + 1e-28) * 1.00002
+    return [x, y, r, 0]
+  })
+  const [r, i, uncertainty] = coefficients[0]
+  if (!(Math.hypot(r, i) - uncertainty > 1.01 && uncertainty < 1e-3)) return null
+  const remainder = coefficients.slice(1).reduce((sum, b, k) => sum + (Math.hypot(b[0], b[1]) + b[2]) * 0.002 ** k, 0)
+  if (!(remainder < 4096)) return null
+  return {
+    polynomial: true, coefficients,
+    rows: [[r, -i, 1, 0], [i, r, 0, 1]],
+    remainder: remainder * 1.00002,
+    roundingBits: Math.ceil(Math.log2(Math.max(1, model.small[1]))) + 1,
+  }
+}
+
 // sin/cos の WGSL 組み込みの絶対誤差では、ほぼ原点からの反復を十分に確定できない。
 // 小さな区間に縮約し、多項式の剰余と f32 の演算誤差を含む幅を伝播する。
 export const BUDDHA_ANALYTIC_WGSL = /* wgsl */ `

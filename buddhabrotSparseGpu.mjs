@@ -3,6 +3,8 @@ import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 export const BUDDHA_GPU_VISITS = 8
 export const BUDDHA_GPU_VISITS_OVERFLOW = BUDDHA_GPU_VISITS + 1
 export const BUDDHA_GPU_STRIDE = 2 + 2 * BUDDHA_GPU_VISITS
+// 上位15bitの末尾16種類を、中心2×2画素の並び（最大16訪問）に予約する。
+export const BUDDHA_GPU_PATTERN_START = 32752
 
 export function buddhabrotSparseCapacity(device, slots = BUDDHA_GPU_VISITS) {
   const { maxStorageBufferBindingSize, maxBufferSize, maxComputeWorkgroupsPerDimension } = device.limits
@@ -13,7 +15,7 @@ export function buddhabrotSparseCapacity(device, slots = BUDDHA_GPU_VISITS) {
 
 // 両方の高精度軌道で同じ疎な結果を返す。必要なときだけ全歩数のキャッシュ表現へ戻す。
 export function prepareBuddhabrotSparseGpu(device, {
-  pipeline, uniforms, capacity, width, coordinates, inputWords, writeSample, leadingPixel, inputStop, capacityTag, runLimit, slots = BUDDHA_GPU_VISITS,
+  pipeline, uniforms, capacity, width, height, coordinates, inputWords, writeSample, leadingPixel, inputStop, capacityTag, runLimit, slots = BUDDHA_GPU_VISITS,
 }) {
   const { allocate, finish } = borrowDeepGpuScratch(device)
   const stride = 2 + 2 * slots
@@ -90,12 +92,24 @@ export function prepareBuddhabrotSparseGpu(device, {
               const packed = result[offset + 2 + k * 2], pixel = result[offset + 3 + k * 2]
               // 17bit の開始反復と 15bit の連続回数。既存の1点形式は回数1と同じビット列。
               const start = runLimit ? packed & 0x1ffff : packed
-              const count = runLimit ? (packed >>> 17) + 1 : 1
-              const x = pixel % width, y = Math.floor(pixel / width)
-              for (let step = start; step < start + count; step++) {
-                if (visible) visible[++visits] = step
-                points[2 * step] = x
-                points[2 * step + 1] = y
+              const tag = runLimit ? packed >>> 17 : 0
+              if (tag >= BUDDHA_GPU_PATTERN_START) {
+                const x = Math.floor((width - 1) / 2), y = Math.floor((height - 1) / 2)
+                const count = tag - BUDDHA_GPU_PATTERN_START + 1
+                for (let k = 0; k < count; k++) {
+                  const code = (pixel >>> (2 * k)) & 3
+                  const step = start + k
+                  if (visible) visible[++visits] = step
+                  points[2 * step] = x + (code & 1)
+                  points[2 * step + 1] = y + (code >> 1)
+                }
+              } else {
+                const x = pixel % width, y = Math.floor(pixel / width)
+                for (let step = start; step <= start + tag; step++) {
+                  if (visible) visible[++visits] = step
+                  points[2 * step] = x
+                  points[2 * step + 1] = y
+                }
               }
             }
             if (visible) visible[0] = visits

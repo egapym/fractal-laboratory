@@ -1,6 +1,6 @@
 import { BuddhabrotRunner } from '../buddhabrot.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
-import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel } from '../buddhabrotDeepAnalyticGpu.mjs'
+import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel, getBuddhabrotPolynomialModel } from '../buddhabrotDeepAnalyticGpu.mjs'
 import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { getBuddhabrotSampleSeed, mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
@@ -456,6 +456,7 @@ async function checkLongVisibleDeepTrajectories() {
     ['2*z+(z+c-0.5)^3-0.25', 15, { center: { x: 0.25, y: 0 }, z0Real: 0.25, maxIter: 256 }, 0.4],
     ['3*z+0.25*(z+c)^3', 15, { maxIter: 256 }, 0.8],
     ['2*z+(z+c)^3', 15, { maxIter: 25, mode: 'antibuddha' }, 0.9],
+    ['(2+i)*z+0.5*(z+c)^3', 15, { maxIter: 256 }, 0.7],
   ]
   const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
   const random = i => {
@@ -482,25 +483,30 @@ async function checkLongVisibleDeepTrajectories() {
       const visible = new Uint32Array(gpu.sparse + 1)
       try {
         const read = await gpu.compute(scene.samples, random)
-        let certified = 0, long = 0
+        let certified = 0, long = 0, manyRuns = 0
         for (let i = 0; i < scene.samples; i++) {
           const n = read(b, i)
           if (n === null) continue
           certified++
           assert(n === cpu(a, ...random(i)) && n === read(c, i, visible), 'High-order orbit length differs')
           if (n === 0) continue
-          let shown = 0
+          let shown = 0, runs = 0, previous = -1, previousStep = -2
           for (let j = 0; j < n; j++) {
             const p = pixel(a, j)
             assert(p === pixel(b, j), 'High-order complete visit differs: ' + expression + '/' + i + '/' + j)
             if (p >= 0) {
               assert(visible[++shown] === j && pixel(c, j) === p, 'Compressed visit order differs')
+              if (previous !== p || previousStep !== j - 1) runs++
+              previous = p
+              previousStep = j
             }
           }
           assert(shown === visible[0], 'Compressed visit count differs')
           if (shown > 8) long++
+          if (runs > 16) manyRuns++
         }
         assert(certified > scene.samples * minimum && long > 0, 'Missing high-order or long visible GPU visits: ' + expression)
+        if (expression.startsWith('(2+i)')) assert(manyRuns > 0, 'Alternating central pixels were not compressed')
       } finally { gpu.dispose() }
     }
     // 零参照の履歴式では、極小の c³ が f32 で消えても後に固定小数点軌道が脱出する。
@@ -518,7 +524,93 @@ async function checkLongVisibleDeepTrajectories() {
       }
     }
   } finally { device.destroy() }
-  return '4 high-order/long visible GPU comparisons preserve full and sparse visit order; 2 zero-reference history fallbacks'
+  return '5 high-order/long visible GPU comparisons preserve full and sparse visit order; 2 zero-reference history fallbacks'
+}
+
+// 任意中心への移動で固定点の条件を外れても、標本ごとの脱出と可視訪問が一致する。
+async function checkNonfixedPolynomialTrajectories() {
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice()
+  const options = { ...params, width: 377, height: 440, samples: 256, sampleSeed: 324508264,
+    fractalType: 'custom', center: { x: 0, y: 0 } }
+  const cases = [
+    ['2*z+z*c+c', 21, { maxIter: 640 }, 0.9],
+    ['2*z+z*c+c', 500, { maxIter: 2000 }, 0.9],
+    ['2.3*z+0.17*z^3+c', 100, { maxIter: 640 }, 0.7],
+    ['2*z-c+0.25*(z-c)^3', 100, { maxIter: 640, julia: true }, 0.45],
+    ['2*z-c+0.25*(z-c)^3', 350, { maxIter: 1600, julia: true }, 0.4],
+    ['2*z-c+0.25*(z-c)^3', 100, { maxIter: 25, julia: true, mode: 'antibuddha' }, 0.9],
+  ]
+  for (const expression of ['2*z+z/(1-c)', '2*z+sin(z+c)', '2*z+c+n', '2*z+zDelay(n/2)+c',
+    'converge(z+c, z/2, z, 1e-4)'])
+    assert(!getBuddhabrotPolynomialModel(expression, [0,0], [0,0], 1e-30, 4),
+      'Unsupported nonfixed certificate: ' + expression)
+  const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
+  const random = i => {
+    const x = mixBuddhabrotSampleWord(i ^ key)
+    return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
+  }
+  const pixel = (buf, j) => buf[2*j] < 0 || buf[2*j + 1] < 0 ? -1 : buf[2*j+1]*options.width + buf[2*j]
+  try {
+    for (const [iterationFunction, power, overrides, minimum] of cases) {
+      const p = Math.ceil(power * Math.log2(10)) + 68
+      const unit = 1n << BigInt(p), zoom = 10n ** BigInt(power)
+      const fixed = value => ({ bigInt: String(value), scale: p })
+      const center = overrides.julia ? { x: 0.3141592653589793, y: -0.123456789 } : options.center
+      const [x, y] = [fromNumber(center.x, p), fromNumber(center.y, p)].map(v => v.bigInt)
+      const fixedView = { center: [fixed(x + unit/(3n*zoom)), fixed(y - unit/(7n*zoom))], zoom: fixed(zoom*unit) }
+      const scene = { ...options, ...overrides, fixedView, iterationFunction, center, zoom: 10 ** power }
+      if (overrides.julia) Object.assign(scene, {
+        fractalType: 'julia-custom', juliaComponents: 'both', juliaFixed: [fixed(x), fixed(y)],
+      })
+      const projection = getBuddhabrotProjection(iterationFunction, scene.fractalType)
+      const cpu = createDeepTrajectory({ ...scene, directOnly: true }, projection)
+      const gpu = await createDeepTrajectory(scene, projection).prepareGpu(device, () => false)
+      assert(gpu?.sparse, 'Nonfixed polynomial GPU missing: ' + iterationFunction)
+      const a = new Int32Array((scene.maxIter + 1)*2), b = new Int32Array(a.length)
+      try {
+        const actual = await gpu.compute(scene.samples, random)
+        let certified = 0, pixels = 0
+        for (let i = 0; i < scene.samples; i++) {
+          const n = actual(b, i)
+          if (n === null) continue
+          certified++
+          assert(n === cpu(a, ...random(i)), 'Nonfixed escape length differs: ' + iterationFunction + '/' + i)
+          for (let j = 0; j < n; j++) {
+            const v = pixel(a, j)
+            assert(v === pixel(b, j), 'Nonfixed visit differs: ' + iterationFunction + '/' + i + '/' + j)
+            if (v >= 0) pixels++
+          }
+        }
+        assert(certified > scene.samples*minimum && pixels > 0, 'Missing nonfixed GPU trajectories: ' + iterationFunction)
+      } finally { gpu.dispose() }
+    }
+    // 主画面が浅く固定 c だけ丸められた場合は、中心の移動が画角より大きい。従来の共有軌道を選ぶ。
+    const expression = '2*z-c+0.25*(z-c)^3'
+    const unit = 1n << 416n, lowUnit = 1n << 64n, zoom = 10n ** 100n
+    const pair = u => [3141592653589793n*u/10n**16n, -123456789n*u/10n**9n]
+    const [x, y] = pair(unit), fixed = (n, scale = 416) => ({ bigInt: String(n), scale })
+    const scene = { ...options, iterationFunction: expression, maxIter: 640, fractalType: 'julia-custom',
+      juliaComponents: 'both', juliaFixed: pair(lowUnit).map(v => fixed(v, 64)), zoom: 1e100,
+      fixedView: { center: [fixed(x + unit/(3n*zoom)), fixed(y - unit/(7n*zoom))], zoom: fixed(zoom*unit) } }
+    const projection = getBuddhabrotProjection(expression, scene.fractalType)
+    const cpu = createDeepTrajectory({ ...scene, directOnly: true }, projection)
+    const gpu = await createDeepTrajectory(scene, projection).prepareGpu(device, () => false)
+    assert(gpu && !gpu.sparse, 'Large center drift should use the existing reference path')
+    try {
+      const read = await gpu.compute(32, random)
+      const a = new Int32Array((scene.maxIter+1)*2), b = new Int32Array(a.length)
+      let certified = 0
+      for (let i = 0; i < 32; i++) {
+        const n = read(b, i)
+        if (n === null) continue
+        certified++
+        assert(n === cpu(a, ...random(i)), 'Large drift fallback differs')
+        for (let j = 0; j < n; j++) assert(pixel(a, j) === pixel(b, j), 'Large drift fallback visit differs')
+      }
+      assert(certified > 24, 'Large drift reference lost the fast path')
+    } finally { gpu.dispose() }
+  } finally { device.destroy() }
+  return cases.length + ' nonfixed polynomial GPU and direct fixed-point comparisons, including Julia and 10^500; large drift retains legacy GPU'
 }
 
 // 中心の参照では脱出しないが標本ごとに脱出する式を、CPU の固定小数点軌道と照合する。
@@ -697,5 +789,5 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkAnalyticDeepTrajectories()}; ${await checkLongVisibleDeepTrajectories()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkAnalyticDeepTrajectories()}; ${await checkLongVisibleDeepTrajectories()}; ${await checkNonfixedPolynomialTrajectories()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }
