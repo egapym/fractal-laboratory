@@ -1,3 +1,4 @@
+import { prepareBuddhabrotLimbGpu, refineBuddhabrotLimbGpu } from './buddhabrotDeepLimbGpu.mjs'
 import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel, prepareBuddhabrotDeepLinearGpu } from './buddhabrotDeepLinearGpu.mjs'
 import { prepareBuddhabrotDeepQuadraticGpu } from './buddhabrotDeepQuadraticGpu.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
@@ -265,6 +266,26 @@ export function createDeepTrajectory(opts, projection) {
       const extentX = opts.samplingRadius || Math.abs(dx)
       const extentY = opts.samplingRadius || Math.abs(dy)
       if (Math.abs(sx) + extentX <= 8 && Math.abs(sy) + extentY <= 8) {
+        const canRefine = validProjection && precision >= 130 && !opts.samplingRadius &&
+          maxIter <= 8192 && pixelScale <= 2 ** 45 && width <= 8192 && height <= 8192
+        function prepareRefinement(digits) {
+          const firstIsParameter = !isJulia && mask === 0 && initial.every(v => v === 0n) &&
+            !opts.samplingRadius && opts.samplingAspect === undefined && sampleZoom === zoom && source.every((v, i) => v === display[i])
+          const firstPoint = new Int32Array(2)
+          const firstPixel = firstIsParameter ? (rx, ry) => {
+            const u = rx * width, v = ry * height
+            const x = Math.floor(u), y = Math.floor(v)
+            // 通常は同じ矩形内の乱数から直接求まる。画素境界ではサンプリングの丸めまで含めて決める。
+            if (Math.min(u - x, 1 - (u - x), v - y, 1 - (v - y)) > 1e-8) return y * width + x
+            project(firstPoint, 0, sampleX(rx, 0), sampleY(ry, 0))
+            return firstPoint[0] >= 0 && firstPoint[1] >= 0 ? firstPoint[1] * width + firstPoint[0] : -1
+          } : null
+          return prepareBuddhabrotLimbGpu(device, opts, {
+            variant: kind, precision, display, c: fixedC, z0: initial, mask, isJulia,
+            radius: toNumber(radius, precision), squareRadius, zoomScale: scale, span, pixelScale,
+            sample: (rx, ry) => [sampleX(rx, 0), sampleY(ry, 0)], firstPixel, digits,
+          }, stopped)
+        }
         try {
           const batch = await prepareBuddhabrotDeepQuadraticGpu(device, opts, {
             variant: kind, display: [displayR, displayI], c: fixedC.map(v => toNumber(v, precision)),
@@ -274,7 +295,11 @@ export function createDeepTrajectory(opts, projection) {
               !opts.samplingRadius && opts.samplingAspect === undefined && sampleZoom === zoom &&
               source.every((v, i) => v === display[i]),
           }, stopped)
-          if (batch) return batch
+          if (batch) return canRefine ? refineBuddhabrotLimbGpu(batch, prepareRefinement, stopped) : batch
+          if (canRefine) {
+            const limb = await prepareRefinement(9)
+            if (limb) return refineBuddhabrotLimbGpu(limb, prepareRefinement, stopped, 9)
+          }
         } catch (error) {
           // 新しいパイプラインを使えないデバイスでも、既存の摂動経路を試す。
           if (!stopped()) console.warn('Buddhabrot fixed-point WebGPU:', error)

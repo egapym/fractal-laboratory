@@ -386,6 +386,10 @@ export const renderCases = {
     center: { x: -0.743643887037151, y: -0.13182590420533 },
     fixedCenter: [-899010295637796494245888n, -159367739287868157198336n],
     fixedZoom: 32000n << 80n, mixedTrajectories: true },
+  'deep-buddha-quadratic-permalink': { type: 'mandelbrot', route: 'buddha', deep: true, optIn: true,
+    viewportSize: [377, 440], maxIter: 1000, fixedScale: 64,
+    fixedCenter: [1999622954866232969n, -11757899915840301658n],
+    fixedZoom: 36824378704135490510405163n, mixedTrajectories: true },
   // 中心軌道は非脱出だが、ほとんどの標本はそれぞれの反復で脱出する。
   'deep-buddha-expanding-linear': { ...fixedBenchView(0, 0, 100), type: 'custom',
     route: 'buddha', expression: '4*z+c', viewportSize: [377, 440], maxIter: 640, mixedTrajectories: true },

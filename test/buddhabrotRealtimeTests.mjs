@@ -1,10 +1,8 @@
-import { fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { BuddhabrotRealtimeRenderer, getBuddhabrotFrameTransform } from '../buddhabrotRealtime.mjs'
+import { getBuddhabrotFrameTransform } from '../buddhabrotRealtime.mjs'
 
-const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 // 縮小やピンチの中心移動も含め、再投影を数値で検証する。
 for (const [width, height] of [[1600, 900], [390, 844]]) {
   for (const from of [
@@ -33,123 +31,44 @@ for (const [width, height] of [[1600, 900], [390, 844]]) {
   }
 }
 
-for (const gpuStyle of [false, true]) {
-  const starts = [], draws = [], errors = []
-  let finishStart, released = 0, stopped = 0, creates = 0
-  const runner = {
-    start(params) {
-      starts.push(params)
-      if (gpuStyle) return new Promise((resolve) => { finishStart = resolve })
-      return Promise.resolve()
-    },
-    stop() { stopped++ },
-    terminate() { released++ },
-  }
-  const preview = new BuddhabrotRealtimeRenderer({
-    createRunner: async () => { creates++; return runner },
-    draw: (_, params) => draws.push(params),
-    onError: (error) => errors.push(error),
-  })
-  preview.request(1)
-  await flush()
-  preview.request(2)
-  preview.request(3)
-  await flush()
-  assert.deepEqual(starts, [1], 'Never overlap rendering jobs')
-  runner.onChunk()
-  runner.onComplete({})
-  finishStart?.()
-  await flush()
-  assert.deepEqual(starts, [1, 3], 'Coalesce intermediate pointer moves')
-  assert.equal(creates, 1, 'Reuse runner across frames')
-  assert.deepEqual(draws, [1, 1])
-  preview.cancel()
-  runner.onComplete({})
-  runner.onChunk()
-  preview.request(4)
-  finishStart?.()
-  await flush()
-  assert.deepEqual(starts, [1, 3])
-  assert.deepEqual(draws, [1, 1], 'No callbacks after cancel')
-  assert.equal(released, 1)
-  assert.equal(stopped, 1, 'Abort in-flight GPU work even without terminate support')
-  assert.deepEqual(errors, [])
-}
-
-let resolveCreate, released = 0
-const canceled = new BuddhabrotRealtimeRenderer({
-  createRunner: () => new Promise((resolve) => { resolveCreate = resolve }),
-  draw: () => assert.fail('Canceled initialization drew a frame'),
-  onError: () => assert.fail('Canceled initialization reported error'),
-})
-canceled.request(1)
-canceled.cancel()
-resolveCreate({ terminate() { released++ }, start() { assert.fail('Canceled runner started') } })
-await flush()
-assert.equal(released, 1)
-
-const errors = []
-const failing = new BuddhabrotRealtimeRenderer({
-  createRunner: async () => { throw new Error('unavailable') },
-  draw: () => assert.fail('Failed runner drew a frame'),
-  onError: (error) => errors.push(error.message),
-})
-failing.request(1)
-await flush()
-assert.deepEqual(errors, ['unavailable'])
-assert.equal(failing.closed, true)
-console.log('Buddhabrot realtime rendering tests passed')
-
-// 実際の UI の要求生成を検証する。GPU に切り替えた後、新しい GPU 描画処理に保存済みの CPU 設定 gpu:false が渡らないこと。
+// 実際の UI ハンドラーで、解放前に始まった描画を同じ位置で再実行しないことを確認する。
 const appSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
-const requestHandler = appSource.slice(
-  appSource.indexOf('function requestRealtimeBuddhaFrame(drag) {'),
-  appSource.indexOf('function transformRealtimeBuddhaView('),
+const navigationHandlers = appSource.slice(
+  appSource.indexOf('function cancelRealtimeBuddhaDrag()'),
+  appSource.indexOf('function beginRealtimeBuddhaNavigation('),
 )
-const rangeHandler = appSource.slice(
-  appSource.indexOf('function getBuddhaSamplingRange('),
-  appSource.indexOf('function applyFixedBuddhaSamples('),
-)
-for (const gpu of [true, false]) {
-  for (const kind of ['main', 'julia']) {
-    for (const zoom of [0.5, 1, 2]) {
-      let requested
-      const context = {
-        getInitialBuddhabrotSamplingRange, fixedBuddhabrotView,
-        document: { getElementById: () => null },
-        lastBuddhaRenderParams: { gpu: !gpu, samplingZoom: 1, maxIter: 1000 },
-        fractal: { max_iter: 2500 },
-        applyFixedBuddhaSamples: params => params,
-        DOM: { buddha: { samplingRange: { value: 'initial' }, gpu: { checked: gpu }, iterations: { value: '8192' }, renderSpeed: { value: '0' } },
-          fractalTypeSelect: { value: 'preset:0' } },
-        functionPresets: [{ coordX: -0.5, coordY: 0 }],
-        getInitialFractalZoom: () => ({ toNumber: () => 1 }),
-        getBuddhabrotRenderDelay: () => 0,
-        syncBuddhaPointBatchSize: () => 64,
-        updateCoordinateInputs() {}, showZoomFactor() {}, refreshCoordinateGrid() {},
-        drag: {
-          kind, canvas: { width: 800, height: 600 },
-          renderer: {
-            supersampling: 2, max_iter: 1000,
-            center: [{ toNumber: () => -0.5 }, { toNumber: () => 0 }],
-            zoom: { toNumber: () => zoom },
-          },
-          rendering: { request: (params) => { requested = params } },
-        },
-      }
-      runInNewContext(`${rangeHandler}\n${requestHandler}\nrequestRealtimeBuddhaFrame(drag)`, context)
-      assert.equal(requested.samplingZoom, 0.5, 'Navigation must retain the disk across every zoom')
-      assert.equal(requested.samplingRadius, 4)
-      assert.deepEqual({ ...requested.samplingCenter }, { x: 0, y: 0 })
-      assert.equal(requested.gpu, gpu, 'Navigation must use the current GPU toggle, not the saved render snapshot')
-      assert.equal(requested.samples, 32768)
-      assert.equal(requested.width, 800)
-      assert.equal(requested.supersampling, 2)
-      assert.equal(requested.maxIter, 2500, `${kind} navigation must use the latest Max iterations`)
-    }
+for (const continuous of [false, true]) {
+  const starts = [], cleared = []
+  const drag = {
+    changed: true, renderStarted: false, wheelTimer: 1, renderTimer: 2, pointers: new Map(),
+    canvas: { classList: { remove() {} } },
   }
+  const scope = {
+    realtimeBuddhaDrag: drag,
+    DOM: { buddha: { continuous: { checked: continuous } } },
+    clearTimeout: id => cleared.push(id),
+    updatePermalink() {}, showZoomFactor() {},
+    startBuddhaRender: options => { starts.push(options); return Promise.resolve() },
+    buddhaRenderRequestGeneration: 0,
+  }
+  runInNewContext(navigationHandlers, scope)
+  scope.startRealtimeBuddhaRender(drag)
+  assert.equal(starts.length, 1, 'Render starts while the pointer is still held')
+  scope.finishRealtimeBuddhaDrag()
+  scope.startRealtimeBuddhaRender(drag)
+  assert.equal(starts.length, 1, 'Release and stale timers must not start a second job')
+  assert.equal(starts[0].navigation, drag)
+  assert.equal(starts[0].showEmptyPreview, continuous, 'Only an unbounded render can show an empty intermediate result')
+  assert.equal(scope.realtimeBuddhaDrag, null)
+  assert.deepEqual(cleared, [1, 2])
+  scope.realtimeBuddhaDrag = { ...drag, changed: false, renderStarted: false }
+  scope.finishRealtimeBuddhaDrag()
+  assert.equal(starts.length, 1, 'A stationary click or tap must not render')
+  scope.realtimeBuddhaDrag = { ...drag, renderStarted: false }
+  scope.finishRealtimeBuddhaDrag()
+  assert.equal(starts.length, 2, 'A short gesture renders once at release')
 }
-console.log('PASS: CPU/GPU switches update navigation requests without reducing quality')
+console.log('PASS: Buddhabrot navigation avoids duplicate sampling and cancels stale timers')
 
 // 同じ Julia の c でのメイン再描画も含め、設定変更は次の描画要求から適用する。実行中の密度計算は変更しない。
 let refreshFrame
@@ -190,34 +109,6 @@ settingsContext.scheduleJuliaBuddhabrotSourceRedraw()
 refreshFrame()
 assert.equal(refreshed, 1, 'The next source refresh must apply Max iterations even with the same Julia c')
 console.log('PASS: deferred Max iterations changes refresh Julia without mixing active sampling settings')
-
-const continuousViews = [], continuousDraws = []
-const navigation = new BuddhabrotRealtimeRenderer({
-  createRunner: async () => {
-    const runner = { continuous: true, starts: [], stopped: false,
-      start(params) { this.starts.push(params) },
-      stop() {}, terminate() { this.stopped = true },
-    }
-    continuousViews.push(runner)
-    return runner
-  },
-  draw: (_, params) => continuousDraws.push(params),
-  onError: (error) => { throw error },
-})
-navigation.request(1)
-await flush()
-continuousViews[0].onChunk()
-navigation.request(2)
-navigation.request(3)
-await flush()
-assert.equal(continuousViews[0].stopped, true)
-continuousViews[0].onChunk()
-assert.deepEqual(continuousViews[1].starts, [3])
-continuousViews[1].onChunk()
-assert.deepEqual(continuousDraws, [1, 3], 'Replace an infinite view without letting old frames overwrite it')
-navigation.cancel()
-assert.equal(continuousViews[1].stopped, true)
-console.log('PASS: continuous navigation replaces old views and coalesces pending coordinates')
 
 // 倍精度では中心座標がどちらも 1 になる。スケールが変わっても 1px の移動を保つ。
 {

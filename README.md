@@ -270,13 +270,12 @@ only changes the limit for the next Render or navigation; it does not restart
 the current render. These controls do not start Buddhabrot
 when the ordinary fractal view is shown.
 
-In finite mode, Realtime Navigation renders during interaction with the configured Samples,
-canvas resolution, supersampling, iterations, CPU delay and points per batch.
-There is no reduced-quality interaction mode. Only the latest waiting view is
-kept; running frames are reprojected to the current pan and zoom when displayed.
-Wheel zoom anchors to the pointer; pinch zoom anchors to the fingers' midpoint
-and also supports panning. Release (or a pause in wheel input) renders the final
-view with the same settings. High-quality settings can increase update latency.
+Realtime Navigation pans and scales the current image immediately. When movement
+pauses, or when you release a drag or pinch, it renders with the configured
+Samples, canvas resolution, supersampling and iteration limit. Releasing a drag
+at a view that is already rendering does not restart it. Long finite renders
+show progress; Continuous uses the Samples counter. Wheel zoom anchors to the
+pointer; pinch zoom anchors to the fingers' midpoint and also supports panning.
 Stop freezes the current image. Clicking without moving does not stop or restart
 the renderer. Both normal fractal and Buddhabrot canvases show a grabbing cursor
 while dragging. With Orbit enabled, a stationary click or single-finger tap pins

@@ -1,4 +1,4 @@
-import { BUDDHA_GPU_STRIDE as STRIDE, BUDDHA_GPU_VISITS as VISITS, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
+import { BUDDHA_GPU_STRIDE as STRIDE, BUDDHA_GPU_VISITS as VISITS, BUDDHA_GPU_VISITS_OVERFLOW as TOO_MANY_VISITS, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
 import { FIXED48_WGSL } from './fixed48Wgsl.mjs'
 
 const pipelines = new WeakMap()
@@ -33,6 +33,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   if(id.x>=arrayLength(&positions)){return;}
   let base=id.x*${STRIDE}u;
   result[base]=0xffffffffu;
+  result[base+1u]=0u;
   let xy=positions[id.x];
   if(xy.w==0x7fffffffu){return;}
   let components=settings[15];
@@ -75,7 +76,10 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
         let u=pixel(add(x,neg(vec2u(settings[0],settings[1]))),width,scale,error);
         let v=pixel(neg(add(y,vec2u(settings[2],settings[3]))),height,scale,error);
         if(u!=-1&&v!=-1){
-          if(u==-2||v==-2||shown==${VISITS}u){uncertainPixel=true;}
+          if(u==-2||v==-2||shown==${VISITS}u){
+            if(u>=0&&v>=0){result[base+1u]=${TOO_MANY_VISITS}u;}
+            uncertainPixel=true;
+          }
           else {
             // 画面外の点は転送せず、バンド用の元のステップ番号だけを残す。
             result[base+2u+shown*2u]=count;
@@ -131,7 +135,7 @@ export async function prepareBuddhabrotDeepQuadraticGpu(device, opts, scene, sho
   floats[21] = 1e-13 + 8 * Number.EPSILON * radius * radius
   fixed(uniforms, 19, radius * radius)
   return prepareBuddhabrotSparseGpu(device, {
-    pipeline, uniforms, capacity, width, inputWords: 4,
+    pipeline, uniforms, capacity, width, inputWords: 4, capacityTag: TOO_MANY_VISITS,
     coordinates: new Uint32Array(capacity * 4),
     writeSample(target, offset, rx, ry) {
       const [x, y] = sample(rx, ry)

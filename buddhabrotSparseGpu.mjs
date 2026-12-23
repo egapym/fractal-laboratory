@@ -1,6 +1,7 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 
 export const BUDDHA_GPU_VISITS = 8
+export const BUDDHA_GPU_VISITS_OVERFLOW = BUDDHA_GPU_VISITS + 1
 export const BUDDHA_GPU_STRIDE = 2 + 2 * BUDDHA_GPU_VISITS
 
 export function buddhabrotSparseCapacity(device) {
@@ -12,7 +13,7 @@ export function buddhabrotSparseCapacity(device) {
 
 // 両方の高精度軌道で同じ疎な結果を返す。必要なときだけ全歩数のキャッシュ表現へ戻す。
 export function prepareBuddhabrotSparseGpu(device, {
-  pipeline, uniforms, capacity, width, coordinates, inputWords, writeSample, leadingPixel, inputStop,
+  pipeline, uniforms, capacity, width, coordinates, inputWords, writeSample, leadingPixel, inputStop, capacityTag,
 }) {
   const { allocate, finish } = borrowDeepGpuScratch(device)
   const bytes = BUDDHA_GPU_STRIDE * 4
@@ -69,28 +70,35 @@ export function prepareBuddhabrotSparseGpu(device, {
           let result
           try { result = new Uint32Array(read.getMappedRange(0, size)).slice() } finally { read.unmap() }
           reusable = true
-          return (points, i, visible) => {
+          const decode = (points, i, visible) => {
             const offset = i * BUDDHA_GPU_STRIDE, length = result[offset]
             if (length === 0xffffffff) return null
             if (!length) return 0
             const first = leadingPixel ? leadingPixel(...random(i)) : 0
             if (first === null) return null
             const shown = result[offset + 1]
-            if (visible) visible[0] = shown + leading
+            const initial = first >= 0 ? leading : 0
+            if (visible) visible[0] = shown + initial
             else points.fill(-1, 0, 2 * length)
-            if (leading) {
+            if (initial) {
               if (visible) visible[1] = 0
               points[0] = first % width
               points[1] = Math.floor(first / width)
             }
             for (let k = 0; k < shown; k++) {
               const step = result[offset + 2 + k * 2], pixel = result[offset + 3 + k * 2]
-              if (visible) visible[k + 1 + leading] = step
+              if (visible) visible[k + 1 + initial] = step
               points[2 * step] = pixel % width
               points[2 * step + 1] = Math.floor(pixel / width)
             }
             return length
           }
+          decode.needsFallback = i => {
+            const length = result[i * BUDDHA_GPU_STRIDE]
+            return length === 0xffffffff || (length !== 0 && leading !== 0 && leadingPixel(...random(i)) === null)
+          }
+          decode.exceedsCapacity = i => capacityTag !== undefined && result[i * BUDDHA_GPU_STRIDE + 1] === capacityTag
+          return decode
         } finally { inFlight = false }
       },
     }

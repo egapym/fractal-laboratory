@@ -271,6 +271,64 @@ async function checkFixedQuadraticWorker() {
   return '9 deep GPU/CPU density and RGBA comparisons, including Initial View, Anti, partial Julia, bounded visits and extreme offscreen'
 }
 
+// 48bit では不確定が多い境界と、130bit でも誤差が増幅した既知の4標本を直接固定小数点と比較する。
+async function checkQuadraticPrecisionTiers() {
+  const a = await navigator.gpu.requestAdapter(), device = await a.requestDevice()
+  const scale = 64, fixed = bigInt => ({ bigInt, scale })
+  const fixedView = {
+    center: [fixed('1999622954866232969'), fixed('-11757899915840301658')],
+    zoom: fixed('36824378704135490510405163'),
+  }
+  const common = { ...params, width: 377, height: 440, fixedView,
+    center: { x: Number(fixedView.center[0].bigInt) / 2 ** scale, y: -Number(fixedView.center[1].bigInt) / 2 ** scale },
+    zoom: Number(fixedView.zoom.bigInt) / 2 ** scale }
+  const draw = (seed, i) => {
+    const key = mixBuddhabrotSampleWord(seed)
+    const x = mixBuddhabrotSampleWord(i ^ key)
+    return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
+  }
+  const hard = [[2907570405, 161481], [1604670004, 39960], [1604670004, 231779], [4173303635, 32986]]
+  const seeds = [getBuddhabrotSampleSeed(0x13579268, 0), getBuddhabrotSampleSeed(0x9e3779b9, 1)]
+  const ordinary = (n, seed = 0) => Array.from({ length: n }, (_, i) => draw(seeds[seed], i))
+  const cases = [
+    ['z^2+c', {}, [...hard.map(([seed, i]) => draw(seed, i)), [0, 0], ...ordinary(4091)]],
+    ['conj(z)^2+c', { fractalType: 'custom' }, ordinary(512, 1)],
+    ['(|Re(z)| - i*|Im(z)|)^2 + c', { fractalType: 'custom' }, ordinary(512, 1)],
+    ['z^2+c', { fractalType: 'julia', juliaComponents: 'real', juliaRe: 0.108 }, ordinary(512, 1)],
+    ['z^2+c', { fractalType: 'julia', juliaComponents: 'both', juliaRe: -0.7, juliaIm: 0.11 }, ordinary(512, 1)],
+    ['z^2+c', { z0Real: 0.001, z0Imag: 0.002 }, ordinary(512, 1)],
+  ]
+  let compared = 0
+  function pixel(coords, j) {
+    const x = coords[j], y = coords[j + 1]
+    return x >= 0 && y >= 0 ? y * common.width + x : -1
+  }
+  try {
+    for (const [iterationFunction, overrides, samples] of cases) {
+      const opts = { ...common, ...overrides, iterationFunction }
+      const projection = getBuddhabrotProjection(iterationFunction, opts.fractalType)
+      const cpu = createDeepTrajectory({ ...opts, directOnly: true }, projection)
+      const batch = await createDeepTrajectory(opts, projection).prepareGpu(device, () => false)
+      assert(batch, 'Missing quadratic precision tiers')
+      const actual = new Int32Array(opts.maxIter * 2), expected = new Int32Array(actual.length)
+      try {
+        const read = await batch.compute(samples.length, i => samples[i])
+        let withPixels = 0
+        for (let i = 0; i < samples.length; i++) {
+          const length = read(actual, i)
+          assert(length !== null && length === cpu(expected, ...samples[i]), 'Uncertified sample or wrong escape at ' + iterationFunction + '/' + i)
+          if (length) withPixels++
+          for (let j = 0; j < 2 * length; j += 2)
+            assert(pixel(actual, j) === pixel(expected, j), 'Wrong ordered pixel at ' + iterationFunction + '/' + i + '/' + j)
+          compared++
+        }
+        if (!Object.keys(overrides).length) assert(withPixels > 2000, 'Expected visible escape trajectories')
+      } finally { batch.dispose() }
+    }
+  } finally { device.destroy() }
+  return `${compared} quadratic trajectories matched direct fixed-point without CPU corrections, including four 169-bit retries`
+}
+
 // 軌道ごとに照合し、時間で区切る進捗チャンクの Float32 加算順と座標精度を分けて検査する。
 async function checkExactDrivenVisits(options) {
   const device = await (await navigator.gpu.requestAdapter()).requestDevice()
@@ -480,5 +538,5 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

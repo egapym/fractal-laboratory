@@ -9,7 +9,7 @@ import {
 import { AnimationGpuSession } from './animationGpuSession.mjs'
 import { AnimationBuddhabrotSession } from './animationBuddhabrotSession.mjs'
 import { BuddhabrotRunner, createBuddhaRunner, prepareBuddhabrotWorkers } from './buddhabrot.mjs'
-import { BuddhabrotRealtimeRenderer, getBuddhabrotFrameTransform } from './buddhabrotRealtime.mjs'
+import { getBuddhabrotFrameTransform } from './buddhabrotRealtime.mjs'
 import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotContinuous.mjs'
 import { FixedBuddhabrotSamples, fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
@@ -3957,89 +3957,64 @@ function cancelRealtimeBuddhaDrag() {
   if (!drag) return
   realtimeBuddhaDrag = null
   clearTimeout(drag.wheelTimer)
-  drag.rendering.cancel()
+  clearTimeout(drag.renderTimer)
   drag.canvas.classList.remove('canvas-dragging')
   for (const id of drag.pointers.keys()) {
     if (drag.canvas.hasPointerCapture(id)) drag.canvas.releasePointerCapture(id)
   }
 }
 
-function finishRealtimeBuddhaDrag() {
-  if (!realtimeBuddhaDrag) return
-  const changed = realtimeBuddhaDrag.changed
-  cancelRealtimeBuddhaDrag()
-  if (!changed) return
-  updateCoordinateInputs()
-  showZoomFactor()
-  updatePermalink()
-  startBuddhaRender({ showEmptyPreview: true }).catch((error) => {
-    buddhaRenderPending = false
+function startRealtimeBuddhaRender(drag) {
+  if (realtimeBuddhaDrag !== drag || !drag.changed || drag.renderStarted) return
+  drag.renderStarted = true
+  // 操作中も通常の描画を使う。同じ位置でのボタン解放時に描画を始め直さない。
+  const rendering = startBuddhaRender({ navigation: drag, showEmptyPreview: !!DOM.buddha.continuous?.checked })
+  const generation = buddhaRenderRequestGeneration
+  rendering.catch((error) => {
+    if (generation === buddhaRenderRequestGeneration) {
+      buddhaRenderPending = false
+      setBuddhabrotRenderButton(false)
+      showBuddhabrotViewError()
+    }
     console.warn('Could not render Buddhabrot after navigation:', error)
   })
 }
 
-function drawRealtimeBuddhaFrame(drag, runner, params) {
-  if (realtimeBuddhaDrag !== drag) return
-  const off = drag.off
-  off.width = runner.width
-  off.height = runner.height
-  const ctx = off.getContext('2d')
-  const img = ctx.createImageData(off.width, off.height)
-  new CpuDensityColorMap(runner.densityR, runner.densityG, runner.densityB,
-    off.width, off.height, img.data).update(
-      parseFloat(DOM.buddha.brightness.value), parseFloat(DOM.buddha.gamma.value))
-  ctx.putImageData(img, 0, 0)
-  const canvas = drag.canvas
-  const display = canvas.getContext('2d')
-  // 遅れて届く画像を現在のパンとズームに投影し、表示位置が巻き戻るのを防ぐ。
-  const transform = getBuddhabrotFrameTransform(canvas.width, canvas.height, params, {
-    center: { x: drag.renderer.center[0].toNumber(), y: drag.renderer.center[1].toNumber() },
-    zoom: drag.renderer.zoom.toNumber(),
-    fixedView: fixedBuddhabrotView(drag.renderer),
-  })
-  display.fillStyle = 'black'
-  display.fillRect(0, 0, canvas.width, canvas.height)
-  display.drawImage(off, transform.x, transform.y, canvas.width * transform.scale, canvas.height * transform.scale)
+function finishRealtimeBuddhaDrag() {
+  const drag = realtimeBuddhaDrag
+  if (!drag) return
+  if (drag.changed) {
+    showZoomFactor()
+    updatePermalink()
+    startRealtimeBuddhaRender(drag)
+  }
+  cancelRealtimeBuddhaDrag()
 }
 
 function beginRealtimeBuddhaNavigation(canvas, kind) {
   if (realtimeBuddhaDrag) return realtimeBuddhaDrag.canvas === canvas ? realtimeBuddhaDrag : null
   const renderer = kind === 'julia' ? juliaState.renderer : fractal
-  let navigationGpuDevicePromise
   const drag = {
-    canvas, renderer, kind, changed: false, orbitTapCandidate: true, pointers: new Map(),
-    off: document.createElement('canvas'), copy: document.createElement('canvas'),
+    canvas, renderer, kind, changed: false, renderStarted: false, orbitTapCandidate: true,
+    pointers: new Map(), copy: document.createElement('canvas'),
   }
-  drag.rendering = new BuddhabrotRealtimeRenderer({
-    createRunner: async () => {
-      const runner = await createBuddhaRunner({
-        useGpu: !!DOM.buddha.gpu?.checked && supportsGpuIterationFunction(lastBuddhaRenderParams.iterationFunction, lastBuddhaRenderParams.maxIter),
-        workerCount: Math.max(1, DEFAULT_WORKER_COUNT),
-        width: 1, height: 1,
-        devicePromise: navigationGpuDevicePromise,
-      })
-      if (!DOM.buddha.continuous?.checked) return runner
-      navigationGpuDevicePromise ||= runner.devicePromise
-      return wrapContinuousBuddhaRunner(runner, {
-        onProgress: (data) => {
-          if (realtimeBuddhaDrag === drag) updateBuddhaContinuousSamples(data.total, data.force)
-        },
-      })
-    },
-    draw: (runner, params) => drawRealtimeBuddhaFrame(drag, runner, params),
-    onError: (error) => {
-      console.warn('Buddhabrot navigation render failed:', error)
-      if (realtimeBuddhaDrag === drag) finishRealtimeBuddhaDrag()
-    },
-  })
   realtimeBuddhaDrag = drag
   return drag
 }
 
+function getRealtimeBuddhaFrameView(renderer) {
+  return {
+    center: { x: renderer.center[0].toNumber(), y: renderer.center[1].toNumber() },
+    zoom: renderer.zoom.toNumber(),
+    fixedView: fixedBuddhabrotView(renderer),
+  }
+}
+
 // 移動を伴わない押下はクリックとして扱い、実際に表示が変わるまで現在の描画と進捗を保つ。
 function activateRealtimeBuddhaNavigation(drag) {
-  if (drag.changed) return
+  if (drag.changed && !drag.renderStarted) return
   drag.changed = true
+  drag.renderStarted = false
   clearBuddhaContinuousStop()
   buddhaRunnerGeneration++
   buddhaDensityDrawGeneration++
@@ -4056,37 +4031,6 @@ function activateRealtimeBuddhaNavigation(drag) {
   DOM.buddha.toggle.checked = true
   DOM.buddha.toggle.disabled = !!DOM.buddha.continuous?.checked
   syncBuddhabrotViewUi()
-}
-
-function requestRealtimeBuddhaFrame(drag) {
-  const renderer = drag.renderer
-  const supersampling = parseInt(renderer.supersampling, 10) || 0
-  const samples = DOM.buddha.continuous?.checked
-    ? CONTINUOUS_SAMPLES : parseInt(DOM.buddha.iterations.value, 10) || 100000
-  // 通常描画と同様にスーパーサンプリングでサンプル数を増やし、密度バッファはキャンバス寸法に保つ。操作中も品質を制限しない。
-  drag.rendering.request(applyFixedBuddhaSamples({
-    ...lastBuddhaRenderParams,
-    // 保存した CPU 描画の後に GPU で移動する場合も、その逆もある。要求のモードを現在選択中の描画処理に合わせる。
-    gpu: !!DOM.buddha.gpu?.checked,
-    showEmptyPreview: true,
-    width: drag.canvas.width, height: drag.canvas.height,
-    samples: !DOM.buddha.continuous?.checked && supersampling > 1
-      ? Math.floor(samples * supersampling * supersampling) : samples,
-    supersampling,
-    // Julia 側に前回の値が残る場合があるため、メイン表示と共有する最大反復回数の最新値を読む。
-    maxIter: fractal.max_iter,
-    renderDelay: getBuddhabrotRenderDelay(DOM.buddha.renderSpeed.value),
-    renderPointBatchSize: syncBuddhaPointBatchSize(),
-    center: { x: renderer.center[0].toNumber(), y: renderer.center[1].toNumber() },
-    zoom: renderer.zoom.toNumber(),
-    fixedView: fixedBuddhabrotView(renderer),
-    ...getBuddhaSamplingRange(renderer, drag.kind),
-  }, drag.kind, lastBuddhaRenderParams))
-  if (drag.kind === 'main') {
-    updateCoordinateInputs()
-    showZoomFactor()
-  }
-  refreshCoordinateGrid()
 }
 
 function transformRealtimeBuddhaView(drag, previous, current, factor = 1) {
@@ -4112,7 +4056,9 @@ function transformRealtimeBuddhaView(drag, previous, current, factor = 1) {
       .subtract(fxp.fromNumber((axis ? y : x) - half, p).divide(newScale)),
   )
   if (!canRepresentZoom(nextZoom, canvas.width, canvas.height, center)) return
+  const from = getRealtimeBuddhaFrameView(renderer)
   activateRealtimeBuddhaNavigation(drag)
+  drag.interactionAt = Date.now()
   renderer.setZoom(nextZoom)
   if (kind === 'main') renderer.setCenter(center)
   else renderer.center = center.map(value => value.withScale(renderer.precision))
@@ -4122,9 +4068,16 @@ function transformRealtimeBuddhaView(drag, previous, current, factor = 1) {
   const ctx = canvas.getContext('2d')
   ctx.fillStyle = 'black'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(drag.copy, x - appliedFactor * px, y - appliedFactor * py,
-    canvas.width * appliedFactor, canvas.height * appliedFactor)
-  requestRealtimeBuddhaFrame(drag)
+  const transform = getBuddhabrotFrameTransform(canvas.width, canvas.height, from, getRealtimeBuddhaFrameView(renderer))
+  ctx.drawImage(drag.copy, transform.x, transform.y, canvas.width * transform.scale, canvas.height * transform.scale)
+  if (kind === 'main') showZoomFactor()
+  else refreshCoordinateGrid()
+  // 連続入力にはすぐ表示中の画像で追従し、座標が落ち着いてから新しい標本を計算する。
+  // ポインターを押したまま止まった場合も、通常の進捗付きで描画を進められる。
+  if (drag.pointers.size) {
+    clearTimeout(drag.renderTimer)
+    drag.renderTimer = setTimeout(() => startRealtimeBuddhaRender(drag), GPU_WHEEL_FINAL_REDRAW_DELAY_MS)
+  }
   // 移動中は通常の重ね合わせ更新処理が呼ばれない。固定した軌道は再投影し、ホバー位置はジェスチャーを追従させる。
   if (kind === 'main' && mainOrbitHoverActive) {
     ;[lastX, lastY] = toGraphicsCoordinates(current.x, current.y)
@@ -4461,13 +4414,13 @@ function getBuddhaRenderParams(target, { samples, renderDelay, brightness, gamma
 
 async function startBuddhaRender({
   preserveSourceRender = false, captureFractalImage = true, animationFrameParams = null,
-  showEmptyPreview = false,
+  showEmptyPreview = false, navigation = null,
 } = {}) {
   clearBuddhaContinuousStop()
   if (!animationFrameParams) invalidateAnimation()
   queueMicrotask(updateAnimationUi)
   buddhaDisplaySuppressed = false
-  cancelRealtimeBuddhaDrag()
+  if (!navigation) cancelRealtimeBuddhaDrag()
   const target = getBuddhabrotTargetSnapshot()
   buddhaRenderSettingsSignature = getBuddhaRenderSettingsSignature()
   const historyGpuSupported = supportsGpuIterationFunction(target.iterationFunction, target.renderer.max_iter)
@@ -4856,6 +4809,7 @@ async function startBuddhaRender({
         timeElementId: 'renderTimeValue',
         backend: buddhaRunner.devicePromise ? 'WebGPU' : 'CPU',
         continuous,
+        canvasInteractionAt: canvasStatusRequestAt(targetRenderer.zoom, navigation?.interactionAt),
         stage: 'samples',
       })
     }

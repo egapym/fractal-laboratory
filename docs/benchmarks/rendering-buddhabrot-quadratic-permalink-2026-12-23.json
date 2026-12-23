@@ -1,0 +1,1272 @@
+{
+  "baseline": "961f4e1aa1833187107153b68cb9f740cf71744a",
+  "platform": "Apple M5 / Chrome 159.0.8154.113 / Metal",
+  "app": {
+    "viewport": [
+      1174,
+      936
+    ],
+    "canvas": [
+      377,
+      440
+    ],
+    "dpr": 1,
+    "scalePercent": 50,
+    "mode": "buddha",
+    "sampling": "current",
+    "samples": 3000000,
+    "maxIter": 1000,
+    "bailout": 4,
+    "bandMode": "perTrajectory",
+    "palette": "Preset-01",
+    "renderSlowdown": 0,
+    "iterationFunction": "z^2+c",
+    "stateFixed": {
+      "scale": 64,
+      "center": [
+        "1999622954866232969",
+        "-11757899915840301658"
+      ],
+      "zoom": "36824378704135490510405163"
+    },
+    "seed": 324508264,
+    "jobWorkerCount": 10,
+    "wallTimeFrom": "first Worker start message until completed Canvas",
+    "continuousFrom": "completed samples in a 2.6s window after 1.0s warmup",
+    "pairs": [
+      [
+        {
+          "variant": "original",
+          "ms": 11091.7,
+          "rendererMs": 11082,
+          "gpuVerified": 2003499,
+          "completed": 3000000,
+          "completedContinuousSamplesPerSecond": 288605,
+          "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+        },
+        {
+          "variant": "product",
+          "ms": 1357.6,
+          "rendererMs": 1350,
+          "gpuVerified": 3000000,
+          "completed": 3000000,
+          "completedContinuousSamplesPerSecond": 2900463,
+          "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+        }
+      ],
+      [
+        {
+          "variant": "product",
+          "ms": 1335.9,
+          "rendererMs": 1330,
+          "gpuVerified": 3000000,
+          "completed": 3000000,
+          "completedContinuousSamplesPerSecond": 2936600,
+          "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+        },
+        {
+          "variant": "original",
+          "ms": 11143,
+          "rendererMs": 11136,
+          "gpuVerified": 2003499,
+          "completed": 3000000,
+          "completedContinuousSamplesPerSecond": 245881,
+          "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+        }
+      ],
+      [
+        {
+          "variant": "original",
+          "ms": 10705.6,
+          "rendererMs": 10698,
+          "gpuVerified": 2003499,
+          "completed": 3000000,
+          "completedContinuousSamplesPerSecond": 254081,
+          "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+        },
+        {
+          "variant": "product",
+          "ms": 1394.9,
+          "rendererMs": 1388,
+          "gpuVerified": 3000000,
+          "completed": 3000000,
+          "completedContinuousSamplesPerSecond": 2877026,
+          "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+        }
+      ]
+    ],
+    "medians": {
+      "ms": [
+        11091.7,
+        1357.6
+      ],
+      "gpuVerified": [
+        2003499,
+        3000000
+      ],
+      "completedContinuousSamplesPerSecond": [
+        254081,
+        2900463
+      ]
+    },
+    "otherSeeds": [
+      {
+        "seed": 2654435769,
+        "variant": "product",
+        "ms": 1293.1,
+        "rendererMs": 1287,
+        "gpuVerified": 3000000,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": null,
+        "rgbaSha256": "c75668f777d1b3ff8d4c834b59a7cdf9d944bacde5867bb7c2344154bca25769"
+      },
+      {
+        "seed": 342391,
+        "variant": "product",
+        "ms": 1324.5,
+        "rendererMs": 1324,
+        "gpuVerified": 3000000,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": null,
+        "rgbaSha256": "3f8956d9f668f528b66a5107179436b3926f8c093c70fce4fe72b6742177221c"
+      },
+      {
+        "seed": 4177743349,
+        "variant": "product",
+        "ms": 1340.5,
+        "rendererMs": 1341,
+        "gpuVerified": 3000000,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": null,
+        "rgbaSha256": "75994788c4c5b73e9602e9a0e89f745d76185c62fcb77517395369d45f50fd7d"
+      }
+    ],
+    "pureCpuAndGpuOracle": [
+      {
+        "variant": "original",
+        "ms": 12524.3,
+        "rendererMs": 12517,
+        "gpuVerified": 0,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": null,
+        "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      },
+      {
+        "variant": "product",
+        "ms": 1238.6,
+        "rendererMs": 1233,
+        "gpuVerified": 3000000,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": null,
+        "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      }
+    ],
+    "rawDensityMaxAbsDiffRgb": [
+      1.1444091796875e-05,
+      3.814697265625e-06,
+      9.5367431640625e-07
+    ],
+    "rawDensityDifferentFloat32ElementsRgb": [
+      71178,
+      13330,
+      534
+    ],
+    "productSourceSmoke": [
+      {
+        "ms": 1489.2,
+        "gpuVerified": 3000000,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": 2914605,
+        "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      }
+    ],
+    "productionBundleSmoke": [
+      {
+        "ms": 1490.7,
+        "gpuVerified": 3000000,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": null,
+        "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      }
+    ],
+    "comparisonCandidate": "same precision tiers on exact scene; final source and bundle independently smoke-tested",
+    "finalSourcePair": [
+      {
+        "variant": "original",
+        "ms": 11064.9,
+        "gpuVerified": 2003499,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": 232888,
+        "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      },
+      {
+        "variant": "product",
+        "ms": 1459.4,
+        "gpuVerified": 3000000,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": 2358115,
+        "rgbaSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      }
+    ],
+    "defaultRandomSeed": [
+      {
+        "variant": "product",
+        "ms": 1493.7,
+        "gpuVerified": 3000000,
+        "completed": 3000000,
+        "completedContinuousSamplesPerSecond": null,
+        "rgbaSha256": "cd3813719ec6b0473472bc869a2c7eafaf901d6e81fb6259d38319d7be9215e3"
+      }
+    ]
+  },
+  "diagnostics": {
+    "preExisting48Bit": {
+      "total": 4096,
+      "certified": 2712,
+      "uncertaintyCounts": {
+        "propagatedOrbitError": 1376,
+        "escapeBoundary": 1,
+        "pixelBoundary": 7
+      }
+    },
+    "intermediate130BitApp": {
+      "gpuVerified": 2999996,
+      "completed": 3000000,
+      "remainingKnownOrbitLengths": [
+        793,
+        815,
+        822,
+        0
+      ],
+      "replay": [
+        {
+          "workerSeed": 2907570405,
+          "sampleIndex": 161481,
+          "reason": "propagatedOrbitError"
+        },
+        {
+          "workerSeed": 1604670004,
+          "sampleIndex": 39960,
+          "reason": "propagatedOrbitError"
+        },
+        {
+          "workerSeed": 1604670004,
+          "sampleIndex": 231779,
+          "reason": "propagatedOrbitError"
+        },
+        {
+          "workerSeed": 4173303635,
+          "sampleIndex": 32986,
+          "reason": "propagatedOrbitError"
+        }
+      ]
+    },
+    "experimental40960SampleStageSplit": {
+      "primaryGpuVerified": 27514,
+      "uncertain": 13446,
+      "primaryMs": 37.5,
+      "cpuOnlyUncertainMs": 481.4,
+      "limb104UncertainMs": 31.6,
+      "limb104AllMs": 74.0
+    }
+  },
+  "directFixedPointOracle": [
+    {
+      "chrome": "Chrome/159.0.8154.113",
+      "warnings": [],
+      "adapter": "metal-3",
+      "rows": [
+        {
+          "label": "exact link",
+          "lane": "sparse-new",
+          "attempts": 2048,
+          "maximum": 997,
+          "keptCpu": 1659,
+          "visHist": {
+            "0": 389,
+            "1": 1536,
+            "2": 116,
+            "3": 7
+          },
+          "reasons": {},
+          "proven": 2048,
+          "gpuRejected": 389,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1659,
+          "kept": 1659,
+          "visited": 826886,
+          "pixels": 1789,
+          "differences": 0,
+          "first": null,
+          "preparation": 3.700000047683716
+        },
+        {
+          "label": "narrow",
+          "lane": "sparse-new",
+          "attempts": 2048,
+          "maximum": 999,
+          "keptCpu": 1651,
+          "visHist": {
+            "0": 397,
+            "1": 1536,
+            "2": 110,
+            "3": 5
+          },
+          "reasons": {},
+          "proven": 2048,
+          "gpuRejected": 397,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1651,
+          "kept": 1651,
+          "visited": 821581,
+          "pixels": 1771,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.39999985694885254
+        },
+        {
+          "label": "wide",
+          "lane": "sparse-new",
+          "attempts": 2048,
+          "maximum": 997,
+          "keptCpu": 1659,
+          "visHist": {
+            "0": 389,
+            "1": 1536,
+            "2": 116,
+            "3": 7
+          },
+          "reasons": {},
+          "proven": 2048,
+          "gpuRejected": 389,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1659,
+          "kept": 1659,
+          "visited": 826886,
+          "pixels": 1789,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.20000004768371582
+        },
+        {
+          "label": "Tricorn",
+          "lane": "sparse-new",
+          "attempts": 2048,
+          "maximum": 6,
+          "keptCpu": 2048,
+          "visHist": {
+            "1": 2048
+          },
+          "reasons": {},
+          "proven": 2048,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 2048,
+          "kept": 2048,
+          "visited": 12288,
+          "pixels": 2048,
+          "differences": 0,
+          "first": null,
+          "preparation": 2.0999999046325684
+        },
+        {
+          "label": "Ship",
+          "lane": "sparse-new",
+          "attempts": 2048,
+          "maximum": 0,
+          "keptCpu": 0,
+          "visHist": {
+            "0": 2048
+          },
+          "reasons": {},
+          "proven": 2048,
+          "gpuRejected": 2048,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 0,
+          "visited": 0,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 1.7999999523162842
+        },
+        {
+          "label": "Anti",
+          "lane": "sparse-new",
+          "attempts": 2048,
+          "maximum": 1000,
+          "keptCpu": 389,
+          "visHist": {
+            "0": 1659,
+            "1": 63,
+            "2": 72,
+            "3": 77,
+            "4": 50,
+            "5": 29,
+            "6": 98
+          },
+          "reasons": {},
+          "proven": 2048,
+          "gpuRejected": 1659,
+          "gpuOffscreen": 0,
+          "gpuVisible": 389,
+          "kept": 389,
+          "visited": 389000,
+          "pixels": 1371,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.10000014305114746
+        },
+        {
+          "label": "Julia",
+          "lane": "sparse-new",
+          "attempts": 2048,
+          "maximum": 433,
+          "keptCpu": 2048,
+          "visHist": {
+            "1": 2048
+          },
+          "reasons": {},
+          "proven": 2048,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 2048,
+          "kept": 2048,
+          "visited": 270361,
+          "pixels": 2048,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.09999990463256836
+        },
+        {
+          "label": "Bailout2",
+          "lane": "sparse-new",
+          "attempts": 2048,
+          "maximum": 999,
+          "keptCpu": 1660,
+          "visHist": {
+            "0": 388,
+            "1": 1537,
+            "2": 116,
+            "3": 7
+          },
+          "reasons": {},
+          "proven": 2048,
+          "gpuRejected": 388,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1660,
+          "kept": 1660,
+          "visited": 826232,
+          "pixels": 1790,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.09999990463256836
+        }
+      ]
+    },
+    {
+      "chrome": "Chrome/159.0.8154.113",
+      "warnings": [],
+      "adapter": "swiftshader",
+      "rows": [
+        {
+          "label": "exact link",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "maximum": 997,
+          "keptCpu": 406,
+          "visHist": {
+            "0": 106,
+            "1": 380,
+            "2": 24,
+            "3": 2
+          },
+          "reasons": {},
+          "proven": 512,
+          "gpuRejected": 106,
+          "gpuOffscreen": 0,
+          "gpuVisible": 406,
+          "kept": 406,
+          "visited": 202333,
+          "pixels": 434,
+          "differences": 0,
+          "first": null,
+          "preparation": 91
+        },
+        {
+          "label": "narrow",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "maximum": 995,
+          "keptCpu": 399,
+          "visHist": {
+            "0": 113,
+            "1": 377,
+            "2": 21,
+            "3": 1
+          },
+          "reasons": {},
+          "proven": 512,
+          "gpuRejected": 113,
+          "gpuOffscreen": 0,
+          "gpuVisible": 399,
+          "kept": 399,
+          "visited": 197409,
+          "pixels": 422,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.10000014305114746
+        },
+        {
+          "label": "wide",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "maximum": 997,
+          "keptCpu": 406,
+          "visHist": {
+            "0": 106,
+            "1": 380,
+            "2": 24,
+            "3": 2
+          },
+          "reasons": {},
+          "proven": 512,
+          "gpuRejected": 106,
+          "gpuOffscreen": 0,
+          "gpuVisible": 406,
+          "kept": 406,
+          "visited": 202333,
+          "pixels": 434,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.10000014305114746
+        },
+        {
+          "label": "Tricorn",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "maximum": 6,
+          "keptCpu": 512,
+          "visHist": {
+            "1": 512
+          },
+          "reasons": {},
+          "proven": 512,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 512,
+          "kept": 512,
+          "visited": 3072,
+          "pixels": 512,
+          "differences": 0,
+          "first": null,
+          "preparation": 82.69999980926514
+        },
+        {
+          "label": "Ship",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "maximum": 0,
+          "keptCpu": 0,
+          "visHist": {
+            "0": 512
+          },
+          "reasons": {},
+          "proven": 512,
+          "gpuRejected": 512,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 0,
+          "visited": 0,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 87.10000014305115
+        },
+        {
+          "label": "Anti",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "maximum": 1000,
+          "keptCpu": 106,
+          "visHist": {
+            "0": 406,
+            "1": 11,
+            "2": 24,
+            "3": 20,
+            "4": 15,
+            "5": 6,
+            "6": 30
+          },
+          "reasons": {},
+          "proven": 512,
+          "gpuRejected": 406,
+          "gpuOffscreen": 0,
+          "gpuVisible": 106,
+          "kept": 106,
+          "visited": 106000,
+          "pixels": 389,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.19999980926513672
+        },
+        {
+          "label": "Julia",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "maximum": 433,
+          "keptCpu": 512,
+          "visHist": {
+            "1": 512
+          },
+          "reasons": {},
+          "proven": 512,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 512,
+          "kept": 512,
+          "visited": 67880,
+          "pixels": 512,
+          "differences": 0,
+          "first": null,
+          "preparation": 0
+        },
+        {
+          "label": "Bailout2",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "maximum": 996,
+          "keptCpu": 406,
+          "visHist": {
+            "0": 106,
+            "1": 380,
+            "2": 24,
+            "3": 2
+          },
+          "reasons": {},
+          "proven": 512,
+          "gpuRejected": 106,
+          "gpuOffscreen": 0,
+          "gpuVisible": 406,
+          "kept": 406,
+          "visited": 201935,
+          "pixels": 434,
+          "differences": 0,
+          "first": null,
+          "preparation": 0
+        }
+      ]
+    }
+  ],
+  "cli": {
+    "options": {
+      "baseline": "961f4e1",
+      "backends": [
+        "cpu",
+        "native",
+        "swift"
+      ],
+      "cases": [
+        "deep-buddha-quadratic-permalink",
+        "deep-buddha-sample-boundary",
+        "buddhabrot",
+        "anti-buddhabrot",
+        "deep-buddha-driven-sine"
+      ],
+      "maxIter": 1000,
+      "workload": 4,
+      "rounds": 5,
+      "warmup": 2,
+      "timeout": 600,
+      "json": true
+    },
+    "machine": {
+      "platform": "darwin",
+      "arch": "arm64",
+      "cpu": "Apple M5"
+    },
+    "results": [
+      {
+        "backend": "cpu",
+        "results": [
+          {
+            "name": "deep-buddha-quadratic-permalink",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 57.39999985694885,
+              "afterMs": 59,
+              "changePercent": 1.0810813388308915
+            },
+            "firstBeforeAfterMs": [
+              66.90000009536743,
+              73.90000009536743
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                62.9,
+                62.1
+              ],
+              [
+                58.7,
+                59.3
+              ],
+              [
+                57.2,
+                58.6
+              ],
+              [
+                57.4,
+                59
+              ],
+              [
+                55.5,
+                56.1
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-sample-boundary",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 15.299999952316284,
+              "afterMs": 15.200000047683716,
+              "changePercent": -2.614378158140429
+            },
+            "firstBeforeAfterMs": [
+              15.799999952316284,
+              15.200000047683716
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                14.1,
+                14.7
+              ],
+              [
+                14.2,
+                17
+              ],
+              [
+                15.8,
+                15.2
+              ],
+              [
+                15.3,
+                14.9
+              ],
+              [
+                15.8,
+                15.3
+              ]
+            ]
+          },
+          {
+            "name": "buddhabrot",
+            "width": 640,
+            "height": 360,
+            "attempts": 400000,
+            "median": {
+              "beforeMs": 70.39999985694885,
+              "afterMs": 76.79999995231628,
+              "changePercent": 8.645532785787324
+            },
+            "firstBeforeAfterMs": [
+              81.20000004768372,
+              98.29999995231628
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                76.5,
+                76.8
+              ],
+              [
+                70.4,
+                76.6
+              ],
+              [
+                69.4,
+                75.4
+              ],
+              [
+                69.8,
+                76.8
+              ],
+              [
+                89.1,
+                89
+              ]
+            ]
+          },
+          {
+            "name": "anti-buddhabrot",
+            "width": 640,
+            "height": 360,
+            "attempts": 400000,
+            "median": {
+              "beforeMs": 1693.0999999046326,
+              "afterMs": 1664.7999999523163,
+              "changePercent": -1.8191483051238078
+            },
+            "firstBeforeAfterMs": [
+              1887.0999999046326,
+              1748.3000001907349
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                1708,
+                1641.8
+              ],
+              [
+                1690.3,
+                1702.9
+              ],
+              [
+                1675.6,
+                1664.8
+              ],
+              [
+                1693.1,
+                1662.3
+              ],
+              [
+                1712.1,
+                1672.8
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-driven-sine",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 191.29999995231628,
+              "afterMs": 187.29999995231628,
+              "changePercent": -1.988487678813533
+            },
+            "firstBeforeAfterMs": [
+              196.5,
+              191.70000004768372
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                188.8,
+                187.2
+              ],
+              [
+                191.1,
+                187.3
+              ],
+              [
+                192.5,
+                192
+              ],
+              [
+                202.8,
+                193.6
+              ],
+              [
+                191.3,
+                185.1
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "backend": "native",
+        "results": [
+          {
+            "name": "deep-buddha-quadratic-permalink",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 48.5,
+              "afterMs": 17.299999952316284,
+              "changePercent": -64.54918039094149
+            },
+            "firstBeforeAfterMs": [
+              54.10000014305115,
+              31.59999990463257
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                49.4,
+                17.7
+              ],
+              [
+                48.5,
+                17.8
+              ],
+              [
+                47.5,
+                13.9
+              ],
+              [
+                48.8,
+                17.3
+              ],
+              [
+                45.2,
+                10.1
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-sample-boundary",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 9.200000047683716,
+              "afterMs": 4.599999904632568,
+              "changePercent": -50.53763518045095
+            },
+            "firstBeforeAfterMs": [
+              12,
+              17.200000047683716
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                9.3,
+                5.1
+              ],
+              [
+                9.3,
+                4.6
+              ],
+              [
+                9,
+                4.9
+              ],
+              [
+                9.2,
+                4.2
+              ],
+              [
+                9.2,
+                4.5
+              ]
+            ]
+          },
+          {
+            "name": "buddhabrot",
+            "width": 640,
+            "height": 360,
+            "attempts": 400000,
+            "median": {
+              "beforeMs": 2.3000001907348633,
+              "afterMs": 2.6000001430511475,
+              "changePercent": 13.043464739968268
+            },
+            "firstBeforeAfterMs": [
+              6,
+              15.400000095367432
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                2.8,
+                3.3
+              ],
+              [
+                3.1,
+                3
+              ],
+              [
+                2.3,
+                2.6
+              ],
+              [
+                2.3,
+                2.6
+              ],
+              [
+                2.2,
+                2.3
+              ]
+            ]
+          },
+          {
+            "name": "anti-buddhabrot",
+            "width": 640,
+            "height": 360,
+            "attempts": 400000,
+            "median": {
+              "beforeMs": 7.1000001430511475,
+              "afterMs": 7.400000095367432,
+              "changePercent": 1.408452737948629
+            },
+            "firstBeforeAfterMs": [
+              14.399999856948853,
+              7.6000001430511475
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                7.4,
+                7.4
+              ],
+              [
+                7.1,
+                7.2
+              ],
+              [
+                7.1,
+                7.6
+              ],
+              [
+                7.2,
+                8.8
+              ],
+              [
+                7.1,
+                7.2
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-driven-sine",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 12.600000143051147,
+              "afterMs": 11.700000047683716,
+              "changePercent": -1.6806726561420238
+            },
+            "firstBeforeAfterMs": [
+              14.400000095367432,
+              14
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                12.6,
+                13.2
+              ],
+              [
+                12.6,
+                12.2
+              ],
+              [
+                12.6,
+                11.7
+              ],
+              [
+                11.9,
+                11.7
+              ],
+              [
+                11.6,
+                11.6
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "backend": "swift",
+        "results": [
+          {
+            "name": "deep-buddha-quadratic-permalink",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 67.59999990463257,
+              "afterMs": 43,
+              "changePercent": -43.3576643031879
+            },
+            "firstBeforeAfterMs": [
+              63.39999985694885,
+              486.39999985694885
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                67.6,
+                43
+              ],
+              [
+                63.5,
+                29.8
+              ],
+              [
+                67.3,
+                45.1
+              ],
+              [
+                68.5,
+                38.8
+              ],
+              [
+                77.4,
+                43.6
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-sample-boundary",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 13.400000095367432,
+              "afterMs": 11.200000047683716,
+              "changePercent": -17.647059339140526
+            },
+            "firstBeforeAfterMs": [
+              13.699999809265137,
+              12.900000095367432
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                12.7,
+                11.3
+              ],
+              [
+                13.6,
+                11.2
+              ],
+              [
+                13.4,
+                10.1
+              ],
+              [
+                12.6,
+                11.2
+              ],
+              [
+                13.7,
+                10
+              ]
+            ]
+          },
+          {
+            "name": "buddhabrot",
+            "width": 640,
+            "height": 360,
+            "attempts": 400000,
+            "median": {
+              "beforeMs": 224,
+              "afterMs": 225.09999990463257,
+              "changePercent": -0.04694831203406746
+            },
+            "firstBeforeAfterMs": [
+              258.2999999523163,
+              272.10000014305115
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                213,
+                212.9
+              ],
+              [
+                216.4,
+                222.9
+              ],
+              [
+                232,
+                230.2
+              ],
+              [
+                224,
+                225.1
+              ],
+              [
+                229,
+                226.6
+              ]
+            ]
+          },
+          {
+            "name": "anti-buddhabrot",
+            "width": 640,
+            "height": 360,
+            "attempts": 400000,
+            "median": {
+              "beforeMs": 605.5,
+              "afterMs": 601.2000000476837,
+              "changePercent": -1.1840324762238508
+            },
+            "firstBeforeAfterMs": [
+              615.1999998092651,
+              642.5
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                603.3,
+                578.2
+              ],
+              [
+                628.3,
+                632.5
+              ],
+              [
+                658.2,
+                601.2
+              ],
+              [
+                605.5,
+                623.3
+              ],
+              [
+                591.2,
+                584.2
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-driven-sine",
+            "width": 754,
+            "height": 880,
+            "attempts": 4096,
+            "median": {
+              "beforeMs": 19.600000143051147,
+              "afterMs": 17.200000047683716,
+              "changePercent": -11.794871550339913
+            },
+            "firstBeforeAfterMs": [
+              24.899999856948853,
+              20.5
+            ],
+            "pairedBeforeAfterMs": [
+              [
+                21.2,
+                17.2
+              ],
+              [
+                19,
+                17.2
+              ],
+              [
+                19.5,
+                17.2
+              ],
+              [
+                20.8,
+                17.5
+              ],
+              [
+                19.6,
+                18.4
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "verification": {
+    "node": 165,
+    "publishingBuild": 2,
+    "chromeSuites": {
+      "buddhabrot-gpu-preview": "ok",
+      "buddhabrot-view&gpu=false": "ok",
+      "buddhabrot-view": "ok",
+      "gpu-rendering-diagnostics": "ok"
+    },
+    "exactQuadraticOrbitAssertions": 6656
+  }
+}

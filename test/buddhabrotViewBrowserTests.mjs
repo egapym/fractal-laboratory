@@ -185,11 +185,21 @@ try {
       }
       return original.apply(this, args)
     }
+    // 有限 CPU Worker の開始を数える。ボタンと進捗を経由しない旧プレビューも検出する。
+    const postMessage = win.Worker.prototype.postMessage
+    let sampleJobs = 0
+    win.Worker.prototype.postMessage = function(data, ...rest) {
+      if (data?.cmd === 'start' && data.samples > 0 && Number.isFinite(data.samples)) sampleJobs++
+      return postMessage.call(this, data, ...rest)
+    }
     for (const gesture of ['zoom', 'pan']) {
+      sampleJobs = 0
       doc.getElementById('buddha-render').click()
       const view = doc.getElementById('buddha-toggle')
       await waitFor(() => view.checked && !view.disabled, 'Buddhabrot did not complete')
       await delay(250)
+      const expectedSampleJobs = sampleJobs
+      sampleJobs = 0
       const rect = canvas.getBoundingClientRect()
       const x = rect.x + rect.width * 0.6
       const y = rect.y + rect.height / 2
@@ -202,15 +212,23 @@ try {
       } else {
         // 合成ポインターイベントではネイティブのキャプチャを取得できない。
         canvas.setPointerCapture = () => {}
-        for (const [type, dx, buttons] of [['pointerdown', 0, 1], ['pointermove', 40, 1], ['pointerup', 40, 0]]) {
-          canvas.dispatchEvent(new win.PointerEvent(type, {
-            bubbles: true, cancelable: true, pointerId: 1, button: 0, buttons,
-            clientX: x + dx, clientY: y + dx / 2,
-          }))
+        const pointer = (type, dx, buttons) => canvas.dispatchEvent(new win.PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, button: 0, buttons,
+          clientX: x + dx, clientY: y + dx / 2,
+        }))
+        pointer('pointerdown', 0, 1)
+        pointer('pointermove', 40, 1)
+        if (!gpu) {
+          // ポインターを止めたまま開始した描画は、同じ座標で離しても始め直さない。
+          await waitFor(() => sampleJobs > 0, 'An idle held pointer did not render')
         }
+        pointer('pointerup', 40, 0)
       }
       await delay(600)
       await waitFor(() => view.checked && !view.disabled, 'Navigation did not complete')
+      if (!gpu && (expectedSampleJobs <= 0 || sampleJobs !== expectedSampleJobs)) {
+        throw new Error(`${gesture}: expected one group of ${expectedSampleJobs} sampling jobs; got ${sampleJobs}`)
+      }
       if (gesture === 'zoom' ? doc.getElementById('coordZoom').value === previousZoom : doc.getElementById('coordX').value === previousX) {
         throw new Error(`${gesture} did not change coordinates`)
       }
