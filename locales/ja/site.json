@@ -179,6 +179,7 @@
     "Points per Batch:": "同時に描く軌道数",
     "Reset points per batch": "同時に描く軌道数をリセット",
     "Number of sampled coordinates whose trajectories are drawn concurrently. Each trajectory advances one step per render pass. Applies when Render Slowdown is greater than 0.": "「減速量」が0より大きいとき、一度に進める軌道の数です。画面の更新ごとに、各軌道を1ステップ進めます。",
+    "Points per Batch is available only when Render Slowdown is greater than 0.": "同時に描く軌道数は、減速量が0より大きいときだけ変更できます。",
     "Render Slowdown:": "減速量",
     "Reset render slowdown": "減速量をリセット",
     "Unitless control for slowing rendering. 0 renders at full speed; higher values draw trajectories more slowly. The value is not a time interval.": "0で最速、値を大きくすると軌道をゆっくり描きます。秒やミリ秒などの時間を表す値ではありません。",

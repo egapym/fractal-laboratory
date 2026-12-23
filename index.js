@@ -3463,6 +3463,18 @@ function applyFixedBuddhaSamples(params, kind, baseline = params) {
 }
 let realtimeBuddhaDrag = null
 
+function syncBuddhaRenderSlowdownUi() {
+  const value = DOM.buddha.renderSpeed.value
+  const delay = getBuddhabrotRenderDelay(value)
+  document.getElementById('buddha-draw-speed-value').textContent = value
+  for (const control of [DOM.buddha.pointBatchSize, document.getElementById('reset-buddha-point-batch-size')]) {
+    // アニメーションのロック中は解除後の状態だけを更新する。
+    if (animationLockedControls.has(control)) animationLockedControls.set(control, delay === 0)
+    else control.disabled = delay === 0
+  }
+  return delay
+}
+
 function syncBuddhaPointBatchSize(samplesOverride = null) {
   const slider = DOM.buddha.pointBatchSize
   if (!slider) return DEFAULT_RENDER_POINT_BATCH_SIZE
@@ -10156,63 +10168,21 @@ function initListeners() {
     console.warn('Error wiring buddha-point-batch-size controls:', e)
   }
 
-  // Buddhabrot 描画速度のリセットボタン
+  // 減速を0にしても、次の段階描画に使う同時軌道数は保持する。
   try {
-    const resetBuddhaDrawSpeed = document.getElementById('reset-buddha-draw-speed')
-    if (resetBuddhaDrawSpeed) {
-      resetBuddhaDrawSpeed.addEventListener('click', () => {
-        applyDefaultAndRefresh('buddha-draw-speed', UI_DEFAULTS.buddhaRenderSpeed, {
-          onApply: (val) => {
-            try {
-              // 表示値も更新する
-              const buddhaDrawSpeedValueEl = document.getElementById('buddha-draw-speed-value')
-              if (buddhaDrawSpeedValueEl) {
-                buddhaDrawSpeedValueEl.textContent = val
-              }
-
-              if (buddhaRunner && typeof buddhaRunner.setRenderSpeed === 'function') {
-                buddhaRunner.setRenderSpeed(getBuddhabrotRenderDelay(val))
-              }
-            } catch (e) {
-              console.warn('Error setting buddha render speed in onApply:', e)
-            }
-          },
-        })
-      })
+    const updateRenderSlowdown = () => {
+      const delay = syncBuddhaRenderSlowdownUi()
+      buddhaRunner?.setRenderSpeed?.(delay)
     }
-  } catch (e) {
-    console.warn('Error wiring reset-buddha-draw-speed button:', e)
-  }
-
-  // スライダー変更時に描画速度を更新する
-  try {
-    const buddhaDrawSpeedEl = document.getElementById('buddha-draw-speed')
-    const buddhaDrawSpeedValueEl = document.getElementById('buddha-draw-speed-value')
-    if (buddhaDrawSpeedEl) {
-      // 表示値を更新する
-      const updateValueDisplay = () => {
-        if (buddhaDrawSpeedValueEl) {
-          buddhaDrawSpeedValueEl.textContent = buddhaDrawSpeedEl.value
-        }
-      }
-
-      buddhaDrawSpeedEl.addEventListener('input', () => {
-        try {
-          const val = parseFloat(buddhaDrawSpeedEl.value)
-          updateValueDisplay()
-          if (buddhaRunner && typeof buddhaRunner.setRenderSpeed === 'function') {
-            buddhaRunner.setRenderSpeed(getBuddhabrotRenderDelay(val))
-          }
-        } catch (e) {
-          console.warn('Error handling buddha-draw-speed input:', e)
-        }
+    DOM.buddha.renderSpeed.addEventListener('input', updateRenderSlowdown)
+    document.getElementById('reset-buddha-draw-speed').addEventListener('click', () => {
+      applyDefaultAndRefresh('buddha-draw-speed', UI_DEFAULTS.buddhaRenderSpeed, {
+        onApply: updateRenderSlowdown,
       })
-
-      // 初期表示値を入れる
-      updateValueDisplay()
-    }
+    })
+    syncBuddhaRenderSlowdownUi()
   } catch (e) {
-    console.warn('Error wiring buddha-draw-speed input handler:', e)
+    console.warn('Error wiring buddha render slowdown controls:', e)
   }
 
   document.getElementById('buddha-reset').addEventListener('click', () => {
@@ -10657,7 +10627,8 @@ function restoreSettingsValues(controls) {
     DOM.buddha.pointBatchSize.value = controls['buddha-point-batch-size']
     syncBuddhaPointBatchSize()
   }
-  for (const id of ['buddha-brightness', 'buddha-gamma', 'buddha-draw-speed']) {
+  syncBuddhaRenderSlowdownUi()
+  for (const id of ['buddha-brightness', 'buddha-gamma']) {
     const output = document.getElementById(`${id}-value`)
     if (output) output.textContent = document.getElementById(id).value
   }

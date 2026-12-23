@@ -142,8 +142,13 @@ async function checkAppDisplay() {
       control.dispatchEvent(new frame.contentWindow.Event('input', { bubbles: true }))
     }
     input('buddha-iterations', '64')
-    input('buddha-point-batch-size', '8')
+    const batch = doc.getElementById('buddha-point-batch-size')
+    const resetBatch = doc.getElementById('reset-buddha-point-batch-size')
+    const resetSlowdown = doc.getElementById('reset-buddha-draw-speed')
+    assert(batch.disabled && resetBatch.disabled, 'Batch controls are enabled at full speed')
     input('buddha-draw-speed', '25')
+    assert(!batch.disabled && !resetBatch.disabled, 'Slowdown did not enable the batch controls')
+    input('buddha-point-batch-size', '8')
     assert(toggle.checked, 'Changing playback controls switched GPU off')
     draws = 0
     renderButton.click()
@@ -153,10 +158,15 @@ async function checkAppDisplay() {
     renderButton.click()
     await waitFor(() => view.checked && !view.disabled && renderButton.textContent === renderLabel,
       'Stop did not restore controls after stepped playback')
-    doc.getElementById('reset-buddha-draw-speed').click()
-    doc.getElementById('reset-buddha-point-batch-size').click()
+    resetSlowdown.click()
+    resetBatch.click()
     assert(toggle.checked && doc.getElementById('buddha-draw-speed').value === '0' &&
-      doc.getElementById('buddha-point-batch-size').value === '64', 'Playback reset switched backend or missed defaults')
+      batch.disabled && resetBatch.disabled && batch.value === '8', 'Returning to full speed lost the stored batch size')
+    input('buddha-draw-speed', '25')
+    assert(!batch.disabled && !resetBatch.disabled && batch.value === '8', 'Slowdown did not restore the batch size')
+    resetBatch.click()
+    resetSlowdown.click()
+    assert(toggle.checked && batch.disabled && batch.value === '64', 'Playback reset switched backend or missed defaults')
   } finally { context.drawImage = draw }
   return 'app canvas updates during finite GPU rendering and stepped playback; completion, Stop and Reset keep View/GPU settings'
 }

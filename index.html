@@ -822,6 +822,7 @@
                       type="button"
                       id="reset-buddha-point-batch-size"
                       class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
+                      disabled
                       title="Reset points per batch"
                     >
                       ↺
@@ -835,8 +836,11 @@
                     max="1024"
                     step="1"
                     value="64"
+                    disabled
+                    aria-describedby="buddha-point-batch-size-help"
                     title="Number of sampled coordinates whose trajectories are drawn concurrently. Each trajectory advances one step per render pass. Applies when Render Slowdown is greater than 0."
                   />
+                  <span id="buddha-point-batch-size-help" class="visually-hidden">Points per Batch is available only when Render Slowdown is greater than 0.</span>
                 </div>
                 <div class="col-6">
                   <div class="d-flex align-items-center">
@@ -860,6 +864,7 @@
                     max="50"
                     step="1"
                     value="0"
+                    aria-describedby="buddha-point-batch-size-help"
                     title="Unitless control for slowing rendering. 0 renders at full speed; higher values draw trajectories more slowly. The value is not a time interval."
                   />
                 </div>
