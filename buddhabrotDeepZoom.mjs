@@ -1,3 +1,4 @@
+import { getBuddhabrotAnalyticModel } from './buddhabrotDeepAnalyticGpu.mjs'
 import { prepareBuddhabrotLimbGpu, refineBuddhabrotLimbGpu } from './buddhabrotDeepLimbGpu.mjs'
 import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel, prepareBuddhabrotDeepLinearGpu } from './buddhabrotDeepLinearGpu.mjs'
 import { prepareBuddhabrotDeepQuadraticGpu } from './buddhabrotDeepQuadraticGpu.mjs'
@@ -363,7 +364,10 @@ export function createDeepTrajectory(opts, projection) {
     if (!quadratic && !stationary && radius !== null && validProjection &&
       (axisIdentity || display.every(v => v === 0n) && tx === 0n && ty === 0n) &&
       view.every(x => Number.isFinite(x) && Math.abs(x) <= 16) && anchor.every(v => math.abs(v) <= 8n * unit)) {
-      const rows = getBuddhabrotDrivenModel(formula)
+      const linear = getBuddhabrotDrivenModel(formula)
+      const analytic = !linear && !opts.samplingRadius && precision <= 2048 && pixelScale >= 2 ** 24 &&
+        anchor.every(v => v === 0n) ? getBuddhabrotAnalyticModel(formula) : null
+      const rows = linear || analytic?.rows
       if (rows) {
         const leading = !isJulia && maxIter > 0 && anchor.some(v => v !== 0n)
         const exponent = (v, bits) => {
@@ -388,7 +392,9 @@ export function createDeepTrajectory(opts, projection) {
           let z = [mask & 4 ? x : initial[0], mask & 8 ? y : initial[1]]
           if (!small(z, maxCoordinate)) return null
           frame.z = anchor
-          const forceAtAnchor = fixedDrive && constantDrive !== undefined ? constantDrive : evaluate(frame)
+          const forceAtAnchor = analytic?.parameterSign === 1 ? frame.c :
+            analytic?.parameterSign === -1 ? [-frame.c[0], -frame.c[1]] :
+            fixedDrive && constantDrive !== undefined ? constantDrive : evaluate(frame)
           if (fixedDrive) constantDrive = forceAtAnchor
           if (!forceAtAnchor || !small(forceAtAnchor, 1024n * unit)) return null
           let first = 0xffffffff
@@ -404,13 +410,14 @@ export function createDeepTrajectory(opts, projection) {
           const offsets = [z[0] - anchor[0], z[1] - anchor[1],
             forceAtAnchor[0] - anchor[0], forceAtAnchor[1] - anchor[1]]
           const magnitude = offsets.reduce((m, v) => math.abs(v) > m ? math.abs(v) : m, 0n)
-          const e = Math.max(40 - precision, exponent(magnitude, precision))
+          const e = Math.max((analytic ? 64 : 40) - precision, exponent(magnitude, precision))
           return [...offsets.map(v => toNumber(v, precision + e)), e, first]
         }
         try {
           const batch = await prepareBuddhabrotDeepLinearGpu(device, opts, {
             rows, inputExponent: 0, pixelExponent, projection: toNumber(scale, precision + 2 + pixelExponent),
             radius: toNumber(radius, precision), isJulia, view, drivenInput, leading, preferExisting: preferShortReference,
+            analytic, precision,
             anchor: anchor.map(v => toNumber(v, precision)),
           }, stopped)
           if (batch) return batch

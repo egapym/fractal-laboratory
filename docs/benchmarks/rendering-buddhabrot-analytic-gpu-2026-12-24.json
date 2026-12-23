@@ -1,0 +1,1742 @@
+{
+  "baseline": "c8d30a3",
+  "environment": "Apple M5, Chrome 159.0.8154.113, Native Metal and SwiftShader",
+  "formulaClass": "F(z)+G(c), origin anchored, verified Taylor remainder and bounded analytic tail",
+  "seed": 324508264,
+  "orbitOracleSeed": 307729256,
+  "e100Finite": {
+    "settings": {
+      "tag": "e100",
+      "raw": true,
+      "rounds": 3,
+      "formula": "2*z+sin(z)+c",
+      "zoom": 1e+100,
+      "x": 0,
+      "y": 0,
+      "maxIter": 640,
+      "n": 24000
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "variant": "original",
+        "ms": 1282.3999998569489,
+        "proven": 0,
+        "done": 24000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "0e1082776fbb63f6331956d4bcd766a09eef4a7ed5a54d44fa9d8d4157ea1ebb",
+        "colors": 5
+      },
+      {
+        "pair": 0,
+        "variant": "product",
+        "ms": 165.20000004768372,
+        "proven": 23805,
+        "done": 24000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "0e1082776fbb63f6331956d4bcd766a09eef4a7ed5a54d44fa9d8d4157ea1ebb",
+        "colors": 5
+      },
+      {
+        "pair": 1,
+        "variant": "product",
+        "ms": 165.10000014305115,
+        "proven": 23805,
+        "done": 24000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "0e1082776fbb63f6331956d4bcd766a09eef4a7ed5a54d44fa9d8d4157ea1ebb",
+        "colors": 5
+      },
+      {
+        "pair": 1,
+        "variant": "original",
+        "ms": 1278,
+        "proven": 0,
+        "done": 24000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "0e1082776fbb63f6331956d4bcd766a09eef4a7ed5a54d44fa9d8d4157ea1ebb",
+        "colors": 5
+      },
+      {
+        "pair": 2,
+        "variant": "original",
+        "ms": 1283.7000000476837,
+        "proven": 0,
+        "done": 24000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "0e1082776fbb63f6331956d4bcd766a09eef4a7ed5a54d44fa9d8d4157ea1ebb",
+        "colors": 5
+      },
+      {
+        "pair": 2,
+        "variant": "product",
+        "ms": 157,
+        "proven": 23805,
+        "done": 24000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "0e1082776fbb63f6331956d4bcd766a09eef4a7ed5a54d44fa9d8d4157ea1ebb",
+        "colors": 5
+      }
+    ]
+  },
+  "e100Continuous": {
+    "settings": {
+      "rounds": 3,
+      "formula": "2*z+sin(z)+c",
+      "zoom": 1e+100,
+      "x": 0,
+      "y": 0,
+      "maxIter": 640,
+      "n": 16000,
+      "continuous": true,
+      "warm": 650,
+      "duration": 1200
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "variant": "original",
+        "ms": 2047.5,
+        "proven": 0,
+        "done": 39400,
+        "speed": 20835.09067903838,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "74fc19e4b16eecccb36856dfaee18a39cd7c34c724df453af5dd2aa62d34b825",
+        "colors": 5
+      },
+      {
+        "pair": 0,
+        "variant": "product",
+        "ms": 1984.7000000476837,
+        "proven": 10,
+        "done": 3374100,
+        "speed": 1931660.9719779368,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "c870660ed1c5b9f3bba51bfa2f2d892588664649f567142c2bfde429f10e1274",
+        "colors": 40
+      },
+      {
+        "pair": 1,
+        "variant": "product",
+        "ms": 1985,
+        "proven": 10,
+        "done": 3287600,
+        "speed": 1887045.6816689363,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "86001db1d9b0781b1865a013dc8a4b37658d9176474acce29bd5b3cd96279096",
+        "colors": 39
+      },
+      {
+        "pair": 1,
+        "variant": "original",
+        "ms": 2029.5,
+        "proven": 0,
+        "done": 39100,
+        "speed": 21011.2171454912,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "b605e8e46a431a600cadaa2c13dcae84508acdf27a3928e3cac363e1f8e8a4f9",
+        "colors": 5
+      },
+      {
+        "pair": 2,
+        "variant": "original",
+        "ms": 2035.7999999523163,
+        "proven": 0,
+        "done": 37500,
+        "speed": 19912.619726979072,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "e8775407000fda11bb87634c76b48510bee9a4fe05be8ccdee6b5160fe9e3abc",
+        "colors": 5
+      },
+      {
+        "pair": 2,
+        "variant": "product",
+        "ms": 1983,
+        "proven": 10,
+        "done": 3150800,
+        "speed": 1813307.7629337658,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "886a14dce5b60f4ae67dd29ea95115a7480b26cc82942a8805c1c328e2db7a1f",
+        "colors": 39
+      }
+    ]
+  },
+  "e350Finite": {
+    "settings": {
+      "tag": "e350",
+      "raw": true,
+      "rounds": 3,
+      "formula": "2*z+sin(z)+c",
+      "zoom": "1e350",
+      "x": 0,
+      "y": 0,
+      "maxIter": 1600,
+      "n": 4800
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "variant": "original",
+        "ms": 2230.600000143051,
+        "proven": 0,
+        "done": 4800,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "3e048c9e09d2732ad7736919844967efc7f689b6608c68d93b77b040e43211aa",
+        "colors": 4
+      },
+      {
+        "pair": 0,
+        "variant": "product",
+        "ms": 166.90000009536743,
+        "proven": 4742,
+        "done": 4800,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "3e048c9e09d2732ad7736919844967efc7f689b6608c68d93b77b040e43211aa",
+        "colors": 4
+      },
+      {
+        "pair": 1,
+        "variant": "product",
+        "ms": 165.40000009536743,
+        "proven": 4742,
+        "done": 4800,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "3e048c9e09d2732ad7736919844967efc7f689b6608c68d93b77b040e43211aa",
+        "colors": 4
+      },
+      {
+        "pair": 1,
+        "variant": "original",
+        "ms": 2163.7999999523163,
+        "proven": 0,
+        "done": 4800,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "3e048c9e09d2732ad7736919844967efc7f689b6608c68d93b77b040e43211aa",
+        "colors": 4
+      },
+      {
+        "pair": 2,
+        "variant": "original",
+        "ms": 2228.0999999046326,
+        "proven": 0,
+        "done": 4800,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "3e048c9e09d2732ad7736919844967efc7f689b6608c68d93b77b040e43211aa",
+        "colors": 4
+      },
+      {
+        "pair": 2,
+        "variant": "product",
+        "ms": 165.19999980926514,
+        "proven": 4742,
+        "done": 4800,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "3e048c9e09d2732ad7736919844967efc7f689b6608c68d93b77b040e43211aa",
+        "colors": 4
+      }
+    ]
+  },
+  "cubicFinite": {
+    "settings": {
+      "rounds": 2,
+      "formula": "(2+i)*z+0.25*z^3+c",
+      "zoom": 1e+100,
+      "x": 0,
+      "y": 0,
+      "maxIter": 640,
+      "n": 16000
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "variant": "original",
+        "ms": 808.1000001430511,
+        "proven": 0,
+        "done": 16000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "0aed7cd9fa2c1c74f80adb42d6146f19b15a504a15a5d11550321966dc53fc19",
+        "colors": 4
+      },
+      {
+        "pair": 0,
+        "variant": "product",
+        "ms": 223.5,
+        "proven": 15128,
+        "done": 16000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "0aed7cd9fa2c1c74f80adb42d6146f19b15a504a15a5d11550321966dc53fc19",
+        "colors": 4
+      },
+      {
+        "pair": 1,
+        "variant": "product",
+        "ms": 193.59999990463257,
+        "proven": 15128,
+        "done": 16000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "0aed7cd9fa2c1c74f80adb42d6146f19b15a504a15a5d11550321966dc53fc19",
+        "colors": 4
+      },
+      {
+        "pair": 1,
+        "variant": "original",
+        "ms": 940.2000000476837,
+        "proven": 0,
+        "done": 16000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "0aed7cd9fa2c1c74f80adb42d6146f19b15a504a15a5d11550321966dc53fc19",
+        "colors": 4
+      }
+    ]
+  },
+  "publishedBundle": {
+    "settings": {
+      "rounds": 1,
+      "formula": "2*z+sin(z)+c",
+      "zoom": 1e+100,
+      "x": 0,
+      "y": 0,
+      "maxIter": 640,
+      "n": 24000
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "variant": "product",
+        "ms": 143.70000004768372,
+        "proven": 23805,
+        "done": 24000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "0e1082776fbb63f6331956d4bcd766a09eef4a7ed5a54d44fa9d8d4157ea1ebb",
+        "colors": 5
+      }
+    ]
+  },
+  "rawDensityMaxAbsoluteRGB": {
+    "e100": [
+      0,
+      0,
+      1.4901161193847656e-08
+    ],
+    "e350": [
+      0,
+      0,
+      0
+    ],
+    "e500": [
+      0,
+      0,
+      0
+    ],
+    "julia": [
+      0,
+      0,
+      0
+    ]
+  },
+  "directFixedPointOracle": [
+    {
+      "chrome": "Chrome/159.0.8154.113",
+      "warnings": [],
+      "adapter": "metal-3",
+      "rows": [
+        {
+          "label": "nonlinear sin 6",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1014,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1014,
+          "kept": 1024,
+          "visited": 13854,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 81.20000004768372
+        },
+        {
+          "label": "nonlinear sin 9",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1013,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1013,
+          "kept": 1024,
+          "visited": 20377,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.2999999523162842
+        },
+        {
+          "label": "nonlinear sin 45",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1012,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1012,
+          "kept": 1024,
+          "visited": 97595,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.19999980926513672
+        },
+        {
+          "label": "nonlinear sin 100",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1013,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1013,
+          "kept": 1024,
+          "visited": 215595,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.2999999523162842
+        },
+        {
+          "label": "nonlinear sin 350",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1012,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1012,
+          "kept": 1024,
+          "visited": 752149,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.2999999523162842
+        },
+        {
+          "label": "nonlinear sin 500",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1006,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1006,
+          "kept": 1024,
+          "visited": 1074203,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.20000004768371582
+        },
+        {
+          "label": "nonlinear sinh",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1010,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1010,
+          "kept": 1024,
+          "visited": 215602,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 36.5
+        },
+        {
+          "label": "nonlinear cubic",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 964,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 964,
+          "kept": 1024,
+          "visited": 294500,
+          "pixels": 1143,
+          "differences": 0,
+          "first": null,
+          "preparation": 31.299999952316284
+        },
+        {
+          "label": "nonlinear exp",
+          "lane": "old-perturbation",
+          "attempts": 1024,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 1024,
+          "visited": 215699,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 3.8000001907348633
+        },
+        {
+          "label": "nonlinear cos",
+          "lane": "old-perturbation",
+          "attempts": 1024,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 1024,
+          "visited": 215732,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 2.5999999046325684
+        },
+        {
+          "label": "nonlinear exp Julia",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 994,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 994,
+          "kept": 1024,
+          "visited": 216130,
+          "pixels": 1151,
+          "differences": 0,
+          "first": null,
+          "preparation": 33.89999985694885
+        },
+        {
+          "label": "nonlinear cos Julia",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 187,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 187,
+          "kept": 1024,
+          "visited": 216173,
+          "pixels": 1151,
+          "differences": 0,
+          "first": null,
+          "preparation": 36
+        },
+        {
+          "label": "nonlinear nested",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 874,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 874,
+          "kept": 1024,
+          "visited": 215691,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 37.200000047683716
+        },
+        {
+          "label": "nonlinear forcing",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1013,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1013,
+          "kept": 1024,
+          "visited": 215595,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.19999980926513672
+        },
+        {
+          "label": "nonlinear anti",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1014,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1014,
+          "kept": 1024,
+          "visited": 20480,
+          "pixels": 1094,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.09999990463256836
+        },
+        {
+          "label": "nonlinear anti rejected",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1023,
+          "gpuRejected": 1023,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 0,
+          "visited": 0,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.09999990463256836
+        },
+        {
+          "label": "nonlinear partial Julia",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1013,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1013,
+          "kept": 1024,
+          "visited": 215712,
+          "pixels": 1118,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.20000004768371582
+        },
+        {
+          "label": "nonlinear full Julia",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1012,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1012,
+          "kept": 1024,
+          "visited": 216102,
+          "pixels": 1151,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.20000004768371582
+        },
+        {
+          "label": "nonlinear offscreen",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1024,
+          "gpuRejected": 0,
+          "gpuOffscreen": 1024,
+          "gpuVisible": 0,
+          "kept": 1024,
+          "visited": 3072,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.10000014305114746
+        },
+        {
+          "label": "linear control",
+          "lane": "sparse-new",
+          "attempts": 1024,
+          "proven": 1011,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 1011,
+          "kept": 1024,
+          "visited": 341111,
+          "pixels": 1168,
+          "differences": 0,
+          "first": null,
+          "preparation": 1.9000000953674316
+        },
+        {
+          "label": "nonlinear mixed control",
+          "lane": "old-perturbation",
+          "attempts": 128,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 128,
+          "visited": 26874,
+          "pixels": 25,
+          "differences": 0,
+          "first": null,
+          "preparation": 2.200000047683716
+        },
+        {
+          "label": "nonlinear history control",
+          "lane": "old-perturbation",
+          "attempts": 128,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 128,
+          "visited": 26931,
+          "pixels": 135,
+          "differences": 0,
+          "first": null,
+          "preparation": 3.299999952316284
+        },
+        {
+          "label": "nonlinear unsafe division",
+          "lane": "old-perturbation",
+          "attempts": 128,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 128,
+          "visited": 27003,
+          "pixels": 135,
+          "differences": 0,
+          "first": null,
+          "preparation": 2.0999999046325684
+        }
+      ]
+    },
+    {
+      "chrome": "Chrome/159.0.8154.113",
+      "warnings": [],
+      "adapter": "swiftshader",
+      "rows": [
+        {
+          "label": "nonlinear sin 6",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 507,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 507,
+          "kept": 512,
+          "visited": 6923,
+          "pixels": 547,
+          "differences": 0,
+          "first": null,
+          "preparation": 92.09999990463257
+        },
+        {
+          "label": "nonlinear sin 100",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 506,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 506,
+          "kept": 512,
+          "visited": 107794,
+          "pixels": 547,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.2999999523162842
+        },
+        {
+          "label": "nonlinear sin 350",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 506,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 506,
+          "kept": 512,
+          "visited": 376071,
+          "pixels": 547,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.2999999523162842
+        },
+        {
+          "label": "nonlinear sin 500",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 503,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 503,
+          "kept": 512,
+          "visited": 537102,
+          "pixels": 547,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.3000001907348633
+        },
+        {
+          "label": "nonlinear sinh",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 504,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 504,
+          "kept": 512,
+          "visited": 107806,
+          "pixels": 547,
+          "differences": 0,
+          "first": null,
+          "preparation": 82.90000009536743
+        },
+        {
+          "label": "nonlinear cubic",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 482,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 482,
+          "kept": 512,
+          "visited": 147257,
+          "pixels": 570,
+          "differences": 0,
+          "first": null,
+          "preparation": 71.79999995231628
+        },
+        {
+          "label": "nonlinear exp",
+          "lane": "old-perturbation",
+          "attempts": 512,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 512,
+          "visited": 107849,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 32.09999990463257
+        },
+        {
+          "label": "nonlinear cos",
+          "lane": "old-perturbation",
+          "attempts": 512,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 512,
+          "visited": 107865,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 31.600000143051147
+        },
+        {
+          "label": "nonlinear exp Julia",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 499,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 499,
+          "kept": 512,
+          "visited": 108067,
+          "pixels": 572,
+          "differences": 0,
+          "first": null,
+          "preparation": 80.30000019073486
+        },
+        {
+          "label": "nonlinear cos Julia",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 96,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 96,
+          "kept": 512,
+          "visited": 108091,
+          "pixels": 572,
+          "differences": 0,
+          "first": null,
+          "preparation": 82.39999985694885
+        },
+        {
+          "label": "nonlinear nested",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 449,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 449,
+          "kept": 512,
+          "visited": 107836,
+          "pixels": 547,
+          "differences": 0,
+          "first": null,
+          "preparation": 93.79999995231628
+        },
+        {
+          "label": "nonlinear forcing",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 506,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 506,
+          "kept": 512,
+          "visited": 107794,
+          "pixels": 547,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.3000001907348633
+        },
+        {
+          "label": "nonlinear anti",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 507,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 507,
+          "kept": 512,
+          "visited": 10240,
+          "pixels": 547,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.09999990463256836
+        },
+        {
+          "label": "nonlinear anti rejected",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 511,
+          "gpuRejected": 511,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 0,
+          "visited": 0,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.09999990463256836
+        },
+        {
+          "label": "nonlinear partial Julia",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 508,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 508,
+          "kept": 512,
+          "visited": 107849,
+          "pixels": 557,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.09999990463256836
+        },
+        {
+          "label": "nonlinear full Julia",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 508,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 508,
+          "kept": 512,
+          "visited": 108052,
+          "pixels": 572,
+          "differences": 0,
+          "first": null,
+          "preparation": 0.09999990463256836
+        },
+        {
+          "label": "nonlinear offscreen",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 512,
+          "gpuRejected": 0,
+          "gpuOffscreen": 512,
+          "gpuVisible": 0,
+          "kept": 512,
+          "visited": 1536,
+          "pixels": 0,
+          "differences": 0,
+          "first": null,
+          "preparation": 0
+        },
+        {
+          "label": "linear control",
+          "lane": "sparse-new",
+          "attempts": 512,
+          "proven": 505,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 505,
+          "kept": 512,
+          "visited": 170558,
+          "pixels": 583,
+          "differences": 0,
+          "first": null,
+          "preparation": 62.799999952316284
+        },
+        {
+          "label": "nonlinear mixed control",
+          "lane": "old-perturbation",
+          "attempts": 128,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 128,
+          "visited": 26874,
+          "pixels": 25,
+          "differences": 0,
+          "first": null,
+          "preparation": 32.89999985694885
+        },
+        {
+          "label": "nonlinear history control",
+          "lane": "old-perturbation",
+          "attempts": 128,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 128,
+          "visited": 26931,
+          "pixels": 135,
+          "differences": 0,
+          "first": null,
+          "preparation": 475
+        },
+        {
+          "label": "nonlinear unsafe division",
+          "lane": "old-perturbation",
+          "attempts": 128,
+          "proven": 0,
+          "gpuRejected": 0,
+          "gpuOffscreen": 0,
+          "gpuVisible": 0,
+          "kept": 128,
+          "visited": 27003,
+          "pixels": 135,
+          "differences": 0,
+          "first": null,
+          "preparation": 29.40000009536743
+        }
+      ]
+    }
+  ],
+  "previousExactPermalink": [
+    {
+      "attempts": 3000000,
+      "gpuVerified": 3000000,
+      "width": 377,
+      "height": 440,
+      "hash": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf",
+      "ms": 1233.3999998569489
+    }
+  ],
+  "e500Finite": {
+    "settings": {
+      "tag": "e500",
+      "raw": true,
+      "rounds": 1,
+      "formula": "2*z+sin(z)+c",
+      "zoom": "1e500",
+      "x": 0,
+      "y": 0,
+      "maxIter": 1600,
+      "n": 3200
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "variant": "original",
+        "ms": 3051.899999856949,
+        "proven": 0,
+        "done": 3200,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "1dc87531df92fcddaf03f0a1f45f72c98494e3f2cea3b154ecb81a531644cdf5",
+        "colors": 3
+      },
+      {
+        "pair": 0,
+        "variant": "product",
+        "ms": 194.29999995231628,
+        "proven": 3141,
+        "done": 3200,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "1dc87531df92fcddaf03f0a1f45f72c98494e3f2cea3b154ecb81a531644cdf5",
+        "colors": 3
+      }
+    ]
+  },
+  "exponentialJulia": {
+    "settings": {
+      "tag": "julia",
+      "raw": true,
+      "rounds": 1,
+      "formula": "2*z+(exp(z)-1)+c",
+      "julia": true,
+      "juliaLink": true,
+      "maxIter": 640,
+      "n": 12000
+    },
+    "runs": [
+      {
+        "pair": 0,
+        "variant": "original",
+        "ms": 729.8999998569489,
+        "proven": 0,
+        "done": 12000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "CPU",
+        "hash": "10d4754ba9f1818215202782aa1360b6f53e65bf90015bab51849027c88f625a",
+        "colors": 4
+      },
+      {
+        "pair": 0,
+        "variant": "product",
+        "ms": 143.20000004768372,
+        "proven": 11787,
+        "done": 12000,
+        "speed": null,
+        "width": 377,
+        "height": 440,
+        "backend": "WebGPU + CPU",
+        "hash": "10d4754ba9f1818215202782aa1360b6f53e65bf90015bab51849027c88f625a",
+        "colors": 4
+      }
+    ]
+  },
+  "verification": {
+    "node": 165,
+    "publishingBuild": 2,
+    "chrome": {
+      "buddhabrot-gpu-preview": "ok",
+      "buddhabrot-view&gpu=false": "ok",
+      "buddhabrot-view": "ok",
+      "gpu-rendering-diagnostics": "ok"
+    }
+  },
+  "cli": {
+    "options": {
+      "baseline": "c8d30a3",
+      "backends": [
+        "cpu",
+        "native",
+        "swift"
+      ],
+      "cases": [
+        "deep-buddha-analytic-sine",
+        "deep-buddha-analytic-cubic",
+        "deep-buddha-driven-sine",
+        "deep-buddha-quadratic-permalink",
+        "buddhabrot"
+      ],
+      "maxIter": 1000,
+      "workload": 4,
+      "rounds": 5,
+      "warmup": 2,
+      "timeout": 600,
+      "json": true
+    },
+    "backends": [
+      {
+        "backend": "cpu",
+        "results": [
+          {
+            "name": "deep-buddha-analytic-sine",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 936.6000001430511,
+              "afterMs": 936.6000001430511,
+              "changePercent": 0.04276246476679901
+            },
+            "pairs": [
+              [
+                935.6,
+                936.6
+              ],
+              [
+                939.3,
+                938.2
+              ],
+              [
+                935.4,
+                935.8
+              ],
+              [
+                937.1,
+                935.4
+              ],
+              [
+                936.6,
+                975.4
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-analytic-cubic",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 782.5,
+              "afterMs": 781.2000000476837,
+              "changePercent": -0.2545176889948264
+            },
+            "pairs": [
+              [
+                779.7,
+                775.5
+              ],
+              [
+                780.1,
+                781.2
+              ],
+              [
+                785.8,
+                783.8
+              ],
+              [
+                782.5,
+                781.5
+              ],
+              [
+                784.5,
+                779.8
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-driven-sine",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 198.29999995231628,
+              "afterMs": 198.09999990463257,
+              "changePercent": 0.050428595389107045
+            },
+            "pairs": [
+              [
+                197.9,
+                198.1
+              ],
+              [
+                198.3,
+                197
+              ],
+              [
+                198.3,
+                198.4
+              ],
+              [
+                197.3,
+                199.1
+              ],
+              [
+                198.4,
+                197.8
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-quadratic-permalink",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 62.40000009536743,
+              "afterMs": 61.89999985694885,
+              "changePercent": -0.8012824321384837
+            },
+            "pairs": [
+              [
+                62.7,
+                61.7
+              ],
+              [
+                62.4,
+                61.9
+              ],
+              [
+                62.1,
+                62.4
+              ],
+              [
+                62.4,
+                61.8
+              ],
+              [
+                62.5,
+                62.2
+              ]
+            ]
+          },
+          {
+            "name": "buddhabrot",
+            "size": [
+              640,
+              360
+            ],
+            "attempts": 400000,
+            "wall": {
+              "beforeMs": 69.79999995231628,
+              "afterMs": 69.5,
+              "changePercent": -0.5772003711747242
+            },
+            "pairs": [
+              [
+                69.8,
+                69.5
+              ],
+              [
+                70.5,
+                68.9
+              ],
+              [
+                69.3,
+                69.7
+              ],
+              [
+                69.3,
+                68.9
+              ],
+              [
+                82.8,
+                82.1
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "backend": "native",
+        "results": [
+          {
+            "name": "deep-buddha-analytic-sine",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 949.4000000953674,
+              "afterMs": 19.100000143051147,
+              "changePercent": -97.99601299496776
+            },
+            "pairs": [
+              [
+                946.2,
+                19.3
+              ],
+              [
+                953.1,
+                19.1
+              ],
+              [
+                947.4,
+                19.1
+              ],
+              [
+                949.4,
+                19
+              ],
+              [
+                965.9,
+                19.3
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-analytic-cubic",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 796.2999999523163,
+              "afterMs": 53.700000047683716,
+              "changePercent": -93.24952862234254
+            },
+            "pairs": [
+              [
+                794.7,
+                53.6
+              ],
+              [
+                805.5,
+                54.5
+              ],
+              [
+                795.5,
+                53.7
+              ],
+              [
+                796.3,
+                53.9
+              ],
+              [
+                797,
+                53.7
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-driven-sine",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 12,
+              "afterMs": 11.799999952316284,
+              "changePercent": -1.6666670640309689
+            },
+            "pairs": [
+              [
+                12.3,
+                12.2
+              ],
+              [
+                11.8,
+                11.9
+              ],
+              [
+                12,
+                11.8
+              ],
+              [
+                12.1,
+                11.6
+              ],
+              [
+                11.6,
+                11.2
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-quadratic-permalink",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 5.900000095367432,
+              "afterMs": 5.700000047683716,
+              "changePercent": -1.785716794583203
+            },
+            "pairs": [
+              [
+                6.1,
+                6.2
+              ],
+              [
+                6,
+                5.7
+              ],
+              [
+                5.8,
+                5.7
+              ],
+              [
+                5.9,
+                5.7
+              ],
+              [
+                5.6,
+                5.5
+              ]
+            ]
+          },
+          {
+            "name": "buddhabrot",
+            "size": [
+              640,
+              360
+            ],
+            "attempts": 400000,
+            "wall": {
+              "beforeMs": 2.3999998569488525,
+              "afterMs": 2.3000001907348633,
+              "changePercent": -1.0366024316699196e-05
+            },
+            "pairs": [
+              [
+                2.4,
+                2.3
+              ],
+              [
+                2.5,
+                2.3
+              ],
+              [
+                2.4,
+                2.5
+              ],
+              [
+                2.2,
+                2.3
+              ],
+              [
+                2.3,
+                2.3
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "backend": "swift",
+        "results": [
+          {
+            "name": "deep-buddha-analytic-sine",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 953,
+              "afterMs": 24.40000009536743,
+              "changePercent": -97.43589745067315
+            },
+            "pairs": [
+              [
+                953,
+                24.6
+              ],
+              [
+                957.4,
+                24.4
+              ],
+              [
+                951.6,
+                24.4
+              ],
+              [
+                953,
+                24.4
+              ],
+              [
+                953.2,
+                25.5
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-analytic-cubic",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 805.1000001430511,
+              "afterMs": 59.59999990463257,
+              "changePercent": -92.59719290845327
+            },
+            "pairs": [
+              [
+                798.1,
+                59.9
+              ],
+              [
+                797.7,
+                61.2
+              ],
+              [
+                828.8,
+                58.9
+              ],
+              [
+                809.1,
+                59.5
+              ],
+              [
+                805.1,
+                59.6
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-driven-sine",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 17.59999990463257,
+              "afterMs": 17.299999952316284,
+              "changePercent": -1.7045438382004785
+            },
+            "pairs": [
+              [
+                17.9,
+                17.9
+              ],
+              [
+                17.5,
+                17.3
+              ],
+              [
+                17.6,
+                16
+              ],
+              [
+                17.6,
+                15.6
+              ],
+              [
+                17.6,
+                17.3
+              ]
+            ]
+          },
+          {
+            "name": "deep-buddha-quadratic-permalink",
+            "size": [
+              754,
+              880
+            ],
+            "attempts": 4096,
+            "wall": {
+              "beforeMs": 28.799999952316284,
+              "afterMs": 28.700000047683716,
+              "changePercent": 1.0526314116360957
+            },
+            "pairs": [
+              [
+                28.5,
+                28.8
+              ],
+              [
+                28.9,
+                30.5
+              ],
+              [
+                28.8,
+                28.7
+              ],
+              [
+                28,
+                28.7
+              ],
+              [
+                29.9,
+                28.6
+              ]
+            ]
+          },
+          {
+            "name": "buddhabrot",
+            "size": [
+              640,
+              360
+            ],
+            "attempts": 400000,
+            "wall": {
+              "beforeMs": 209.29999995231628,
+              "afterMs": 209.5,
+              "changePercent": 0.3357314377379961
+            },
+            "pairs": [
+              [
+                210.3,
+                211.6
+              ],
+              [
+                208.5,
+                209.2
+              ],
+              [
+                209.5,
+                209.5
+              ],
+              [
+                208.2,
+                208.8
+              ],
+              [
+                209.3,
+                215.2
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,3 +1,4 @@
+import { BUDDHA_ANALYTIC_WGSL } from './buddhabrotDeepAnalyticGpu.mjs'
 import { getParsedIteration } from './customFunctionParser.mjs'
 import { BUDDHA_GPU_STRIDE as STRIDE, BUDDHA_GPU_VISITS as VISITS, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
 import { parseExprFromString } from './wgslCompiler.mjs'
@@ -124,7 +125,8 @@ export function getBuddhabrotDrivenModel(formula) {
 
 const pipelineCache = new WeakMap()
 const drivenPipelineCache = new WeakMap()
-const shader = driven => /* wgsl */ `
+const analyticPipelineCache = new WeakMap()
+const shader = (driven, analytic) => /* wgsl */ `
 struct Params {
   row0:vec4f, row1:vec4f, aNorm:f32, bNorm:f32, radius:f32, projection:f32,
   inputExponent:i32, pixelExponent:i32, width:u32, height:u32,
@@ -137,6 +139,7 @@ ${driven ? '  anchor:vec4f,' : ''}
 @group(0) @binding(2) var<storage,read_write> result:array<u32>;
 fn bound(v:vec2f)->f32 { return max(abs(v.x),abs(v.y)); }
 fn pow2(n:i32)->f32 { return bitcast<f32>(u32(n+127)<<23u); }
+${analytic ? BUDDHA_ANALYTIC_WGSL + analytic.code : ''}
 ${driven ? `
 fn escape(z:vec2f,error:f32,e:i32)->u32 {
   let anchor=p.anchor.xy;
@@ -250,11 +253,32 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     }
     if(n!=0u||p.julia!=0u){count++;}
     if(n==p.maxIter){break;}
+    ${analytic ? `
+    let extent=length(z)+error;
+    let magnitudeScale=pow2(clamp(e,-64,32));
+    if(e<=0 && extent*magnitudeScale<=0.001){
+      // 捨てる非線形部分の絶対幅を仮数へ変換し、丸め・固定小数点側の誤差と合成する。
+      let terms=vec4f(z,c);
+      let extra=p.anchor.z*extent*extent*magnitudeScale${analytic.cubicRemainder ? '*extent*magnitudeScale' : ''};
+      let cpu=pow2(clamp(i32(p.anchor.w)-e,-90,-18));
+      let rounding=1.2e-6*(p.aNorm*length(z)+length(c))+2e-9;
+      error=(p.aNorm*error+inputError+rounding+extra+cpu)*1.00002;
+      z=vec2f(dot(p.row0,terms),dot(p.row1,terms));
+    }else{
+      if(e>32||e< -24){return;}
+      let value=model(Ball(z*magnitudeScale,error*magnitudeScale));
+      let next=badd(value,Ball(c*magnitudeScale,inputError*magnitudeScale),1.0);
+      let normalizer=pow2(-e);
+      z=next.z*normalizer;
+      error=(next.r+1e-25)*normalizer;
+    }
+    ` : `
     let terms=vec4f(z,c);
     // 両方の入力誤差、係数や演算の丸め、および CPU 固定小数点の切り捨てを覆う。
     let rounding=4e-6*(p.aNorm*bound(z)+p.bNorm*bound(c))+2e-9;
     error=(p.aNorm*error+p.bNorm*inputError+rounding)*1.00001;
     z=vec2f(dot(p.row0,terms),dot(p.row1,terms));
+    `}
     if(bound(z)>16.0){
       z=z*0.00390625;
       c=c*0.00390625;
@@ -268,7 +292,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
 }`
 
 export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stopped) {
-  const { rows, inputExponent, pixelExponent, projection, radius, mask, isJulia, sample, view, drivenInput, anchor, leading = false, preferExisting } = scene
+  const { rows, inputExponent, pixelExponent, projection, radius, mask, isJulia, sample, view, drivenInput, anchor, leading = false, preferExisting, analytic, precision } = scene
   const { width, height, maxIter, mode } = opts
   if (stopped() || !rows || !(radius >= 1 / 256 && radius <= 64) || maxIter > 100000 ||
     width > 32768 || height > 32768 || Math.abs(inputExponent) > 16777216 || Math.abs(pixelExponent) > 16777216) return null
@@ -283,19 +307,29 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
   if (aNorm <= 1.0001 || preferExisting?.()) return null
   const capacity = buddhabrotSparseCapacity(device)
   if (!(capacity > 0)) return null
-  const cache = drivenInput ? drivenPipelineCache : pipelineCache
-  if (!cache.has(device)) {
-    const module = device.createShaderModule({ code: shader(!!drivenInput), label: 'Buddhabrot verified linear trajectories' })
-    cache.set(device, device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } }))
+  let cache = drivenInput ? drivenPipelineCache : pipelineCache
+  let key = device
+  if (analytic) {
+    if (!analyticPipelineCache.has(device)) analyticPipelineCache.set(device, new Map())
+    cache = analyticPipelineCache.get(device)
+    key = analytic.code + ':' + Number(analytic.cubicRemainder)
   }
-  const pipeline = await cache.get(device)
+  if (!cache.has(key)) {
+    if (analytic && cache.size >= 24) cache.delete(cache.keys().next().value)
+    const label = analytic ? 'Buddhabrot verified analytic trajectories' : 'Buddhabrot verified linear trajectories'
+    const module = device.createShaderModule({ code: shader(!!drivenInput, analytic), label })
+    cache.set(key, device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } }))
+  }
+  const pipeline = await cache.get(key)
   if (stopped()) return null
   const uniforms = new Uint32Array(drivenInput ? 28 : 24)
   new Float32Array(uniforms.buffer).set([...rows[0], ...rows[1], aNorm, norm(2), radius, projection])
   new Float32Array(uniforms.buffer).set(view, 20)
   uniforms.set([inputExponent, pixelExponent, width, height, maxIter - Number(leading), drivenInput ? Number(leading) : mask, Number(isJulia), Number(mode === 'antibuddha')], 12)
   if (drivenInput) {
-    new Float32Array(uniforms.buffer).set(anchor, 24)
+    const fields = new Float32Array(uniforms.buffer)
+    fields.set(anchor, 24)
+    if (analytic) fields.set([analytic.remainder, analytic.roundingBits - precision], 26)
     const coordinates = new Uint32Array(capacity * 6)
     const floats = new Float32Array(coordinates.buffer)
     return prepareBuddhabrotSparseGpu(device, {

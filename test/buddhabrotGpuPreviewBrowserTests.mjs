@@ -1,5 +1,6 @@
 import { BuddhabrotRunner } from '../buddhabrot.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
+import { getBuddhabrotAnalyticModel } from '../buddhabrotDeepAnalyticGpu.mjs'
 import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { getBuddhabrotSampleSeed, mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
@@ -362,6 +363,63 @@ async function checkExactDrivenVisits(options) {
   }
 }
 
+// 参照点は原点で非脱出。各標本が異なる時点で脱出しても軌道長と訪問順を保つ。
+async function checkAnalyticDeepTrajectories() {
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice()
+  const options = { ...params, width: 211, height: 239, samples: 256, sampleSeed: 324508264,
+    fractalType: 'custom', center: { x: 0, y: 0 } }
+  const cases = [
+    ['2*z+sin(z)+c', 6, {}, true],
+    ['2*z+sin(z)+c', 100, {}, true],
+    ['2*z+sin(z)+c', 500, {}, true],
+    ['(2+i)*z+0.25*z^3+c', 100, {}, true],
+    ['2*z+sin(z)+sin(c)', 100, {}, true],
+    ['2*z+(exp(z)-1)+c', 100, { fractalType: 'julia-custom', juliaComponents: 'both' }, true],
+    ['2*z+sin(z)+c', 100, { mode: 'antibuddha' }, false],
+  ]
+  for (const expression of ['2*z+sin(z+c)+c', '2*z+sin(z)+0.1*zDelay(n/2)+c', '2*z+z/(1-z)+c',
+    '2.0000000000000000001*z+sin(z)+c', '0.5*z+0.1*sin(z)+c', '2*z+sin(z)+0.25+c+n']) {
+    assert(!getBuddhabrotAnalyticModel(expression), 'Analytic certificate accepted an unsupported AST: ' + expression)
+  }
+  const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
+  const random = i => {
+    const x = mixBuddhabrotSampleWord(i ^ key)
+    return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
+  }
+  const pixel = (buf, i) => buf[i] < 0 || buf[i + 1] < 0 ? -1 : buf[i + 1] * options.width + buf[i]
+  try {
+    for (const [iterationFunction, power, overrides, hasPixels] of cases) {
+      const p = Math.ceil(power * Math.log2(10)) + 68
+      const fixed = bigInt => ({ bigInt: String(bigInt), scale: p })
+      const fixedView = { center: [fixed(0n), fixed(0n)], zoom: fixed(10n ** BigInt(power) << BigInt(p)) }
+      const scene = { ...options, maxIter: power >= 350 ? 1600 : 640, zoom: 10 ** power,
+        fixedView, iterationFunction, ...overrides }
+      const projection = getBuddhabrotProjection(iterationFunction, scene.fractalType)
+      const cpu = createDeepTrajectory({ ...scene, directOnly: true }, projection)
+      const gpu = await createDeepTrajectory(scene, projection).prepareGpu(device, () => false)
+      assert(gpu?.sparse, 'Analytic GPU preparation fell back for ' + iterationFunction)
+      const a = new Int32Array((scene.maxIter + 1) * 2), b = new Int32Array(a.length)
+      try {
+        const actual = await gpu.compute(scene.samples, random)
+        let certified = 0, visits = 0
+        for (let i = 0; i < scene.samples; i++) {
+          const n = actual(b, i)
+          if (n === null) continue
+          certified++
+          assert(n === cpu(a, ...random(i)), 'Analytic GPU escape length differs: ' + iterationFunction + '/' + i)
+          for (let j = 0; j < 2 * n; j += 2) {
+            assert(pixel(a, j) === pixel(b, j), 'Analytic GPU visit differs: ' + iterationFunction + '/' + i + '/' + j)
+            if (pixel(b, j) >= 0) visits++
+          }
+        }
+        assert(certified > scene.samples * 0.8 && Boolean(visits) === hasPixels,
+          'Missing certified analytic trajectories: ' + iterationFunction + '/' + power + '/' + certified)
+      } finally { gpu.dispose() }
+    }
+  } finally { device.destroy() }
+  return '7 nonlinear GPU and fixed-point CPU comparisons, through 10^500, including Julia and Anti'
+}
+
 // 中心の参照では脱出しないが標本ごとに脱出する式を、CPU の固定小数点軌道と照合する。
 async function checkScaledLinearWorker() {
   const cases = [
@@ -538,5 +596,5 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkAnalyticDeepTrajectories()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

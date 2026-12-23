@@ -1,8 +1,32 @@
 # カスタム関数の高速描画 引き継ぎメモ
 
-2026-12-23 第 31 追試。深い二次 Buddhabrot の未確定標本を多倍長 WebGPU で再計算する。
+2026-12-24 第 32 追試。原点近傍から広がる非線形 Buddhabrot を、誤差の上界を保って WebGPU へ拡張する。
 
 目標は、カスタム式でも通常 Mandelbrot に近い速度で、通常描画、Julia、Orbit Trap、Orbit Period、Buddhabrot とその派生モードを深い倍率まで使えるようにすること。速度を優先する。非発散領域の誤判定、未完了フレーム、CPU への意図しない切り替えは独立に検査し、Smooth や最終色の差も記録する。任意の式・座標・モードでの同速や完全一致は未達。
+
+## 第 32 追試：原点近傍の解析的な非線形軌道の WebGPU（基準 `c8d30a3`）
+
+- `2*z+sin(z)+c` の原点では参照軌道が非脱出でも標本ごとに脱出するため、既存摂動で GPU 確定が0件だった。構文木から `F(z)+G(c)` に分けられ、`F(0)=0` と原点の導関数を確かめられる式へ、標本別の脱出判定を追加した。二進分数の定数、加減乗、2〜4の整数乗、sin・sinh・cos・expを組み合わせられる。CPUは標本準備と必要な不変項を計算する。
+- 微小な間は指数を分離して線形項を進め、構文から導いた剰余上界（奇対称を確認できる場合は三次）を誤差に含める。原点付近を離れたら、実際の非線形項を複素数の誤差幅付きで評価する。脱出とすべての可視訪問を確定した標本だけを使う。[深い摂動の整理](https://mathr.co.uk/web/deep-zoom.html)、[区間誤差の伝播](https://fredrikj.net/fdoc/html/algorithms/ball-arithmetic/error-propagation.html)を参考に、[WGSL仕様](https://www.w3.org/TR/WGSL/#floating-point-evaluation)の組み込みsinの絶対誤差が大きい部分を避けるため、縮約付き多項式と保守的な誤差幅を使った。
+- 対象は実際の投影中心が原点、矩形サンプリング、倍率×キャンバス幅÷4が2²⁴以上、内部精度2,048bit以下。非原点への再基準化・円盤・履歴・特異点・zとcの混合非線形項は対象外。曖昧な脱出・投影、可視訪問の容量超過も従来の安全経路に戻る。cosのJuliaは187/1,024、`sin(z+c)` と履歴式は今回の検査で0件。全深度・全式のGPU化や通常 Mandelbrot と同速は未達。
+
+### 実アプリと照合
+
+Apple M5 / Chrome 159（Metal）、377×440、Current View、脱出半径4、待ち時間0、固定シード `0x13579268`。原点 `2*z+sin(z)+c` は前後3対・交互。有限はクリックから完成Canvas、Continuousは最初の完了通知から0.65秒を除いた以降1.2秒の完了標本（棄却含む）。
+
+| 条件 | 前 → 後（中央値） | GPU確定 |
+| --- | ---: | ---: |
+| 10¹⁰⁰倍、24,000標本、640反復 | 1,282.4 → 165.1ms | 0 → 23,805 |
+| 同画角、Continuous | 2.083万 → 188.705万 Samples/秒 | 有限の同一予算で画質照合 |
+| 10³⁵⁰倍、4,800標本、1,600反復 | 2,228.1 → 165.4ms | 0 → 4,742 |
+| `(2+i)*z+0.25*z^3+c`、10¹⁰⁰倍、16,000標本（2対） | 874.2 → 208.5ms | 0 → 15,128 |
+| 10⁵⁰⁰倍、3,200標本、1,600反復（1対） | 3,051.9 → 194.3ms | 0 → 3,141 |
+| Juliaの `2*z+(exp(z)-1)+c`、10¹⁰⁰倍、12,000標本（1対） | 729.9 → 143.2ms | 0 → 11,787 |
+
+- 同一予算の全165,880画素で完成RGBA一致。Sineの生RGB密度は10³⁵⁰倍で完全一致、10¹⁰⁰倍は青1要素にFloat32の1 ULP（1.49×10⁻⁸）の差。MetalとSwiftShaderで固定小数点CPUと標本を照合し、採否・軌道長・全訪問画素・順序の差は0件。Metalの10⁵⁰⁰倍は可視あり1,006/1,024、画面外の対照は可視なし1,024/1,024、Antiの脱出対照は棄却1,023/1,024だった。
+- 旧 `z^2+c` パーマリンクは300万件をGPU確定し同じ完成RGBA。縮小バンドルでも10¹⁰⁰倍のSineは23,805/24,000 GPU確定、同じRGBA。前回の表示間隔・明示開始・Stopは変更していない。Safari・実機モバイル・他の物理GPUは未確認。
+- 10⁵⁰⁰倍と指数式Juliaも実アプリで生RGB密度・完成RGBAとも完全一致。固定小数点CPUとの標本照合はMetal 20,864件・SwiftShader 9,600件。Node 165件、Chrome 4スイート、公開用ビルドを確認。CLIの10¹⁰⁰倍SineはMetal 949.4→19.1ms、SwiftShader 953.0→24.4ms（4,096標本）。1倍の浅い対照はMetal 2.4→2.3ms、SwiftShader 209.3→209.5ms。
+- 再現：`node test/renderPerformanceBenchmark.mjs --baseline c8d30a3 --backend all --cases deep-buddha-analytic-sine,deep-buddha-analytic-cubic,deep-buddha-driven-sine,deep-buddha-quadratic-permalink,buddhabrot --max-iter 1000 --workload 4 --warmup 2 --rounds 5`、Chromeの `test/test.html?suite=buddhabrot-gpu-preview`。[固定シード・測定値と対照](benchmarks/rendering-buddhabrot-analytic-gpu-2026-12-24.json)。
 
 ## 第 31 追試：二次軌道の段階的な多倍長 WebGPU（基準 `961f4e1`）
 

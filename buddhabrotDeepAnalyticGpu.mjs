@@ -1,0 +1,193 @@
+import { getParsedIteration } from './customFunctionParser.mjs'
+import { parseExprFromString } from './wgslCompiler.mjs'
+
+const RADIUS = 1 / 16
+const zero = [0, 0]
+const add = (a, b, sign = 1) => [a[0] + sign * b[0], a[1] + sign * b[1]]
+const multiply = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+const norm = a => Math.hypot(...a)
+const coefOk = a => a.every(x => Math.abs(x) <= 16 && Number.isInteger(x * 65536))
+const scalar = n => Number.isInteger(n) ? n + '.0' : String(n)
+
+function literal(node) {
+  if (node.type === 'unary' && (node.op === '+' || node.op === '-')) {
+    const value = literal(node.arg)
+    return value === null ? null : node.op === '-' ? -value : value
+  }
+  if (node.type !== 'number') return null
+  const value = Number(node.value)
+  if (!coefOk([value])) return null
+  // 倍精度への変換で消える10進の微小項を認めない。
+  const [m, e = '0'] = node.value.toLowerCase().split('e')
+  const p = (m.split('.')[1]?.length ?? 0) - Number(e)
+  if (m.length > 64 || Math.abs(p) > 128 || !Number.isInteger(p)) return null
+  const d = BigInt(m.replace('.', '')) * 65536n, u = BigInt(value * 65536)
+  return (p < 0 ? d * 10n ** BigInt(-p) === u : d === u * 10n ** BigInt(p)) ? value : null
+}
+
+function onlyParameter(node) {
+  switch (node?.type) {
+    case 'number': return true
+    case 'ident': return ['c', 'cReal', 'cImag', 'Math.PI', 'Math.E'].includes(node.name)
+    case 'tuple': return node.items.every(onlyParameter)
+    case 'unary': return onlyParameter(node.arg)
+    case 'binary': return onlyParameter(node.left) && onlyParameter(node.right)
+    case 'call': return !/^(?:form|complexZAt$|complexZDelay$)/.test(node.name) && node.args.every(onlyParameter)
+    default: return false
+  }
+}
+
+const ANALYTIC = new Map([
+  ['complexSin', ['bsin', 1, 0]], ['complexSinh', ['bsinh', 1, 0]],
+  ['complexCos', ['bcos', 0, 1]], ['complexExp', ['bexp', 1, 1]],
+])
+
+// |z|≤1/16 で F(z)=k+az+E(z), |E(z)|≤r|z|² を構文木から囲う。
+function seriesModel(node) {
+  const code = []
+  let nodes = 0
+  function make(k, a, r, q, operation, parity) {
+    if (!coefOk(k) || !coefOk(a) || !(r >= 0 && r <= 4096) || !(q >= 0 && q <= 2 ** 30)) return null
+    const id = 'b' + code.length
+    code.push('let ' + id + '=' + operation + ';')
+    return { k, a, r, q, id, parity, bound: norm(k) + norm(a) * RADIUS + r * RADIUS * RADIUS }
+  }
+  const constant = p => make(p, zero, 0, 0, 'Ball(vec2f(' + p.map(scalar).join(',') + '),0.0)', 0)
+  function product(a, b) {
+    if (!a || !b) return null
+    const u = norm(a.a), v = norm(b.a)
+    const r = u * v + (norm(a.k) + u * RADIUS) * b.r + (norm(b.k) + v * RADIUS) * a.r +
+      a.r * b.r * RADIUS * RADIUS
+    return make(multiply(a.k, b.k), add(multiply(a.a, b.k), multiply(a.k, b.a)), r,
+      2 * (a.bound * b.q + b.bound * a.q) + 8, 'bmul(' + a.id + ',' + b.id + ')', a.parity < 0 || b.parity < 0 ? -1 : a.parity ^ b.parity)
+  }
+  function visit(n) {
+    if (!n || ++nodes > 32) return null
+    if (n.type === 'ident') return n.name === 'z' ? { k: zero, a: [1, 0], r: 0, q: 0, id: 'value', parity: 1, bound: RADIUS } : null
+    if (n.type === 'tuple' && n.items.length === 2) {
+      const p = n.items.map(literal)
+      return p.every(x => x !== null) ? constant(p) : null
+    }
+    if (n.type === 'number' || n.type === 'unary') {
+      const p = literal(n)
+      return p === null ? null : constant([p, 0])
+    }
+    if (n.type !== 'call') return null
+    const a = visit(n.args[0])
+    if (!a) return null
+    if (n.name === 'complexPower' && n.args.length === 2) {
+      const power = literal(n.args[1])
+      if (power !== 2 && power !== 3 && power !== 4) return null
+      const b = product(a, a)
+      return power === 2 ? b : power === 3 ? product(a, b) : product(b, b)
+    }
+    if (ANALYTIC.has(n.name) && n.args.length === 1) {
+      // 内部の定数が厳密に 0 の場合だけ、超越関数の値と導関数 (0/1) が厳密に求まる。
+      if (a.k.some(Boolean) || a.bound > 0.5) return null
+      const [op, derivative, value] = ANALYTIC.get(n.name), linear = norm(a.a) + a.r * RADIUS
+      // 単位円内の二階導関数の上界は e<3。固定小数点の級数打ち切りも別に覆う。
+      return make([value, 0], a.a.map(x => x * derivative), derivative * a.r + 1.5 * linear * linear,
+        4 * a.q + 4096, op + '(' + a.id + ')', op === 'bcos' ? (a.parity < 0 ? -1 : 0) : value === 0 ? a.parity : a.parity === 0 ? 0 : -1)
+    }
+    if (n.args.length !== 2) return null
+    const b = visit(n.args[1])
+    if (!b) return null
+    if (n.name === 'complexMultiply') return product(a, b)
+    if (n.name === 'complexAdd' || n.name === 'complexSubtract') {
+      const sign = n.name === 'complexAdd' ? 1 : -1
+      return make(add(a.k, b.k, sign), add(a.a, b.a, sign), a.r + b.r, a.q + b.q,
+        'badd(' + a.id + ',' + b.id + ',' + sign + '.0)', a.parity === b.parity ? a.parity : -1)
+    }
+    return null
+  }
+  const a = visit(node)
+  if (!a || a.k.some(Boolean) || norm(a.a) <= 1.01 || !(a.r > 0)) return null
+  return { ...a, code: code.join('\n') }
+}
+
+export function getBuddhabrotAnalyticModel(formula) {
+  const { seed, step } = getParsedIteration(formula)
+  if (seed !== undefined || step.length > 4096) return null
+  const node = parseExprFromString(step)
+  if (node?.type !== 'call' || !['complexAdd', 'complexSubtract'].includes(node.name) || node.args.length !== 2) return null
+  for (let i = 0; i < 2; i++) {
+    const forcing = node.args[1 - i]
+    if (!onlyParameter(forcing)) continue
+    const model = seriesModel(node.args[i])
+    if (!model) continue
+    const sign = i === 1 && node.name === 'complexSubtract' ? -1 : 1
+    const [r, j] = model.a.map(x => sign * x)
+    const result = sign < 0 ? 'bneg(' + model.id + ')' : model.id
+    return {
+      rows: [[r, -j, 1, 0], [j, r, 0, 1]],
+      // 奇関数では (F(z)-az)/z³ の最大値原理から、円周の二次上界を三次へ変換できる。
+      cubicRemainder: model.parity === 1,
+      remainder: model.r * 1.00002 / (model.parity === 1 ? RADIUS : 1),
+      parameterSign: forcing.type === 'tuple' && forcing.items.map(x => x.name).join(',') === 'cReal,cImag' ?
+        i === 0 && node.name === 'complexSubtract' ? -1 : 1 : 0,
+      roundingBits: Math.ceil(Math.log2(Math.max(1, model.q))),
+      code: 'fn model(value:Ball)->Ball{\n' + model.code + '\nreturn ' + result + ';\n}',
+    }
+  }
+  return null
+}
+
+// sin/cos の WGSL 組み込みの絶対誤差では、ほぼ原点からの反復を十分に確定できない。
+// 小さな区間に縮約し、多項式の剰余と f32 の演算誤差を含む幅を伝播する。
+export const BUDDHA_ANALYTIC_WGSL = /* wgsl */ `
+struct Ball { z:vec2f, r:f32 }
+fn bneg(a:Ball)->Ball { return Ball(-a.z,a.r); }
+fn badd(a:Ball,b:Ball,sign:f32)->Ball {
+  return Ball(a.z+sign*b.z,(a.r+b.r+6e-7*(length(a.z)+length(b.z))+1e-28)*1.00001);
+}
+fn bmul(a:Ball,b:Ball)->Ball {
+  let m=length(a.z); let n=length(b.z);
+  return Ball(vec2f(a.z.x*b.z.x-a.z.y*b.z.y,a.z.x*b.z.y+a.z.y*b.z.x),
+    (m*b.r+n*a.r+a.r*b.r+8e-7*m*n+1e-28)*1.00001);
+}
+fn ex(x:f32)->f32 {
+  let n=round(x*1.4426950408889634);
+  let r=(x-n*0.693145751953125)-n*0.0000014286068203094172;
+  return pow2(i32(n))*(1.0+r*(1.0+r*(0.5+r*(0.1666666666667+r*(0.0416666666667
+    +r*(0.0083333333333+r*(0.0013888888889+r*(0.0001984126984+r*0.0000248015873))))))));
+}
+fn sc(x:f32)->vec2f {
+  let i=round(x*0.63661977236758134);
+  let r=(x-i*1.5703125)-i*0.00048382679489661923; let t=r*r;
+  let s=r*(1.0+t*(-0.1666666666667+t*(0.0083333333333+t*(-0.0001984126984+t*(0.0000027557319-t*0.0000000250521)))));
+  let c=1.0+t*(-0.5+t*(0.0416666666667+t*(-0.0013888888889+t*(0.0000248015873-t*0.0000002755732))));
+  let quadrant=i32(i)&3;
+  if(quadrant==1){return vec2f(c,-s);}
+  if(quadrant==2){return vec2f(-s,-c);}
+  if(quadrant==3){return vec2f(-c,s);}
+  return vec2f(s,c);
+}
+fn shch(y:f32)->vec2f {
+  if(abs(y)<=0.75){
+    let t=y*y;
+    let s=y*(1.0+t*(0.1666666666667+t*(0.0083333333333+t*(0.0001984126984+t*0.0000027557319))));
+    let c=1.0+t*(0.5+t*(0.0416666666667+t*(0.0013888888889+t*(0.0000248015873+t*0.0000002755732))));
+    return vec2f(s,c);
+  }
+  let p=ex(y); let q=ex(-y);
+  return vec2f(0.5*(p-q),0.5*(p+q));
+}
+fn btrig(a:Ball,cosine:bool,hyperbolic:bool)->Ball {
+  if(!(max(abs(a.z.x),abs(a.z.y))+a.r<=8.0)){return Ball(vec2f(0),1e20);}
+  let v=select(a.z,a.z.yx,hyperbolic);
+  let s=sc(v.x); let h=shch(v.y);
+  let z=select(select(vec2f(s.x*h.y,s.y*h.x),vec2f(s.y*h.y,-s.x*h.x),cosine),
+    vec2f(s.y*h.x,s.x*h.y),hyperbolic);
+  let bound=ex(abs(v.y)+a.r)*1.00002;
+  let err=select(1.2e-5*bound,1.2e-5*bound*length(a.z),!cosine && max(abs(v.x),abs(v.y))<=0.75);
+  return Ball(z,(a.r*bound+err+1e-26)*1.00002);
+}
+fn bsin(a:Ball)->Ball { return btrig(a,false,false); }
+fn bcos(a:Ball)->Ball { return btrig(a,true,false); }
+fn bsinh(a:Ball)->Ball { return btrig(a,false,true); }
+fn bexp(a:Ball)->Ball {
+  if(!(max(abs(a.z.x),abs(a.z.y))+a.r<=8.0)){return Ball(vec2f(0),1e20);}
+  let m=ex(a.z.x); let s=sc(a.z.y);
+  return Ball(m*s.yx,(a.r*ex(a.z.x+a.r)*1.00002+1.2e-5*m+1e-26)*1.00002);
+}
+`
