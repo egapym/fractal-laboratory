@@ -4388,9 +4388,8 @@ function redrawBuddhaForRenderSettingChange() {
   })
 }
 
-// GPU / Continuous は実行方法を変えるため、現在表示している Buddhabrot を
-// 直ちに新しい runner で描画し直す。Samples と違い、描画品質そのものを変更せず
-// に CPU/GPU または有限/Continuous の実行モードだけを切り替える。
+// GPU などの実行条件を変えたときや、有限描画へ戻すときは、現在表示中の
+// Buddhabrot を新しい runner で描画し直す。
 function redrawBuddhaForExecutionSettingChange({ showIfHidden = false } = {}) {
   if (!showIfHidden && !buddhaActive && !BuddhabrotState.isViewEnabled()) return
   const sampleValue = DOM.buddha.iterations?.value?.trim()
@@ -10253,7 +10252,8 @@ function initListeners() {
     syncBuddhaContinuousModeUi()
     DOM.buddha.continuous.addEventListener('change', () => {
       syncBuddhaContinuousModeUi()
-      redrawBuddhaForExecutionSettingChange()
+      // ON は次回の描画方法を変えるだけ。有限描画へ戻すときは従来どおり再描画する。
+      if (!DOM.buddha.continuous.checked) redrawBuddhaForExecutionSettingChange()
     })
   }
 

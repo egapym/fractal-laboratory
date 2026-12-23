@@ -29,6 +29,53 @@ function hasColoredPixels(canvas) {
   }
   return false
 }
+// 設定だけでは現在の画像を保ち、明示的な Render で次の描画を開始する。
+async function checkContinuousStart(doc, canvas) {
+  const get = (id) => doc.getElementById(id)
+  const render = get('buddha-render')
+  const view = get('buddha-toggle')
+  const samples = get('buddha-iterations')
+  const status = get('canvas-view-status')
+  const idle = render.textContent.trim()
+  const finiteLimit = samples.value
+  const settledBuddha = () => view.checked && !view.disabled && render.textContent.trim() === idle
+  const changes = []
+  const observer = new doc.defaultView.MutationObserver(() => changes.push([render.textContent.trim(), status.textContent]))
+  observer.observe(render, { childList: true })
+  observer.observe(status, { childList: true })
+  const enable = async (showing) => {
+    const before = canvas.toDataURL()
+    changes.length = 0
+    get('buddha-continuous').click()
+    await delay(600)
+    if (changes.length || view.checked !== showing || render.textContent.trim() !== idle || canvas.toDataURL() !== before ||
+        !samples.readOnly || samples.value !== '0' || !get('render-indicator').hidden) {
+      throw new Error(`Continuous ON started drawing with ${showing ? 'a finished Buddhabrot' : 'the normal image'} visible`)
+    }
+  }
+  try {
+    await enable(false)
+    get('buddha-continuous').click()
+    if (samples.readOnly || samples.value !== finiteLimit || view.checked) throw new Error('Continuous OFF lost the finite limit')
+    render.click()
+    await waitFor(settledBuddha, 'Finite setup render did not finish')
+    await enable(true)
+    render.click()
+    await waitFor(() => render.textContent.trim() !== idle && Number(samples.value) > 0,
+      'Render did not start Continuous sampling')
+    render.click()
+    await waitFor(settledBuddha, 'Stop did not preserve the displayed Buddhabrot')
+    get('buddha-continuous').click()
+    if (samples.readOnly || samples.value !== finiteLimit) throw new Error('Continuous OFF did not restore the finite limit')
+    await waitFor(settledBuddha, 'Continuous OFF did not finish the finite redraw')
+    toggle(doc, 'buddha-toggle', false)
+    await waitFor(() => !view.checked && get('canvas-view-normal').checked && hasColoredPixels(canvas),
+      'Switching to the normal image after Continuous failed')
+  } finally {
+    observer.disconnect()
+  }
+}
+
 try {
   const passed = []
   const params = new URLSearchParams(location.search)
@@ -52,7 +99,7 @@ try {
     if (gpu && !await win.navigator.gpu?.requestAdapter()) throw new Error('GPU adapter unavailable')
     // 新しい Permalink では通常描画の Worker/GPU が完了する前に Buddhabrot が始まる。View を閉じた際は、透明の可能性がある未完成の初期画像を復元せずフラクタルを描く。
     const settings = decodeSettings(new URL(win.location.href).searchParams.get('params'))
-    for (const julia of params.has('navigationOnly') ? [] : [false, true]) {
+    for (const [julia, continuous] of params.has('navigationOnly') ? [] : [[false, false], [true, false], [false, true]]) {
       const linkedFrame = document.createElement('iframe')
       linkedFrame.style.cssText = frame.style.cssText
       const url = new URL('../index.html', location.href)
@@ -61,7 +108,7 @@ try {
         buddhaView: true,
         controls: {
           ...settings.controls, 'julia-toggle': julia,
-          gpu, 'buddha-gpu': gpu, 'buddha-iterations': '8192',
+          gpu, 'buddha-gpu': gpu, 'buddha-iterations': '8192', 'buddha-continuous': continuous,
         },
       }))
       linkedFrame.src = url.href
@@ -70,6 +117,18 @@ try {
       await linkedLoaded
       const linkedDoc = linkedFrame.contentDocument
       const view = linkedDoc.getElementById('buddha-toggle')
+      if (continuous) {
+        await waitFor(() => linkedDoc.getElementById('renderTimeValue').textContent.includes('ms'), 'Continuous link did not draw the ordinary view')
+        await delay(600)
+        const samples = linkedDoc.getElementById('buddha-iterations')
+        if (!linkedDoc.getElementById('buddha-continuous').checked || !samples.readOnly || samples.value !== '0' ||
+            !linkedDoc.getElementById('canvas-view-normal').checked || view.checked) {
+          throw new Error('Restoring Continuous settings started a sampling job')
+        }
+        passed.push(`PASS: GPU ${gpu ? 'ON' : 'OFF'}, Continuous permalink restores settings only`)
+        linkedFrame.remove()
+        continue
+      }
       const targetCanvas = linkedDoc.getElementById(julia ? 'julia-canvas' : 'mandelbrot-canvas')
       await waitFor(() => view.checked && !view.disabled, 'Permalink Buddhabrot did not complete')
       if (!linkedDoc.getElementById('buddha-render').offsetHeight) {
@@ -109,6 +168,11 @@ try {
       passed.push(`PASS: GPU ${gpu ? 'ON' : 'OFF'}, ${julia ? 'Julia' : 'main'} permalink: View OFF restores colored fractal`)
       result.textContent = passed.join('\n')
       linkedFrame.remove()
+    }
+    if (!params.has('navigationOnly')) {
+      await checkContinuousStart(doc, canvas)
+      passed.push(`PASS: GPU ${gpu ? 'ON' : 'OFF'}, Continuous ON preserves the current image; Render starts, Stop and OFF work`)
+      result.textContent = passed.join('\n')
     }
     let draws = 0
     let cachedDraws = 0
