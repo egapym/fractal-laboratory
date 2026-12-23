@@ -1,10 +1,6 @@
-import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
+import { BUDDHA_GPU_STRIDE as STRIDE, BUDDHA_GPU_VISITS as VISITS, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
 import { FIXED48_WGSL } from './fixed48Wgsl.mjs'
 
-const VISITS = 8
-const STRIDE = 2 + 2 * VISITS
-const INVALID = 0xffffffff
-const CAPACITY = 4096
 const pipelines = new WeakMap()
 
 function shader(variant, firstRaster) {
@@ -114,9 +110,7 @@ export async function prepareBuddhabrotDeepQuadraticGpu(device, opts, scene, sho
   if (shouldStop() || !variant || radius > 64 || !(radius > 0) ||
     !(pixelScale > 0 && pixelScale <= (firstRaster ? 2 ** 90 : 2 ** 38)) || maxIter > 100000 ||
     width > 32768 || height > 32768 || ![...display, ...c, ...z0].every(x => Number.isFinite(x) && Math.abs(x) <= 8)) return null
-  const limits = device.limits
-  const capacity = Math.min(CAPACITY, Math.floor(limits.maxStorageBufferBindingSize / (STRIDE * 4)),
-    Math.floor(limits.maxBufferSize / (STRIDE * 4)), limits.maxComputeWorkgroupsPerDimension * 64)
+  const capacity = buddhabrotSparseCapacity(device)
   if (!(capacity > 0)) return null
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, cache = new Map())
@@ -136,90 +130,23 @@ export async function prepareBuddhabrotDeepQuadraticGpu(device, opts, scene, sho
   // 2^48 の整数化、半径値の変換・二乗、および途中の丸めを考慮する。
   floats[21] = 1e-13 + 8 * Number.EPSILON * radius * radius
   fixed(uniforms, 19, radius * radius)
-  const firstVisit = firstRaster ? 1 : 0
-  const { allocate, finish } = borrowDeepGpuScratch(device)
-  let inFlight = false, reusable = false
-  try {
-    const input = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
-    const positions = allocate(capacity * 16, input)
-    const settings = allocate(uniforms.byteLength, input)
-    const output = allocate(capacity * STRIDE * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
-    const read = allocate(capacity * STRIDE * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
-    const layout = pipeline.getBindGroupLayout(0)
-    device.queue.writeBuffer(settings, 0, uniforms)
-    const coordinates = new Uint32Array(capacity * 4)
-    return {
-      capacity,
-      sparse: VISITS + firstVisit,
-      dispose: () => finish(reusable && !inFlight),
-      async compute(count, random) {
-        if (inFlight || !(count > 0 && count <= capacity)) throw new RangeError('Invalid fixed orbit batch size')
-        inFlight = true
-        reusable = false
-        const size = count * STRIDE * 4
-        try {
-          for (let i = 0; i < count; i++) {
-            const [x, y] = sample(...random(i))
-            if (!(Math.abs(x) <= 8 && Math.abs(y) <= 8)) {
-              coordinates[i*4+3] = 0x7fffffff
-              continue
-            }
-            fixed(coordinates, i*4, x)
-            fixed(coordinates, i*4+2, y)
-          }
-          device.queue.writeBuffer(positions, 0, coordinates.subarray(0, count * 4))
-          const bindGroup = device.createBindGroup({ layout, entries: [
-            { binding: 0, resource: { buffer: positions, size: count * 16 } },
-            { binding: 1, resource: { buffer: settings } }, { binding: 2, resource: { buffer: output } },
-          ] })
-          const encoder = device.createCommandEncoder()
-          const pass = encoder.beginComputePass()
-          pass.setPipeline(pipeline)
-          pass.setBindGroup(0, bindGroup)
-          pass.dispatchWorkgroups(Math.ceil(count / 64))
-          pass.end()
-          encoder.copyBufferToBuffer(output, 0, read, 0, size)
-          device.queue.submit([encoder.finish()])
-          await read.mapAsync(GPUMapMode.READ, 0, size)
-          let result
-          try { result = new Uint32Array(read.getMappedRange(0, size)).slice() } finally { read.unmap() }
-          reusable = true
-          return (points, i, visible) => {
-            const offset = i * STRIDE
-            const length = result[offset]
-            if (length === INVALID) return null
-            if (!length) return 0
-            const shown = result[offset + 1]
-            let firstX, firstY
-            if (firstRaster) {
-              const [rx, ry] = random(i)
-              const u = rx * width, v = ry * height
-              firstX = Math.floor(u)
-              firstY = Math.floor(v)
-              // 32 ビットのサンプルで整数でない位置は、192 ビット以上の座標の丸めでは隣の画素に移らない。
-              if (firstX === u || firstY === v) return null
-            }
-            // キャッシュ用には全歩数、即時集計には可視点の歩数だけを渡す。
-            if (visible) visible[0] = shown + firstVisit
-            else points.fill(-1, 0, 2 * length)
-            if (firstRaster) {
-              if (visible) visible[1] = 0
-              points[0] = firstX
-              points[1] = firstY
-            }
-            for (let k = 0; k < shown; k++) {
-              const step = result[offset + 2 + k * 2], pixel = result[offset + 3 + k * 2]
-              if (visible) visible[k + 1 + firstVisit] = step
-              points[2 * step] = pixel % width
-              points[2 * step + 1] = Math.floor(pixel / width)
-            }
-            return length
-          }
-        } finally { inFlight = false }
-      },
-    }
-  } catch (error) {
-    finish(false)
-    throw error
-  }
+  return prepareBuddhabrotSparseGpu(device, {
+    pipeline, uniforms, capacity, width, inputWords: 4,
+    coordinates: new Uint32Array(capacity * 4),
+    writeSample(target, offset, rx, ry) {
+      const [x, y] = sample(rx, ry)
+      if (!(Math.abs(x) <= 8 && Math.abs(y) <= 8)) {
+        target[offset + 3] = 0x7fffffff
+        return
+      }
+      fixed(target, offset, x)
+      fixed(target, offset + 2, y)
+    },
+    leadingPixel: firstRaster ? (rx, ry) => {
+      const u = rx * width, v = ry * height
+      const x = Math.floor(u), y = Math.floor(v)
+      // 32 ビット標本で整数でない位置は、192 ビット以上の座標丸めでは隣の画素に移らない。
+      return x === u || y === v ? null : y * width + x
+    } : null,
+  })
 }

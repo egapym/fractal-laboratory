@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { getBuddhabrotLinearModel } from '../buddhabrotDeepLinearGpu.mjs'
 import { FixedBuddhabrotSamples, getBuddhabrotSampleSeed, getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
+
+// 倍精度で0に見える定数でも、固定小数点では深い画角の中心を動かす。
+assert.deepEqual(getBuddhabrotLinearModel('(2+i)*z+7.5e-1*c'), [[2, -1, 0.75, 0], [1, 2, 0, 0.75]])
+assert.equal(getBuddhabrotLinearModel('4*z+c+(0.250000000000000000000001-0.25)'), null)
+assert.equal(getBuddhabrotLinearModel('4*z+c+1e-400'), null)
+assert.equal(getBuddhabrotLinearModel('4*z+c+c*z'), null)
+assert.equal(getBuddhabrotLinearModel('4*z+c+zDelay(n/2)'), null)
 
 let seeds = 10
 const fixed = new FixedBuddhabrotSamples(() => seeds++)

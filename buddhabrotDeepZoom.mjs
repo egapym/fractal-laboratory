@@ -1,3 +1,4 @@
+import { getBuddhabrotLinearModel, prepareBuddhabrotDeepLinearGpu } from './buddhabrotDeepLinearGpu.mjs'
 import { prepareBuddhabrotDeepQuadraticGpu } from './buddhabrotDeepQuadraticGpu.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { fixedFormula } from './customFixedFormula.mjs'
@@ -277,6 +278,37 @@ export function createDeepTrajectory(opts, projection) {
         } catch (error) {
           // 新しいパイプラインを使えないデバイスでも、既存の摂動経路を試す。
           if (!stopped()) console.warn('Buddhabrot fixed-point WebGPU:', error)
+        }
+      }
+    }
+    const view = [projection.xx, projection.xy, projection.yx, projection.yy]
+    const zeroFixedOffset = fixedC.every((v, i) => !(mask & (1 << i)) || v === 0n) &&
+      initial.every((v, i) => (mask & (4 << i)) || v === 0n)
+    if (!quadratic && radius !== null && validProjection && tx === 0n && ty === 0n && zeroFixedOffset &&
+      view.every(x => Number.isFinite(x) && Math.abs(x) <= 16) &&
+      display.every(v => v === 0n) && source.every(v => v === 0n)) {
+      const model = getBuddhabrotLinearModel(formula)
+      if (model) {
+        const exp = (v, scale) => v.toString(2).length - 1 - scale
+        const disk = opts.samplingRadius
+        const inputExponent = disk ? Math.floor(Math.log2(disk)) : exp(half > vertical ? half : vertical, precision)
+        const pixelExponent = exp(scale, precision + 2)
+        if ((disk || half > 0n && vertical > 0n) && precision + inputExponent >= 40) {
+          const scaledRadius = disk / 2 ** inputExponent
+          const dx = toNumber(half, precision + inputExponent), dy = toNumber(vertical, precision + inputExponent)
+          const sample = disk ? (rx, ry) => {
+            const r = scaledRadius * Math.sqrt(rx), a = 2 * Math.PI * ry
+            return [r * Math.cos(a), -r * Math.sin(a)]
+          } : (rx, ry) => [(2 * rx - 1) * dx, (1 - 2 * ry) * dy]
+          try {
+            const batch = await prepareBuddhabrotDeepLinearGpu(device, opts, {
+              rows: model, inputExponent, pixelExponent, projection: toNumber(scale, precision + 2 + pixelExponent),
+              radius: toNumber(radius, precision), mask, isJulia, sample, view,
+            }, stopped)
+            if (batch) return batch
+          } catch (error) {
+            if (!stopped()) console.warn('Buddhabrot scaled linear WebGPU:', error)
+          }
         }
       }
     }

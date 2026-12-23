@@ -268,6 +268,48 @@ async function checkFixedQuadraticWorker() {
   return '9 deep GPU/CPU density and RGBA comparisons, including Initial View, Anti, partial Julia, bounded visits and extreme offscreen'
 }
 
+// 中心の参照では脱出しないが標本ごとに脱出する式を、CPU の固定小数点軌道と照合する。
+async function checkScaledLinearWorker() {
+  const cases = [
+    { name: 'Expanding at 10^45', power: 45, iterationFunction: '4*z+c' },
+    { name: 'Expanding at 10^100', power: 100, iterationFunction: '4*z+c' },
+    { name: 'Beyond Number range', power: 350, iterationFunction: '4*z+c' },
+    { name: 'Rotating coefficients', power: 100, iterationFunction: '(2+i)*z+0.75*c' },
+    { name: 'Independent components', power: 100, iterationFunction: '3*Re(z)+2*i*Im(z)+0.5*c' },
+    { name: 'Conjugate partial Julia', power: 100, iterationFunction: '3.5*conj(z)+c',
+      fractalType: 'julia-custom', juliaComponents: 'real', juliaIm: 0.32 },
+    { name: 'Circular Initial View', power: 100, iterationFunction: '4*z+c',
+      samplingCenter: { x: 0, y: 0 }, samplingRadius: 4, samplingZoom: 0.5, visible: false },
+    { name: 'Anti-Buddhabrot before escape', power: 100, iterationFunction: '2*z+c',
+      maxIter: 32, mode: 'antibuddha' },
+  ]
+  for (const { name, power, visible = true, ...spec } of cases) {
+    const scale = Math.ceil(power * Math.log2(10)) + 64
+    const fixed = bigInt => ({ bigInt: String(bigInt), scale })
+    const fixedView = { center: [fixed(0n), fixed(0n)], zoom: fixed(10n ** BigInt(power) << BigInt(scale)) }
+    const options = { ...params, fixedView, width: 53, height: 37, center: { x: 0, y: 0 }, zoom: 10 ** power,
+      samples: 512, sampleSeed: 2317, workerCount: 1, maxIter: 640, fractalType: 'custom', ...spec }
+    const runner = new BuddhabrotRunner(options)
+    const render = async gpu => {
+      const done = new Promise(resolve => { runner.onComplete = resolve })
+      await runner.start({ ...options, gpu })
+      await done
+      const rgba = new Uint8ClampedArray(options.width * options.height * 4)
+      mapBuddhabrotFrame(...channels(runner), rgba, 1, 1.5)
+      return [...channels(runner).map(channel => channel.slice()), rgba]
+    }
+    try {
+      const expected = await render(false), actual = await render(true)
+      assert(runner.deepGpuSamples >= 448, 'Scaled GPU did not certify samples: ' + name + ' (' + runner.deepGpuSamples + ')')
+      if (visible) assert(expected.slice(0, 3).some(channel => channel.some(Boolean)),
+        'Missing visible reference density: ' + name)
+      assert(expected.every((buffer, ch) => buffer.every((v, i) => v === actual[ch][i])),
+        'Scaled linear density or RGBA mismatch: ' + name)
+    } finally { runner.terminate() }
+  }
+  return '8 exponent-separated linear GPU/CPU density and RGBA comparisons including Julia, Anti and Initial View'
+}
+
 // GPU の短軌道融合結果を、workgroup 上限で分割する全軌道の直接計算と比較する。
 async function checkFusedTrajectories() {
   const adapter = await navigator.gpu?.requestAdapter()
@@ -383,5 +425,5 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

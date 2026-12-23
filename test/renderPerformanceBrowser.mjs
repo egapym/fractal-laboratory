@@ -386,6 +386,11 @@ export const renderCases = {
     center: { x: -0.743643887037151, y: -0.13182590420533 },
     fixedCenter: [-899010295637796494245888n, -159367739287868157198336n],
     fixedZoom: 32000n << 80n, mixedTrajectories: true },
+  // 中心軌道は非脱出だが、ほとんどの標本はそれぞれの反復で脱出する。
+  'deep-buddha-expanding-linear': { ...fixedBenchView(0, 0, 100), type: 'custom',
+    route: 'buddha', expression: '4*z+c', viewportSize: [377, 440], maxIter: 640, mixedTrajectories: true },
+  'deep-buddha-rotated-linear': { ...fixedBenchView(0, 0, 100), type: 'custom',
+    route: 'buddha', expression: '(2+i)*z+0.75*c', viewportSize: [377, 440], maxIter: 640, mixedTrajectories: true },
   'deep-anti-buddhabrot': { type: 'custom', expression: 'c', route: 'buddha', mode: 'antibuddha', center: { x: 1, y: 0 }, deep: true, optIn: true },
   'deep-period': { type: 'custom', route: 'period', center: { x: -1, y: 0 }, deep: true, optIn: true },
   newton: { type: 'custom', preset: 'Newton · Cube Roots of Unity' },
