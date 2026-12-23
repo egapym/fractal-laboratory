@@ -1,6 +1,6 @@
 import { BuddhabrotRunner } from '../buddhabrot.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
-import { getBuddhabrotAnalyticModel } from '../buddhabrotDeepAnalyticGpu.mjs'
+import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel } from '../buddhabrotDeepAnalyticGpu.mjs'
 import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { getBuddhabrotSampleSeed, mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
@@ -376,10 +376,25 @@ async function checkAnalyticDeepTrajectories() {
     ['2*z+sin(z)+sin(c)', 100, {}, true],
     ['2*z+(exp(z)-1)+c', 100, { fractalType: 'julia-custom', juliaComponents: 'both' }, true],
     ['2*z+sin(z)+c', 100, { mode: 'antibuddha' }, false],
+    ['2*z+sin(z+c)', 100, {}, true],
+    ['2*z+sin(z+c)', 500, {}, true],
+    ['2*z+z*c+c', 100, {}, true],
+    ['2*z+sin(z+c-0.5)-0.25', 100, { center: { x: 0.25, y: 0 }, z0Real: 0.25 }, true],
+    ['c+8*z*(z-0.25)+z*sin(z+c-0.5)', 100, { center: { x: 0.25, y: 0 } }, true, 0.05],
+    ['2*z+(exp(z+c-0.5)-1)-0.25', 100, {
+      center: { x: 0.25, y: 0 }, fractalType: 'julia-custom', juliaComponents: 'both', juliaRe: 0.25,
+    }, true],
+    ['2*z+sin(z+c)', 100, { samplingRadius: 4, samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5 }, false],
+    ['2*z+sin(z+c)', 100, { maxIter: 30, mode: 'antibuddha' }, true],
   ]
   for (const expression of ['2*z+sin(z+c)+c', '2*z+sin(z)+0.1*zDelay(n/2)+c', '2*z+z/(1-z)+c',
     '2.0000000000000000001*z+sin(z)+c', '0.5*z+0.1*sin(z)+c', '2*z+sin(z)+0.25+c+n']) {
     assert(!getBuddhabrotAnalyticModel(expression), 'Analytic certificate accepted an unsupported AST: ' + expression)
+  }
+  for (const expression of ['2*z+sin(z+c)+0.1*zDelay(n/2)', '2*z+(z+c)/(1-z)', '2*z+sin(z+c)+0.25',
+    '2.0000000000000000001*z+sin(z+c)', '2*z+sin(z+c+0.25)-0.25', '2*z+sin(z+c+n)']) {
+    assert(!getBuddhabrotCenteredAnalyticModel(expression, [[0, 0], [0, 0]]),
+      'Centered certificate accepted an unsupported AST: ' + expression)
   }
   const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
   const random = i => {
@@ -388,10 +403,12 @@ async function checkAnalyticDeepTrajectories() {
   }
   const pixel = (buf, i) => buf[i] < 0 || buf[i + 1] < 0 ? -1 : buf[i + 1] * options.width + buf[i]
   try {
-    for (const [iterationFunction, power, overrides, hasPixels] of cases) {
+    for (const [iterationFunction, power, overrides, hasPixels, minimum = 0.8] of cases) {
       const p = Math.ceil(power * Math.log2(10)) + 68
       const fixed = bigInt => ({ bigInt: String(bigInt), scale: p })
-      const fixedView = { center: [fixed(0n), fixed(0n)], zoom: fixed(10n ** BigInt(power) << BigInt(p)) }
+      const center = overrides.center ?? options.center
+      const fixedView = { center: [fromNumber(center.x, p).toJSON(), fromNumber(center.y, p).toJSON()],
+        zoom: fixed(10n ** BigInt(power) << BigInt(p)) }
       const scene = { ...options, maxIter: power >= 350 ? 1600 : 640, zoom: 10 ** power,
         fixedView, iterationFunction, ...overrides }
       const projection = getBuddhabrotProjection(iterationFunction, scene.fractalType)
@@ -401,23 +418,32 @@ async function checkAnalyticDeepTrajectories() {
       const a = new Int32Array((scene.maxIter + 1) * 2), b = new Int32Array(a.length)
       try {
         const actual = await gpu.compute(scene.samples, random)
-        let certified = 0, visits = 0
+        let certified = 0, visits = 0, offscreen = 0, rejected = 0
         for (let i = 0; i < scene.samples; i++) {
           const n = actual(b, i)
           if (n === null) continue
           certified++
-          assert(n === cpu(a, ...random(i)), 'Analytic GPU escape length differs: ' + iterationFunction + '/' + i)
+          const [x, y] = random(i)
+          const distance = scene.samplingRadius ? scene.samplingRadius * Math.sqrt(x) : 0
+          const angle = 2 * Math.PI * y
+          assert(n === cpu(a, x, y, distance * Math.cos(angle), -distance * Math.sin(angle)),
+            'Analytic GPU escape length differs: ' + iterationFunction + '/' + i)
+          const saved = visits
           for (let j = 0; j < 2 * n; j += 2) {
             assert(pixel(a, j) === pixel(b, j), 'Analytic GPU visit differs: ' + iterationFunction + '/' + i + '/' + j)
             if (pixel(b, j) >= 0) visits++
           }
+          if (n === 0) rejected++
+          else if (visits === saved) offscreen++
         }
-        assert(certified > scene.samples * 0.8 && Boolean(visits) === hasPixels,
+        if (scene.samplingRadius) assert(offscreen > 0 && rejected > 0,
+          'Disk should certify both rejected and offscreen trajectories')
+        assert(certified > scene.samples * minimum && Boolean(visits) === hasPixels,
           'Missing certified analytic trajectories: ' + iterationFunction + '/' + power + '/' + certified)
       } finally { gpu.dispose() }
     }
   } finally { device.destroy() }
-  return '7 nonlinear GPU and fixed-point CPU comparisons, through 10^500, including Julia and Anti'
+  return cases.length + ' nonlinear GPU and fixed-point CPU comparisons, through 10^500, including shifted anchors, disk, Julia and Anti'
 }
 
 // 中心の参照では脱出しないが標本ごとに脱出する式を、CPU の固定小数点軌道と照合する。

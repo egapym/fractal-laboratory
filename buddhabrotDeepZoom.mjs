@@ -1,4 +1,4 @@
-import { getBuddhabrotAnalyticModel } from './buddhabrotDeepAnalyticGpu.mjs'
+import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel } from './buddhabrotDeepAnalyticGpu.mjs'
 import { prepareBuddhabrotLimbGpu, refineBuddhabrotLimbGpu } from './buddhabrotDeepLimbGpu.mjs'
 import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel, prepareBuddhabrotDeepLinearGpu } from './buddhabrotDeepLinearGpu.mjs'
 import { prepareBuddhabrotDeepQuadraticGpu } from './buddhabrotDeepQuadraticGpu.mjs'
@@ -365,11 +365,37 @@ export function createDeepTrajectory(opts, projection) {
       (axisIdentity || display.every(v => v === 0n) && tx === 0n && ty === 0n) &&
       view.every(x => Number.isFinite(x) && Math.abs(x) <= 16) && anchor.every(v => math.abs(v) <= 8n * unit)) {
       const linear = getBuddhabrotDrivenModel(formula)
-      const analytic = !linear && !opts.samplingRadius && precision <= 2048 && pixelScale >= 2 ** 24 &&
-        anchor.every(v => v === 0n) ? getBuddhabrotAnalyticModel(formula) : null
+      const canUseAnalytic = !linear && precision <= 2048 && pixelScale >= 2 ** 24
+      let analytic = canUseAnalytic && !opts.samplingRadius && anchor.every(v => v === 0n) ?
+        getBuddhabrotAnalyticModel(formula) : null
+      let parameterAnchor
+      if (canUseAnalytic && !analytic) {
+        const dyadic = values => values.every(v => v % (unit >> 16n) === 0n)
+        if (dyadic(anchor)) {
+          // 円盤の標本域は投影中心から独立。成分固定の Julia では固定値も反映する。
+          const candidates = [[source[0], -source[1]], anchor, [0n, 0n]]
+          const tried = new Set()
+          for (const candidate of candidates) {
+            const c = candidate.map((v, i) => mask & (1 << i) ? fixedC[i] : v)
+            const key = c.join(',')
+            if (tried.has(key) || !dyadic(c)) continue
+            tried.add(key)
+            const model = getBuddhabrotCenteredAnalyticModel(formula,
+              [anchor, c].map(pair => pair.map(v => toNumber(v, precision))))
+            // 数式上と固定小数点評価の両方で同一の固定点であることを確認する。
+            const result = model && evaluate({ z: anchor, c, n: 0, history: [] })
+            if (result && result.every((v, i) => v === anchor[i])) {
+              analytic = model
+              parameterAnchor = c
+              break
+            }
+          }
+        }
+      }
       const rows = linear || analytic?.rows
       if (rows) {
-        const leading = !isJulia && maxIter > 0 && anchor.some(v => v !== 0n)
+        const leading = !isJulia && maxIter > 0 && (parameterAnchor ?
+          initial.some((v, i) => v !== anchor[i]) : anchor.some(v => v !== 0n))
         const exponent = (v, bits) => {
           const digits = v.toString(16)
           return (digits.length - 1) * 4 + 31 - Math.clz32(parseInt(digits[0], 16)) - bits
@@ -382,6 +408,7 @@ export function createDeepTrajectory(opts, projection) {
         const firstPoint = new Int32Array(2)
         let constantDrive
         const fixedDrive = (mask & 3) === 3
+        const driveAnchor = parameterAnchor ?? anchor
         function drivenInput(rx, ry) {
           const distance = disk ? disk * Math.sqrt(rx) : 0
           const angle = disk ? 2 * Math.PI * ry : 0
@@ -392,23 +419,25 @@ export function createDeepTrajectory(opts, projection) {
           let z = [mask & 4 ? x : initial[0], mask & 8 ? y : initial[1]]
           if (!small(z, maxCoordinate)) return null
           frame.z = anchor
-          const forceAtAnchor = analytic?.parameterSign === 1 ? frame.c :
-            analytic?.parameterSign === -1 ? [-frame.c[0], -frame.c[1]] :
-            fixedDrive && constantDrive !== undefined ? constantDrive : evaluate(frame)
-          if (fixedDrive) constantDrive = forceAtAnchor
-          if (!forceAtAnchor || !small(forceAtAnchor, 1024n * unit)) return null
+          let drive = frame.c
+          if (!parameterAnchor) {
+            drive = analytic?.parameterSign === 1 ? frame.c :
+              analytic?.parameterSign === -1 ? [-frame.c[0], -frame.c[1]] :
+              fixedDrive && constantDrive !== undefined ? constantDrive : evaluate(frame)
+            if (fixedDrive) constantDrive = drive
+            if (!drive || !small(drive, 1024n * unit)) return null
+          }
           let first = 0xffffffff
           if (leading) {
             // 深い非原点の打ち消しで最初の可視点を失わないように、最初だけ厳密な画素を渡す。
             if (outside(z)) return null
             frame.z = z
-            z = z[0] === anchor[0] && z[1] === anchor[1] ? forceAtAnchor : evaluate(frame)
+            z = !parameterAnchor && z[0] === anchor[0] && z[1] === anchor[1] ? drive : evaluate(frame)
             if (!z || outside(z)) return null
             project(firstPoint, 0, z[0], z[1])
             if (firstPoint[0] >= 0 && firstPoint[1] >= 0) first = firstPoint[1] * width + firstPoint[0]
           }
-          const offsets = [z[0] - anchor[0], z[1] - anchor[1],
-            forceAtAnchor[0] - anchor[0], forceAtAnchor[1] - anchor[1]]
+          const offsets = [z[0] - anchor[0], z[1] - anchor[1], drive[0] - driveAnchor[0], drive[1] - driveAnchor[1]]
           const magnitude = offsets.reduce((m, v) => math.abs(v) > m ? math.abs(v) : m, 0n)
           const e = Math.max((analytic ? 64 : 40) - precision, exponent(magnitude, precision))
           return [...offsets.map(v => toNumber(v, precision + e)), e, first]

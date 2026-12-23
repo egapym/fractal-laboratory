@@ -42,28 +42,41 @@ const ANALYTIC = new Map([
   ['complexCos', ['bcos', 0, 1]], ['complexExp', ['bexp', 1, 1]],
 ])
 
-// |z|≤1/16 で F(z)=k+az+E(z), |E(z)|≤r|z|² を構文木から囲う。
-function seriesModel(node) {
+// t=max(|δz|,|δc|)≤1/16 で F=k+aδz+bδc+E, |E|≤rt² を構文木から囲う。
+function seriesModel(node, centers) {
   const code = []
   let nodes = 0
-  function make(k, a, r, q, operation, parity) {
-    if (!coefOk(k) || !coefOk(a) || !(r >= 0 && r <= 4096) || !(q >= 0 && q <= 2 ** 30)) return null
+  const ball = p => 'Ball(vec2f(' + p.map(scalar).join(',') + '),0.0)'
+  function make(k, a, b, r, q, operation, parity) {
+    if (!coefOk(k) || !coefOk(a) || !coefOk(b) || !(r >= 0 && r <= 4096) || !(q >= 0 && q <= 2 ** 30)) return null
     const id = 'b' + code.length
     code.push('let ' + id + '=' + operation + ';')
-    return { k, a, r, q, id, parity, bound: norm(k) + norm(a) * RADIUS + r * RADIUS * RADIUS }
+    const slope = norm(a) + norm(b)
+    return { k, a, b, r, q, id, parity, slope, bound: norm(k) + slope * RADIUS + r * RADIUS * RADIUS }
   }
-  const constant = p => make(p, zero, 0, 0, 'Ball(vec2f(' + p.map(scalar).join(',') + '),0.0)', 0)
+  const constant = p => make(p, zero, zero, 0, 0, ball(centers ? zero : p), 0)
   function product(a, b) {
     if (!a || !b) return null
-    const u = norm(a.a), v = norm(b.a)
+    const u = a.slope, v = b.slope
     const r = u * v + (norm(a.k) + u * RADIUS) * b.r + (norm(b.k) + v * RADIUS) * a.r +
       a.r * b.r * RADIUS * RADIUS
-    return make(multiply(a.k, b.k), add(multiply(a.a, b.k), multiply(a.k, b.a)), r,
-      2 * (a.bound * b.q + b.bound * a.q) + 8, 'bmul(' + a.id + ',' + b.id + ')', a.parity < 0 || b.parity < 0 ? -1 : a.parity ^ b.parity)
+    // (k+δa)(l+δb)-kl = kδb+lδa+δaδb。近接した絶対値を引かない。
+    let operation = (centers ? 'bcmul(' : 'bmul(') + a.id + ',' + b.id + ')'
+    if (centers && a.k.some(Boolean)) operation = 'bcadd(' + operation + ',bcmul(' + ball(a.k) + ',' + b.id + '),1.0)'
+    if (centers && b.k.some(Boolean)) operation = 'bcadd(' + operation + ',bcmul(' + ball(b.k) + ',' + a.id + '),1.0)'
+    const slope = key => add(multiply(a[key], b.k), multiply(a.k, b[key]))
+    return make(multiply(a.k, b.k), slope('a'), slope('b'), r,
+      2 * (a.bound * b.q + b.bound * a.q) + 8, operation, a.parity < 0 || b.parity < 0 ? -1 : a.parity ^ b.parity)
   }
   function visit(n) {
     if (!n || ++nodes > 32) return null
-    if (n.type === 'ident') return n.name === 'z' ? { k: zero, a: [1, 0], r: 0, q: 0, id: 'value', parity: 1, bound: RADIUS } : null
+    const parameter = centers && n.type === 'tuple' && n.items.length === 2 &&
+      n.items[0].name === 'cReal' && n.items[1].name === 'cImag'
+    if (parameter || n.type === 'ident' && n.name === 'z') {
+      const k = centers?.[Number(Boolean(parameter))] ?? zero, one = [1, 0]
+      return { k, a: parameter ? zero : one, b: parameter ? one : zero, r: 0, q: 0,
+        id: parameter ? 'parameter' : 'value', parity: k.some(Boolean) ? -1 : 1, slope: 1, bound: norm(k) + RADIUS }
+    }
     if (n.type === 'tuple' && n.items.length === 2) {
       const p = n.items.map(literal)
       return p.every(x => x !== null) ? constant(p) : null
@@ -84,10 +97,11 @@ function seriesModel(node) {
     if (ANALYTIC.has(n.name) && n.args.length === 1) {
       // 内部の定数が厳密に 0 の場合だけ、超越関数の値と導関数 (0/1) が厳密に求まる。
       if (a.k.some(Boolean) || a.bound > 0.5) return null
-      const [op, derivative, value] = ANALYTIC.get(n.name), linear = norm(a.a) + a.r * RADIUS
+      const [op, derivative, value] = ANALYTIC.get(n.name), linear = a.slope + a.r * RADIUS
       // 単位円内の二階導関数の上界は e<3。固定小数点の級数打ち切りも別に覆う。
-      return make([value, 0], a.a.map(x => x * derivative), derivative * a.r + 1.5 * linear * linear,
-        4 * a.q + 4096, op + '(' + a.id + ')', op === 'bcos' ? (a.parity < 0 ? -1 : 0) : value === 0 ? a.parity : a.parity === 0 ? 0 : -1)
+      const evaluate = centers && value ? op + 'm1' : op
+      return make([value, 0], a.a.map(x => x * derivative), a.b.map(x => x * derivative), derivative * a.r + 1.5 * linear * linear,
+        4 * a.q + 4096, evaluate + '(' + a.id + ')', op === 'bcos' ? (a.parity < 0 ? -1 : 0) : value === 0 ? a.parity : a.parity === 0 ? 0 : -1)
     }
     if (n.args.length !== 2) return null
     const b = visit(n.args[1])
@@ -95,13 +109,13 @@ function seriesModel(node) {
     if (n.name === 'complexMultiply') return product(a, b)
     if (n.name === 'complexAdd' || n.name === 'complexSubtract') {
       const sign = n.name === 'complexAdd' ? 1 : -1
-      return make(add(a.k, b.k, sign), add(a.a, b.a, sign), a.r + b.r, a.q + b.q,
-        'badd(' + a.id + ',' + b.id + ',' + sign + '.0)', a.parity === b.parity ? a.parity : -1)
+      return make(add(a.k, b.k, sign), add(a.a, b.a, sign), add(a.b, b.b, sign), a.r + b.r, a.q + b.q,
+        (centers ? 'bcadd(' : 'badd(') + a.id + ',' + b.id + ',' + sign + '.0)', a.parity === b.parity ? a.parity : -1)
     }
     return null
   }
   const a = visit(node)
-  if (!a || a.k.some(Boolean) || norm(a.a) <= 1.01 || !(a.r > 0)) return null
+  if (!a || a.k.some((v, i) => v !== (centers?.[0][i] ?? 0)) || norm(a.a) <= 1.01 || !(a.r > 0)) return null
   return { ...a, code: code.join('\n') }
 }
 
@@ -130,6 +144,23 @@ export function getBuddhabrotAnalyticModel(formula) {
     }
   }
   return null
+}
+
+// ちょうど固定点である B と C を用い、F(B+δz,C+δc)-B を直接評価する。
+export function getBuddhabrotCenteredAnalyticModel(formula, centers) {
+  const { seed, step } = getParsedIteration(formula)
+  if (seed !== undefined || step.length > 4096 || !centers.every(coefOk)) return null
+  const model = seriesModel(parseExprFromString(step), centers)
+  if (!model) return null
+  const [r, i] = model.a, [s, j] = model.b
+  return {
+    centered: true,
+    rows: [[r, -i, s, -j], [i, r, j, s]],
+    cubicRemainder: model.parity === 1,
+    remainder: model.r * 1.00002 / (model.parity === 1 ? RADIUS : 1),
+    roundingBits: Math.ceil(Math.log2(Math.max(1, model.q))),
+    code: 'fn model(value:Ball,parameter:Ball)->Ball{\n' + model.code + '\nreturn ' + model.id + ';\n}',
+  }
 }
 
 // sin/cos の WGSL 組み込みの絶対誤差では、ほぼ原点からの反復を十分に確定できない。
@@ -190,4 +221,23 @@ fn bexp(a:Ball)->Ball {
   let m=ex(a.z.x); let s=sc(a.z.y);
   return Ball(m*s.yx,(a.r*ex(a.z.x+a.r)*1.00002+1.2e-5*m+1e-26)*1.00002);
 }
+// 精度を保証できない大きな中間値を、それ以降の演算がオーバーフローする前に棄却する。
+fn safeBall(a:Ball)->bool {
+  return max(max(abs(a.z.x),abs(a.z.y)),a.r)<=1e8;
+}
+fn bcadd(a:Ball,b:Ball,sign:f32)->Ball {
+  if(!safeBall(a)||!safeBall(b)){return Ball(vec2f(0),1e20);}
+  return badd(a,b,sign);
+}
+fn bcmul(a:Ball,b:Ball)->Ball {
+  if(!safeBall(a)||!safeBall(b)){return Ball(vec2f(0),1e20);}
+  return bmul(a,b);
+}
+
+fn bcosm1(a:Ball)->Ball {
+  if(!(max(abs(a.z.x),abs(a.z.y))+a.r<=8.0)){return Ball(vec2f(0),1e20);}
+  let sine=bsin(Ball(a.z*0.5,a.r*0.5+1e-28));
+  return bmul(Ball(vec2f(-2.0,0),0),bmul(sine,sine));
+}
+fn bexpm1(a:Ball)->Ball { return badd(bexp(a),Ball(vec2f(1.0,0),0),-1.0); }
 `

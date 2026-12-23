@@ -254,20 +254,22 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     if(n!=0u||p.julia!=0u){count++;}
     if(n==p.maxIter){break;}
     ${analytic ? `
-    let extent=length(z)+error;
+    let extent=${analytic.centered ? 'max(length(z)+error,length(c)+inputError)' : 'length(z)+error'};
     let magnitudeScale=pow2(clamp(e,-64,32));
     if(e<=0 && extent*magnitudeScale<=0.001){
       // 捨てる非線形部分の絶対幅を仮数へ変換し、丸め・固定小数点側の誤差と合成する。
       let terms=vec4f(z,c);
       let extra=p.anchor.z*extent*extent*magnitudeScale${analytic.cubicRemainder ? '*extent*magnitudeScale' : ''};
       let cpu=pow2(clamp(i32(p.anchor.w)-e,-90,-18));
-      let rounding=1.2e-6*(p.aNorm*length(z)+length(c))+2e-9;
-      error=(p.aNorm*error+inputError+rounding+extra+cpu)*1.00002;
+      let rounding=1.2e-6*(p.aNorm*length(z)+${analytic.centered ? 'p.bNorm*' : ''}length(c))+2e-9;
+      error=(p.aNorm*error+${analytic.centered ? 'p.bNorm*' : ''}inputError+rounding+extra+cpu)*1.00002;
       z=vec2f(dot(p.row0,terms),dot(p.row1,terms));
     }else{
       if(e>32||e< -24){return;}
-      let value=model(Ball(z*magnitudeScale,error*magnitudeScale));
-      let next=badd(value,Ball(c*magnitudeScale,inputError*magnitudeScale),1.0);
+      let state=Ball(z*magnitudeScale,error*magnitudeScale);
+      let parameter=Ball(c*magnitudeScale,inputError*magnitudeScale);
+      let next=${analytic.centered ? 'model(state,parameter)' : 'badd(model(state),parameter,1.0)'};
+      ${analytic.centered ? 'if(!safeBall(next)){return;}' : ''}
       let normalizer=pow2(-e);
       z=next.z*normalizer;
       error=(next.r+1e-25)*normalizer;
