@@ -45,8 +45,7 @@ html.embedded-mode .site-header,
 html.embedded-mode #settings,
 html.embedded-mode #menu-toggle,
 html.embedded-mode #fullscreen,
-html.embedded-mode #progress-canvas,
-html.embedded-mode #julia-progress-canvas {
+html.embedded-mode .render-indicator {
   display: none !important;
 }
 
@@ -122,11 +121,96 @@ html.embedded-mode #mandelbrot-canvas {
   touch-action: none;
 }
 
-#progress-canvas {
+.render-indicator {
   position: absolute;
-  top: 5px;
-  left: 5px;
-  z-index: 1;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-inline-size: calc(100% - 16px);
+  padding: 5px 8px;
+  border: 1px solid #818b98;
+  border-radius: 6px;
+  background-color: #171d26;
+  color: #f4f7fb;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.render-indicator-label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.render-indicator[hidden] {
+  display: none;
+}
+
+.render-indicator-mark {
+  flex: 0 0 auto;
+  inline-size: 13px;
+  block-size: 13px;
+  border: 2px solid #556779;
+  border-inline-start-color: #9bdaff;
+  border-radius: 50%;
+  animation: render-indicator-spin 900ms linear infinite;
+}
+
+.render-indicator[aria-valuenow] .render-indicator-mark {
+  inline-size: 28px;
+  block-size: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: #556779;
+  animation: none;
+  overflow: hidden;
+}
+
+.render-indicator[aria-valuenow] .render-indicator-mark::before {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: #9bdaff;
+  transform: scaleX(var(--render-fraction));
+  transform-origin: left;
+  content: "";
+}
+
+@keyframes render-indicator-spin {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .render-indicator-mark {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .render-indicator {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .render-indicator-mark, .render-indicator[aria-valuenow] .render-indicator-mark {
+    border-color: GrayText;
+    border-inline-start-color: Highlight;
+    background-color: Canvas;
+  }
+
+  .render-indicator[aria-valuenow] .render-indicator-mark {
+    outline: 1px solid GrayText;
+  }
+
+  .render-indicator[aria-valuenow] .render-indicator-mark::before {
+    background: Highlight;
+  }
 }
 
 #coordinate-grid-canvas,
@@ -1844,13 +1928,6 @@ html.embedded-mode #mandelbrot.julia-mode {
   width: 100%;
   height: 100%;
   touch-action: none;
-}
-
-#julia-progress-canvas {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  z-index: 1;
 }
 
 /* ============================================================

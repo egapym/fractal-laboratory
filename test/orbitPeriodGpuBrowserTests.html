@@ -74,7 +74,20 @@ try {
       return { worker, release: () => { leased = false; released++; onRelease?.() } }
     }
     const own = await renderOrbitPeriodWebGPU(device, refinementTask)
-    const borrowed = await renderOrbitPeriodWebGPU(device, refinementTask, () => false, borrowWorker)
+    const progress = []
+    const borrowed = await renderOrbitPeriodWebGPU(device, refinementTask, () => false, borrowWorker,
+      (phase, done, total) => progress.push({ phase, done, total }))
+    for (const phase of ['gpuRows', 'correction']) {
+      const counts = progress.filter((event) => event.phase === phase)
+      if (!counts.length || counts.at(-1).done !== counts.at(-1).total ||
+          counts.some(({ done, total }, index) => done > total || total !== counts[0].total ||
+            (index > 0 && done <= counts[index - 1].done))) {
+        throw new Error('Invalid completed Orbit Period work: ' + JSON.stringify(progress))
+      }
+    }
+    if (progress.findIndex((event) => event.phase === 'correction') <= progress.findLastIndex((event) => event.phase === 'gpuRows')) {
+      throw new Error('CPU correction was announced before its total was known')
+    }
     if (released !== 1 || differentPixels(own.rgba, borrowed.rgba, 4) || differentPixels(own.orbitPeriods, borrowed.orbitPeriods)) {
       throw new Error('Reusing a Worker changed the Orbit Period output')
     }

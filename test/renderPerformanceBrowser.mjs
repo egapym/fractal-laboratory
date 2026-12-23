@@ -743,7 +743,10 @@ async function createRenderer(variant, spec, settings, device) {
       usesGpu,
       async render() {
         const frame = frameAt(trial++)
-        const result = usesGpu ? await gpu(device, frame, () => false, !spec.fullOrbit)
+        const result = usesGpu
+          ? spec.route
+            ? await gpu(device, frame, () => false, !spec.fullOrbit)
+            : await gpu(device, frame, () => false)
           : await cpu.process(spec.directOnly ? { ...frame, directOnly: true } : frame)
         const channel = spec.route === 'period' ? 'orbitPeriods' : spec.route === 'trap' ? 'otData' : 'values'
         if (result?.[channel]?.length !== width * height) throw new Error('Missing deep render channel: ' + channel)

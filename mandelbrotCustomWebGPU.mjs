@@ -178,7 +178,7 @@ export class MandelbrotCustomWebGPU {
     return this.currentTask !== this.newTask
   }
 
-  async process(task) {
+  async process(task, onProgress) {
     this.newTask = task.jobToken
     await this.running
     if (task.jobToken !== this.newTask) {
@@ -191,16 +191,19 @@ export class MandelbrotCustomWebGPU {
     const w = task.w
     const h = task.h
 
-    this.running = this.calculate(w, h, task)
+    this.running = this.calculate(w, h, task, onProgress)
     await this.running
   }
 
-  async calculate(w, h, task) {
+  async calculate(w, h, task, onProgress) {
     const deepOrbit = canUseDeepOrbits(task)
     if (deepOrbit || needsCustomDeepZoom(task, true)) {
       try {
-        const render = deepOrbit ? renderDeepOrbits : renderCustomDeepGpu
-        const result = await render(await this.devicePromise, task, () => this.shouldStop())
+        const device = await this.devicePromise
+        const stopped = () => this.shouldStop()
+        const result = deepOrbit
+          ? await renderDeepOrbits(device, task, stopped, true, onProgress)
+          : await renderCustomDeepGpu(device, task, stopped, onProgress)
         if (!this.shouldStop() && result) {
           this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
         }
@@ -223,7 +226,7 @@ export class MandelbrotCustomWebGPU {
           }
           return null
         }
-        const result = await renderOrbitPeriodWebGPU(await this.devicePromise, task, stopped, borrowWorker)
+        const result = await renderOrbitPeriodWebGPU(await this.devicePromise, task, stopped, borrowWorker, onProgress)
         if (result && !stopped()) {
           this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
         }

@@ -230,7 +230,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   return pipeline
 }
 
-export async function renderCustomDeepGpu(device, task, stopped) {
+export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   const deep = new CustomDeepZoom(task, stopped, true, undefined, true)
   const reference = deep.insideReference ?? deep.references[0]
   if (stopped()) return null
@@ -402,6 +402,7 @@ export async function renderCustomDeepGpu(device, task, stopped) {
           signs.set(tile.signs, w * y)
           if (smooth) smooth.set(tile.smooth, w * y)
         }
+        onProgress?.('pixels', (y + height) * w, w * h)
         continue
       }
       // 未確定画素だけ別の参照軌道で再投入する。既に確定した画素は保持する。
@@ -525,6 +526,8 @@ export async function renderCustomDeepGpu(device, task, stopped) {
         }
         break
       }
+      // 未確定画素は再投入または CPU 補完まで数えない。
+      onProgress?.('pixels', (y + height) * w, w * h)
       if ((indices || activeFixed?.checked) && y + rows < h) {
         activeFixed = null
         pipeline = primary

@@ -530,7 +530,7 @@ export function canRenderOrbitPeriodWebGPU({ escapeRadius, max_iter: maxIter, re
   )
 }
 
-export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => false, borrowWorker = () => null) {
+export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => false, borrowWorker = () => null, onProgress) {
   if (!device) throw new Error('WebGPU device unavailable')
   if (shouldStop()) return null
   const isJulia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
@@ -630,6 +630,14 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     tilesPerReadback > 1 && rows * 3 < h && (navigator.hardwareConcurrency || 4) >= 4
   const workerLimit = Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2))
   let early = null, refinedRows = 0, cancelRefinement = false
+  let correctionTotal = 0, correctionDone = 0, correctionTotalKnown = false
+  const publishCorrection = () => {
+    if (correctionTotalKnown && correctionTotal > 0) onProgress?.('correction', correctionDone, correctionTotal)
+  }
+  const countCorrection = onProgress && ((amount) => {
+    correctionDone += amount
+    publishCorrection()
+  })
   const refine = (start, end, workers) => {
     const marks = new Uint32Array(end - start)
     let needsCpu = 0
@@ -646,9 +654,11 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
       marks[y - start] = marked
       needsCpu += marked
     }
+    correctionTotal += needsCpu
+    // コールバックは Worker に転送する task に入れない。
     return needsCpu ? refineOnCpu({ ...task, h: end - start, yOffset: task.yOffset + start },
       rgba.subarray(start * w * 4, end * w * 4), orbitPeriods?.subarray(start * w, end * w),
-      marks, needsCpu, () => cancelRefinement || shouldStop(), borrowWorker, workers) : null
+      marks, needsCpu, () => cancelRefinement || shouldStop(), borrowWorker, workers, countCorrection) : null
   }
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
@@ -727,6 +737,8 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
         early = refine(0, count, workerLimit)?.then(() => null, (error) => error)
       }
       y += count
+      // 対称コピーを除いた、実際に投入して読み戻す行数で示す。
+      if (onProgress && !shouldStop()) onProgress('gpuRows', y, renderHeight)
     }
   } catch (error) {
     cancelRefinement = true
@@ -760,6 +772,8 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   if (orbitPeriods || variant !== 'mandelbrot') {
     try {
       const tail = refine(refinedRows, h, early ? Math.max(1, (navigator.hardwareConcurrency || 4) - workerLimit) : undefined)
+      correctionTotalKnown = true
+      publishCorrection()
       if ((tail && !(await tail)) || shouldStop()) return null
       const error = await early
       if (error) throw error
@@ -841,7 +855,10 @@ function writeFloat(target, offset, value) {
   target[offset] = value
 }
 
-async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop, borrowWorker, limit = navigator.hardwareConcurrency || 4) {
+async function refineOnCpu(
+  task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop, borrowWorker, limit = navigator.hardwareConcurrency || 4,
+  onProgress,
+) {
   const { w, h } = task
   const samples = Math.max(1, task.supersampling || 1)
   // GPU で短周期を除いた後の画素は長い反復が多いため、少数でもワーカーに分散する。
@@ -916,6 +933,11 @@ async function refineOnCpu(task, rgba, orbitPeriods, markedRows, markedPixels, s
           if (stopped || shouldStop()) return
           rgba.set(answer.rgba, first * w * 4)
           if (orbitPeriods) orbitPeriods.set(answer.orbitPeriods, first * w)
+          if (onProgress) {
+            let corrected = 0
+            for (let y = first; y < end; y++) corrected += markedRows[y]
+            if (corrected) onProgress(corrected)
+          }
         }
       } finally {
         // 中断後も、実行中のタスクが応答するまでは借りたワーカーを通常描画へ返さない。

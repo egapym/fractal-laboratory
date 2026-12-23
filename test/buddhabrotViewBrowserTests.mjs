@@ -197,7 +197,7 @@ try {
       doc.getElementById('buddha-render').click()
       await waitFor(() => view.checked && !view.disabled && hasColoredPixels(canvas),
         `First Buddhabrot render after View OFF and ${gesture} did not present and complete`)
-      if (doc.getElementById('progress-canvas').style.display !== 'none') {
+      if (!doc.getElementById('render-indicator').hidden) {
         throw new Error(`Buddhabrot progress remained visible after ${gesture} and Render`)
       }
       passed.push(`PASS: GPU ${gpu ? 'ON' : 'OFF'}, View OFF then ${gesture}: first Render completes with colored pixels`)

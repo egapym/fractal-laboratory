@@ -291,7 +291,7 @@ export async function createOrbitBatch(
   }
 }
 
-export async function renderDeepOrbits(device, task, stopped, allowCompact = true) {
+export async function renderDeepOrbits(device, task, stopped, allowCompact = true, onProgress) {
   const deep = new CustomDeepZoom({ ...task, periodRotation: null, trapSpec: null, recordOrbit: true }, stopped, true)
   const ref = deep.references[0]
   const period = task.periodRotation != null
@@ -382,7 +382,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
       let needsCpu = 0
       for (let i = 0; i < count; i++) if (!data.valid(i)) needsCpu++
       if (compact) {
-        if (needsCpu) return renderDeepOrbits(device, task, stopped, false)
+        if (needsCpu) return renderDeepOrbits(device, task, stopped, false, onProgress)
         if (bitmapVisit) {
           const [re, im] = ref.orbit[bitmapVisit]
           let i = 0
@@ -461,7 +461,9 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
         }
         out.otData.set(renderer.deepTraps(tile, deep, replay, y, left), start)
       }
+      // 省転送版は残りを検証できず全体を再試行することがあるため、途中率は出さない。
       start += width * height
+      onProgress?.('pixels', start, w * h)
     }
     if (visit) {
       if (!bitmapVisit) {

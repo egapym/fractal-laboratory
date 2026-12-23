@@ -1281,7 +1281,6 @@ class Mandelbrot {
     if (task.viewRevision !== this.viewRevision) {
       return // 表示位置が変わった後に完了した古い結果は無視する
     }
-    this.progress.update()
     if (answer.stats) {
       this.stats.highPrecisionCalculations += answer.stats.highPrecisionCalculations
       this.stats.lowPrecisionMisses += answer.stats.lowPrecisionMisses
@@ -1353,6 +1352,7 @@ class Mandelbrot {
     }
 
     this.tasksLeft--
+    this.progress.update()
     if (this.tasksLeft === 0) {
       // CPU は前段の画素を再利用するため、Julia 解除時は全段を最後にまとめて重ねる。
       if (!this.finalFrameOnly || offscreen.last) {
@@ -1378,7 +1378,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h, {
+    this.progress.start(null, {
       backend: 'WebGPU', startedAt: this.jobStartTime, canvasInteractionAt: this.canvasInteractionAt,
     })
     const frameTopLeft = this.canvas2complex(0, 0)
@@ -1442,7 +1442,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h, {
+    this.progress.start(null, {
       backend: 'WebGPU', startedAt: this.jobStartTime, canvasInteractionAt: this.canvasInteractionAt,
     })
     const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}`
@@ -1481,7 +1481,7 @@ class Mandelbrot {
       readEscapeZ: false,
     }
     this.activeGpuViewRevision = task.viewRevision
-    this.mandelbrotGpu.process(task)
+    this.mandelbrotGpu.process(task, gpuProgressReporter(this, task))
   }
 
   startNextCustomGpuJob(resetCaches, periodRotation = null) {
@@ -1497,7 +1497,7 @@ class Mandelbrot {
     const w = screen.buffer.width
     const h = screen.buffer.height
 
-    this.progress.start(w * h, {
+    this.progress.start(null, {
       backend: 'WebGPU', startedAt: this.jobStartTime, canvasInteractionAt: this.canvasInteractionAt,
     })
     // 先行計算していた paramHash は廃止済み
@@ -1549,7 +1549,7 @@ class Mandelbrot {
       convergenceSupersampling: this._convergenceSupersampling,
     }
     this.activeGpuViewRevision = task.viewRevision
-    this.mandelbrotCustomGpu.process(task)
+    this.mandelbrotCustomGpu.process(task, gpuProgressReporter(this, task))
   }
 
   onGpuResult(_answer) {
@@ -1590,7 +1590,7 @@ class Mandelbrot {
 
     if (answer.error) {
       console.error('GPU rendering error:', answer.error)
-      this.progress.finish()
+      this.progress.finish({ showRenderTime: false })
       return
     }
 
@@ -1598,18 +1598,10 @@ class Mandelbrot {
     if (!iterationFunctionHasError) setIterationFunctionLabelError(false)
 
     const screen = this.activeGpuScreen || this.offscreens[this.offscreens.length - 1]
-    if (this.finalFrameOnly && !answer.isFinished) {
-      this.progress.update(Math.round((this.progress.tasks - this.progress.done) / 2))
-      return
-    }
+    if (this.finalFrameOnly && !answer.isFinished) return
     if (answer.rgba) {
       screen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
-      if (answer.isFinished) {
-        this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
-      } else {
-        const progress = Math.round((this.progress.tasks - this.progress.done) / 2)
-        this.progress.update(progress)
-      }
+      if (answer.isFinished) this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
       if (
         !this.permalinkUpdated &&
         (answer.isFinished || Date.now() > this.jobStartTime + ANIMATION_CONSTANTS.REDRAW_COOLDOWN)
@@ -1639,14 +1631,7 @@ class Mandelbrot {
 
     // 配色とメインキャンバスへの転送も描画時間に含める。
     screen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
-    if (answer.isFinished) {
-      // 完了時は進捗を確実に 100% にする
-      this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
-    } else {
-      // 中間更新では残り作業の半分を目安に進捗を進める
-      const progress = Math.round((this.progress.tasks - this.progress.done) / 2)
-      this.progress.update(progress)
-    }
+    if (answer.isFinished) this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
 
     reapplyPendingInteractiveTransform()
 
@@ -2068,7 +2053,7 @@ class JuliaRenderer {
     const h = screen.buffer.height
     this.jobLevel = this.offscreens.length - 1
 
-    if (this.progress) this.progress.start(w * h, { canvasInteractionAt: this.canvasInteractionAt })
+    if (this.progress) this.progress.start(null, { backend: 'WebGPU', canvasInteractionAt: this.canvasInteractionAt })
     const frameTopLeft = this.canvas2complex(0, 0)
     const roundup = (value) => Math.ceil(value / screen.scale) * screen.scale
     const frameBottomRight = this.canvas2complex(roundup(this.width), roundup(this.height))
@@ -2128,7 +2113,7 @@ class JuliaRenderer {
     const h = screen.buffer.height
     this.jobLevel = this.offscreens.length - 1
 
-    if (this.progress) this.progress.start(w * h, { canvasInteractionAt: this.canvasInteractionAt })
+    if (this.progress) this.progress.start(null, { backend: 'WebGPU', canvasInteractionAt: this.canvasInteractionAt })
 
     const frameTopLeft = this.canvas2complex(0, 0)
     const roundup = (v) => Math.ceil(v / screen.scale) * screen.scale
@@ -2172,7 +2157,7 @@ class JuliaRenderer {
       readEscapeZ: isConvergenceIteration(this.iterationFunction),
       convergenceSupersampling: this._convergenceSupersampling,
     }
-    this.juliaGpu.process(task)
+    this.juliaGpu.process(task, gpuProgressReporter(this, task))
   }
 
   onResult(answer) {
@@ -2245,11 +2230,8 @@ class JuliaRenderer {
     if (!offscreen) return
 
     if (answer.rgba) {
-      if (this.progress) {
-        if (answer.isFinished) this.progress.finish()
-        else this.progress.update(Math.round((this.progress.tasks - this.progress.done) / 2))
-      }
       offscreen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
+      if (answer.isFinished) this.progress?.finish()
       return
     }
 
@@ -2260,12 +2242,8 @@ class JuliaRenderer {
     if (answer.zimag) offscreen.zimag.set(answer.zimag)
     if (answer.otData) offscreen.otData.set(answer.otData)
 
-    if (this.progress) {
-      if (answer.isFinished) this.progress.finish()
-      else this.progress.update(Math.round((this.progress.tasks - this.progress.done) / 2))
-    }
-
     offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
+    if (answer.isFinished) this.progress?.finish()
   }
 
   async render({ canvasInteractionAt } = {}) {
@@ -2406,64 +2384,92 @@ class Offscreen {
   }
 }
 
+const RENDER_PROGRESS_LABELS = {
+  rendering: 'Rendering…',
+  tiles: 'CPU tiles',
+  pixels: 'Calculated pixels',
+  gpuRows: 'GPU rows',
+  correction: 'CPU refinement',
+  samples: 'Sample attempts',
+  presenting: 'Preparing image…',
+}
+
+function gpuProgressReporter(renderer, task) {
+  return (stage, done, total) => {
+    if (task.jobToken !== renderer.jobToken ||
+        (task.viewRevision != null && task.viewRevision !== renderer.viewRevision)) return
+    renderer.progress?.report(stage, done, total)
+  }
+}
+
 class ProgressMonitor {
-  constructor(canvas, timeElementId = 'renderTimeValue') {
-    this.canvas = canvas
+  constructor(indicator, timeElementId = 'renderTimeValue') {
+    this.indicator = indicator
+    this.label = indicator.querySelector('.render-indicator-label')
+    this.canvasName = indicator.getAttribute('aria-label')
     this.timeElementId = timeElementId
     this.activeTimeElementId = timeElementId
-    this.ctx = canvas.getContext('2d')
-    this.ctx.fillStyle = 'black'
-    this.ctx.fillRect(0, 0, canvas.width, canvas.height)
-    this.tasks = 0
-    this.done = 0
-    this.lastUpdate = 0
-    this.startTime = 0
-    this.finishedAt = null
-    this.completed = false
-    this.visible = false
     this.lastHiddenAt = Number.NEGATIVE_INFINITY
+    this.finishedAt = null
+    this.completed = true
     this.showTimer = null
     this.finishTimer = null
-    this.canvas.style.display = 'none'
   }
 
   start(tasks, {
     timeElementId = this.timeElementId, backend = 'CPU', continuous = false, startedAt, canvasInteractionAt,
+    stage = tasks == null ? 'rendering' : 'tiles',
   } = {}) {
+    const sameInteraction = canvasInteractionAt != null && canvasInteractionAt === this.canvasInteractionAt &&
+      !this.canvasStatusSuperseded
     this._cancelPendingStatus()
+    if (canvasInteractionAt != null && !sameInteraction && !this.indicator.hidden) this._hide()
     this.continuous = continuous
     this.backend = backend
     this.canvasInteractionAt = canvasInteractionAt
     this.canvasStatusSuperseded = false
     if (timeElementId) ProgressMonitor.statusOwner = this
     this.activeTimeElementId = timeElementId
+    this.stage = stage
     this.tasks = tasks
     this.done = 0
     this.completed = false
-    this.lastUpdate = Date.now()
-    this.startTime = startedAt ?? this.lastUpdate
+    this.startTime = startedAt ?? Date.now()
     this.finishedAt = null
 
-    if (canvasInteractionAt != null) {
-      // 素早く終わる操作では円・パーセントとも描かず、直前の描画時間を残す。
-      if (this.visible) this._hide()
-      this._clearProgressText()
-      const el = timeElementId && document.getElementById(timeElementId)
-      if (el?.textContent && el.style.visibility === 'hidden') el.style.visibility = 'visible'
+    this._clearProgressText()
+    if (continuous) {
+      // 上限のない標本数は既存の Samples 表示だけを更新する。
+      this._hide()
+      this._showBackend()
+    } else {
+      if (canvasInteractionAt != null) this._showPreviousRenderTime()
+      else this._hidePreviousRenderTime()
       this._showWithCooldown()
-      return
     }
-
-    this._beginStatusDisplay()
-    this._draw(0)
-    this._showWithCooldown()
   }
 
-  _beginStatusDisplay() {
+  _showBackend() {
+    if (ProgressMonitor.statusOwner !== this) return
+    const badge = document.getElementById('render-backend')
+    if (badge.textContent !== this.backend) badge.textContent = this.backend
+  }
+
+  setBackend(backend) {
+    this.backend = backend
+    if (this.continuous || !this.indicator.hidden) this._showBackend()
+  }
+
+  _hidePreviousRenderTime() {
     if (!this.activeTimeElementId || ProgressMonitor.statusOwner !== this) return
-    document.getElementById('render-backend').textContent = this.backend
     const el = document.getElementById(this.activeTimeElementId)
-    if (el) el.style.visibility = 'hidden'
+    if (el && el.style.visibility !== 'hidden') el.style.visibility = 'hidden'
+  }
+
+  _showPreviousRenderTime() {
+    if (!this.activeTimeElementId || ProgressMonitor.statusOwner !== this) return
+    const el = document.getElementById(this.activeTimeElementId)
+    if (el?.textContent && el.style.visibility === 'hidden') el.style.visibility = 'visible'
   }
 
   _clearProgressText() {
@@ -2473,42 +2479,42 @@ class ProgressMonitor {
   }
 
   update(amount = 1) {
-    this.done = Math.min(this.done + amount, this.tasks)
-    const now = Date.now()
-    if (now - this.lastUpdate > PROGRESS_INDICATOR_CONSTANTS.UPDATE_INTERVAL_MS) {
-      const percent = (this.done / this.tasks) * 100
-      // console.log(`Rendering ${percent.toFixed(0)}%`)
-      this.lastUpdate = now
-      this._draw(percent)
+    if (amount > 0 && this.tasks > 0 && this.done < this.tasks) {
+      this.report(this.stage, this.done + amount, this.tasks)
     }
-    if (this.done === this.tasks && !this.completed) {
-      this.completed = true
-      this._draw(100)
+  }
+
+  report(stage, done = 0, total = null) {
+    if (this.completed || this.continuous || this.canvasStatusSuperseded) return
+    const phaseChanged = this.stage !== stage
+    const next = total > 0 ? Math.min(done, total) : 0
+    if (!phaseChanged && next <= this.done) return
+    this.stage = stage
+    this.tasks = total
+    this.done = next
+    if (this.indicator.hidden) return
+    const now = Date.now()
+    if (phaseChanged || next === total || now - this.lastUpdate >= PROGRESS_INDICATOR_CONSTANTS.UPDATE_INTERVAL_MS) {
+      this._draw(now)
     }
   }
 
   finish(options = {}) {
-    this.done = this.tasks
     this._cancelPendingStatus()
-    if (!this.completed) {
-      this.completed = true
-      this._draw(100)
-    }
-    // 表示を遅らせても、描画時間には表示を待った時間を加えない。
-    // Buddhabrot などから繰り返し呼ばれても、完了時刻は最初の finish() で固定する。
+    this.completed = true
+    // 表示を待った時間は含めない。停止／完了が重複しても最初の時刻を使う。
     if (this.finishedAt === null) this.finishedAt = Date.now()
     this._hide()
     if (ProgressMonitor.statusOwner !== this) return
-    this._clearProgressText()
 
     if (options.showRenderTime === false || this.canvasStatusSuperseded || !this.activeTimeElementId) {
+      this._showPreviousRenderTime()
       ProgressMonitor.statusOwner = null
       return
     }
 
     const publish = () => {
       this.finishTimer = null
-      // 待機中に別のキャンバスや Buddhabrot が表示を引き継ぐことがある。
       if (ProgressMonitor.statusOwner !== this) return
       const el = document.getElementById(this.activeTimeElementId)
       if (el) {
@@ -2516,10 +2522,7 @@ class ProgressMonitor {
         if (el.textContent !== time) el.textContent = time
         if (el.style.visibility !== 'visible') el.style.visibility = 'visible'
       }
-      if (this.canvasInteractionAt != null) {
-        const backend = document.getElementById('render-backend')
-        if (backend.textContent !== this.backend) backend.textContent = this.backend
-      }
+      this._showBackend()
       ProgressMonitor.statusOwner = null
     }
     const wait = this.canvasInteractionAt == null
@@ -2530,82 +2533,76 @@ class ProgressMonitor {
   }
 
   supersedeCanvasStatus() {
-    // GPU の次の描画がまだ予約中でも、ひとつ前の操作の表示はもう出さない。
     if (this.canvasInteractionAt == null) return
     this.canvasStatusSuperseded = true
     this._cancelPendingStatus()
+    if (!this.indicator.hidden) this._hide()
+    this._showPreviousRenderTime()
   }
 
-  _draw(percentage) {
-    if (this.canvasInteractionAt != null && (!this.visible || this.canvasStatusSuperseded)) return
-    if (ProgressMonitor.statusOwner === this) {
-      document.getElementById('render-progress').textContent = this.continuous ? '∞' : `${Math.floor(percentage)}%`
+  _draw(now = Date.now()) {
+    const measured = this.tasks > 0
+    const phase = measured && this.done === this.tasks ? 'presenting' : this.stage
+    const stageLabel = t(RENDER_PROGRESS_LABELS[phase])
+    const percent = measured && this.done < this.tasks ? Math.floor((100 * this.done) / this.tasks) : null
+    const text = percent == null ? stageLabel : t('{stage} {progress}%', { stage: stageLabel, progress: percent })
+    this.lastUpdate = now
+    // ライブリージョンにしない。同じ整数値で DOM を更新しない。
+    if (this.phaseLabel !== phase) {
+      this.indicator.setAttribute('aria-label', t('{canvas}: {stage}', { canvas: t(this.canvasName), stage: stageLabel }))
+      this.phaseLabel = phase
     }
-    // 透明背景の上に、白円と赤い進捗扇形を描く
-    const ctx = this.ctx
-    const width = this.canvas.width
-    const height = this.canvas.height
-    const radius = Math.min(width, height) / 2
-    const centerX = width / 2
-    const centerY = height / 2
-    ctx.clearRect(0, 0, width, height)
-    ctx.fillStyle = 'white'
-    ctx.beginPath()
-    ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI)
-    ctx.fill()
-    ctx.fillStyle = 'red'
-    ctx.beginPath()
-    ctx.arc(centerX, centerY, radius, 0, (1 - percentage / 100) * 2 * Math.PI)
-    ctx.lineTo(centerX, centerY)
-    ctx.fill()
+    if (this.percent !== percent) {
+      if (percent == null) this.indicator.removeAttribute('aria-valuenow')
+      else {
+        this.indicator.setAttribute('aria-valuenow', percent)
+        this.indicator.style.setProperty('--render-fraction', percent / 100)
+      }
+      this.percent = percent
+    }
+    if (this.label.textContent !== text) this.label.textContent = text
+    if (ProgressMonitor.statusOwner === this) {
+      const status = document.getElementById('render-progress')
+      if (status.textContent !== text) status.textContent = text
+    }
   }
 
   _showWithCooldown() {
-    if (this.visible) {
-      this._show()
-      return
-    }
-
-    // 浅い操作では、最後に円を隠した時刻と直近の入力時刻のうち新しい方から同じ待機時間を取る。
+    // 浅い操作では最後に隠した時刻と直近の入力のうち新しい方から 500ms 待つ。
     const hiddenSince = Math.max(this.lastHiddenAt, this.canvasInteractionAt ?? Number.NEGATIVE_INFINITY)
     const wait = PROGRESS_INDICATOR_CONSTANTS.MIN_HIDDEN_INTERVAL_MS - (Date.now() - hiddenSince)
-    if (wait <= 0 && this.canvasInteractionAt == null) {
+    if (!this.indicator.hidden || (wait <= 0 && this.canvasInteractionAt == null)) {
       this._show()
       return
     }
 
     this.showTimer = window.setTimeout(() => {
       this.showTimer = null
-      if (this.completed || this.done >= this.tasks || this.canvasStatusSuperseded) return
-      this._show()
+      if (!this.completed && !this.canvasStatusSuperseded) this._show()
     }, Math.max(0, wait))
   }
 
   _show() {
-    if (this.canvasInteractionAt != null) this._beginStatusDisplay()
-    this.visible = true
-    const percent = this.tasks > 0 ? (this.done / this.tasks) * 100 : 0
-    this._draw(percent)
-    this.canvas.style.display = 'block'
+    this._hidePreviousRenderTime()
+    this._showBackend()
+    this._draw()
+    if (this.indicator.hidden) this.indicator.hidden = false
   }
 
   _hide() {
-    this.canvas.style.display = 'none'
-    this.visible = false
+    if (!this.indicator.hidden) this.indicator.hidden = true
     this.lastHiddenAt = Date.now()
+    this._clearProgressText()
   }
 
   _cancelPendingStatus() {
-    this._cancelPendingShow()
-    if (this.finishTimer == null) return
-    window.clearTimeout(this.finishTimer)
-    this.finishTimer = null
-  }
-
-  _cancelPendingShow() {
     if (this.showTimer != null) {
       window.clearTimeout(this.showTimer)
       this.showTimer = null
+    }
+    if (this.finishTimer != null) {
+      window.clearTimeout(this.finishTimer)
+      this.finishTimer = null
     }
   }
 }
@@ -2894,7 +2891,7 @@ function normalizeFractalTypeParams(params = {}) {
 }
 
 const canvasElement = document.getElementById('mandelbrot-canvas')
-const progressElement = document.getElementById('progress-canvas')
+const progressElement = document.getElementById('render-indicator')
 const paletteCanvasElement = document.getElementById('palette-canvas')
 const fullResToggle = document.getElementById('fullres')
 const canvasScaleSelect = document.getElementById('canvas-scale')
@@ -3623,6 +3620,10 @@ function onBuddhabrotImagePresented(kind) {
     state.phase = 'preview'
     syncBuddhabrotViewUi()
   } else if (state.phase === 'finishing' || state.phase === 'buddha-pending') {
+    if (state.phase === 'finishing') {
+      finishBuddhabrotProgress(kind)
+      hideInactiveBuddhabrotProgress(kind)
+    }
     state.selected = true
     state.phase = 'idle'
     DOM.buddha.toggle.checked = true
@@ -3874,12 +3875,8 @@ function getBuddhabrotProgressMonitor(targetKind = BuddhabrotState.targetKind) {
 function hideProgressMonitor(progressMonitor) {
   if (!progressMonitor) return
   try {
-    progressMonitor._cancelPendingStatus?.()
-    if (typeof progressMonitor._hide === 'function') {
-      progressMonitor._hide()
-    } else if (progressMonitor.canvas) {
-      progressMonitor.canvas.style.display = 'none'
-    }
+    progressMonitor._cancelPendingStatus()
+    progressMonitor._hide()
   } catch (e) {
     console.warn('Error hiding progress monitor:', e?.message ? e.message : e)
   }
@@ -4682,21 +4679,14 @@ async function startBuddhaRender({
           try {
             // 完全消去または再実行で無効化済みになったジョブの通知は反映しない。
             if (buddhaRunnerGeneration !== runnerGeneration) return
-            if (data?.cpuFallback && buddhaActive && ProgressMonitor.statusOwner === getBuddhabrotProgressMonitor()) {
-              document.getElementById('render-backend').textContent = 'CPU'
-            }
-            if (data?.deepGpu && buddhaActive && ProgressMonitor.statusOwner === getBuddhabrotProgressMonitor()) {
-              document.getElementById('render-backend').textContent = 'WebGPU + CPU'
-            }
+            const progressMonitor = buddhaActive ? getBuddhabrotProgressMonitor() : null
+            if (data?.cpuFallback) progressMonitor?.setBackend('CPU')
+            if (data?.deepGpu) progressMonitor?.setBackend('WebGPU + CPU')
             if (data?.continuous) {
               updateBuddhaContinuousSamples(data.total, data.force)
               return
             }
-            if (!buddhaActive) return
-            const progressMonitor = getBuddhabrotProgressMonitor()
-            if (!progressMonitor) return
-            if (data && typeof data.delta === 'number') progressMonitor.update(data.delta)
-            else progressMonitor.update(1)
+            if (typeof data?.delta === 'number') progressMonitor?.update(data.delta)
           } catch (e) {
             console.warn('Error updating progress from BuddhabrotRunner onProgress:', e?.message ? e.message : e)
           }
@@ -4737,17 +4727,16 @@ async function startBuddhaRender({
             syncBuddhaPointBatchSize()
             updateAnimationUi()
           })
-          try {
-            finishBuddhabrotProgress()
-            hideInactiveBuddhabrotProgress()
-          } catch (e) {
-            console.warn('Error finishing progress after buddha complete:', e?.message ? e.message : e)
-          }
           if (result.error) {
+            finishBuddhabrotProgress(undefined, { showRenderTime: false })
+            hideInactiveBuddhabrotProgress()
             showBuddhabrotViewError()
             return
           }
+          setBuddhabrotRenderButton(false)
+          if (buddhaDisplaySuppressed) finishBuddhabrotProgress(undefined, { showRenderTime: false })
           if (!(result.aborted && buddhaViewDisplay.selected)) {
+            getBuddhabrotProgressMonitor()?.report('presenting')
             buddhaViewDisplay.phase = 'finishing'
             syncBuddhabrotViewUi()
           }
@@ -4765,6 +4754,7 @@ async function startBuddhaRender({
             )
           } catch (e) {
             console.warn('Error drawing final buddha density on complete:', e?.message ? e.message : e)
+            finishBuddhabrotProgress(undefined, { showRenderTime: false })
           }
           // 通常フラクタルへ戻せるよう、savedFractalImageData は保持したままにする
 
@@ -4840,12 +4830,11 @@ async function startBuddhaRender({
   buddhaRunner.width = targetWidth
   buddhaRunner.height = targetHeight
   buddhaRunner.maxIter = targetRenderer.max_iter
-  // Buddhabrot 用進捗を開始する。タスク総数は samples ベースの近似値を使う
+  // 有限描画では完了済みの標本試行を設定した予算に対して数える。
   try {
     if (samples > 0) {
       // 既存の逆側進捗表示は開始前に閉じる
       hideInactiveBuddhabrotProgress(target.kind)
-      // ProgressMonitor はタスク数前提なので、sample 数をそのまま使う
       const progress = getBuddhabrotProgressMonitor(target.kind)
       // Julia は通常時間を表示しないが、Buddhabrot は共通の Render time を使う。
       setBuddhabrotRenderButton(true)
@@ -4853,9 +4842,8 @@ async function startBuddhaRender({
         timeElementId: 'renderTimeValue',
         backend: buddhaRunner.devicePromise ? 'WebGPU' : 'CPU',
         continuous,
+        stage: 'samples',
       })
-      // Continuous では進捗率を表示せず、描画時間だけを測る。
-      if (continuous) hideProgressMonitor(progress)
     }
   } catch (e) {
     console.warn('Error starting progress for buddha samples:', e?.message ? e.message : e)
@@ -4883,7 +4871,6 @@ async function startBuddhaRender({
   renderParams.showEmptyPreview = showEmptyPreview
   lastBuddhaRenderParams = renderParams
   if (continuous) {
-    hideProgressMonitor(getBuddhabrotProgressMonitor(target.kind))
     if (viewToggle) {
       viewToggle.checked = true
       viewToggle.disabled = !animationFrameParams
@@ -5404,7 +5391,7 @@ function formatFloatWithCoordPrecision(val) {
 
 // Julia 集合の状態
 const juliaCanvasElement = document.getElementById('julia-canvas')
-const juliaProgressElement = document.getElementById('julia-progress-canvas')
+const juliaProgressElement = document.getElementById('julia-render-indicator')
 
 const juliaState = {
   active: false,

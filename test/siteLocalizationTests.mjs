@@ -5,12 +5,30 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'
+import jaRuntime from '../locales/ja/runtime.mjs'
 import localization from '../locales/site.cjs'
 import { decodePermalinkSettings } from '../settingsState.mjs'
 
 const { languages, pageRoutes, pageAliases, renderPage, renderSitemap } = localization
 const site = 'https://fractal-laboratory.com'
 const routes = [...pageRoutes.entries()]
+
+test('実行時の日本語辞書はプレースホルダー・単位・プリセットの訳を保つ', () => {
+  const placeholders = (text) => text.match(/\{\w+\}/g)?.sort() ?? []
+  for (const [source, translation] of Object.entries(jaRuntime)) {
+    assert.ok(translation.trim(), source)
+    assert.deepEqual(placeholders(translation), placeholders(source), source)
+  }
+
+  for (const { label } of functionPresets) {
+    if (label) assert.ok(Object.hasOwn(jaRuntime, label), label)
+  }
+
+  const warning = 'Rendering on a large display may be slow. Click to reduce the canvas to {scale}%.'
+  assert.match(jaRuntime[warning], /\{scale\}%/)
+  assert.match(jaRuntime['Phase (°)'], /°/)
+  assert.equal(jaRuntime['Preparing image…'], '描画結果を反映中…')
+})
 
 test('言語別ページの正規URL、対応する言語のリンク、サイトマップが一致する', () => {
   const canonicalPaths = ['/', '/user-guide', '/examples', '/ja/', '/ja/user-guide', '/ja/examples']
@@ -92,8 +110,9 @@ test('日本語版もアプリの入力値と作例の再現設定を保つ', ()
   assert.match(labels, /aria-controls="panel-navigate">移動<\/button>/)
   assert.match(labels, /aria-controls="panel-trap">軌道トラップ<\/button>/)
   assert.equal(app.match(/<summary>パレット編集/g)?.length, 2)
-  assert.match(app, /マンデルブロ集合、カスタム反復式、ジュリア集合、軌道トラップ、軌道周期、ブッダブロの描画で深いズームが使えます。/)
-  assert.match(app, /GPU が有効でも、高精度の計算には CPU を使うことがあります。複雑な式では描画に時間がかかります。/)
+  assert.match(app, /ディープズームは、マンデルブロ集合、カスタム反復式、ジュリア集合、軌道トラップ、軌道周期、ブッダブロに対応しています。/)
+  assert.match(app, /GPU での描画をオンにしていても、高精度の計算には CPU を使うことがあります。複雑な式では描画に時間がかかります。/)
+  assert.ok(app.includes(jaRuntime['Size of the shape (radius or side length)']))
   assert.doesNotMatch(app, /移動・再生|Orbit Trap|Palette editor/)
   const inputs = (html) => Array.from(html.matchAll(/<(?:option|input)\b[^>]*\bvalue="([^"]+)"/g), (match) => match[1])
   assert.deepEqual(inputs(app), inputs(renderPage('en', 'index.html')))
@@ -101,11 +120,16 @@ test('日本語版もアプリの入力値と作例の再現設定を保つ', ()
   const guide = renderPage('ja', 'user-guide.html')
   assert.match(guide, /<h1>マンデルブロ集合ビューアの使い方<\/h1>/)
   assert.match(guide, /<dt>滑らかな配色・発散半径<\/dt>/)
+  assert.match(guide, /最大反復回数が2,048以下なら <code>k<\/code> を反復ごとに変えられます。/)
+  assert.match(guide, /ブッダブロの GPU 描画を使い、利用できない場合は CPU で描画します。/)
+  assert.ok(guide.includes(jaRuntime['Orbit Period (Labels)']))
+  assert.ok(guide.includes(jaRuntime['Convergence Basins']))
   assert.match(guide, /src="\/images\/mandelbrot-set\.webp"/)
 
   const payloads = (html) => Array.from(html.matchAll(/href="\.\/\?params=([^"]+)"/g), (match) => match[1])
   const examples = renderPage('ja', 'examples.html')
   assert.match(examples, /<h1>フラクタルの作例と数式<\/h1>/)
+  assert.ok(examples.includes(jaRuntime['Orbit Period (Labels)']))
   assert.equal(payloads(examples).length, 14)
   assert.deepEqual(payloads(examples), payloads(renderPage('en', 'examples.html')))
 })

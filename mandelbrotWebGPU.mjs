@@ -77,7 +77,7 @@ export class MandelbrotWebGPU {
     return this.currentTask !== this.newTask
   }
 
-  async process(task) {
+  async process(task, onProgress) {
     this.newTask = task.jobToken
     await this.running
     if (task.jobToken !== this.newTask) {
@@ -92,11 +92,11 @@ export class MandelbrotWebGPU {
     const w = task.w
     const h = task.h
 
-    this.running = this.calculate(w, h, task.skipTopLeft, task)
+    this.running = this.calculate(w, h, task.skipTopLeft, task, onProgress)
     await this.running
   }
 
-  async calculate(w, h, skipTopLeft, task) {
+  async calculate(w, h, skipTopLeft, task, onProgress) {
     const scale = task.precision
     const bigScale = BigInt(scale)
     const rmin = task.frameTopLeft[0]
@@ -281,6 +281,8 @@ export class MandelbrotWebGPU {
         // this.ctx.stats.numberOfLowPrecisionMisses += indices.length
       }
       solved = indices.length === 0
+      // もともと読み戻している未解決の画素数から、参照点を含む確定数を求める。
+      onProgress?.('pixels', w * h - indices.length, w * h)
       const now = Date.now()
       if (!task.finalOnly && !solved && now - lastUpdate > updateIntervalMs) {
         await readDisplayResults()

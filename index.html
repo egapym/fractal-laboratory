@@ -64,7 +64,10 @@
         </div>
         <div class="canvas-wrap" id="mandelbrot-canvas-wrap">
           <canvas id="mandelbrot-canvas" aria-label="Main fractal canvas"></canvas>
-          <canvas id="progress-canvas" width="20" height="20"></canvas>
+          <div id="render-indicator" class="render-indicator" role="progressbar" aria-label="Canvas rendering" hidden>
+            <span class="render-indicator-mark" aria-hidden="true"></span>
+            <span class="render-indicator-label" aria-hidden="true"></span>
+          </div>
           <textarea id="debug" readonly hidden></textarea>
           <label for="debug" hidden>Debug</label>
           <canvas id="coordinate-grid-canvas"></canvas>
@@ -95,7 +98,10 @@
         <div id="julia-section" hidden>
           <div class="canvas-wrap julia-canvas-wrap">
             <canvas id="julia-canvas" aria-label="Julia canvas"></canvas>
-            <canvas id="julia-progress-canvas" width="20" height="20"></canvas>
+            <div id="julia-render-indicator" class="render-indicator" role="progressbar" aria-label="Julia rendering" hidden>
+              <span class="render-indicator-mark" aria-hidden="true"></span>
+              <span class="render-indicator-label" aria-hidden="true"></span>
+            </div>
             <canvas id="julia-coordinate-grid-canvas"></canvas>
             <!-- Julia キャンバスの軌道表示 -->
             <canvas id="julia-orbit-canvas"></canvas>

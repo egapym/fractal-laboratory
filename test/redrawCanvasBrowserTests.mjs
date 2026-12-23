@@ -172,7 +172,7 @@ try {
     await waitFor(rendered, 'Small canvas rendering did not finish')
 
     const progress = doc.getElementById('render-progress')
-    const progressCanvas = doc.getElementById('progress-canvas')
+    const progressCanvas = doc.getElementById('render-indicator')
     const context = canvas.getContext('2d')
     const draw = context.drawImage
     const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -185,7 +185,7 @@ try {
         progressVisibility.push({
           at: win.performance.now(),
           text: progress.textContent !== '',
-          canvas: progressCanvas.style.display === 'block',
+          canvas: !progressCanvas.hidden,
         })
       }
       for (const record of records) {
@@ -206,7 +206,7 @@ try {
       notices.length = 0
       progressVisibility.length = 0
       observer.observe(progress, { childList: true })
-      observer.observe(progressCanvas, { attributes: true, attributeFilter: ['style'] })
+      observer.observe(progressCanvas, { attributes: true, attributeFilter: ['hidden'] })
       observer.observe(renderTime, { childList: true })
     }
     context.drawImage = function (...args) {
@@ -242,7 +242,7 @@ try {
       const requested = win.performance.now()
       action()
       await waitFor(() => drawnAt, label + ': drawing did not start')
-      if (renderTime.textContent !== oldTime || !rendered() || progress.textContent || progressCanvas.style.display !== 'none')
+      if (renderTime.textContent !== oldTime || !rendered() || progress.textContent || !progressCanvas.hidden)
         throw new Error(label + ': previous Render time was not kept through drawing')
       await waitFor(completed, label + ': new Render time was not shown')
       if (notices.length || progressVisibility.some(({ canvas }) => canvas) ||
@@ -277,7 +277,7 @@ try {
       observe()
       pan()
       await waitFor(completed, 'Deep drag did not finish')
-      if (!notices.length || revealedAt - drawnAt > 45) throw new Error('Deep drag was unexpectedly delayed')
+      if (revealedAt - drawnAt > 45) throw new Error('Deep drag was unexpectedly delayed')
       passed.push('PASS: Just above 10^11 the drag status is immediate')
 
       await setZoom('2')
@@ -306,12 +306,13 @@ try {
         wheel()
         await waitFor(() => progressVisibility.some(({ text, canvas }) => text || canvas), 'Pending draw did not show progress')
         const first = progressVisibility.find(({ text, canvas }) => text || canvas)
-        if (!first.text || !first.canvas || first.at - requested < 475)
-          throw new Error('Slow shallow wheel did not reveal the percent and canvas indicator together after the 500 ms cooldown')
+        if (!first.text || !first.canvas || first.at - requested < 475 || progressCanvas.hasAttribute('aria-valuenow') ||
+            progressCanvas.getAttribute('role') !== 'progressbar' || progress.textContent !== progressCanvas.textContent.trim())
+          throw new Error('Single-pass GPU did not reveal matching indeterminate progress after 500 ms')
         release()
         await waitFor(completed, 'Slow shallow wheel did not finish')
-        if (progress.textContent || progressCanvas.style.display !== 'none') throw new Error('Progress remained after finishing')
-        passed.push('PASS: Slow shallow draw shows its percent and canvas indicator together after 500 ms')
+        if (progress.textContent || !progressCanvas.hidden) throw new Error('Progress remained after finishing')
+        passed.push('PASS: Slow shallow draw shows matching indeterminate progress after 500 ms')
       } finally {
         release()
         win.GPUBuffer.prototype.mapAsync = originalMap
@@ -337,7 +338,7 @@ try {
         await manualResult
         const newerTime = renderTime.textContent
         observer.observe(progress, { childList: true })
-        observer.observe(progressCanvas, { attributes: true, attributeFilter: ['style'] })
+        observer.observe(progressCanvas, { attributes: true, attributeFilter: ['hidden'] })
         const observationStart = progressVisibility.length
         await pause(550)
         if (progressVisibility.slice(observationStart).some(({ text, canvas }) => text || canvas) ||

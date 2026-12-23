@@ -54,7 +54,7 @@ try {
           const previous = juliaImage()
           components.value = value
           components.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true }))
-          await waitFor(() => doc.getElementById('julia-progress-canvas').style.display === 'none' &&
+          await waitFor(() => doc.getElementById('julia-render-indicator').hidden &&
             hasRenderedPixels(doc, 'julia-canvas') && juliaImage() !== previous &&
             (value !== 'both' || juliaImage() === original), 'Julia component change failed: ' + value)
         }
