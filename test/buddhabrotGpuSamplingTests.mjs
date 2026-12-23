@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createGpuSamplingPipelines } from '../buddhabrotGpuSampling.mjs'
+import { createGpuSamplingPipelines, planBuddhabrotGpuBatches } from '../buddhabrotGpuSampling.mjs'
 globalThis.GPUBufferUsage = { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 }
 function device(failAt = Infinity) {
   const buffers = [], entries = []
@@ -58,3 +58,25 @@ assert.equal(colored.entries[2].at(-1).resource.buffer, colorTable)
 coloredSampling.destroy()
 assert.ok(colored.buffers.every(b => b.destroyed === 1))
 console.log('PASS: generic GPU queue binding, bounded capacity, cleanup on Stop/completion/setup failure and small-job path')
+
+// 標本をまとめても、停止時に完了を待つ標本数とGPUのキュー上限は増やさない。
+{
+  const standard = { pixels: 377 * 440, samples: Infinity, maxIter: 1000,
+    maxGroups: 65_535, maxBindingBytes: 134_217_728, interactive: false, hardware: true }
+  for (const pixels of [377 * 440, 754 * 880, 1920 * 1080]) {
+    for (const samples of [1000, pixels + 10, pixels * 3, Infinity]) {
+      const test = { ...standard, pixels, samples }
+      const original = planBuddhabrotGpuBatches({ ...test, hardware: false })
+      const actual = planBuddhabrotGpuBatches(test)
+      assert.ok(actual.invocations * actual.completionBatches <= original.invocations * original.completionBatches)
+      assert.ok(actual.invocations <= samples && actual.invocations <= actual.capacity)
+    }
+  }
+  assert.deepEqual(planBuddhabrotGpuBatches(standard), {
+    capacity: 331_760, invocations: 331_760, completionBatches: 4,
+  })
+  for (const constraint of [{ interactive: true }, { hardware: false }, { maxIter: 1001 }, { maxIter: 32 },
+    { maxGroups: 4000 }, { maxBindingBytes: 1_000_000 }, { pixels: 1920 * 1080 }, { samples: 125_000 }]) {
+    assert.equal(planBuddhabrotGpuBatches({ ...standard, ...constraint }).capacity, constraint.pixels ?? standard.pixels)
+  }
+}

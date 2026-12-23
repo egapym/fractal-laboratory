@@ -1,4 +1,18 @@
 /** Fractal Laboratory プロジェクトの一部。ライセンスは GPL-3.0。 */
+// 描画面積と1回の投入規模を分ける。連続した完了通知までに投入する最大標本数は従来を超えない。
+export function planBuddhabrotGpuBatches({ pixels, samples, maxIter, maxGroups, maxBindingBytes, interactive, hardware }) {
+  const previousInvocations = Math.min(pixels, samples)
+  const previousBatches = interactive ? 1 : Math.max(1, Math.min(8,
+    Math.floor(3_840_000_000 / (previousInvocations * Math.max(1000, maxIter)))))
+  const doubled = hardware && !interactive && previousBatches >= 2 &&
+    maxIter > 32 && maxIter <= 1000 && samples > pixels && samples >= 32768 &&
+    pixels * 2 <= Math.min(1_400_000, maxGroups * 64) && pixels * 8 <= maxBindingBytes
+  const capacity = doubled ? pixels * 2 : pixels
+  const invocations = Math.min(capacity, samples)
+  const completionBatches = doubled ? Math.floor(previousInvocations * previousBatches / invocations) : previousBatches
+  return { capacity, invocations, completionBatches }
+}
+
 // 未確定の軌道は元のサンプル ID をキューに残す。
 // 再計算には同じ乱数列を使い、n、zAt、zDelay の履歴も元の状態から始める。
 export function createGpuSamplingPipelines(device, code, buffers, capacity, compact, highBuffers = [], colorCount = 0) {

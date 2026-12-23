@@ -13,7 +13,7 @@ import { BuddhabrotRealtimeRenderer, getBuddhabrotFrameTransform } from './buddh
 import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotContinuous.mjs'
 import { FixedBuddhabrotSamples, fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
-import { CpuDensityColorMap } from './buddhabrotCpuColorMap.mjs'
+import { CpuDensityColorMap, mapBuddhabrotFrame } from './buddhabrotCpuColorMap.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
@@ -84,7 +84,7 @@ function supportsGpuIterationFunction(iterationFunction, maxIter = 1000) {
 
 // 深いズームの差分シェーダーは通常描画のスレッド別配列より長い履歴を扱える。
 function supportsCustomGpuView(view) {
-  return canPerturbOnGpu(view) &&
+  return canUseGpuAtZoom(view) && canPerturbOnGpu(view) &&
     (supportsGpuIterationFunction(view.iterationFunction, view.max_iter) ||
       (view.max_iter > MAX_DYNAMIC_HISTORY && usesIterationHistory(view.iterationFunction) && needsCustomDeepZoom(view, true)))
 }
@@ -336,7 +336,6 @@ const DEFAULT_WORKER_COUNT = Math.max(1, navigator.hardwareConcurrency || 4)
 
 const MIN_PIXEL_SIZE = 1
 const MAX_PIXEL_SIZE = 16
-const MIN_ZOOM = fxp.fromNumber(0.1) // スクロールで 0.1（1/10）まで縮小できる
 // 通常の倍率では float32 の GPU 直接描画の方が高速。
 // この倍率を超えると細部を保つために Mandelbrot の摂動描画が必要になる。
 const MANDELBROT_DIRECT_GPU_MAX_ZOOM = fxp.fromNumber(1.0e5)
@@ -404,17 +403,53 @@ function clampNumber(value, min, max) {
   return Math.max(min, Math.min(max, value))
 }
 
-function isOrbitTrapPalette(paletteObj) {
-  return !!paletteObj?.trapSpec
+// 縮小では整数部の桁数が増えない。相対精度を保つため、倍率の先頭の小数ゼロを別に数える。
+function zoomOutBits(zoom) {
+  return zoom.bigInt > 0n && zoom.bigIntValue() === 0n ? zoom.scale - zoom.bigInt.toString(2).length + 1 : 0
 }
 
-// 参照軌道を共有できない設定でも、倍率を変えずに高精度の Worker へ切り替える。
-function clampZoomForState(zoom, paletteObj) {
-  return isOrbitTrapPalette(paletteObj) ? zoom.max(MIN_ZOOM.withScale(zoom.scale)) : zoom
+function zoomOutPrecision(zoom, precision) {
+  return Math.max(precision, zoomOutBits(zoom) + 48)
+}
+
+function canRepresentZoom(zoom, width, height, center) {
+  if (zoom.bigInt <= 0n) return false
+  // 拡大時は従来どおり、Number へ戻らない高精度経路を使える。
+  if (zoom.bigIntValue() > 0n) return true
+  const value = zoom.withScale(zoomOutPrecision(zoom, 64)).toNumber()
+  const halfWidth = 2 / value, halfHeight = halfWidth * (height > 0 && width > 0 ? height / width : 1)
+  // Worker はタイルの座標を求める途中で画角とピクセル番号を掛ける。
+  // 粗いプレビューの端数も含め、その途中計算まで有限である倍率を受け付ける。
+  const pixelExtent = Math.max(width || 1, height || 1) + MAX_PIXEL_SIZE
+  if (!(value > 0 && Number.isFinite(2 * Math.max(halfWidth, halfHeight) * pixelExtent))) return false
+  return !center || (Number.isFinite(Math.abs(center[0].toNumber()) + halfWidth) &&
+    Number.isFinite(Math.abs(center[1].toNumber()) + halfHeight))
+}
+
+// f32 に収まらない広い画角は、倍率を制限するのではなく CPU で描画する。
+function canUseGpuAtZoom(view) {
+  if (view.zoom.bigIntValue() > 0n) return true
+  const value = view.zoom.toNumber()
+  const halfWidth = 2 / value
+  const halfHeight = halfWidth * (view.width > 0 && view.height > 0 ? view.height / view.width : 1)
+  return Number.isFinite(Math.fround(2 * Math.max(halfWidth, halfHeight))) &&
+    Number.isFinite(Math.fround(Math.abs(view.center[0].toNumber()) + halfWidth)) &&
+    Number.isFinite(Math.fround(Math.abs(view.center[1].toNumber()) + halfHeight))
+}
+
+function scaledCanvasZoom(zoom, factor, precision, width, height) {
+  if (!(factor > 0 && Number.isFinite(factor))) return null
+  const extra = Math.max(0, Math.ceil(-Math.log2(factor)))
+  const p = Math.max(zoom.scale, precision, zoomOutBits(zoom) + extra + 48)
+  // ごく小さい係数は Number の整数化が0にならないよう、指数を分けて掛ける。
+  const exponent = extra > 970 ? Math.min(extra, 1023) : 0
+  const scaled = zoom.withScale(p).multiply(fxp.fromNumber(factor * 2 ** exponent, p))
+  const candidate = exponent ? new fxp.FxP(scaled.bigInt >> BigInt(exponent), p) : scaled
+  return canRepresentZoom(candidate, width, height) ? candidate : null
 }
 
 function shouldUseDirectMandelbrotGpu(renderer) {
-  if (renderer?.fractalType !== 'mandelbrot' || !renderer?.mandelbrotCustomGpu?.available) return false
+  if (renderer?.fractalType !== 'mandelbrot' || !renderer?.mandelbrotCustomGpu?.available || !canUseGpuAtZoom(renderer)) return false
   if (!renderer.zoom.withScale(MANDELBROT_DIRECT_GPU_MAX_ZOOM.scale).leq(MANDELBROT_DIRECT_GPU_MAX_ZOOM)) {
     return false
   }
@@ -911,12 +946,14 @@ class Mandelbrot {
   }
 
   setZoom(zoom) {
-    this.zoom = clampZoomForState(zoom, this.paletteComponent?.palette)
+    if (!canRepresentZoom(zoom, this.width, this.height)) return
+    this.zoom = zoom
     this.viewRevision++
     this._updatePrecision()
   }
 
   _willUseGpuForCurrentRender() {
+    if (!canUseGpuAtZoom(this)) return false
     if (this._canUseOrbitPeriodGpu()) return true
     return this._canUseOrbitTrapGpu() || this._canUseCustomGpu() ||
       (this.useGpu && !this.paletteComponent?.palette?.requiresCpu &&
@@ -945,6 +982,7 @@ class Mandelbrot {
       this.precision = Math.max(PRECISION_CONSTANTS.MIN_CPU_PRECISION, this.requiredPrecision)
     }
     // zoom と中心座標を新しい精度へ合わせる
+    this.precision = zoomOutPrecision(this.zoom, this.precision)
     this.zoom = this.zoom.withScale(this.precision)
     this.center[0] = this.center[0].withScale(this.precision)
     this.center[1] = this.center[1].withScale(this.precision)
@@ -1036,7 +1074,7 @@ class Mandelbrot {
   }
 
   _canUseOrbitPeriodGpu() {
-    return this.useGpu &&
+    return this.useGpu && canUseGpuAtZoom(this) &&
       this.paletteComponent?.palette?.colorsOrbitPeriod &&
       this._customGpuFallbackJob !== this.jobId &&
       (canRenderOrbitPeriodWebGPU(this) || canUseDeepOrbits(this)) &&
@@ -1044,7 +1082,7 @@ class Mandelbrot {
   }
 
   _canUseOrbitTrapGpu() {
-    if (this._orbitTrapGpuFallbackJob === this.jobId) return false
+    if (this._orbitTrapGpuFallbackJob === this.jobId || !canUseGpuAtZoom(this)) return false
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
@@ -1090,7 +1128,7 @@ class Mandelbrot {
     // 高精度を維持できる摂動法へ切り替える。
     // Orbit trap パレット (requiresCpu=true) はCPU計算が必要なため GPU パスをスキップする。
     if (
-      this.useGpu &&
+      this.useGpu && canUseGpuAtZoom(this) &&
       !this.paletteComponent?.palette?.requiresCpu &&
       this.fractalType === 'mandelbrot' &&
       this.offscreens &&
@@ -1227,9 +1265,9 @@ class Mandelbrot {
 
   onResult(answer) {
     // GPU が有効で Mandelbrot 描画中なら GPU 側の結果処理へ回す
-    // Orbit trap パレット (requiresCpu=true) は GPU を使わないので CPU パスへ。
+    // Orbit trap (requiresCpu=true) や f32 の範囲を超える画角は CPU の結果として扱う。
     if (
-      this.useGpu &&
+      this.useGpu && canUseGpuAtZoom(this) &&
       !this.paletteComponent?.palette?.requiresCpu &&
       this.fractalType === 'mandelbrot' &&
       this.mandelbrotGpu?.available
@@ -1639,11 +1677,6 @@ class Mandelbrot {
     }
     this.jobId++
     this.finalFrameOnly = finalFrameOnly
-    const zoom = clampZoomForState(this.zoom, this.paletteComponent.palette)
-    if (zoom.bigInt !== this.zoom.bigInt) {
-      this.setZoom(zoom)
-      if (this === fractal) updateCoordinateInputs()
-    }
     this.taskqueue.length = 0
     this.jobLevel = -1
     this.jobStartTime = startedAt
@@ -1681,7 +1714,7 @@ class Mandelbrot {
     // scale が実質 0 なら、以降の 0 除算を避けるため中心へ寄せる
     try {
       // 0 以下の scale は不正として中心へ寄せる
-      if (scale.bigIntValue() <= 0n) {
+      if (scale.bigInt <= 0n) {
         return [center[0], center[1]]
       }
     } catch (_e) {
@@ -1853,7 +1886,8 @@ class JuliaRenderer {
   }
 
   setZoom(zoom) {
-    this.zoom = zoom.max(MIN_ZOOM.withScale(zoom.scale))
+    if (!canRepresentZoom(zoom, this.width, this.height)) return
+    this.zoom = zoom
     this._updatePrecision()
   }
 
@@ -1861,6 +1895,7 @@ class JuliaRenderer {
     this.requiredPrecision = this.zoom.multiply(fxp.fromNumber(this.width || this.canvas.width, this.zoom.scale)).bits() +
       PRECISION_CONSTANTS.PRECISION_MARGIN
     this.precision = Math.max(64, this.requiredPrecision + 48)
+    this.precision = zoomOutPrecision(this.zoom, this.precision)
     this.zoom = this.zoom.withScale(this.precision)
     this.center = this.center.map(value => value.withScale(this.precision))
   }
@@ -1876,7 +1911,7 @@ class JuliaRenderer {
     const zoom = this.zoom.withScale(p)
     const scale = zoom.multiply(w).divide(fxp.fromNumber(4, p))
     try {
-      if (scale.bigIntValue() <= 0n) return [this.center[0], this.center[1]]
+      if (scale.bigInt <= 0n) return [this.center[0], this.center[1]]
     } catch (_e) {}
     const cx = this.center[0].withScale(p)
     const cy = this.center[1].withScale(p)
@@ -1904,7 +1939,7 @@ class JuliaRenderer {
 
   _canUseGpu() {
     return (
-      this.useGpu &&
+      this.useGpu && canUseGpuAtZoom(this) &&
       this._customGpuFallbackJob !== this.jobId &&
       ((!this.paletteComponent?.palette?.requiresCpu && supportsCustomGpuView(this)) ||
         (this.paletteComponent.palette.colorsOrbitPeriod &&
@@ -1916,7 +1951,7 @@ class JuliaRenderer {
   }
 
   _canUseOrbitTrapGpu() {
-    if (this.requiredPrecision > 27 || this._orbitTrapGpuFallbackJob === this.jobId) return false
+    if (this.requiredPrecision > 27 || this._orbitTrapGpuFallbackJob === this.jobId || !canUseGpuAtZoom(this)) return false
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
@@ -3995,30 +4030,32 @@ function requestRealtimeBuddhaFrame(drag) {
 }
 
 function transformRealtimeBuddhaView(drag, previous, current, factor = 1) {
-  activateRealtimeBuddhaNavigation(drag)
   const { renderer, canvas, kind } = drag
   const rect = canvas.getBoundingClientRect()
+  if (!(rect.width > 0 && rect.height > 0)) return
   const px = (previous.x - rect.left) * canvas.width / rect.width
   const py = (previous.y - rect.top) * canvas.height / rect.height
   const x = (current.x - rect.left) * canvas.width / rect.width
   const y = (current.y - rect.top) * canvas.height / rect.height
-  const p = renderer.precision
   const oldZoom = renderer.zoom
-  const oldScale = oldZoom.multiply(fxp.fromNumber(canvas.width / 4, p))
-  const anchor = [
-    renderer.center[0].add(fxp.fromNumber(px - canvas.width / 2, p).divide(oldScale)),
-    renderer.center[1].add(fxp.fromNumber(py - canvas.height / 2, p).divide(oldScale)),
-  ]
-  renderer.setZoom(oldZoom.multiply(fxp.fromNumber(factor, p)).max(MIN_ZOOM.withScale(p)))
-  const precision = renderer.precision
-  const newScale = renderer.zoom.multiply(fxp.fromNumber(canvas.width / 4, precision))
-  const center = [
-    anchor[0].withScale(precision).subtract(fxp.fromNumber(x - canvas.width / 2, precision).divide(newScale)),
-    anchor[1].withScale(precision).subtract(fxp.fromNumber(y - canvas.height / 2, precision).divide(newScale)),
-  ]
+  const nextZoom = scaledCanvasZoom(oldZoom, factor, renderer.precision, canvas.width, canvas.height) ?? oldZoom
+  const p = Math.max(oldZoom.scale, nextZoom.scale)
+  const appliedFactor = nextZoom.withScale(p).divide(oldZoom.withScale(p)).toNumber()
+  if (!(appliedFactor > 0 && Number.isFinite(appliedFactor)) || (appliedFactor === 1 && x === px && y === py)) return
+  const units = fxp.fromNumber(canvas.width / 4, p)
+  const oldScale = oldZoom.withScale(p).multiply(units)
+  const newScale = nextZoom.withScale(p).multiply(units)
+  if (oldScale.bigInt <= 0n || newScale.bigInt <= 0n) return
+  const center = [canvas.width / 2, canvas.height / 2].map((half, axis) =>
+    renderer.center[axis].withScale(p)
+      .add(fxp.fromNumber((axis ? py : px) - half, p).divide(oldScale))
+      .subtract(fxp.fromNumber((axis ? y : x) - half, p).divide(newScale)),
+  )
+  if (!canRepresentZoom(nextZoom, canvas.width, canvas.height, center)) return
+  activateRealtimeBuddhaNavigation(drag)
+  renderer.setZoom(nextZoom)
   if (kind === 'main') renderer.setCenter(center)
-  else renderer.center = center
-  const appliedFactor = renderer.zoom.divide(oldZoom.withScale(precision)).toNumber()
+  else renderer.center = center.map(value => value.withScale(renderer.precision))
   drag.copy.width = canvas.width
   drag.copy.height = canvas.height
   drag.copy.getContext('2d').drawImage(canvas, 0, 0)
@@ -4552,7 +4589,7 @@ async function startBuddhaRender({
   // 判定には Buddhabrot 専用 GPU トグルを使い、通常 GPU トグルとは独立させる。
   const gpuEl = document.getElementById('buddha-gpu') || document.getElementById('gpu')
   const needsFixedView = !!fixedBuddhabrotView(targetRenderer) || (DOM.buddha.fixedSamples?.checked && !!fixedBuddhaSamples.views.get(target.kind)?.fixedSampling)
-  const wantGpu = !!gpuEl?.checked && !needsFixedView
+  const wantGpu = !!gpuEl?.checked && !needsFixedView && canUseGpuAtZoom(targetRenderer)
   if (!wantGpu && buddhaRunner) {
     const isGpuRunner =
       (buddhaRunner.constructor && buddhaRunner.constructor.name === 'BuddhabrotWebGPU') ||
@@ -5154,7 +5191,7 @@ function drawBuddhaDensityChannels(
   if (!usedGpu) {
     const img = cpuFrame?.img || offCtx.createImageData(width, height)
     if (!cpuFrame) {
-      new CpuDensityColorMap(rBuf, gBuf, bBuf, width, height, img.data).update(brightness, gamma)
+      mapBuddhabrotFrame(rBuf, gBuf, bBuf, img.data, brightness, gamma)
     }
 
     if (cpuUpdate) {
@@ -6301,7 +6338,8 @@ function formatDecimalToScientific(decimalStr) {
 }
 
 function formatZoomValueForInput(zoom) {
-  return formatDecimalToScientific(fxpToDecimalString(zoom, PRECISION_CONSTANTS.DECIMAL_STRING_PRECISION))
+  const digits = Math.max(PRECISION_CONSTANTS.DECIMAL_STRING_PRECISION, Math.ceil(zoomOutBits(zoom) * Math.LOG10E * Math.LN2) + 2)
+  return formatDecimalToScientific(fxpToDecimalString(zoom, digits))
 }
 
 /**
@@ -6862,7 +6900,7 @@ function flushGpuInteractiveRedraw() {
 
 function zoomWithFactor(factor, cooldown, options = {}) {
   const buddhaOnJuliaView = isBuddhabrotViewShownOnJulia()
-  if (isMainCanvasInteractionBlockedByBuddhabrot()) return
+  if (!(factor > 0 && Number.isFinite(factor)) || isMainCanvasInteractionBlockedByBuddhabrot()) return
   // 表示中の Julia Buddhabrot は保持し、redrawJulia() で新しい c を反映する。
   if (!buddhaOnJuliaView) invalidateJuliaBuddhabrotView({ clearVisible: true })
   // stopBuddhaPreserveDisplay は runner が実行中のときだけ呼ぶ。
@@ -6891,9 +6929,6 @@ function zoomWithFactor(factor, cooldown, options = {}) {
   } catch (e) {
     console.warn('Error disabling buddha toggle on zoom:', e?.message ? e.message : e)
   }
-  const lowerBound = MIN_ZOOM.withScale(fractal.precision)
-  if (fractal.zoom.leq(lowerBound) && factor < 1) return
-
   const deferGestureRedraw = options.gesture && isMainRenderGpuPath()
   if (deferGestureRedraw) {
     if (detailEnabled) _renderDetailIndicator()
@@ -6919,8 +6954,8 @@ function zoomWithFactor(factor, cooldown, options = {}) {
     if (!zoomedView.zoomChanged) return
 
     // 新しい中心座標とズームを反映する
-    fractal.setCenter(zoomedView.center)
     fractal.setZoom(zoomedView.zoom)
+    fractal.setCenter(zoomedView.center)
     if (detailEnabled) _renderDetailIndicator()
     scaleCanvas(zoomedView.appliedFactor, lastX, lastY)
     redraw(false, cooldown, { canvasInteractionAt: options.gesture ? Date.now() : undefined })
@@ -6964,39 +6999,17 @@ function handleJuliaScroll(evt) {
 
   const factor = scaleFactor ** -delta
   const renderer = juliaState.renderer
-  const p = renderer.precision
-  const lowerBound = MIN_ZOOM.withScale(p)
-  if (renderer.zoom.withScale(p).leq(lowerBound) && factor < 1) {
+  const rect = renderer.canvas.getBoundingClientRect()
+  const mouseX = (evt.clientX - rect.left) * (renderer.canvas.width / rect.width)
+  const mouseY = (evt.clientY - rect.top) * (renderer.canvas.height / rect.height)
+  const view = _zoomViewAroundCanvasPoint(renderer.center, renderer.zoom, factor, mouseX, mouseY, renderer.precision, renderer)
+  if (!view.zoomChanged) {
     evt.preventDefault()
     return
   }
   invalidateJuliaBuddhabrotView()
-
-  // Julia キャンバス基準のマウス位置を求める
-  const rect = renderer.canvas.getBoundingClientRect()
-  const mouseX = (evt.clientX - rect.left) * (renderer.canvas.width / rect.width)
-  const mouseY = (evt.clientY - rect.top) * (renderer.canvas.height / rect.height)
-
-  // カーソル下にある Julia 複素平面上の点
-  const ptr = renderer.canvas2complex(mouseX, mouseY)
-
-  // ズーム倍率を適用する
-  const bigFactor = fxp.fromNumber(factor, p)
-  const zoomFx = renderer.zoom.withScale(p)
-  const newZoom = zoomFx.multiply(bigFactor).max(lowerBound)
-  const zoomChanged = newZoom.bigInt !== zoomFx.bigInt
-  if (!zoomChanged) {
-    evt.preventDefault()
-    return
-  }
-
-  // カーソル下の点が動かないよう中心を調整する
-  const appliedFactor = newZoom.divide(zoomFx).toNumber()
-  const invFactor = fxp.fromNumber(1.0 / appliedFactor, p)
-  const offsetX = ptr[0].subtract(renderer.center[0].withScale(p)).multiply(invFactor)
-  const offsetY = ptr[1].subtract(renderer.center[1].withScale(p)).multiply(invFactor)
-  renderer.center = [ptr[0].subtract(offsetX), ptr[1].subtract(offsetY)]
-  renderer.setZoom(newZoom)
+  renderer.setZoom(view.zoom)
+  renderer.center = view.center.map(value => value.withScale(renderer.precision))
   if (detailEnabled) _renderDetailIndicator()
 
   redrawJulia({ canvasInteractionAt: Date.now() })
@@ -7197,14 +7210,24 @@ function applyCoordinates() {
     }
 
     // 高精度文字列パーサーで解釈し、現在の座標系スケールで検証する
-    const zoom = parseDecimalString(zoomStr, fractal.center[0].scale)
+    const approximate = Number(zoomStr)
+    if (approximate === 0) {
+      // 非ゼロの仮数が Number で0になった場合は、正でも画角が表現できない。
+      const nonzero = /[1-9]/.test(zoomStr.split(/[eE]/, 1)[0])
+      alert(t(nonzero ? 'Invalid coordinate values. Please enter valid numbers.' : 'Zoom must be greater than 0'))
+      return
+    }
+    const zoomScale = approximate > 0 && approximate < 1
+      ? Math.max(fractal.center[0].scale, Math.ceil(-Math.log2(approximate)) + 48)
+      : fractal.center[0].scale
+    const zoom = parseDecimalString(zoomStr, zoomScale)
     // 一度に深い倍率を入力しても、中心の下位桁を現在の表示精度で切り捨てない。
     const currentScale = Math.max(fractal.center[0].scale, (zoom?.bits() ?? 0) + 72)
     const x = parseDecimalString(xStr, currentScale)
     // UI は「上 = 正の虚数」表示のため、内部座標系（上 = 負の虚数）に戻すため符号を反転する。
     const y = parseDecimalString(negateDecimalString(yStr), currentScale)
 
-    if (!x || !y || !zoom) {
+    if (!x || !y || !zoom || (zoom.bigInt > 0n && !canRepresentZoom(zoom, fractal.width, fractal.height, [x, y]))) {
       alert(t('Invalid coordinate values. Please enter valid numbers.'))
       return
     }
@@ -7217,8 +7240,7 @@ function applyCoordinates() {
 
     // アニメーション用の目標値を準備する
     const targetCenter = [x, y]
-    const targetZoom = clampZoomForState(zoom, fractal.paletteComponent?.palette)
-    const zoomWasClamped = zoom.withScale(targetZoom.scale).bigInt !== targetZoom.bigInt
+    const targetZoom = zoom
 
     stopBuddhaForFractalRedraw()
     // 明示的に表示を変えたので、Buddha トグルをロックして無効化する
@@ -7238,7 +7260,7 @@ function applyCoordinates() {
     const preservedInputs = {
       x: xStr,
       y: yStr,
-      zoom: zoomWasClamped ? formatZoomValueForInput(targetZoom) : zoomStr,
+      zoom: zoomStr,
     }
 
     _clearPinnedOrbits()
@@ -8492,17 +8514,17 @@ function initDetailsFeature() {
 // ピクセル差分（整数）を高精度 FxP の複素平面差分へ変換する旧説明。
 // 現在は pixelDeltaToFxP を廃止し、applyPixelDeltaToCenter を使う。
 
-function _canvas2complexForView(x, y, center, zoom, precision = fractal.precision) {
+function _canvas2complexForView(x, y, center, zoom, precision = fractal.precision, renderer = fractal) {
   x = Math.round(x)
   y = Math.round(y)
-  const w = fxp.fromNumber(fractal.width, precision)
-  const h = fxp.fromNumber(fractal.height, precision)
+  const w = fxp.fromNumber(renderer.width, precision)
+  const h = fxp.fromNumber(renderer.height, precision)
   const zoomFx = zoom.withScale(precision)
   const scale = zoomFx.multiply(w).divide(fxp.fromNumber(4, precision))
   const centerRe = center[0].withScale(precision)
   const centerIm = center[1].withScale(precision)
   try {
-    if (scale.bigIntValue() <= 0n) {
+    if (scale.bigInt <= 0n) {
       return [centerRe, centerIm]
     }
   } catch (_e) {}
@@ -8518,6 +8540,7 @@ function _canvas2complexForView(x, y, center, zoom, precision = fractal.precisio
 }
 
 function _centerAfterPixelDelta(center, zoom, dx, dy, precision = fractal.precision) {
+  precision = Math.max(zoom.scale, precision)
   // サブピクセル移動はまれで影響も小さいため、まず整数ピクセルへ丸める。
   // 必要なら将来は有理数演算へ拡張できる。
   const dxInt = BigInt(Math.round(dx))
@@ -8567,37 +8590,21 @@ function _centerAfterPixelDelta(center, zoom, dx, dy, precision = fractal.precis
   return [new fxp.FxP(newCenterRe, S, BigInt(S)), new fxp.FxP(newCenterIm, S, BigInt(S))]
 }
 
-function _zoomViewAroundCanvasPoint(center, zoom, factor, x, y, precision = fractal.precision) {
-  const lowerBound = MIN_ZOOM.withScale(precision)
-  const zoomFx = zoom.withScale(precision)
-  if (zoomFx.leq(lowerBound) && factor < 1) {
-    return {
-      center: [center[0].withScale(precision), center[1].withScale(precision)],
-      zoom: zoomFx,
-      appliedFactor: 1,
-      zoomChanged: false,
-    }
-  }
-
-  const ptr = _canvas2complexForView(x, y, center, zoomFx, precision)
-  const bigFactor = fxp.fromNumber(factor, precision)
-  const newZoom = zoomFx.multiply(bigFactor).max(lowerBound)
-  const zoomChanged = newZoom.bigInt !== zoomFx.bigInt
-  const centerRe = center[0].withScale(precision)
-  const centerIm = center[1].withScale(precision)
-  const offsetX = ptr[0].subtract(centerRe)
-  const offsetY = ptr[1].subtract(centerIm)
-  const appliedFactor = zoomChanged ? newZoom.divide(zoomFx).toNumber() : 1
-  const invFactor = fxp.fromNumber(1.0 / appliedFactor, precision)
-  const newOffsetX = offsetX.multiply(invFactor)
-  const newOffsetY = offsetY.multiply(invFactor)
-
-  return {
-    center: [ptr[0].subtract(newOffsetX), ptr[1].subtract(newOffsetY)],
-    zoom: newZoom,
-    appliedFactor,
-    zoomChanged,
-  }
+function _zoomViewAroundCanvasPoint(center, zoom, factor, x, y, precision = fractal.precision, renderer = fractal) {
+  const unchanged = { center, zoom, appliedFactor: 1, zoomChanged: false }
+  const newZoom = scaledCanvasZoom(zoom, factor, precision, renderer.width, renderer.height)
+  if (!newZoom) return unchanged
+  const p = newZoom.scale
+  const zoomFx = zoom.withScale(p)
+  if (zoomFx.bigInt === newZoom.bigInt) return unchanged
+  const ptr = _canvas2complexForView(x, y, center, zoomFx, p, renderer)
+  const appliedFactor = newZoom.divide(zoomFx).toNumber()
+  const reciprocal = 1 / appliedFactor
+  if (!(appliedFactor > 0 && Number.isFinite(appliedFactor) && Number.isFinite(reciprocal))) return unchanged
+  const invFactor = fxp.fromNumber(reciprocal, p)
+  const nextCenter = ptr.map((value, axis) => value.subtract(value.subtract(center[axis].withScale(p)).multiply(invFactor)))
+  if (!canRepresentZoom(newZoom, renderer.width, renderer.height, nextCenter)) return unchanged
+  return { center: nextCenter, zoom: newZoom, appliedFactor, zoomChanged: true }
 }
 
 // BigInt 演算でピクセル差分を fractal.center へ直接反映する。
@@ -9511,25 +9518,18 @@ function initListeners() {
           const dyFx = fxp.fromNumber(-dy, p).divide(scale_fx)
           renderer.center = [renderer.center[0].withScale(p).add(dxFx), renderer.center[1].withScale(p).add(dyFx)]
 
-          const ptr = renderer.canvas2complex(newCenterX, newCenterY)
-          const lowerBound = MIN_ZOOM.withScale(p)
-          const bigFactor = fxp.fromNumber(factor, p)
-          const zoomFx = renderer.zoom.withScale(p)
-          const newZoom = zoomFx.multiply(bigFactor).max(lowerBound)
-          const zoomChanged = newZoom.bigInt !== zoomFx.bigInt
-          if (!zoomChanged && !hasPan) {
+          const view = _zoomViewAroundCanvasPoint(
+            renderer.center, renderer.zoom, factor, newCenterX, newCenterY, p, renderer,
+          )
+          if (!view.zoomChanged && !hasPan) {
             juliaLastTouchDistance = newTouchDistance
             juliaLastTouchCenter = newTouchCenter
             return
           }
           invalidateJuliaBuddhabrotView()
           if (detailEnabled) _renderDetailIndicator()
-          const appliedFactor = zoomChanged ? newZoom.divide(zoomFx).toNumber() : 1
-          const invFactor = fxp.fromNumber(1.0 / appliedFactor, p)
-          const offsetX = ptr[0].subtract(renderer.center[0].withScale(p)).multiply(invFactor)
-          const offsetY = ptr[1].subtract(renderer.center[1].withScale(p)).multiply(invFactor)
-          renderer.center = [ptr[0].subtract(offsetX), ptr[1].subtract(offsetY)]
-          renderer.setZoom(newZoom)
+          renderer.setZoom(view.zoom)
+          renderer.center = view.center.map(value => value.withScale(renderer.precision))
 
           redrawJulia({ canvasInteractionAt: Date.now() })
           _refreshActiveOrbitOverlays()
@@ -11402,7 +11402,7 @@ function initFromParams(params) {
       document.getElementById('julia-components').value = 'both'
       syncZ0Controls()
     }
-    // 復元後の式と配色に対応する倍率制限・精度で座標を読み込む。
+    // 復元後の式と配色に対応する精度で座標を読み込む。
     fractal.setZoom(applyEmbeddedInitialZoomCorrection(fxp.fromJSON(p.zoom)))
     fractal.setCenter(p.center.map(fxp.fromJSON))
     if (p.juliaView && juliaState.renderer) {

@@ -48,7 +48,36 @@ export class DensityExposure {
   }
 }
 
+
+// Float32 の全画面は有限の階級を直接数え、出現した順番で従来の測光へ渡す。
+function getFullFrameFloat32Exposure(r, g, b) {
+  const offset = 149 * 128
+  const histogram = new Uint32Array(offset + 128 * 128 + 1)
+  const order = new Int16Array(histogram.length)
+  let distinct = 0, count = 0, logSum = 0
+  for (let i = 0; i < r.length; i++) {
+    const value = Math.max(r[i] || 0, g[i] || 0, b[i] || 0)
+    if (!(value > 0) || !Number.isFinite(value)) continue
+    const bin = Math.round(Math.log2(value) * 128)
+    if (histogram[bin + offset]++ === 0) order[distinct++] = bin
+    count++
+    logSum += bin
+  }
+  const meter = new DensityExposure()
+  for (let i = 0; i < distinct; i++) {
+    const bin = order[i]
+    meter.histogram.set(bin, histogram[bin + offset])
+  }
+  meter.count = count
+  meter.logSum = logSum
+  return meter.scale()
+}
+
 export function getDensityExposure(r, g, b) {
+  if (r.length >= 32768 && r.length <= 0xffffffff && r instanceof Float32Array &&
+    g instanceof Float32Array && b instanceof Float32Array && r.length === g.length && r.length === b.length)
+    return getFullFrameFloat32Exposure(r, g, b)
+
   const meter = new DensityExposure()
   for (let i = 0; i < r.length; i++) meter.add(Math.max(r[i] || 0, g[i] || 0, b[i] || 0))
   return meter.scale()

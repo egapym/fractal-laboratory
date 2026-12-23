@@ -341,6 +341,49 @@ try {
     if (win.performance.now() - requested < 175) throw new Error('CPU drag was unexpectedly immediate')
     passed.push('PASS: CPU drag publishes its latest time after mouseup')
   }
+  // 旧0.1倍の境界を越えた連続ズームと、その逆方向で同じ倍率に戻ることを確認する。
+  const zoomInput = doc.getElementById('coordZoom')
+  doc.getElementById('resetPosition').click()
+  await waitFor(() => rendered() && Number(zoomInput.value) === 1, 'Reset did not restore the starting zoom')
+  const scale = doc.getElementById('canvas-scale')
+  const backingWidth = canvas.width
+  const scaleOption = scale.value
+  const wheelBounds = canvas.getBoundingClientRect()
+  const turnWheel = (deltaY) => {
+    for (let i = 0; i < 6; i++) canvas.dispatchEvent(new win.WheelEvent('wheel', {
+      bubbles: true, cancelable: true, deltaY,
+      clientX: wheelBounds.left + wheelBounds.width * 0.63,
+      clientY: wheelBounds.top + wheelBounds.height * 0.43,
+    }))
+  }
+  renderTime.textContent = '9999ms'
+  turnWheel(1600)
+  await waitFor(() => Number(zoomInput.value) > 0 && Number(zoomInput.value) < 0.001 &&
+    rendered() && renderTime.textContent !== '9999ms', 'Wheel did not finish rendering below the former zoom-out limit')
+  if (canvas.width !== backingWidth || scale.value !== scaleOption) throw new Error('Zoom out changed the canvas resolution')
+  renderTime.textContent = '9999ms'
+  turnWheel(-1600)
+  await waitFor(() => Number(zoomInput.value) >= 0.99 && Number(zoomInput.value) <= 1.01 &&
+    rendered() && renderTime.textContent !== '9999ms', 'Reverse wheel did not restore the starting zoom')
+  passed.push(`PASS: Rapid wheel zoom passes the old 0.1 limit and reverses (${gpu ? 'WebGPU' : 'CPU'})`)
+  if (gpu) {
+    // 広すぎてGPU用座標に収まらない場合でも、倍率を変えずに標準式をCPUで描く。
+    const fractalType = doc.getElementById('fractalType')
+    fractalType.value = 'preset:0'
+    change(fractalType)
+    await waitFor(rendered, 'Switching to standard Mandelbrot did not finish')
+    const backend = doc.getElementById('render-backend')
+    doc.getElementById('coordX').value = '0'
+    doc.getElementById('coordY').value = '0'
+    zoomInput.value = '1e-64'
+    renderTime.textContent = '9999ms'
+    doc.getElementById('applyCoords').click()
+    await waitFor(() => rendered() && renderTime.textContent !== '9999ms' &&
+      Number(zoomInput.value) > 0 && Number(zoomInput.value) < 1e-63 && backend.textContent.trim() === 'CPU',
+    'Wide view did not finish at the requested zoom on CPU')
+    if (!gpuToggle.checked) throw new Error('Wide view changed the GPU preference')
+    passed.push('PASS: Extremely wide view keeps its zoom and finishes on CPU without disabling WebGPU')
+  }
   if (replacedEarly.length) throw new Error(`The previous canvas image was replaced before a render result: ${replacedEarly.join(', ')}`)
   result.textContent = passed.join('\n')
 } catch (error) {

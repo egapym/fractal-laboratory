@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { BUDDHA_DEFAULT_GAMMA, BUDDHA_TARGET_BRIGHTNESS } from '../buddhabrotExposure.mjs'
+import { BUDDHA_DEFAULT_GAMMA, BUDDHA_TARGET_BRIGHTNESS, getDensityExposure } from '../buddhabrotExposure.mjs'
 import { CpuDensityColorMap } from '../buddhabrotCpuColorMap.mjs'
 
 function render(values, gamma = 4.8, brightness = 1.2, background = 0) {
@@ -99,3 +99,29 @@ assert.equal(drawCalls, 2)
 assert.equal(control.value, '1.2')
 assert.equal(output.textContent, '1.2')
 console.log('PASS: stopped-frame controls/reset, hidden-view guard, coalescing, stale draws and displayed values')
+
+// 全体の測光は、階級を最初に見つけた順序と、既存の Number 計算を変えない。
+{
+  const size = 65_539
+  const channels = Array.from({ length: 3 }, () => new Float32Array(size))
+  const direct = () => getDensityExposure(...channels.map(x => Array.from(x)))
+  const exact = () => assert.equal(getDensityExposure(...channels), direct())
+  exact()
+  const bits = new Uint32Array(1), sample = new Float32Array(bits.buffer)
+  let state = 0x27fce984
+  for (const c of channels) {
+    for (let i = 0; i < size; i++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+      bits[0] = i % 3 === 0 ? state & 0x7f7fffff : state
+      c[i] = i % 7 === 0 ? 0 : sample[0]
+    }
+    c.set([NaN, -Infinity, Infinity, 0, -0, 2 ** -149, 3.4028234663852886e38])
+  }
+  exact()
+  exact()
+  channels[0].reverse()
+  exact()
+  const shifted = channels.map(c => c.subarray(5, c.length - 1))
+  assert.equal(getDensityExposure(...shifted), getDensityExposure(...shifted.map(x => Array.from(x))))
+  console.log('PASS: Float32 whole-frame exposure agrees exactly with the legacy ordered histogram')
+}

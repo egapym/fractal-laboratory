@@ -94,3 +94,53 @@ for (let step = 1; step <= steps; step++) {
 const fullMs = performance.now() - fullStarted
 assert.deepEqual(benchMapper.pixels, reference(br, bg, bb, 1.2, 4.8))
 console.log(`Color mapping only, 640x360, Batch 1, ${steps} steps: full=${fullMs.toFixed(1)}ms incremental=${incrementalMs.toFixed(1)}ms`)
+
+// 完成画像用の色表は、Float32 の量子化境界に隣接する値でも従来の実数計算と同じ8ビットを返す。
+{
+  const size = 65_536
+  const channels = Array.from({ length: 3 }, () => new Float32Array(size))
+  const [red, green, blue] = channels
+  const trial = new Float32Array(1), bits = new Uint32Array(trial.buffer)
+  const lookup = new Uint8ClampedArray(size * 4)
+  const oracle = new Uint8ClampedArray(lookup.length)
+  const compare = (brightness, gamma) => {
+    const scale = getDensityExposure(...channels)
+    mapBuddhabrotFrame(...channels, lookup, brightness, gamma)
+    for (let i = 0; i < size; i++) {
+      for (let c = 0; c < 3; c++) {
+        oracle[i * 4 + c] = (255 * mapDensityChannel(channels[c][i] || 0, scale, brightness, gamma)) | 0
+      }
+      oracle[i * 4 + 3] = 255
+    }
+    assert.deepEqual(lookup, oracle, `Whole frame RGB changed at brightness=${brightness}, gamma=${gamma}`)
+  }
+  for (const [brightness, gamma] of [[0.8, 0.1], [1.2, 1.5], [3, 4.8], [12, 20]]) {
+    red.fill(1)
+    green.fill(0)
+    blue.fill(0)
+    const scale = getDensityExposure(...channels)
+    let at = 0
+    for (let color = 1; color < 255; color++) {
+      const target = -Math.log1p(-((color / 255) ** (1 / gamma))) / (scale * (brightness / 1.2))
+      for (let d = -3; d <= 3; d++) {
+        trial[0] = target
+        bits[0] += d
+        if (trial[0] <= 1) green[at++] = trial[0]
+      }
+    }
+    compare(brightness, gamma)
+  }
+  let state = 0x419f2dbe
+  for (const c of channels) for (let i = 0; i < size; i++) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    bits[0] = state & 0x7f7fffff
+    c[i] = i % 7 ? trial[0] : 0
+  }
+  red.set([-1, -0, NaN, Infinity, Math.fround(2 ** -149)])
+  compare(1.2, 1.5)
+  compare(2.5, 0.05)
+  compare(0, 1.5)
+  compare(Number.MIN_VALUE, 1.5)
+  compare(1, 0)
+  console.log('PASS: whole-frame color lookup matches direct mapping at Float32 quantization boundaries and across the Float32 range')
+}

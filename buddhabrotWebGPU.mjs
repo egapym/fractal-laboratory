@@ -8,7 +8,7 @@ import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGH
 
 import { historyDiskTest } from './customDeltaShader.mjs'
 import { MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
-import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
+import { createGpuSamplingPipelines, planBuddhabrotGpuBatches } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { getBuddhabrotProjection, getBuddhabrotProjectionWGSL } from './buddhabrotProjection.mjs'
@@ -311,8 +311,13 @@ export class BuddhabrotWebGPU {
     const continuous = !!params.continuous
     const cacheOrbitDensity = params.mode === 'antibuddha' || params.mode === 'anti'
     const manySamples = (params.samples || this.samples) >= 32768
-    const compactSamples = this.maxIter > 32 && manySamples &&
-      len <= maxGroups * 64 && len * 4 <= (device.limits?.maxStorageBufferBindingSize || 134217728)
+    const maxBindingBytes = device.limits?.maxStorageBufferBindingSize || 134217728
+    const compactSamples = this.maxIter > 32 && manySamples && len <= maxGroups * 64 && len * 4 <= maxBindingBytes
+    const totalSamples = continuous ? Infinity : Math.max(0, Math.floor(params.samples || this.samples))
+    const { capacity: samplingCapacity, invocations, completionBatches: completionBatchCount } = planBuddhabrotGpuBatches({
+      pixels: len, samples: totalSamples, maxIter: this.maxIter, maxGroups, maxBindingBytes,
+      interactive: params.interactive, hardware: compactSamples && device.adapterInfo?.isFallbackAdapter === false,
+    })
     const testMainBulbs = quadratic && !coordinateMask(false, params) && !cacheOrbitDensity && fractalType !== 'julia' && fractalType !== 'julia-custom' &&
       (params.z0Real ?? 0) === 0 && (params.z0Imag ?? 0) === 0 && Math.abs(params.escapeRadius ?? 4) >= 2
     // 色は軌道上のステップだけで決まる。多数のサンプルが共有する先頭部分を GPU 自身の丸めで求める。
@@ -321,7 +326,8 @@ export class BuddhabrotWebGPU {
       Math.floor(device.limits.maxStorageBufferBindingSize / 16)) : 0
     const perTrajectory = params.buddhaBandMode === 'perTrajectory'
     const samplingRadius = Number.isFinite(params.samplingRadius) && params.samplingRadius > 0 ? params.samplingRadius : 0
-    const sampleCoordinates = `  let spt = u.samplesPerThread;
+    // GPU は常に1レーンにつき1標本を投入するので、標本番号をそのまま使う。
+    const sampleCoordinates = `
   // ユニフォームだけで決まる値はサンプリング中に変化しない。
   let iterationLimit = u.maxIter;
   ${convergence ? '' : 'let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;'}
@@ -330,8 +336,7 @@ export class BuddhabrotWebGPU {
   let invDenom_local = 4.0 / scale_local;
   let halfW = f32(u.width) / 2.0;
   let halfH = u.samplingHeight / 2.0;
-    for (var si: u32 = 0u; si < spt; si = si + 1u) {
-    let random = samplePair(id * spt + si);
+    let random = samplePair(id);
 ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(random.x);
     let angle = 6.283185307179586 * random.y;
     let sample = vec2<f32>(u.samplingCenterX + radius * cos(angle), u.samplingCenterY - radius * sin(angle));` : `	    let rpx = random.x * f32(u.width);
@@ -343,12 +348,12 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
 	    let c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), (vec2u(u.coordinateMask) & vec2u(1u, 2u)) != vec2u(0u));
 	    var z = select(vec2<f32>(u.z0x, u.z0y), sample, (vec2u(u.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
 	    // 初期点がすでに脱出していれば、どちらのモードでも密度に加算しない。
-    if (${outsideOrbit('z')}) { continue; }
+    if (${outsideOrbit('z')}) { return; }
     ${prepared.setup}
 `
     // 非脱出を確定できる標本は通常なら棄却し、Anti なら全反復の密度を計算する。
     const diskTest = historyDiskTest(params.iterationFunction, historyRequirements, 'z', 'escapeRadiusSquared',
-      cacheOrbitDensity ? 'iter = iterationLimit;' : 'continue;')
+      cacheOrbitDensity ? 'iter = iterationLimit;' : 'return;')
     const escapePass = (limit) => {
       const checksCycle = limit === 'iterationLimit' && compactSamples && !cacheOrbitDensity && !convergence &&
         !customWGSLIteration.helpers && this.maxIter >= 256 && slowAutonomousOrbit
@@ -577,16 +582,15 @@ fn classify(@builtin(global_invocation_id) gid: vec3<u32>) {
   let id = gid.x + u.invocationOffset;
   if (id >= min(u.invocations, u.invocationEnd)) { return; }
 ${sampleCoordinates}
-    ${testMainBulbs ? 'if (insideMainBulbs(c)) { continue; }' : ''}
+    ${testMainBulbs ? 'if (insideMainBulbs(c)) { return; }' : ''}
 ${escapePass('min(32u, iterationLimit)')}
   // 短い軌道は脱出の選別と同じパスで投影する。未確定の軌道だけを再計算用キューに渡す。
   if (escaped || iter >= iterationLimit) {
-    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { continue; }
+    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { return; }
     ${replay}
   } else {
     let slot = atomicAdd(&sampleCounts[0], 1u);
     sampleIds[slot] = id;
-  }
   }
 }
 ` : ''}
@@ -602,12 +606,10 @@ ${compactSamples ? `
   if (id >= min(u.invocations, u.invocationEnd)) { return; }
 ` }
 ${sampleCoordinates}
-    ${testMainBulbs && !compactSamples ? 'if (insideMainBulbs(c)) { continue; }' : ''}
+    ${testMainBulbs && !compactSamples ? 'if (insideMainBulbs(c)) { return; }' : ''}
 ${escapePass('iterationLimit')}
-	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { continue; }
+	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { return; }
 ${replay}
-
-  }
 }
 `
         wgsl = customWgsl
@@ -630,15 +632,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
 
-    // uniform へ width, height, maxIter, samplesPerThread などを書き込む
-    const totalSamples = continuous ? Infinity : Math.max(0, Math.floor(params.samples || this.samples))
-
-    // invocation 数を決める。通常はピクセル数ベースだが、
-    // サンプル数が少ないときは totalSamples に合わせる。
-    let invocations = len
-    if (totalSamples < len) {
-      invocations = totalSamples
-    }
     // CPU 側の寄与量を量子化する
     const cpuContrib = 1.2
     const contribInt = Math.max(1, Math.round(cpuContrib * QUANT_SCALE))
@@ -878,16 +871,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sampleOffset = 0
     const invocationEndAndOffset = new Uint32Array(3)
     let samplesRemaining = totalSamples
-    // 800×600・1000反復では8バッチを許容する。大きな画像や深いズームでは待機バッチを減らして停止の遅延を抑える。
-    const completionBatchCount = params.interactive ? 1 : Math.max(1, Math.min(8,
-      Math.floor(3_840_000_000 / (invocations * Math.max(1000, this.maxIter)))))
     let pendingSamples = 0
     let queuedBatches = 0
     // アニメーションのユニフォームは毎フレーム変わるが、シェーダー、ヒストグラム配置、キュー容量は通常共通。パイプラインとキューを再利用してフレームごとのコンパイルと確保を避ける。
     const samplingBuffers = [uniformBuf, rBuf, gBuf, bBuf, bandBuf, bandContribBuf, ...highBuffers]
     let sampling = this._animationSampling
     const matches = sampling?.device === device && sampling.code === wgsl &&
-      sampling.compact === compactSamples && sampling.capacity === len &&
+      sampling.compact === compactSamples && sampling.capacity === samplingCapacity &&
       samplingBuffers.every((buffer, i) => buffer === sampling.buffers[i])
     if (!params.reusePipelines || !matches) {
       sampling?.destroy()
@@ -896,7 +886,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let validationError
       try {
         sampling = createGpuSamplingPipelines(device, wgsl,
-          samplingBuffers.slice(0, 6), len, compactSamples, highBuffers, colorCount)
+          samplingBuffers.slice(0, 6), samplingCapacity, compactSamples, highBuffers, colorCount)
       } finally {
         validationError = await device.popErrorScope()
       }
@@ -909,7 +899,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return
       }
       if (params.reusePipelines) {
-        Object.assign(sampling, { device, code: wgsl, compact: compactSamples, capacity: len, buffers: samplingBuffers })
+        Object.assign(sampling, { device, code: wgsl, compact: compactSamples, capacity: samplingCapacity, buffers: samplingBuffers })
         this._animationSampling = sampling
       }
     }
