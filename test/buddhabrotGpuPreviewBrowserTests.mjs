@@ -1,6 +1,7 @@
 import { BuddhabrotRunner } from '../buddhabrot.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
 import { getBuddhaPalette } from '../buddhaPalettes.mjs'
+import { fromNumber } from '../fxp.mjs'
 import { mapBuddhabrotFrame } from '../buddhabrotCpuColorMap.mjs'
 
 const assert = (ok, message) => { if (!ok) throw new Error(message) }
@@ -213,6 +214,60 @@ async function checkDeepWorker() {
   return 'deep Worker GPU and CPU density parity'
 }
 
+// 直接 f32 では標本の座標が丸まる倍率でも、CPU の高精度経路と全バンドを照合する。
+async function checkFixedQuadraticWorker() {
+  const x = -0.743643887037151, y = -0.13182590420533, zoom = 32000
+  const fixed = value => fromNumber(value, 80).toJSON()
+  const fixedView = { center: [fixed(x), fixed(y)], zoom: fixed(zoom) }
+  const options = { ...params, width: 377, height: 440, samples: 4096, sampleSeed: 3215, workerCount: 1,
+    maxIter: 1000, center: { x, y }, zoom, fixedView, buddhaBandMode: 'perPoint' }
+  const cases = [
+    { name: 'Current View Mandelbrot', minGpu: 3072, visible: true },
+    { name: 'Current View Tricorn', iterationFunction: 'conj(z)^2+c', fractalType: 'custom',
+      buddhaBandMode: 'perTrajectory', minGpu: 3072, visible: true },
+    { name: 'Initial View disk', samplingCenter: { x: 0, y: 0 }, samplingRadius: 4, samplingZoom: 0.5,
+      minGpu: 3072 },
+    { name: 'Anti-Buddhabrot', mode: 'antibuddha', minGpu: 3072 },
+    { name: 'Partial Julia', fractalType: 'julia', juliaComponents: 'real', juliaRe: -0.713, juliaIm: 0.2,
+      minGpu: 3072 },
+  ]
+  // 同じ内部の画角で、GPU から戻せる短軌道と、可視点の容量を超えて CPU で補う軌道を確認する。
+  const interior = { center: { x: 0, y: 0 }, fixedView: { ...fixedView, center: [fixed(0), fixed(0)] },
+    mode: 'antibuddha', width: 103, height: 83, samples: 256, visible: true }
+  cases.push({ ...interior, name: 'Visible Anti-Buddhabrot', maxIter: 4, minGpu: 230 },
+    { ...interior, name: 'CPU for more than 8 visits', maxIter: 32, maxGpu: 8 })
+  const antiFar = { ...interior, center: { x: -0.5, y: 0 }, maxIter: 32, minGpu: 230 }
+  const scale = 1230, unit = 1n << BigInt(scale)
+  const deepValue = bigInt => ({ bigInt: String(bigInt), scale })
+  cases.push(
+    { ...antiFar, name: 'Exact first visit between GPU paths', zoom: 1e11,
+      fixedView: { center: [fixed(-0.5), fixed(0)], zoom: fixed(1e11) } },
+    { ...antiFar, name: 'Offscreen beyond Number range', zoom: Infinity,
+      fixedView: { center: [deepValue(-unit / 2n), deepValue(0n)], zoom: deepValue(unit * 10n ** 350n) } },
+  )
+  for (const { name, minGpu = 0, maxGpu = Infinity, visible, ...configuration } of cases) {
+    const scene = { ...options, ...configuration }, runner = new BuddhabrotRunner(scene)
+    try {
+      const render = async gpu => {
+        const done = new Promise(resolve => { runner.onComplete = resolve })
+        await runner.start({ ...scene, gpu })
+        await done
+        const rgba = new Uint8ClampedArray(scene.width * scene.height * 4)
+        mapBuddhabrotFrame(...channels(runner), rgba, 1, 1.5)
+        return [...channels(runner).map(channel => channel.slice()), rgba]
+      }
+      const expected = await render(false), actual = await render(true)
+      assert(runner.deepGpuSamples >= minGpu && runner.deepGpuSamples <= maxGpu,
+        'Unexpected certified GPU sample count (' + runner.deepGpuSamples + '): ' + name)
+      if (visible) assert(expected[0].some(Boolean) || expected[1].some(Boolean) || expected[2].some(Boolean),
+        'Missing visible reference density: ' + name)
+      assert(expected.every((buffer, ch) => buffer.every((v, i) => v === actual[ch][i])),
+        'Deep quadratic density or RGBA mismatch: ' + name)
+    } finally { runner.terminate() }
+  }
+  return '9 deep GPU/CPU density and RGBA comparisons, including Initial View, Anti, partial Julia, bounded visits and extreme offscreen'
+}
+
 // GPU の短軌道融合結果を、workgroup 上限で分割する全軌道の直接計算と比較する。
 async function checkFusedTrajectories() {
   const adapter = await navigator.gpu?.requestAdapter()
@@ -328,5 +383,5 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

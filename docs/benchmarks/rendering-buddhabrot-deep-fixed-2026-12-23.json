@@ -1,0 +1,1828 @@
+{
+  "date": "2026-12-23",
+  "baseline": "6386804ba9410cef282a9a2c55b39e9e4e03bb15",
+  "hardware": {
+    "cpu": "Apple M5",
+    "chrome": "159.0.8154.113",
+    "architecture": "metal-3"
+  },
+  "app": {
+    "seed": 324506216,
+    "dpr": 1,
+    "formula": "z^2 + c",
+    "maxIter": 1000,
+    "escapeRadius": 4,
+    "renderDelay": 0,
+    "defaultCenter": [
+      -0.743643887037151,
+      0.13182590420533
+    ],
+    "continuousMeasure": "Completed attempted samples including rejects, after warmup; not GPU submissions",
+    "finiteMeasure": "Click on Render to final Canvas; same fixed attempt budget",
+    "results": [
+      {
+        "name": "32k-cont",
+        "settings": {
+          "zoom": 32000,
+          "continuous": true
+        },
+        "backingSize": [
+          377,
+          440
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              1068961,
+              2317206
+            ],
+            "attemptsMeasured": [
+              1708200,
+              3702200
+            ]
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              1005468,
+              2070561
+            ],
+            "attemptsMeasured": [
+              1599800,
+              3307100
+            ]
+          },
+          {
+            "pair": 3,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              1043869,
+              2014527
+            ],
+            "attemptsMeasured": [
+              1660900,
+              3203300
+            ]
+          }
+        ],
+        "incompletePairOmitted": "Runtime.evaluate timeout"
+      },
+      {
+        "name": "32k-finite",
+        "settings": {
+          "zoom": 32000,
+          "n": 240000,
+          "rounds": 3
+        },
+        "backingSize": [
+          377,
+          440
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              389.8,
+              290.1
+            ],
+            "completedAttempts": [
+              240000,
+              240000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              221575
+            ],
+            "canvasRgbColors": [
+              962,
+              962
+            ],
+            "canvasRgbaSha256": [
+              "255a5f463d992ded28fa95233219fd5c5e3b5111eefaffb6f063880ba7d09cf4",
+              "255a5f463d992ded28fa95233219fd5c5e3b5111eefaffb6f063880ba7d09cf4"
+            ]
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              363.2,
+              264.3
+            ],
+            "completedAttempts": [
+              240000,
+              240000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              221575
+            ],
+            "canvasRgbColors": [
+              962,
+              962
+            ],
+            "canvasRgbaSha256": [
+              "255a5f463d992ded28fa95233219fd5c5e3b5111eefaffb6f063880ba7d09cf4",
+              "255a5f463d992ded28fa95233219fd5c5e3b5111eefaffb6f063880ba7d09cf4"
+            ]
+          },
+          {
+            "pair": 3,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              420.4,
+              295
+            ],
+            "completedAttempts": [
+              240000,
+              240000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              221575
+            ],
+            "canvasRgbColors": [
+              962,
+              962
+            ],
+            "canvasRgbaSha256": [
+              "255a5f463d992ded28fa95233219fd5c5e3b5111eefaffb6f063880ba7d09cf4",
+              "255a5f463d992ded28fa95233219fd5c5e3b5111eefaffb6f063880ba7d09cf4"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "32k-initial",
+        "settings": {
+          "zoom": 32000,
+          "n": 100000,
+          "range": "initial",
+          "rounds": 3
+        },
+        "backingSize": [
+          377,
+          440
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              135.2,
+              119.8
+            ],
+            "completedAttempts": [
+              100000,
+              100000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              99984
+            ],
+            "canvasRgbColors": [
+              1,
+              1
+            ],
+            "canvasRgbaSha256": [
+              "e24b3052f821ada238e734405dc4c04c6086bd6339fdac42b240aa70e87c87b0",
+              "e24b3052f821ada238e734405dc4c04c6086bd6339fdac42b240aa70e87c87b0"
+            ]
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              132.5,
+              116.7
+            ],
+            "completedAttempts": [
+              100000,
+              100000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              99984
+            ],
+            "canvasRgbColors": [
+              1,
+              1
+            ],
+            "canvasRgbaSha256": [
+              "e24b3052f821ada238e734405dc4c04c6086bd6339fdac42b240aa70e87c87b0",
+              "e24b3052f821ada238e734405dc4c04c6086bd6339fdac42b240aa70e87c87b0"
+            ]
+          },
+          {
+            "pair": 3,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              132.1,
+              111.2
+            ],
+            "completedAttempts": [
+              100000,
+              100000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              99984
+            ],
+            "canvasRgbColors": [
+              1,
+              1
+            ],
+            "canvasRgbaSha256": [
+              "e24b3052f821ada238e734405dc4c04c6086bd6339fdac42b240aa70e87c87b0",
+              "e24b3052f821ada238e734405dc4c04c6086bd6339fdac42b240aa70e87c87b0"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "7200-real-cont",
+        "settings": {
+          "zoom": 7200,
+          "viewport": 1654,
+          "scale": "100",
+          "continuous": true,
+          "warm": 775,
+          "duration": 1150,
+          "rounds": 3
+        },
+        "backingSize": [
+          1174,
+          880
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              842537,
+              1811698
+            ],
+            "attemptsMeasured": [
+              965800,
+              2047400
+            ]
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              828196,
+              1747822
+            ],
+            "attemptsMeasured": [
+              945800,
+              1966300
+            ]
+          },
+          {
+            "pair": 3,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              850955,
+              1712985
+            ],
+            "attemptsMeasured": [
+              935200,
+              1899700
+            ]
+          }
+        ]
+      },
+      {
+        "name": "7200-real-finite",
+        "settings": {
+          "zoom": 7200,
+          "viewport": 1654,
+          "scale": "100",
+          "n": 240000,
+          "rounds": 3
+        },
+        "backingSize": [
+          1174,
+          880
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              452.2,
+              342.2
+            ],
+            "completedAttempts": [
+              240000,
+              240000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              220285
+            ],
+            "canvasRgbColors": [
+              577,
+              577
+            ],
+            "canvasRgbaSha256": [
+              "37d72970b3c1fb143acc00904e974367c50160ec5122127895292db979637d67",
+              "37d72970b3c1fb143acc00904e974367c50160ec5122127895292db979637d67"
+            ]
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              436.6,
+              325.9
+            ],
+            "completedAttempts": [
+              240000,
+              240000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              220285
+            ],
+            "canvasRgbColors": [
+              577,
+              577
+            ],
+            "canvasRgbaSha256": [
+              "37d72970b3c1fb143acc00904e974367c50160ec5122127895292db979637d67",
+              "37d72970b3c1fb143acc00904e974367c50160ec5122127895292db979637d67"
+            ]
+          },
+          {
+            "pair": 3,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              454.1,
+              341.9
+            ],
+            "completedAttempts": [
+              240000,
+              240000
+            ],
+            "gpuVerifiedAttempts": [
+              0,
+              220285
+            ],
+            "canvasRgbColors": [
+              577,
+              577
+            ],
+            "canvasRgbaSha256": [
+              "37d72970b3c1fb143acc00904e974367c50160ec5122127895292db979637d67",
+              "37d72970b3c1fb143acc00904e974367c50160ec5122127895292db979637d67"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "1x-cont",
+        "settings": {
+          "zoom": 1,
+          "x": -0.5,
+          "y": 0,
+          "continuous": true,
+          "warm": 650,
+          "duration": 1050,
+          "rounds": 2
+        },
+        "backingSize": [
+          377,
+          440
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "WebGPU",
+              "WebGPU"
+            ],
+            "completedAttemptsPerSecond": [
+              548395037,
+              574114885
+            ],
+            "attemptsMeasured": [
+              574608320,
+              602476160
+            ]
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "WebGPU",
+              "WebGPU"
+            ],
+            "completedAttemptsPerSecond": [
+              585011908,
+              483296101
+            ],
+            "attemptsMeasured": [
+              613092480,
+              506929280
+            ]
+          }
+        ]
+      },
+      {
+        "name": "e11-anti-finite",
+        "settings": {
+          "zoom": 100000000000,
+          "x": -0.5,
+          "y": 0,
+          "anti": true,
+          "maxIter": 256,
+          "n": 100000,
+          "rounds": 3
+        },
+        "backingSize": [
+          377,
+          440
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "WebGPU + CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              774.7,
+              196.3
+            ],
+            "completedAttempts": 100000,
+            "gpuVerifiedAttempts": [
+              223,
+              100000
+            ],
+            "canvasRgbColors": 7,
+            "identicalCanvasRgbaSha256": "e33db8352c557967c78f9bb9df35a6a1ebe301f2137a644a05bb3e8db37d275c"
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "WebGPU + CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              731.2,
+              149.1
+            ],
+            "completedAttempts": 100000,
+            "gpuVerifiedAttempts": [
+              223,
+              100000
+            ],
+            "canvasRgbColors": 7,
+            "identicalCanvasRgbaSha256": "e33db8352c557967c78f9bb9df35a6a1ebe301f2137a644a05bb3e8db37d275c"
+          },
+          {
+            "pair": 3,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "WebGPU + CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              748.5,
+              137.2
+            ],
+            "completedAttempts": 100000,
+            "gpuVerifiedAttempts": [
+              223,
+              100000
+            ],
+            "canvasRgbColors": 7,
+            "identicalCanvasRgbaSha256": "e33db8352c557967c78f9bb9df35a6a1ebe301f2137a644a05bb3e8db37d275c"
+          }
+        ]
+      },
+      {
+        "name": "e11-anti-cont",
+        "settings": {
+          "zoom": 100000000000,
+          "x": -0.5,
+          "y": 0,
+          "anti": true,
+          "maxIter": 256,
+          "continuous": true,
+          "warm": 700,
+          "duration": 1100,
+          "rounds": 3
+        },
+        "backingSize": [
+          377,
+          440
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "WebGPU + CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              178301,
+              25500274
+            ],
+            "attemptsMeasured": [
+              195400,
+              27943200
+            ]
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "WebGPU + CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              163157,
+              24641662
+            ],
+            "attemptsMeasured": [
+              178200,
+              27100900
+            ]
+          },
+          {
+            "pair": 3,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "WebGPU + CPU",
+              "WebGPU + CPU"
+            ],
+            "completedAttemptsPerSecond": [
+              158222,
+              24847002
+            ],
+            "attemptsMeasured": [
+              173000,
+              27267100
+            ]
+          }
+        ]
+      },
+      {
+        "name": "e350-anti-finite",
+        "settings": {
+          "zoom": "1e350",
+          "x": -0.5,
+          "y": 0,
+          "anti": true,
+          "maxIter": 256,
+          "n": 16000,
+          "rounds": 3
+        },
+        "backingSize": [
+          377,
+          440
+        ],
+        "pairs": [
+          {
+            "pair": 1,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              450.9,
+              142.6
+            ],
+            "completedAttempts": 16000,
+            "gpuVerifiedAttempts": [
+              0,
+              15922
+            ],
+            "canvasRgbColors": 4,
+            "identicalCanvasRgbaSha256": "c4aeb231f09b75dca4dc87b5e9d01956e24c530f87467aef2af08a879978f45e"
+          },
+          {
+            "pair": 2,
+            "order": [
+              "product",
+              "original"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              457.9,
+              138.8
+            ],
+            "completedAttempts": 16000,
+            "gpuVerifiedAttempts": [
+              0,
+              15922
+            ],
+            "canvasRgbColors": 4,
+            "identicalCanvasRgbaSha256": "c4aeb231f09b75dca4dc87b5e9d01956e24c530f87467aef2af08a879978f45e"
+          },
+          {
+            "pair": 3,
+            "order": [
+              "original",
+              "product"
+            ],
+            "backends": [
+              "CPU",
+              "WebGPU + CPU"
+            ],
+            "renderClickToCanvasMs": [
+              434.2,
+              146.2
+            ],
+            "completedAttempts": 16000,
+            "gpuVerifiedAttempts": [
+              0,
+              15922
+            ],
+            "canvasRgbColors": 4,
+            "identicalCanvasRgbaSha256": "c4aeb231f09b75dca4dc87b5e9d01956e24c530f87467aef2af08a879978f45e"
+          }
+        ]
+      }
+    ]
+  },
+  "benchmark": [
+    {
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "options": {
+        "baseline": "6386804",
+        "backends": [
+          "native"
+        ],
+        "cases": [
+          "deep-buddha-sample-boundary",
+          "deep-anti-buddhabrot",
+          "buddhabrot",
+          "anti-buddhabrot",
+          "sine-buddhabrot",
+          "orbit-period"
+        ],
+        "maxIter": 1000,
+        "workload": 4,
+        "rounds": 5,
+        "warmup": 2,
+        "timeout": 600,
+        "json": true
+      },
+      "cases": [
+        {
+          "name": "deep-buddha-sample-boundary",
+          "settings": {
+            "width": 754,
+            "height": 880,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.743643887037151,
+              "y": -0.13182590420533
+            },
+            "zoom": 32000,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            14.1,
+            11
+          ],
+          "gpuMs": [
+            0.011,
+            2.113
+          ]
+        },
+        {
+          "name": "deep-anti-buddhabrot",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            2.8,
+            2.9
+          ],
+          "gpuMs": [
+            0.011,
+            0.01
+          ]
+        },
+        {
+          "name": "buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 400000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            5.7,
+            5.6
+          ],
+          "gpuMs": [
+            4.119,
+            3.985
+          ]
+        },
+        {
+          "name": "anti-buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 400000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            7.5,
+            7.6
+          ],
+          "gpuMs": [
+            5.955,
+            6.037
+          ]
+        },
+        {
+          "name": "sine-buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 400000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            7.9,
+            7.8
+          ],
+          "gpuMs": [
+            6.251,
+            6.139
+          ]
+        },
+        {
+          "name": "orbit-period",
+          "settings": {
+            "width": 1600,
+            "height": 1200,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "wallMs": [
+            65.4,
+            64.7
+          ],
+          "gpuMs": [
+            57.455,
+            57.609
+          ]
+        }
+      ]
+    },
+    {
+      "backend": "swift",
+      "adapter": {
+        "vendor": "google",
+        "architecture": "swiftshader",
+        "isFallbackAdapter": true
+      },
+      "options": {
+        "baseline": "6386804",
+        "backends": [
+          "swift"
+        ],
+        "cases": [
+          "deep-buddha-sample-boundary",
+          "orbit-period",
+          "mandelbrot"
+        ],
+        "maxIter": 1000,
+        "workload": 4,
+        "rounds": 5,
+        "warmup": 2,
+        "timeout": 600,
+        "json": true
+      },
+      "cases": [
+        {
+          "name": "deep-buddha-sample-boundary",
+          "settings": {
+            "width": 754,
+            "height": 880,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.743643887037151,
+              "y": -0.13182590420533
+            },
+            "zoom": 32000,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            15.2,
+            12.6
+          ],
+          "gpuMs": [
+            0.075,
+            3.62
+          ]
+        },
+        {
+          "name": "orbit-period",
+          "settings": {
+            "width": 1600,
+            "height": 1200,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "wallMs": [
+            535.3,
+            531.1
+          ],
+          "gpuMs": [
+            524.736,
+            519.17
+          ]
+        },
+        {
+          "name": "mandelbrot",
+          "settings": {
+            "width": 1920,
+            "height": 1080,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "wallMs": [
+            449.3,
+            446.9
+          ],
+          "gpuMs": [
+            418.622,
+            412.641
+          ]
+        }
+      ]
+    },
+    {
+      "backend": "native",
+      "adapter": {
+        "vendor": "apple",
+        "architecture": "metal-3",
+        "isFallbackAdapter": false
+      },
+      "options": {
+        "baseline": "6386804",
+        "backends": [
+          "native"
+        ],
+        "cases": [
+          "deep-buddha-sample-boundary",
+          "deep-anti-buddhabrot",
+          "buddhabrot",
+          "anti-buddhabrot",
+          "sine-buddhabrot",
+          "orbit-period"
+        ],
+        "maxIter": 1000,
+        "workload": 4,
+        "rounds": 5,
+        "warmup": 2,
+        "timeout": 600,
+        "json": true
+      },
+      "phase": "final stage",
+      "cases": [
+        {
+          "name": "deep-buddha-sample-boundary",
+          "settings": {
+            "width": 754,
+            "height": 880,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.743643887037151,
+              "y": -0.13182590420533
+            },
+            "zoom": 32000,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            13,
+            10.3
+          ],
+          "gpuMs": [
+            0.01,
+            2.078
+          ]
+        },
+        {
+          "name": "deep-anti-buddhabrot",
+          "settings": {
+            "width": 160,
+            "height": 90,
+            "maxIter": 1000,
+            "center": {
+              "x": 1,
+              "y": 0
+            },
+            "zoom": 1e+45,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 4096,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            2.8,
+            2.7
+          ],
+          "gpuMs": [
+            0.011,
+            0.01
+          ]
+        },
+        {
+          "name": "buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 400000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            2.7,
+            2.5
+          ],
+          "gpuMs": [
+            0.942,
+            1.017
+          ]
+        },
+        {
+          "name": "anti-buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 400000,
+            "sampleSeed": 464367618,
+            "mode": "antibuddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            7.2,
+            7.2
+          ],
+          "gpuMs": [
+            5.862,
+            5.852
+          ]
+        },
+        {
+          "name": "sine-buddhabrot",
+          "settings": {
+            "width": 640,
+            "height": 360,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "custom",
+            "iterationFunction": "sin(z) + c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0,
+            "samples": 400000,
+            "sampleSeed": 464367618,
+            "mode": "buddha",
+            "buddhaBandMode": "perPoint",
+            "paletteName": "Preset-05",
+            "samplingRange": "current"
+          },
+          "wallMs": [
+            7.4,
+            7.7
+          ],
+          "gpuMs": [
+            6.091,
+            6.09
+          ]
+        },
+        {
+          "name": "orbit-period",
+          "settings": {
+            "width": 1600,
+            "height": 1200,
+            "maxIter": 1000,
+            "center": {
+              "x": -0.5,
+              "y": 0
+            },
+            "zoom": 1,
+            "escapeRadius": 4,
+            "fractalType": "mandelbrot",
+            "iterationFunction": "z*z+c",
+            "z0Real": 0,
+            "z0Imag": 0,
+            "juliaRe": -0.7,
+            "juliaIm": 0,
+            "smooth": true,
+            "supersampling": 0
+          },
+          "wallMs": [
+            63.9,
+            63.3
+          ],
+          "gpuMs": [
+            56.745,
+            56.59
+          ]
+        }
+      ]
+    }
+  ],
+  "directFixedPointOracle": {
+    "seed": 307729256,
+    "attemptsPerCase": 4096,
+    "comparison": "Retained trajectory length and each visible integer pixel and step against directOnly CPU; CPU fallback included.",
+    "cases": [
+      {
+        "label": "real threshold",
+        "proven": 3795,
+        "kept": 4096,
+        "visited": 551031,
+        "pixels": 4156,
+        "differences": 0
+      },
+      {
+        "label": "32k current",
+        "proven": 3848,
+        "kept": 4096,
+        "visited": 526138,
+        "pixels": 4141,
+        "differences": 0
+      },
+      {
+        "label": "32k initial",
+        "proven": 4096,
+        "kept": 3975,
+        "visited": 6701,
+        "pixels": 0,
+        "differences": 0
+      },
+      {
+        "label": "32k anti",
+        "proven": 3856,
+        "kept": 0,
+        "visited": 0,
+        "pixels": 0,
+        "differences": 0
+      },
+      {
+        "label": "32k Julia",
+        "proven": 4096,
+        "kept": 0,
+        "visited": 0,
+        "pixels": 0,
+        "differences": 0
+      },
+      {
+        "label": "32k Ship",
+        "proven": 4096,
+        "kept": 0,
+        "visited": 0,
+        "pixels": 0,
+        "differences": 0
+      },
+      {
+        "label": "32k Tricorn",
+        "proven": 4088,
+        "kept": 4096,
+        "visited": 45056,
+        "pixels": 4096,
+        "differences": 0
+      },
+      {
+        "label": "1e9",
+        "proven": 3836,
+        "kept": 275,
+        "visited": 272244,
+        "pixels": 275,
+        "differences": 0
+      },
+      {
+        "label": "1e45 arbitrary",
+        "proven": 0,
+        "kept": 4096,
+        "visited": 310395,
+        "pixels": 4270,
+        "differences": 0
+      },
+      {
+        "label": "1e100 custom",
+        "proven": 0,
+        "kept": 4096,
+        "visited": 684585,
+        "pixels": 4270,
+        "differences": 0
+      },
+      {
+        "label": "1e350 stable",
+        "proven": 4077,
+        "kept": 4096,
+        "visited": 196608,
+        "pixels": 196608,
+        "differences": 0
+      }
+    ]
+  },
+  "validation": {
+    "nativeBrowser": "Buddhabrot GPU Preview (9 additional density/RGBA fixtures), Buddhabrot View CPU/GPU, GPU diagnostics",
+    "nodePassed": 165,
+    "publicBuildPassed": true,
+    "publishedBrowserPreview": {
+      "scene": "e11-anti-finite",
+      "gpuVerifiedAttempts": 100000,
+      "completedAttempts": 100000,
+      "canvasRgbaSha256": "e33db8352c557967c78f9bb9df35a6a1ebe301f2137a644a05bb3e8db37d275c"
+    }
+  },
+  "depthSweep": {
+    "settings": {
+      "size": [
+        377,
+        440
+      ],
+      "seed": 307729256,
+      "attempts": 1024,
+      "formula": "z^2 + c",
+      "boundary": {
+        "internalCenter": [
+          -0.743643887037151,
+          -0.13182590420533
+        ],
+        "mode": "buddha",
+        "maxIter": 1000
+      },
+      "interior": {
+        "internalCenter": [
+          -0.5,
+          0
+        ],
+        "mode": "antibuddha",
+        "maxIter": 256
+      }
+    },
+    "comparisonBefore": "Initial 48-bit path, before exact first projection or Infinity handling. null = not run.",
+    "columns": [
+      "scene",
+      "zoom",
+      "beforePreparedPath",
+      "beforeGpuVerified",
+      "afterPreparedPath",
+      "afterGpuVerified",
+      "visibleVisits",
+      "differencesAgainstDirectFixedPoint"
+    ],
+    "rows": [
+      [
+        "boundary",
+        "1000000",
+        "fixed48",
+        751,
+        "fixed48",
+        751,
+        795,
+        0
+      ],
+      [
+        "interior",
+        "1000000",
+        "fixed48",
+        1021,
+        "fixed48",
+        1021,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "1000000000",
+        "fixed48",
+        951,
+        "fixed48",
+        951,
+        76,
+        0
+      ],
+      [
+        "interior",
+        "1000000000",
+        "fixed48",
+        993,
+        "fixed48",
+        993,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "2900000000",
+        "fixed48",
+        1024,
+        "fixed48",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "2900000000",
+        "fixed48",
+        948,
+        "fixed48",
+        948,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "3000000000",
+        "perturbation",
+        0,
+        "fixed48",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "3000000000",
+        "perturbation",
+        0,
+        "fixed48",
+        1024,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "10000000000",
+        "perturbation",
+        0,
+        "fixed48",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "10000000000",
+        "perturbation",
+        0,
+        "fixed48",
+        1024,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "100000000000",
+        "perturbation",
+        0,
+        "fixed48",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "100000000000",
+        "perturbation",
+        2,
+        "fixed48",
+        1024,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "1000000000000",
+        "perturbation",
+        0,
+        "fixed48",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "1000000000000",
+        "perturbation",
+        211,
+        "fixed48",
+        1024,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "10000000000000",
+        "perturbation",
+        0,
+        "fixed48",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "10000000000000",
+        "perturbation",
+        1018,
+        "fixed48",
+        1024,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "100000000000000000000",
+        "perturbation",
+        59,
+        "fixed48",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "100000000000000000000",
+        "perturbation",
+        1018,
+        "fixed48",
+        1024,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "1e+25",
+        null,
+        null,
+        "fixed48",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "1e+25",
+        null,
+        null,
+        "fixed48",
+        1024,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "1.4e+25",
+        null,
+        null,
+        "perturbation",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "1.4e+25",
+        null,
+        null,
+        "perturbation",
+        1018,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "1e+26",
+        null,
+        null,
+        "perturbation",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "1e+26",
+        null,
+        null,
+        "perturbation",
+        1018,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "1e+100",
+        "perturbation",
+        1024,
+        "perturbation",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "1e+100",
+        "perturbation",
+        1018,
+        "perturbation",
+        1018,
+        1024,
+        0
+      ],
+      [
+        "boundary",
+        "1e350",
+        "perturbation",
+        1024,
+        "perturbation",
+        1024,
+        0,
+        0
+      ],
+      [
+        "interior",
+        "1e350",
+        "perturbation",
+        0,
+        "perturbation",
+        1018,
+        1024,
+        0
+      ]
+    ]
+  }
+}

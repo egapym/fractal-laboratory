@@ -1,3 +1,4 @@
+import { prepareBuddhabrotDeepQuadraticGpu } from './buddhabrotDeepQuadraticGpu.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { fixedFormula } from './customFixedFormula.mjs'
 import { fixedEscapeCheck } from './customFixedMath.mjs'
@@ -250,7 +251,36 @@ export function createDeepTrajectory(opts, projection) {
 
   // 取得範囲の中心からの変位のみを GPU に送り、投影の基準位置を固定小数点で一度だけ求める。
   trace.prepareGpu = async (device, stopped) => {
-    if (opts.directOnly || !sampling || opts.samplingRadius || stopped()) return null
+    if (opts.directOnly || stopped()) return null
+    if (quadratic && projection.identity) {
+      const [sx, sy] = source.map(v => toNumber(v, precision))
+      const dx = toNumber(half, precision), dy = toNumber(vertical, precision)
+      const sample = opts.samplingRadius
+        ? (rx, ry) => {
+          const r = opts.samplingRadius * Math.sqrt(rx), angle = 2 * Math.PI * ry
+          return [sx + r * Math.cos(angle), -sy - r * Math.sin(angle)]
+        }
+        : (rx, ry) => [sx + (2 * rx - 1) * dx, -sy + (1 - 2 * ry) * dy]
+      const extentX = opts.samplingRadius || Math.abs(dx)
+      const extentY = opts.samplingRadius || Math.abs(dy)
+      if (Math.abs(sx) + extentX <= 8 && Math.abs(sy) + extentY <= 8) {
+        try {
+          const batch = await prepareBuddhabrotDeepQuadraticGpu(device, opts, {
+            variant: kind, display: [displayR, displayI], c: fixedC.map(v => toNumber(v, precision)),
+            z0: initial.map(v => toNumber(v, precision)), mask, pixelScale, radius: toNumber(radius, precision), isJulia, sample,
+            // 同じ長方形を z0=0 で描く場合、最初の z=c の画素は座標差ではなく標本番号で求められる。
+            firstRaster: pixelScale > 2 ** 38 && !isJulia && mask === 0 && initial.every(v => v === 0n) &&
+              !opts.samplingRadius && opts.samplingAspect === undefined && sampleZoom === zoom &&
+              source.every((v, i) => v === display[i]),
+          }, stopped)
+          if (batch) return batch
+        } catch (error) {
+          // 新しいパイプラインを使えないデバイスでも、既存の摂動経路を試す。
+          if (!stopped()) console.warn('Buddhabrot fixed-point WebGPU:', error)
+        }
+      }
+    }
+    if (!sampling || opts.samplingRadius || stopped()) return null
     const requiredPrecision = fromJSON(sampling.zoom).bits() + Math.ceil(Math.log2(width)) + 5
     if (requiredPrecision > MAX_DELTA_BITS || maxIter > 100000) return null
     const edge = (sign) => [
@@ -294,7 +324,7 @@ export function createDeepTrajectory(opts, projection) {
     })
     if (!batch) return null
     const end = recorded - (result[0] !== 2 && !result[4] ? 1 : 0)
-    const pixelScale = toNumber(scale, precision + deep.exponent + 2)
+    const projectionScale = toNumber(scale, precision + deep.exponent + 2)
     const dx = deep.scaledStep[0]
     const dy = -deep.scaledStep[1]
     return {
@@ -315,11 +345,15 @@ export function createDeepTrajectory(opts, projection) {
           for (let n = isJulia ? 0 : 1; n < end; n++) {
             const x = data.mantissa(i, n, 0),
               y = data.mantissa(i, n, 1)
-            if (Math.max(Math.abs(x), Math.abs(y)) * pixelScale > 1024) return null
-            const u = reference[2 * n] + (projection.xx * x + projection.xy * y) * pixelScale
-            const v = reference[2 * n + 1] - (projection.yx * x + projection.yy * y) * pixelScale
+            if (Math.max(Math.abs(x), Math.abs(y)) * projectionScale > 1024) return null
+            const du = (projection.xx * x + projection.xy * y) * projectionScale
+            const dv = (projection.yx * x + projection.yy * y) * projectionScale
+            // 固定小数点から無限大へ変換された参照点は、小さな差分では画面内に戻らない。
+            if (!(Math.abs(du) <= 1e150 && Math.abs(dv) <= 1e150)) return null
+            const u = reference[2 * n] + du
+            const v = reference[2 * n + 1] - dv
             // 画素境界に近い場合は固定小数点で再投影する。
-            if (!Number.isFinite(u + v)) return null
+            if (Number.isNaN(u) || Number.isNaN(v)) return null
             if (
               u >= -1 &&
               v >= -1 &&

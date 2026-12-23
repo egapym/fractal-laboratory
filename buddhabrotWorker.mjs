@@ -579,6 +579,7 @@ async function runSampling(opts) {
       ErrorHelpers.warn('Buddhabrot GPU', error)
     }
   }
+  const gpuVisible = gpu?.sparse && !orbitCache ? new Uint32Array(gpu.sparse + 1) : null
   // 先読みは通常の乱数列の状態を変更しない。ステップ描画へ切り替わっても標本番号を保つ。
   async function readBatch(start) {
     batchStart = start
@@ -619,11 +620,15 @@ async function runSampling(opts) {
     if (orbitCache?.flags[sampleIndex] === 1) return
     const cachedPoints = orbitCache?.points.get(sampleIndex)
     let trajLen = cachedPoints ? cachedPoints.length / 2 : 0
+    let visible = null
     if (!cachedPoints) {
       if (deep) {
-        trajLen = !stepped && readOrbit ? readOrbit(trajBuf, sampleIndex - batchStart) : null
-        if (trajLen === null) trajLen = deep(trajBuf, randomX, randomY, radius * Math.cos(angle), -radius * Math.sin(angle))
-        else if (++gpuSamples === 1 && jobCtx.isActive()) {
+        if (!stepped && readOrbit) visible = gpuVisible
+        trajLen = !stepped && readOrbit ? readOrbit(trajBuf, sampleIndex - batchStart, visible) : null
+        if (trajLen === null) {
+          visible = null
+          trajLen = deep(trajBuf, randomX, randomY, radius * Math.cos(angle), -radius * Math.sin(angle))
+        } else if (++gpuSamples === 1 && jobCtx.isActive()) {
           postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: 1 })
         }
       } else {
@@ -724,7 +729,11 @@ async function runSampling(opts) {
       }
     }
     if (stepped) return drawTrajectorySteps()
-    for (let k = 0; k < trajLen; k++) drawPoint(k)
+    if (visible) {
+      for (let k = 1; k <= visible[0]; k++) drawPoint(visible[k])
+    } else {
+      for (let k = 0; k < trajLen; k++) drawPoint(k)
+    }
   }
 
   const trajectories = []
