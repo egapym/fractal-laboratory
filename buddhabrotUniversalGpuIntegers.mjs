@@ -1,7 +1,7 @@
 // 値の巨大なprivate配列渡しを避け、storage arena上のアドレスで多倍長整数を扱う。
 export const SCRATCH_SLOTS=160
-export function integerShader(precision,limbs) {
-  return /* wgsl */ `
+export function integerShader(precision,limbs,{interleaved=false}={}) {
+  const code= /* wgsl */ `
 const P:u32=${precision}u;
 const L:u32=${limbs}u;
 const STRIDE:u32=L+2u;
@@ -29,12 +29,19 @@ fn allocB()->B{
   let a=sp;sp+=STRIDE;header(a,0u,0u);return a;
 }
 fn copyB(dst:B,src:B){
-  if(dst==src){return;}let n=alen(src);header(dst,n,signB(src));
-  for(var k=0u;k<n;k++){writeD(dst,k,digit(src,k));}
+  if(dst==src){return;}
+  // 有効桁数の範囲はここで確定している。各桁での再検査を省く。
+  if((src&DATA_TAG)!=0u){
+    let a=src&~DATA_TAG;let n=data[a];header(dst,n,data[a+1u]);
+    for(var k=0u;k<n;k++){mem[dst+2u+k]=data[a+2u+k];}
+  }else{
+    let n=mem[src];header(dst,n,mem[src+1u]);
+    for(var k=0u;k<n;k++){mem[dst+2u+k]=mem[src+2u+k];}
+  }
 }
 fn cloneB(src:B)->B{let a=allocB();copyB(a,src);return a;}
 fn trim(a:B){
-  var n=alen(a);loop{if(n==0u||digit(a,n-1u)!=0u){break;}n--;}
+  var n=alen(a);loop{if(n==0u||mem[a+1u+n]!=0u){break;}n--;}
   header(a,n,signB(a));
 }
 fn uintB(v:u32)->B{
@@ -46,7 +53,7 @@ fn absB(a:B)->B{let r=cloneB(a);header(r,alen(r),0u);return r;}
 fn bitLen(a:B)->u32{let n=alen(a);if(n==0u){return 0u;}return 16u*(n-1u)+32u-countLeadingZeros(digit(a,n-1u));}
 fn cmpAbs(a:B,b:B)->i32{
   if(alen(a)!=alen(b)){return select(-1,1,alen(a)>alen(b));}
-  var j=alen(a);loop{if(j==0u){break;}j--;let x=digit(a,j);let y=digit(b,j);if(x!=y){return select(-1,1,x>y);}}
+  var j=alen(a);loop{if(j==0u){break;}j--;let x=readB(a,2u+j);let y=readB(b,2u+j);if(x!=y){return select(-1,1,x>y);}}
   return 0;
 }
 fn cmp(a:B,b:B)->i32{
@@ -67,19 +74,21 @@ fn subAbs(a:B,b:B)->B{
   trim(r);return r;
 }
 fn addB(a:B,b:B)->B{
+  if(alen(a)==0u){return b;}if(alen(b)==0u){return a;}
   var r:B;var sign:u32;
   if(signB(a)==signB(b)){r=addAbs(a,b);sign=signB(a);}
   else if(cmpAbs(a,b)>=0){r=subAbs(a,b);sign=signB(a);}
   else{r=subAbs(b,a);sign=signB(b);}header(r,alen(r),sign);return r;
 }
 fn subB(a:B,b:B)->B{
+  if(alen(b)==0u){return a;}if(alen(a)==0u){return negB(b);}
   let out=allocB();let mark=sp;copyB(out,addB(a,negB(b)));sp=mark;return out;
 }
 fn shl(a:B,k:u32)->B{
   let r=allocB();let n=alen(a);let w=k/16u;let t=k%16u;
   if(n==0u){return r;}if(w>=L||n>L-w){fail(2u);return r;}
   var carry=0u;for(var j=0u;j<w;j++){writeD(r,j,0u);}
-  for(var j=0u;j<n;j++){let v=(digit(a,j)<<t)|carry;writeD(r,j+w,v&MASK);carry=v>>16u;}
+  for(var j=0u;j<n;j++){let v=(readB(a,2u+j)<<t)|carry;writeD(r,j+w,v&MASK);carry=v>>16u;}
   header(r,n+w,signB(a));
   if(carry!=0u){if(alen(r)>=L){fail(2u);return r;}writeD(r,alen(r),carry);header(r,alen(r)+1u,signB(a));}
   return r;
@@ -87,7 +96,10 @@ fn shl(a:B,k:u32)->B{
 fn shrT(a:B,k:u32)->B{
   let r=allocB();let w=k/16u;let t=k%16u;
   if(w>=alen(a)){return r;}header(r,alen(a)-w,signB(a));
-  for(var j=0u;j<alen(r);j++){var v=digit(a,j+w)>>t;if(t!=0u){v|=(digit(a,j+w+1u)<<(16u-t))&MASK;}writeD(r,j,v);}
+  let n=alen(a);for(var j=0u;j<n-w;j++){
+    var v=readB(a,2u+j+w)>>t;
+    if(t!=0u&&j+w+1u<n){v|=(readB(a,3u+j+w)<<(16u-t))&MASK;}writeD(r,j,v);
+  }
   trim(r);return r;
 }
 fn shrF(a:B,k:u32)->B{
@@ -104,21 +116,30 @@ fn mulRaw(a:B,b:B)->B{
   let r=allocB();let n=alen(a);let m=alen(b);
   if(n==0u||m==0u){return r;}if(n+m>L){fail(2u);return r;}
   header(r,n+m,signB(a)^signB(b));
-  for(var j=0u;j<n+m;j++){writeD(r,j,0u);}
-  for(var j=0u;j<n;j++){
-    var carry=0u;
-    for(var k=0u;k<m;k++){
-      // 最大値は (2^16-1)^2+2*(2^16-1)=2^32-1。u64は不要。
-      let v=digit(a,j)*digit(b,k)+digit(r,j+k)+carry;
-      writeD(r,j+k,v&MASK);carry=v>>16u;
-    }writeD(r,j+m,carry);
+  var firstA=0u;var firstB=0u;
+  while(firstA<n&&readB(a,2u+firstA)==0u){firstA++;}
+  while(firstB<m&&readB(b,2u+firstB)==0u){firstB++;}
+  let start=firstA+firstB;
+  for(var k=0u;k<start;k++){writeD(r,k,0u);}
+  // 列ごとの積和をu32二語で保持するComba積。各項でのstorage上の積和の読み書きを省く。
+  // 下位語の桁上がりを上位語に加えるので基数2^16でも数学的な全積になる。
+  var lo=0u;var hi=0u;
+  for(var k=start;k<n+m;k++){
+    let low=max(firstA,select(0u,k-(m-1u),k>=m-1u));
+    let high=min(n-1u,k-firstB);
+    if(low<=high){
+      for(var i=low;i<=high;i++){
+        let product=readB(a,2u+i)*readB(b,2u+k-i);let previous=lo;lo+=product;hi+=u32(lo<previous);
+      }
+    }
+    writeD(r,k,lo&MASK);lo=(lo>>16u)|(hi<<16u);hi>>=16u;
   }
-  trim(r);return r;
+  if(lo!=0u||hi!=0u){fail(3u);}trim(r);return r;
 }
 fn divSmall(a:B,b:u32)->B{
   let r=allocB();if(b==0u){fail(1u);return r;}
   var rem=0u;var j=alen(a);header(r,j,signB(a));
-  loop{if(j==0u){break;}j--;let v=(rem<<16u)|digit(a,j);writeD(r,j,v/b);rem=v%b;}
+  loop{if(j==0u){break;}j--;let v=(rem<<16u)|readB(a,2u+j);let q=v/b;writeD(r,j,q);rem=v-q*b;}
   trim(r);return r;
 }
 // 基数2^16の正規化長除算。作業領域の正規化被除数、除数、商を保存すれば任意の商桁で再開できる。
@@ -140,29 +161,29 @@ fn divideStart(a:B,b:B,q:B,u:B,v:B)->u32{
   return count;
 }
 fn divideDigit(q:B,u:B,v:B,j:u32){
-  let m=alen(v);let top=digit(v,m-1u);
-  let hi=digit(u,j+m);let lo=digit(u,j+m-1u);
+  let m=alen(v);let top=mem[v+2u+m-1u];
+  let hi=mem[u+2u+j+m];let lo=mem[u+2u+j+m-1u];
   let numerator=(hi<<16u)|lo;
   var estimate=min(MASK,numerator/top);var rem=numerator-estimate*top;
   loop{
-    if(rem>=65536u||estimate*digit(v,m-2u)<=((rem<<16u)|digit(u,j+m-2u))){break;}
+    if(rem>=65536u||estimate*mem[v+2u+m-2u]<=((rem<<16u)|mem[u+2u+j+m-2u])){break;}
     estimate--;rem+=top;
   }
   var carry=0u;
   for(var k=0u;k<m;k++){
-    let p=estimate*digit(v,k)+carry;
-    let lower=p&MASK;let d=digit(u,j+k);
+    let p=estimate*mem[v+2u+k]+carry;
+    let lower=p&MASK;let d=mem[u+2u+j+k];
     writeD(u,j+k,(d-lower)&MASK);carry=(p>>16u)+u32(d<lower);
   }
-  let over=digit(u,j+m)<carry;
-  writeD(u,j+m,(digit(u,j+m)-carry)&MASK);
+  let over=mem[u+2u+j+m]<carry;
+  writeD(u,j+m,(mem[u+2u+j+m]-carry)&MASK);
   if(over){
     estimate--;carry=0u;
     for(var k=0u;k<m;k++){
-      let t=digit(u,j+k)+digit(v,k)+carry;
+      let t=mem[u+2u+j+k]+mem[v+2u+k]+carry;
       writeD(u,j+k,t&MASK);carry=t>>16u;
     }
-    writeD(u,j+m,(digit(u,j+m)+carry)&MASK);
+    writeD(u,j+m,(mem[u+2u+j+m]+carry)&MASK);
   }
   writeD(q,j,estimate);
 }
@@ -175,8 +196,24 @@ fn divRaw(a:B,b:B)->B{
 fn divU(a:B,b:u32)->B{
   if(b<=MASK){return divSmall(a,b);}let out=allocB();let mark=sp;copyB(out,divRaw(a,uintB(b)));sp=mark;return out;
 }
-fn mulF(a:B,b:B)->B{let r=allocB();let mark=sp;copyB(r,shrF(mulRaw(a,b),P));sp=mark;return r;}
-fn mulT(a:B,b:B)->B{let r=allocB();let mark=sp;copyB(r,shrT(mulRaw(a,b),P));sp=mark;return r;}
+fn mulF(a:B,b:B)->B{if(a==unitB()){return b;}if(b==unitB()){return a;}if(alen(a)==0u||alen(b)==0u){return zeroB();}let r=allocB();let mark=sp;copyB(r,shrF(mulRaw(a,b),P));sp=mark;return r;}
+fn mulT(a:B,b:B)->B{if(a==unitB()){return b;}if(b==unitB()){return a;}if(alen(a)==0u||alen(b)==0u){return zeroB();}let r=allocB();let mark=sp;copyB(r,shrT(mulRaw(a,b),P));sp=mark;return r;}
+// 級数の truncateProduct(a,b) / k を合成する。固定点の切捨ては同じ二段階の整数商に等しい。
+fn mulTDivU(a:B,b:B,k:u32)->B{
+  if(k>MASK){return divU(mulT(a,b),k);}
+  let out=allocB();let mark=sp;let product=mulRaw(a,b);
+  let n=alen(product);let w=P/16u;let t=P%16u;
+  if(n<=w){sp=mark;return out;}
+  header(out,n-w,signB(product));
+  var j=n-w;var rem=0u;
+  loop{
+    if(j==0u){break;}j--;
+    var digitValue=readB(product,2u+j+w)>>t;
+    if(t!=0u&&j+w+1u<n){digitValue|=(readB(product,3u+j+w)<<(16u-t))&MASK;}
+    let value=(rem<<16u)|digitValue;let q=value/k;writeD(out,j,q);rem=value-q*k;
+  }
+  trim(out);sp=mark;return out;
+}
 fn divF(a:B,b:B)->B{let r=allocB();let mark=sp;copyB(r,divRaw(shl(a,P),b));sp=mark;return r;}
 fn integer(v:u32)->B{return shl(uintB(v),P);}
 fn zeroB()->B{return getConst(23u);}
@@ -190,6 +227,9 @@ fn cadd(a:C,b:C)->C{return C(addB(a.x,b.x),addB(a.y,b.y));}
 fn csub(a:C,b:C)->C{return C(subB(a.x,b.x),subB(a.y,b.y));}
 fn cneg(a:C)->C{return C(negB(a.x),negB(a.y));}
 fn cmul(a:C,b:C)->C{
+  // 実数係数・純虚数係数の零積を省く。各成分の固定点積の丸めは維持する。
+  if(alen(b.y)==0u){return C(mulF(a.x,b.x),mulF(a.y,b.x));}
+  if(alen(a.y)==0u){return C(mulF(a.x,b.x),mulF(a.x,b.y));}
   let out=cAlloc();let mark=sp;
   copyB(out.x,subB(mulF(a.x,b.x),mulF(a.y,b.y)));sp=mark;
   copyB(out.y,addB(mulF(a.x,b.y),mulF(a.y,b.x)));sp=mark;
@@ -201,7 +241,15 @@ fn csquare(a:C)->C{
 }
 fn rawNorm(a:C)->B{let r=allocB();let mark=sp;copyB(r,addAbs(mulRaw(a.x,a.x),mulRaw(a.y,a.y)));sp=mark;return r;}
 fn cnorm(a:C)->B{let r=allocB();let mark=sp;copyB(r,addB(mulF(a.x,a.x),mulF(a.y,a.y)));sp=mark;return r;}
+fn canDivideAxis(axis:B,guarded:bool)->bool{
+  if(alen(axis)==0u){return false;}
+  if(!guarded||cmpAbs(axis,unitB())>=0){return true;}
+  let mark=sp;let safe=cmpAbs(mulRaw(axis,axis),getConst(3u))>=0;sp=mark;return safe;
+}
 fn cdiv(a:C,b:C,guarded:bool)->C{
+  // 実軸/虚軸の分母でguardが作動しない時は共通因子を除いた厳密な整数商にする。
+  if(alen(b.y)==0u&&canDivideAxis(b.x,guarded)){return C(divF(a.x,b.x),divF(a.y,b.x));}
+  if(alen(b.x)==0u&&canDivideAxis(b.y,guarded)){return C(divF(a.y,b.y),divF(negB(a.x),b.y));}
   let out=cAlloc();let mark=sp;var d=rawNorm(b);
   if(guarded){let minD=getConst(3u);if(cmpAbs(d,minD)<0){d=minD;}}
   let temp=sp;copyB(out.x,divF(addB(mulRaw(a.x,b.x),mulRaw(a.y,b.y)),d));sp=temp;
@@ -262,7 +310,7 @@ fn expB(a:B)->B{
   let out=allocB();let mark=sp;let ln2=getConst(2u);let q=divRaw(a,ln2);let e=boundedSigned(q);
   if(e>i32(P)+1024){fail(1u);sp=mark;return out;}if(e< -i32(P)-1){sp=mark;return out;}
   let r=subB(a,mulRaw(q,ln2));let term=cloneB(unitB());let sum=cloneB(term);let temp=sp;
-  for(var k=1u;alen(term)!=0u&&fault==0u;k++){copyB(term,divU(mulT(term,r),k));copyB(sum,addB(sum,term));sp=temp;}
+  for(var k=1u;alen(term)!=0u&&fault==0u;k++){copyB(term,mulTDivU(term,r,k));copyB(sum,addB(sum,term));sp=temp;}
   copyB(out,shiftSigned(sum,e));sp=mark;return out;
 }
 fn hyper(a:B)->C{
@@ -271,7 +319,7 @@ fn hyper(a:B)->C{
   if(abs(e)>i32(P)+1024){fail(1u);sp=mark;return out;}
   let r=subB(a,mulRaw(q,ln2));let term=cloneB(unitB());let even=cloneB(term);let odd=allocB();let temp=sp;
   for(var k=1u;alen(term)!=0u&&fault==0u;k++){
-    copyB(term,divU(mulT(term,r),k));let dst=select(even,odd,(k&1u)!=0u);copyB(dst,addB(dst,term));sp=temp;
+    copyB(term,mulTDivU(term,r,k));let dst=select(even,odd,(k&1u)!=0u);copyB(dst,addB(dst,term));sp=temp;
   }
   var a1=zeroB();var b1=zeroB();
   if(e>=-i32(P)-1){a1=shiftSigned(addB(even,odd),e);}if(e<=i32(P)+1){b1=shiftSigned(subB(even,odd),-e);}
@@ -283,7 +331,7 @@ fn sincos(a:B)->C{
   let r=subB(a,mulRaw(turns,half));let quadrant=(select(digit(turns,0u),0u-digit(turns,0u),signB(turns)!=0u)&3u);
   let si=cloneB(r);let co=cloneB(unitB());let term=cloneB(r);let temp=sp;
   for(var k=2u;alen(term)!=0u&&fault==0u;k++){
-    copyB(term,divU(mulT(term,r),k));var v=term;if((k&2u)!=0u){v=negB(v);}
+    copyB(term,mulTDivU(term,r,k));var v=term;if((k&2u)!=0u){v=negB(v);}
     let dst=select(co,si,(k&1u)!=0u);copyB(dst,addB(dst,v));sp=temp;
   }
   switch quadrant{case 1u:{copyC(out,C(negB(si),co));}case 2u:{copyC(out,C(negB(co),negB(si)));}case 3u:{copyC(out,C(si,negB(co)));}default:{copyC(out,C(co,si));}}
@@ -329,4 +377,12 @@ fn cpow(a:C,b:C,guarded:bool)->C{
   sp=mark;return out;
 }
 `
+  // 同じ論理桁を隣の標本と隣接させる。各標本専用領域の論理アドレスからの変換は
+  // 事前に設定した基準を引くだけで、内側の除算は不要。並列ζの共有arenaへは適用しない。
+  return interleaved?code.replace(/mem\[([^\]]+)\]/g,'mem[memAddress($1)]')+`
+var<private> laneMemoryBase:u32;
+var<private> laneMemoryCount:u32;
+var<private> laneMemoryIndex:u32;
+fn memAddress(address:u32)->u32{return (address-laneMemoryBase)*laneMemoryCount+laneMemoryIndex;}
+`:code
 }

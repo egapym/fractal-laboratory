@@ -10,7 +10,7 @@ import { FORMULA_FORMS, FORMULA_QUADRATURE, FORMULA_QUADRATURE_24 } from './form
 import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
 import { integerShader, SCRATCH_SLOTS } from './buddhabrotUniversalGpuIntegers.mjs'
 
-const OP = Object.fromEntries('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL DIV SQUARE POWINT POWER CONJ FOLD ABS ABS2 ARG BOXFOLD FRAC MOD ROTATE EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY JLT JMP BUDGET RET QUAD JLE JEQ INDEX LIMIT SPEND TABLE FAIL DIVINT MULDIV FLOORABS'.split(' ').map((name,i)=>[name,i+1]))
+const OP = Object.fromEntries('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL DIV SQUARE POWINT POWER CONJ FOLD ABS ABS2 ARG BOXFOLD FRAC MOD ROTATE EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY JLT JMP BUDGET RET QUAD JLE JEQ INDEX LIMIT SPEND TABLE FAIL DIVINT MULDIV FLOORABS ZSUM ZTAIL DIVSMALL JVALID'.split(' ').map((name,i)=>[name,i+1]))
 const HEADER=20
 const BASE_CONSTANTS=24
 const operations = {
@@ -31,10 +31,67 @@ function isReal(node) {
   return node.type==='call'&&(['complexRe','complexIm','complexAbs','complexAbs2','complexArg','abs','Math.exp'].includes(node.name)||node.name in scalarTrig)
 }
 
-export function compileUniversalProgram(formula,math,constants,quadratic) {
+// 分岐・ループを含む命令CFGから生存集合を求め、一時レジスタのstorageスロットを再利用する。
+// z,c,n、局所変数、各entryの戻り値は別entryや反復状態から読まれるので専用スロットとする。
+function compactUniversalRegisters(words,registers,locals,binding){
+  const pinned=new Set([0,1,2,...locals]);if(binding!==0xffffffff)pinned.add(binding)
+  const names=Object.fromEntries(Object.entries(OP).map(([name,id])=>[id,name]))
+  const branch=new Set(['JLT','JLE','JEQ','JVALID'])
+  const unary=new Set('COPY REAL IMAG NEG SQUARE CONJ FOLD ABS ABS2 ARG FRAC EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY INDEX TABLE FLOORABS DIVSMALL JVALID'.split(' '))
+  const control=new Set(['RET','FAIL','JMP','JLT','JLE','JEQ','JVALID','BUDGET','LIMIT','SPEND'])
+  const immediate=new Set(['CONST','FAIL','JMP','BUDGET'])
+  const count=words.length/5,records=[]
+  for(let pc=0;pc<count;pc++){
+    const [op,dst,a,b,flags]=words.slice(pc*5,pc*5+5),name=names[op]
+    const useA=!immediate.has(name),useB=useA&&!unary.has(name)&&!['RET','LIMIT','SPEND'].includes(name)
+    const uses=useA?[a]:[];if(useB)uses.push(b);if(name==='MULDIV')uses.push(flags>>2)
+    if(name==='RET')pinned.add(a)
+    const def=control.has(name)?null:dst
+    const next=pc+1<count?[pc+1]:[]
+    const successors=name==='RET'||name==='FAIL'?[]:name==='JMP'?[flags]:branch.has(name)?[...next,flags]:next
+    records.push({name,useA,useB,uses,def,successors,in:new Set(),out:new Set()})
+  }
+  let changed
+  do{
+    changed=false
+    for(let i=records.length-1;i>=0;i--){
+      const r=records[i],out=new Set()
+      for(const successor of r.successors){if(records[successor])for(const v of records[successor].in)out.add(v)}
+      const input=new Set(out);if(r.def!==null)input.delete(r.def);for(const v of r.uses)input.add(v)
+      if(input.size!==r.in.size||[...input].some(v=>!r.in.has(v)))changed=true
+      r.in=input;r.out=out
+    }
+  }while(changed)
+  const edges=Array.from({length:registers},()=>new Set())
+  for(const r of records){
+    // 同一命令の入力/出力も別スロットにし、複素成分のコピー順で上書きしない。
+    const live=[...new Set([...r.in,...r.out,...r.uses,...(r.def===null?[]:[r.def])])].filter(v=>!pinned.has(v))
+    for(let i=0;i<live.length;i++)for(let j=i+1;j<live.length;j++){edges[live[i]].add(live[j]);edges[live[j]].add(live[i])}
+  }
+  const physical=Array(registers).fill(-1);let used=0
+  for(const v of pinned)physical[v]=used++
+  const base=used
+  const order=Array.from({length:registers},(_,i)=>i).filter(i=>!pinned.has(i)).sort((a,b)=>edges[b].size-edges[a].size)
+  for(const v of order){
+    const occupied=new Set([...edges[v]].map(i=>physical[i]))
+    let color=base;while(occupied.has(color))color++
+    physical[v]=color;used=Math.max(used,color+1)
+  }
+  const output=Uint32Array.from(words)
+  records.forEach((r,i)=>{
+    const k=i*5
+    if(r.def!==null)output[k+1]=physical[r.def]
+    if(r.useA)output[k+2]=physical[output[k+2]]
+    if(r.useB)output[k+3]=physical[output[k+3]]
+    if(r.name==='MULDIV')output[k+4]=(physical[output[k+4]>>2]<<2)|(output[k+4]&3)
+  })
+  return {words:output,registers:used,binding:binding===0xffffffff?binding:physical[binding]}
+}
+export function compileUniversalProgram(formula,math,constants,quadratic,{parallelZeta=true,fuseZetaTail=Number(math.bits)<=2048,compactRegisters=true,memoInvariant=true}={}) {
   const parsed=getParsedIteration(formula), words=[],used=new Set(),locals=new Map()
   let registers=3 // z, c, n
   let historyFull=false,historyDelay=0
+  const memoRegisters=[],memoSlots=new Map();let insideMemo=false
   const reg=()=>registers++
   function instruction(name,dst=0,a=0,b=0,aux=0) {
     if(!OP[name])throw new Error('Unsupported prototype opcode: '+name)
@@ -135,8 +192,11 @@ export function compileUniversalProgram(formula,math,constants,quadratic) {
     }
     const t=specialTables
     if(needZeta&&t.logs===undefined){
-      t.bernoulli=t.addTable(t.coefs.map(x=>x.bernoulli))
-      t.divisor=t.addTable(t.coefs.map(x=>x.divisor))
+      // (x*b)/d の整数商はb,dの厳密な最大公約数による約分で変わらない。
+      function gcd(a,b){a=math.abs(a);while(b){const r=a%b;a=b;b=r;}return a;}
+      const reduced=t.coefs.map(({bernoulli,divisor})=>{const g=gcd(bernoulli,divisor);return [bernoulli/g,divisor/g]})
+      t.bernoulli=t.addTable(reduced.map(x=>x[0]))
+      t.divisor=t.addTable(reduced.map(x=>x[1]))
       // 正確な整数対数を全標本で共有。項の指数・三角関数評価はGPUのみ。
       t.logs=t.addTable([0n,...Array.from({length:2048},(_,i)=>-math.log(math.integer(i+1)))])
     }
@@ -180,24 +240,62 @@ export function compileUniversalProgram(formula,math,constants,quadratic) {
     copy(s,sub(one,s));copy(gammaValue,gamma(s));patch(positive,pc())
     const count=save(add(int(t.order),emit('FLOORABS',emit('IMAG',s)))),cap=int(2048)
     const within=instruction('JLE',0,count,cap);copy(count,cap);patch(within,pc())
-    const squared=mul(count,count),sum=save(zero),k=save(one)
+    const squared=mul(count,count),sum=parallelZeta?emit('ZSUM',s,count,4*t.logs):save(zero),k=save(one)
     const term=(index)=>emit('EXP',mul(s,emit('TABLE',index,t.logs,4*2049)))
-    const loop=pc(),end=instruction('JLE',0,count,k)
-    copy(sum,add(sum,term(k)));copy(k,add(k,one));instruction('JMP',0,0,0,loop);patch(end,pc())
-    const tail=save(add(half,div(count,sub(s,one)))),rising=save(emit('DIVINT',s,count))
-    copy(k,zero);const order=int(t.order),correction=pc(),correctionEnd=instruction('JLE',0,order,k)
-    const bernoulli=emit('TABLE',k,t.bernoulli,4*t.order),divisor=emit('TABLE',k,t.divisor,4*t.order)
-    copy(tail,add(tail,emit('MULDIV',rising,bernoulli,4*divisor)))
-    const odd=add(add(k,k),one),even=add(odd,one)
-    copy(rising,emit('DIVINT',mul(mul(rising,add(s,odd)),add(s,even)),squared,1))
-    copy(k,add(k,one));instruction('JMP',0,0,0,correction);patch(correctionEnd,pc())
+    if(!parallelZeta){
+      const loop=pc(),end=instruction('JLE',0,count,k)
+      copy(sum,add(sum,term(k)));copy(k,add(k,one));instruction('JMP',0,0,0,loop);patch(end,pc())
+    }
+    let tail
+    if(fuseZetaTail)tail=emit('ZTAIL',s,count,4*t.bernoulli)
+    else{
+      tail=save(add(half,div(count,sub(s,one))));const rising=save(emit('DIVINT',s,count))
+      copy(k,zero);const order=int(t.order),correction=pc(),correctionEnd=instruction('JLE',0,order,k)
+      const bernoulli=emit('TABLE',k,t.bernoulli,4*t.order),divisor=emit('TABLE',k,t.divisor,4*t.order)
+      copy(tail,add(tail,emit('MULDIV',rising,bernoulli,4*divisor)))
+      const odd=add(add(k,k),one),even=add(odd,one)
+      copy(rising,emit('DIVINT',mul(mul(rising,add(s,odd)),add(s,even)),squared,1))
+      copy(k,add(k,one));instruction('JMP',0,0,0,correction);patch(correctionEnd,pc())
+    }
     copy(result,add(sum,mul(term(count),tail)))
     const noReflect=instruction('JEQ',0,reflect,zero)
     copy(result,div(mul(mul(factor,sine),mul(gammaValue,result)),emit('CONST',1)))
     const done=pc();patch(noReflect,done);patch(trivial,done)
     return result
   }
-  function compile(n,forms) {
+  // cとリテラルだけに依存する高価な純粋部分式を、各標本で最初に実行された時だけ評価する。
+  // ifltの未選択枝の例外やフォーム仕事予算を変えないため、事前評価・z依存・局所変数は対象外。
+  function invariant(n){
+    if(!n)return false
+    if(n.type==='number')return true
+    if(n.type==='ident')return ['c','cReal','cImag','Math.PI','Math.E'].includes(n.name)
+    if(n.type==='tuple')return n.items.every(invariant)
+    if(n.type==='unary')return invariant(n.arg)
+    if(n.type==='binary')return invariant(n.left)&&invariant(n.right)
+    return n.type==='call'&&!/^(?:form|complexZAt$|complexZDelay$)/.test(n.name)&&n.args.every(invariant)
+  }
+  const costly=new Set(['complexMultiply','complexDivide','convergenceDivide','complexPower','complexAbs','complexSqrt','complexArg','complexAtanSqrt','complexRotate','complexMod','complexExp','complexLog','complexLog10','complexFactorial','complexZeta','Math.exp',...trigNames,...Object.keys(scalarTrig)])
+  function invariantCost(n){
+    if(n.type==='call')return costly.has(n.name)||n.args.some(invariantCost)
+    if(n.type==='tuple')return n.items.some(invariantCost)
+    if(n.type==='binary')return n.op==='*'||invariantCost(n.left)||invariantCost(n.right)
+    return n.type==='unary'&&invariantCost(n.arg)
+  }
+  function compile(n,forms){
+    if(memoInvariant&&!insideMemo&&n&&invariant(n)&&invariantCost(n)){
+      const key=Number(!!forms)+JSON.stringify(n)
+      let cache=memoSlots.get(key)
+      if(!cache){cache={value:reg(),flag:reg()};memoSlots.set(key,cache);memoRegisters.push(cache.value,cache.flag)}
+      const ready=instruction('JVALID',0,cache.flag)
+      insideMemo=true
+      let value
+      try{value=compileNode(n,forms)}finally{insideMemo=false}
+      instruction('COPY',cache.value,value);instruction('CONST',cache.flag,0);patch(ready,pc())
+      return cache.value
+    }
+    return compileNode(n,forms)
+  }
+  function compileNode(n,forms) {
     if(!n)throw Error('Empty AST')
     if(n.type==='number')return literal(math.literal(n.value))
     if(n.type==='ident') {
@@ -286,6 +384,18 @@ export function compileUniversalProgram(formula,math,constants,quadratic) {
       if(v===null)historyFull=true
       else historyDelay=Math.max(historyDelay,Number(v<=0n?0n:v/math.unit))
     }
+    if(name==='DIV'){
+      // 実整数の分母ではCPUの複素除算式のUと共通因子が厳密に消える。
+      // 現行のguard下限にもかからない|k|>=1の確定リテラルだけを対象にする。
+      const denominator=a[1],real=denominator?.type==='tuple'?denominator.items[0]:denominator
+      const imaginary=denominator?.type==='tuple'?denominator.items[1]:null
+      const literalValue=x=>x?.type==='number'?math.literal(x.value):x?.type==='unary'&&x.arg?.type==='number'?-math.literal(x.arg.value):null
+      const re=literalValue(real),im=imaginary?literalValue(imaginary):0n
+      if(re!==null&&im===0n&&re!==0n&&re%math.unit===0n&&math.abs(re/math.unit)<=65535n){
+        const integer=re/math.unit
+        return emit('DIVSMALL',compile(a[0],forms),Number(math.abs(integer)),1+(integer<0n?2:0))
+      }
+    }
     const left=compile(a[0],forms),right=a.length>1?compile(a[1],forms):0
     const flags=name==='DIV'?1+(n.name==='complexDivide'&&!forms?2:0):scalarOps.has(name)?0:1
     return emit(name,left,right,flags)
@@ -305,9 +415,40 @@ export function compileUniversalProgram(formula,math,constants,quadratic) {
   }else step=entry(parsed.step,parsed.binding!==undefined)
   const seed=entry(parsed.seed),residual=entry(parsed.residual),tolerance=entry(parsed.tolerance)
   const binding=parsed.binding===undefined?0xffffffff:local(parsed.binding)
-  return { words:Uint32Array.from(words),used:[...used].sort(),registers,step,seed,residual,tolerance,binding,historyFull,historyDelay }
+  const allocation=compactRegisters?compactUniversalRegisters(words,registers,[...locals.values(),...memoRegisters],binding):{words:Uint32Array.from(words),registers,binding}
+  return {...allocation,virtualRegisters:registers,memoCount:memoSlots.size,used:[...used].sort(),step,seed,residual,tolerance,historyFull,historyDelay}
 }
 
+const ZETA_WORK_SLOTS=67
+const zetaTermHelper=`
+fn zetaTerm(x:C,k:u32,logBase:u32)->C{return cexp(cmul(x,scalar(getConst(logBase+k))));}
+fn zetaSum(x:C,count:u32,logBase:u32)->C{
+  let out=cAlloc();let mark=sp;
+  for(var k=1u;k<count&&fault==0u;k++){copyC(out,cadd(out,zetaTerm(x,k,logBase)));sp=mark;}
+  return out;
+}
+`
+const zetaTailHelper=`
+const ZETA_ORDER:u32=(P+4u)/5u+4u;
+fn rawMulDiv(a:B,b:B,d:B)->B{
+  if(alen(a)==0u||alen(b)==0u||bitLen(a)+bitLen(b)<bitLen(d)){return zeroB();}
+  return divRaw(mulRaw(a,b),d);
+}
+fn zetaCorrection(tail:C,rising:C,x:C,base:u32,k:u32,squared:u32){
+  let mark=sp;let bernoulli=getConst(base+k);let divisor=getConst(base+ZETA_ORDER+k);
+  copyC(tail,cadd(tail,C(rawMulDiv(rising.x,bernoulli,divisor),rawMulDiv(rising.y,bernoulli,divisor))));sp=mark;
+  let odd=scalar(integer(2u*k+1u));let even=scalar(integer(2u*k+2u));
+  let next=cmul(cmul(rising,cadd(x,odd)),cadd(x,even));
+  copyC(rising,check(C(divU(next.x,squared),divU(next.y,squared))));sp=mark;
+}
+fn zetaTail(x:C,count:B,base:u32)->C{
+  let out=cAlloc();let mark=sp;let n=lowU(shrT(count,P));let rising=cAlloc();let temporary=sp;
+  copyC(out,cadd(scalar(shrT(unitB(),1u)),cdiv(scalar(count),csub(x,cone()),false)));sp=temporary;
+  copyC(rising,C(divU(x.x,n),divU(x.y,n)));sp=temporary;
+  for(var k=0u;k<ZETA_ORDER&&fault==0u;k++){zetaCorrection(out,rising,x,base,k,n*n);}
+  sp=mark;return out;
+}
+`
 const cases = {
  CONST:'v=scalar(getConst(a));', COPY:'v=getReg(a);', TUPLE:'v=C(getReg(a).x,getReg(b).x);',
  REAL:'v=scalar(getReg(a).x);', IMAG:'v=scalar(getReg(a).y);', NEG:'v=cneg(getReg(a));',
@@ -326,14 +467,18 @@ const cases = {
  SQRT:'v=csqrt(getReg(a));', ATANSQRT:'v=catansqrt(getReg(a));',
  ...Object.fromEntries(trigOpcodes.map((name,i)=>[name,'v=trig(getReg(a),'+i+'u);'])),
  AT:'v=getHistory(getReg(a).x,false);', DELAY:'v=getHistory(getReg(a).x,true);',
+ DIVSMALL:'let x=getReg(a);v=C(divSmall(x.x,b),divSmall(x.y,b));if((flags&2u)!=0u){v=cneg(v);}',
  DIVINT:'let x=getReg(a);let k=shrT(getReg(b).x,P);v=C(divRaw(x.x,k),divRaw(x.y,k));',
  MULDIV:'let x=getReg(a);let k=getReg(b).x;let d=getReg(flags>>2u).x;v=C(divRaw(mulRaw(x.x,k),d),divRaw(mulRaw(x.y,k),d));',
  FLOORABS:'v=scalar(shl(shrT(absB(getReg(a).x),P),P));',
+ ZSUM:'v=zetaSum(getReg(a),lowU(shrT(getReg(b).x,P)),flags>>2u);',
+ ZTAIL:'v=zetaTail(getReg(a),getReg(b).x,flags>>2u);',
  INDEX:'v=getReg(a);let q=shrT(v.x,P);if(alen(v.y)!=0u||cmp(shl(q,P),v.x)!=0||bitLen(q)>25u||lowU(q)>16777216u){fail(1u);}',
  LIMIT:'let q=getReg(a);let k=shrT(q.x,P);if(signB(k)!=0u||bitLen(k)>9u||lowU(k)>256u){fail(1u);}continue;',
  SPEND:'let k=shrT(getReg(a).x,P);if(signB(k)!=0u||bitLen(k)>13u||lowU(k)>budget){fail(1u);}else{budget-=lowU(k);}continue;',
  TABLE:'let k=shrT(getReg(a).x,P);if(signB(k)!=0u||bitLen(k)>31u||lowU(k)>=(flags>>2u)){fail(3u);v=czero();}else{v=scalar(getConst(b+lowU(k)));}',
  FAIL:'fail(1u);continue;',
+ JVALID:'if(alen(getReg(a).x)!=0u){pc=flags;}continue;',
  JLE:'if(cmp(getReg(a).x,getReg(b).x)<=0){pc=flags;}continue;',
  JEQ:'if(cmp(getReg(a).x,getReg(b).x)==0){pc=flags;}continue;',
  JLT:'if(cmp(getReg(a).x,getReg(b).x)<0){pc=flags;}continue;',
@@ -349,9 +494,9 @@ const cases = {
  v=C(addB(subB(rr,ii),c.x),addB(cross,c.y));`,
 }
 
-function vmShader(precision,limbs,used) {
+function vmShader(precision,limbs,used,{interleaved=false}={}) {
   const opCases=used.map(name=>'case '+OP[name]+'u:{'+cases[name]+'}').join('\n')
-  return integerShader(precision,limbs)+/* wgsl */`
+  return integerShader(precision,limbs,{interleaved})+/* wgsl */`
 @group(0) @binding(0) var<storage,read> prog:array<u32>;
 @group(0) @binding(1) var<storage,read> data:array<u32>;
 @group(0) @binding(2) var<storage,read_write> mem:array<u32>;
@@ -370,6 +515,8 @@ fn getHistory(x:B,delay:bool)->C{
   var index=select(k,iteration-k,delay);if(data[19]!=0u){index%=data[18];}return getReg(data[0]+index);
 }
 fn storeHistory(z:C){if(data[18]!=0u){var index=iteration;if(data[19]!=0u){index%=data[18];}setReg(data[0]+index,z);}}
+${used.includes('ZSUM')?zetaTermHelper:''}
+${used.includes('ZTAIL')?zetaTailHelper:''}
 fn vm(entry:u32)->C{
   var pc=entry;
   loop{
@@ -518,16 +665,87 @@ function splitCommands(program,opts){
 // 動的な分岐・反復・収束を標本別pcで進める。storageに状態を保持したまま少量ずつ投入する。
 const STATE_WORDS=12
 const RESUME_SLOTS=8
-const SIMPLE_OPS=new Set('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 BOXFOLD QUAD AT DELAY JLT JLE JEQ JMP BUDGET INDEX LIMIT SPEND TABLE FAIL FLOORABS RET'.split(' '))
-function dynamicGroups(program){
+const SIMPLE_OPS=new Set('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 BOXFOLD QUAD AT DELAY JLT JLE JEQ JVALID JMP BUDGET INDEX LIMIT SPEND TABLE FAIL FLOORABS DIVSMALL RET'.split(' '))
+function dynamicGroups(program,fused){
+  const basic=program.used.filter(n=>SIMPLE_OPS.has(n))
   return [
-    ['CONTROL',[]],
-    ['BASIC',program.used.filter(n=>SIMPLE_OPS.has(n))],
-    ...program.used.filter(n=>!SIMPLE_OPS.has(n)).map(n=>[n,[n]]),
-  ].filter(([name,ops])=>name==='CONTROL'||ops.length)
+    ...(fused?[['CONTROL_BASIC',basic]]:[['CONTROL',[]],['BASIC',basic]]),
+    ...(program.used.includes('ZSUM')?[['ZSUM_TERMS',['ZSUM']],['ZSUM_REDUCE',['ZSUM']]]:[]),
+    ...program.used.filter(n=>!SIMPLE_OPS.has(n)&&n!=='ZSUM').map(n=>[n,[n]]),
+  ].filter(([name,ops])=>name==='CONTROL'||name==='CONTROL_BASIC'||ops.length)
 }
-function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits){
-  const source=vmShader(precision,limbs,ops.length?ops:['RET'])
+// 独立なDirichlet級数項を標本×作業laneで処理する。
+// 各項の固定点丸めを一切変えず、整数加算だけを分割・合成する。
+function zetaSumShader(precision,limbs,terms){
+  const source=vmShader(precision,limbs,['RET']),head=source.slice(0,source.indexOf('@compute @workgroup_size(8)'))
+  return head+zetaTermHelper+`
+@group(0) @binding(4) var<storage,read_write> state:array<u32>;
+@group(0) @binding(5) var<storage,read_write> completed:array<atomic<u32>>;
+fn zetaWork(sampleLane:u32,worker:u32)->u32{
+  let arena=((data[0]+data[18])*2u+${SCRATCH_SLOTS}u+data[16])*STRIDE;
+  return data[14]*arena+(sampleLane*data[12]+worker)*${ZETA_WORK_SLOTS}u*STRIDE;
+}
+@compute @workgroup_size(${terms?32:8})
+fn main(@builtin(global_invocation_id) id:vec3u){
+  ${terms?'lane=id.x/data[12];let worker=id.x%data[12];':'lane=id.x;'}
+  if(lane>=data[14]){return;}let s=lane*${STATE_WORDS}u;
+  if(state[s]!=2u){return;}let pc=state[s+1u];let i=pc*5u;
+  if(pc>=arrayLength(&prog)/5u||prog[i]!=${OP.ZSUM}u){return;}
+  fault=0u;
+  ${terms?`
+  let work=zetaWork(lane,worker);let total=C(work,work+STRIDE);
+  scratchStart=work+3u*STRIDE;scratchEnd=work+${ZETA_WORK_SLOTS}u*STRIDE;sp=scratchStart;
+  header(total.x,0u,0u);header(total.y,0u,0u);
+  let count=lowU(shrT(getReg(prog[i+3u]).x,P));let x=getReg(prog[i+2u]);let logs=prog[i+4u]>>2u;
+  if(count>2048u||count==0u){fail(3u);}
+  for(var k=worker+1u;k<count&&fault==0u;k+=data[12]){
+    sp=scratchStart;copyC(total,cadd(total,zetaTerm(x,k,logs)));
+  }
+  mem[work+2u*STRIDE]=fault;`:`
+  scratchStart=offset(data[0]+data[18])+data[16]*STRIDE;scratchEnd=scratchStart+${SCRATCH_SLOTS}u*STRIDE;sp=scratchStart;
+  let result=cAlloc();let mark=sp;
+  for(var worker=0u;worker<data[12];worker++){
+    let work=zetaWork(lane,worker);let status=mem[work+2u*STRIDE];
+    if(status!=0u){fail(status);}else if(fault==0u){copyC(result,cadd(result,C(work,work+STRIDE)));sp=mark;}
+  }
+  if(fault!=0u){
+    let base=lane*(4u+(data[1]+1u)*pointWords());state[s]=4u;atomicAdd(&completed[0],1u);outputData[base]=fault;
+    outputData[base+3u]=u32(fault==1u);outputData[base+1u]=u32(fault==1u&&data[4]==0u);
+  }else{setReg(prog[i+1u],result);state[s+1u]=pc+1u;}`}
+}`
+}
+// Euler–Maclaurinの逐次補正は丸め順を変えず、項の境界で保存/再開する。
+function zetaTailShader(precision,limbs,chunk,workgroupSize,interleaved){
+  const source=vmShader(precision,limbs,['RET'],{interleaved}),head=source.slice(0,source.indexOf('@compute @workgroup_size(8)'))
+  return head+zetaTailHelper+`
+@group(0) @binding(4) var<storage,read_write> state:array<u32>;
+@group(0) @binding(5) var<storage,read_write> completed:array<atomic<u32>>;
+@compute @workgroup_size(${workgroupSize})
+fn main(@builtin(global_invocation_id) id:vec3u){
+  lane=id.x;if(lane>=data[14]){return;}let s=lane*${STATE_WORDS}u;
+  if(state[s]!=2u){return;}let pc=state[s+1u];let i=pc*5u;
+  if(pc>=arrayLength(&prog)/5u||prog[i]!=${OP.ZTAIL}u){return;}
+  ${interleaved?'laneMemoryBase=offset(0u);laneMemoryCount=data[14];laneMemoryIndex=lane;':''}
+  scratchStart=offset(data[0]+data[18])+data[16]*STRIDE;scratchEnd=scratchStart+${SCRATCH_SLOTS}u*STRIDE;sp=scratchStart;fault=0u;
+  let work=scratchStart-${RESUME_SLOTS}u*STRIDE;let tail=C(work,work+STRIDE);let rising=C(work+2u*STRIDE,work+3u*STRIDE);
+  let x=getReg(prog[i+2u]);let count=getReg(prog[i+3u]).x;let n=lowU(shrT(count,P));let base=prog[i+4u]>>2u;
+  if(state[s+7u]==0u){
+    copyC(tail,cadd(scalar(shrT(unitB(),1u)),cdiv(scalar(count),csub(x,cone()),false)));sp=scratchStart;
+    copyC(rising,C(divU(x.x,n),divU(x.y,n)));state[s+7u]=1u;state[s+8u]=0u;
+  }
+  for(var j=0u;j<${chunk}u&&state[s+8u]<ZETA_ORDER&&fault==0u;j++){
+    sp=scratchStart;let k=state[s+8u];zetaCorrection(tail,rising,x,base,k,n*n);state[s+8u]=k+1u;
+  }
+  if(fault!=0u){
+    let offsetOut=lane*(4u+(data[1]+1u)*pointWords());state[s]=4u;atomicAdd(&completed[0],1u);outputData[offsetOut]=fault;
+    outputData[offsetOut+3u]=u32(fault==1u);outputData[offsetOut+1u]=u32(fault==1u&&data[4]==0u);
+  }else if(state[s+8u]>=ZETA_ORDER){setReg(prog[i+1u],tail);state[s+1u]=pc+1u;state[s+7u]=0u;}
+}`
+}
+function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits,tailChunk,workgroupSize,interleaved){
+  if(name==='ZSUM_TERMS'||name==='ZSUM_REDUCE')return zetaSumShader(precision,limbs,name==='ZSUM_TERMS')
+  if(name==='ZTAIL')return zetaTailShader(precision,limbs,tailChunk,workgroupSize,interleaved)
+  const source=vmShader(precision,limbs,ops.length?ops:['RET'],{interleaved})
   const head=source.slice(0,source.indexOf('@compute @workgroup_size(8)'))
   const casesForGroup=ops.map(op=>{
     let code=cases[op],store=true
@@ -541,7 +759,7 @@ function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits){
       let inputOffset=${HEADER}u+(data[15]+4u*lane)*STRIDE;
       setReg(1u,C(DATA_TAG|inputOffset,DATA_TAG|(inputOffset+STRIDE)));
       setReg(0u,C(DATA_TAG|(inputOffset+2u*STRIDE),DATA_TAG|(inputOffset+3u*STRIDE)));
-      if(outside(getReg(0u),data[6]!=0u)){state[s]=4u;outputData[base]=fault;return;}
+      if(outside(getReg(0u),data[6]!=0u)){state[s]=4u;atomicAdd(&completed[0],1u);outputData[base]=fault;return;}
       if(data[5]!=0u){visit(base,0u,getReg(0u));outputData[base+2u]=1u;}
       state[s]=1u;
     }
@@ -571,7 +789,7 @@ function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits){
     }
     default:{}
   }`
-  const evaluate=`if(state[s]!=2u){return;}
+  const runBasic=`if(state[s]!=2u){return;}
   var pc=state[s+1u];budget=state[s+3u];
   for(var step=0u;step<${stepLimit}u&&state[s]==2u&&fault==0u;step++){
     if(pc>=arrayLength(&prog)/5u){fail(3u);break;}
@@ -582,6 +800,28 @@ function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits){
     switch op{${casesForGroup} default:{fail(3u);}}
   }
   state[s+1u]=pc;state[s+3u]=budget;`
+  // 安い反復開始・終了・履歴保存と基本命令を同じカーネルで進める。
+  // 仕事上限を共有し、重いopcodeに到達したら元のpcを保持して分割処理へ渡す。
+  const combined=`var work=0u;
+  loop{
+    if(work>=${stepLimit}u||state[s]==4u||fault!=0u){break;}
+    sp=scratchStart;iteration=state[s+2u];
+    if(state[s]!=2u){
+      work++;${control}
+    }else{
+      var pc=state[s+1u];budget=state[s+3u];
+      for(;work<${stepLimit}u&&state[s]==2u&&fault==0u;work++){
+        if(pc>=arrayLength(&prog)/5u){fail(3u);break;}
+        sp=scratchStart;
+        let i=pc*5u;let op=prog[i];let dst=prog[i+1u];let a=prog[i+2u];let b=prog[i+3u];let flags=prog[i+4u];
+        if(!(${ops.map(op=>'op=='+OP[op]+'u').join('||')||'false'})){break;}
+        pc++;var v:C;
+        switch op{${casesForGroup} default:{fail(3u);}}
+      }
+      state[s+1u]=pc;state[s+3u]=budget;
+      if(state[s]==2u){break;}
+    }
+  }`
   const resumableDivision=['DIV','DIVINT','MULDIV'].includes(name)
   const division=`if(state[s]!=2u){return;}
   let pc=state[s+1u];
@@ -594,9 +834,16 @@ function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits){
   state[s+9u]++;
   if(state[s+7u]==0u){
     let x=getReg(a);
-    ${name==='DIV'?`let y=getReg(b);var d=rawNorm(y);if((flags&2u)!=0u&&cmpAbs(d,getConst(3u))<0){d=getConst(3u);}
-      copyB(den,d);copyB(nr,shl(addB(mulRaw(x.x,y.x),mulRaw(x.y,y.y)),P));
-      copyB(ni,shl(subB(mulRaw(x.y,y.x),mulRaw(x.x,y.y)),P));`:
+    ${name==='DIV'?`let y=getReg(b);let guarded=(flags&2u)!=0u;
+      if(alen(y.y)==0u&&canDivideAxis(y.x,guarded)){
+        copyB(den,y.x);copyB(nr,shl(x.x,P));copyB(ni,shl(x.y,P));
+      }else if(alen(y.x)==0u&&canDivideAxis(y.y,guarded)){
+        copyB(den,y.y);copyB(nr,shl(x.y,P));copyB(ni,shl(negB(x.x),P));
+      }else{
+        var d=rawNorm(y);if(guarded&&cmpAbs(d,getConst(3u))<0){d=getConst(3u);}
+        copyB(den,d);copyB(nr,shl(addB(mulRaw(x.x,y.x),mulRaw(x.y,y.y)),P));
+        copyB(ni,shl(subB(mulRaw(x.y,y.x),mulRaw(x.x,y.y)),P));
+      }`:
       name==='DIVINT'?`copyB(den,shrT(getReg(b).x,P));copyB(nr,x.x);copyB(ni,x.y);`:
       `let k=getReg(b).x;copyB(den,getReg(flags>>2u).x);copyB(nr,mulRaw(x.x,k));copyB(ni,mulRaw(x.y,k));`}
     sp=scratchStart;state[s+8u]=divideStart(nr,den,q,u,v);state[s+7u]=1u;
@@ -616,25 +863,27 @@ function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits){
   }`
   return head+`
 @group(0) @binding(4) var<storage,read_write> state:array<u32>;
+@group(0) @binding(5) var<storage,read_write> completed:array<atomic<u32>>;
 var<private> s:u32;var<private> base:u32;
 fn finish(escaped:bool){
-  state[s]=4u;outputData[base]=fault;outputData[base+3u]=u32(escaped);
+  state[s]=4u;atomicAdd(&completed[0],1u);outputData[base]=fault;outputData[base+3u]=u32(escaped);
   outputData[base+1u]=u32(fault<2u&&(escaped!=(data[4]!=0u)));
 }
-@compute @workgroup_size(8)
+@compute @workgroup_size(${workgroupSize})
 fn main(@builtin(global_invocation_id) id:vec3u){
   lane=id.x;if(lane>=data[14]){return;}
   s=lane*${STATE_WORDS}u;base=lane*(4u+(data[1]+1u)*pointWords());
   if(state[s]==4u){return;}fault=outputData[base];iteration=state[s+2u];
+  ${interleaved?'laneMemoryBase=offset(0u);laneMemoryCount=data[14];laneMemoryIndex=lane;':''}
   scratchStart=offset(data[0]+data[18])+data[16]*STRIDE;scratchEnd=scratchStart+${SCRATCH_SLOTS}u*STRIDE;sp=scratchStart;
-  ${name==='CONTROL'?control:resumableDivision?division:evaluate}
+  ${name==='CONTROL'?control:name==='CONTROL_BASIC'?combined:resumableDivision?division:runBasic}
   if(fault!=0u){finish(fault==1u);}
 }`
 }
 
 // CPUで準備するのは既存の乱数→10進→固定小数点座標と、描画に共通する設定・定数のみ。
 // CPUの軌道計算や描画結果はGPU入力に含めない。
-export function prepareUniversalJob(opts,randoms,{rawVisits=true}={}) {
+export function prepareUniversalJob(opts,randoms,{rawVisits=true,parallelZeta=true,fuseZetaTail,compactRegisters=true,memoInvariant=true}={}) {
   const {width,height,maxIter,fixedView,fixedSampling,juliaFixed}=opts
   const precision=Math.max(128,fixedView?.zoom.scale??0,fixedSampling?.zoom.scale??0,juliaFixed?.[0].scale??0)+64
   const math=fixedMath(precision),u=math.unit,formula=opts.iterationFunction||'z^2+c'
@@ -659,8 +908,10 @@ export function prepareUniversalJob(opts,randoms,{rawVisits=true}={}) {
     display[0]-shiftX/scale,display[0]+(shiftX-1n)/scale,-display[1]-(shiftY-1n)/scale,-display[1]+shiftY/scale,
     ...[projection.xx,projection.xy,projection.yx,projection.yy,projection.tx,projection.ty].map(math.literal),0n]
   if(constants.length!==BASE_CONSTANTS)throw Error('Constant layout')
-  const variant=!parsed.seed&&radius<=64n*u?getQuadraticOrbitVariant(formula):null
-  const program=compileUniversalProgram(formula,math,constants,variant)
+  const candidate=!parsed.seed&&radius<=64n*u?getQuadraticOrbitVariant(formula):null
+  // CPUの固定点二次専用経路が用意する丸め契約だけを使う。虚部折り返しの一般式は汎用命令へ。
+  const variant=['mandelbrot','tricorn','burning_ship','burning_ship_conjugate'].includes(candidate)?candidate:null
+  const program=compileUniversalProgram(formula,math,constants,variant,{parallelZeta,fuseZetaTail,compactRegisters,memoInvariant})
   const sample=([rx,ry])=>{
     const r=opts.samplingRadius?opts.samplingRadius*Math.sqrt(rx):0,a=2*Math.PI*ry
     const x=source[0]+(opts.samplingRadius?math.literal(r*Math.cos(a)):math.mul(half,math.literal(2*rx-1)))
@@ -691,11 +942,12 @@ function unpackB(data,offset,limbs) {
 const pipelines=new WeakMap()
 async function runBatch(device,job,indices,limbs,split,execution={}) {
   const {opts,precision,program,constants,samples,convergence,julia,projection}=job
-  const dynamic=split==='dynamic',reserved=dynamic?RESUME_SLOTS:0
+  const workgroupSize=execution.workgroupSize??32
+  const dynamic=split==='dynamic',reserved=dynamic?RESUME_SLOTS:0,workers=dynamic&&program.used.includes('ZSUM')?(execution.zetaWorkers??16):0
   const stride=limbs+2,pointStride=job.rawVisits?2+2*stride:2,outputStride=4+(opts.maxIter+1)*pointStride
   const configuration=new Uint32Array(HEADER+(constants.length+indices.length*4)*stride)
   configuration.set([program.registers,opts.maxIter,opts.width,opts.height,Number(opts.mode==='antibuddha'),Number(julia),Number(convergence),
-    program.step,program.seed,program.residual,program.tolerance,program.binding,0,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing)])
+    program.step,program.seed,program.residual,program.tolerance,program.binding,workers,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing)])
   constants.forEach((v,i)=>packB(configuration,HEADER+i*stride,v,limbs))
   indices.forEach((index,i)=>samples[index].forEach((v,j)=>packB(configuration,HEADER+(constants.length+i*4+j)*stride,v,limbs)))
   let cache=pipelines.get(device)
@@ -712,15 +964,18 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
   }
   let pipeline,commands,stages,bindLayout,commandStride
   if(dynamic){
-    const dynamicKey=['dynamic',precision,limbs,...program.used,execution.stepsPerDispatch??32,execution.divisionDigits??8].join(':')
+    const fuseControl=execution.fuseControl??true
+    const interleaved=(execution.interleaved??false)&&!workers
+    const workBudget=execution.stepsPerDispatch??(fuseControl?(precision<=512?128:precision<=2048?64:32):32)
+    const dynamicKey=['dynamic',precision,limbs,...program.used,workBudget,execution.divisionDigits??8,execution.tailChunk??4,Number(fuseControl),workgroupSize,Number(interleaved)].join(':')
     if(!cache.has(dynamicKey))cache.set(dynamicKey,(async()=>{
       const bindLayout=device.createBindGroupLayout({entries:[
-        ...['read-only-storage','read-only-storage','storage','storage','storage'].map((type,binding)=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type}})),
+        ...['read-only-storage','read-only-storage','storage','storage','storage','storage'].map((type,binding)=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type}})),
       ]})
       const layout=device.createPipelineLayout({bindGroupLayouts:[bindLayout]})
       const stages=new Map()
-      for(const [name,ops]of dynamicGroups(program)){
-        const shader=device.createShaderModule({code:dynamicShader(precision,limbs,name,ops,name==='BASIC'?(execution.stepsPerDispatch??32):1,execution.divisionDigits??8),label:'Universal resumable GPU '+name})
+      for(const [name,ops]of dynamicGroups(program,fuseControl)){
+        const shader=device.createShaderModule({code:dynamicShader(precision,limbs,name,ops,['BASIC','CONTROL_BASIC'].includes(name)?workBudget:1,execution.divisionDigits??8,execution.tailChunk??4,workgroupSize,interleaved),label:'Universal resumable GPU '+name})
         const info=await shader.getCompilationInfo()
         if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
         stages.set(name,await device.createComputePipelineAsync({layout,compute:{module:shader,entryPoint:'main'}}))
@@ -755,37 +1010,53 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
   try {
     const upload=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST
     const p=allocate(program.words.byteLength,upload),d=allocate(configuration.byteLength,upload)
-    const m=allocate(indices.length*((program.registers+job.historySlots)*2+SCRATCH_SLOTS+reserved)*stride*4,GPUBufferUsage.STORAGE)
+    const m=allocate(indices.length*((program.registers+job.historySlots)*2+SCRATCH_SLOTS+reserved+workers*ZETA_WORK_SLOTS)*stride*4,GPUBufferUsage.STORAGE)
     const out=allocate(indices.length*outputStride*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
     const read=allocate(out.size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
     device.queue.writeBuffer(p,0,program.words);device.queue.writeBuffer(d,0,configuration)
     const entries=[p,d,m,out].map((buffer,binding)=>({binding,resource:{buffer}}))
     let encoder=device.createCommandEncoder()
-    let sweeps=0,slices=0,lastStates=null
+    let sweeps=0,slices=0,lastStates=null,finalStateRead=null,stateReadBytes=0,allCompleted=false
     if(dynamic){
       const state=allocate(indices.length*STATE_WORDS*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
+      const completed=allocate(4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
       const stateRead=allocate(state.size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
-      const bind=device.createBindGroup({layout:bindLayout,entries:[...entries,{binding:4,resource:{buffer:state}}]})
-      const maxSweeps=execution.maxSweeps??65536,chunk=execution.chunkSweeps??16
-      let finished=false
+      const counterRead=allocate(4,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
+      const bind=device.createBindGroup({layout:bindLayout,entries:[...entries,{binding:4,resource:{buffer:state}},{binding:5,resource:{buffer:completed}}]})
+      const maxSweeps=execution.maxSweeps??65536,inspect=!!execution.onSlice||execution.fullStateReadback===true
+      let chunk=execution.chunkSweeps??16,finished=false
       for(;sweeps<maxSweeps&&!finished;){
         if(execution.cancelled?.())break
-        const steps=Math.min(chunk,maxSweeps-sweeps)
+        const steps=Math.min(chunk,maxSweeps-sweeps),sliceStart=performance.now()
         for(let i=0;i<steps;i++){
           const pass=encoder.beginComputePass()
-          for(const pipeline of stages.values()){
-            pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(Math.ceil(indices.length/8))
+          for(const [name,pipeline]of stages){
+            pass.setPipeline(pipeline);pass.setBindGroup(0,bind);
+            pass.dispatchWorkgroups(Math.ceil(name==='ZSUM_TERMS'?indices.length*workers/32:name==='ZSUM_REDUCE'?indices.length/8:indices.length/workgroupSize))
           }
           pass.end()
         }
-        encoder.copyBufferToBuffer(state,0,stateRead,0,state.size);device.queue.submit([encoder.finish()])
-        await stateRead.mapAsync(GPUMapMode.READ)
-        const states=new Uint32Array(stateRead.getMappedRange()).slice();stateRead.unmap();lastStates=states
-        sweeps+=steps;slices++
-        finished=indices.every((_,i)=>states[i*STATE_WORDS]===4)
-        execution.onSlice?.({sweeps,states:Array.from(states)})
+        // 通常のスケジューリングではGPU内の完了カウンター4byteだけを取得する。
+        // 各laneのpc、履歴、部分商などの状態はGPU側に置いたまま、最後に一度だけ読む。
+        const progress=inspect?stateRead:counterRead,bytes=inspect?state.size:4
+        encoder.copyBufferToBuffer(inspect?state:completed,0,progress,0,bytes);device.queue.submit([encoder.finish()])
+        await progress.mapAsync(GPUMapMode.READ)
+        const view=new Uint32Array(progress.getMappedRange())
+        let completedCount=0
+        if(inspect){lastStates=view.slice();for(let i=0;i<indices.length;i++)completedCount+=Number(lastStates[i*STATE_WORDS]===4)}
+        else completedCount=view[0]
+        progress.unmap();stateReadBytes+=bytes;sweeps+=steps;slices++
+        finished=completedCount===indices.length;allCompleted=finished
+        if(execution.onSlice)execution.onSlice({sweeps,states:Array.from(lastStates)})
+        if(execution.targetSliceMs&&!finished){
+          const elapsed=Math.max(0.1,performance.now()-sliceStart)
+          const target=Math.round(chunk*execution.targetSliceMs/elapsed)
+          chunk=Math.max(1,Math.min(execution.maxChunkSweeps??64,chunk*2,Math.max(Math.floor(chunk/2),target)))
+          if(completedCount*2>=indices.length)chunk=Math.min(chunk,16)
+        }
         encoder=device.createCommandEncoder()
       }
+      if((!inspect||!lastStates)&&(!allCompleted||job.rawVisits||execution.captureState===true)){encoder.copyBufferToBuffer(state,0,stateRead,0,state.size);finalStateRead=stateRead;stateReadBytes+=state.size}
     }else if(split){
       const commandWords=new Uint32Array(commands.length*commandStride/4)
       commands.forEach((c,i)=>commandWords.set([c.pc,c.n,0,0],i*commandStride/4))
@@ -803,10 +1074,11 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
       pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(Math.ceil(indices.length/8));pass.end()
     }
     encoder.copyBufferToBuffer(out,0,read,0,out.size);device.queue.submit([encoder.finish()])
-    await read.mapAsync(GPUMapMode.READ)
+    await Promise.all([read.mapAsync(GPUMapMode.READ),...(finalStateRead?[finalStateRead.mapAsync(GPUMapMode.READ)]:[])])
     const data=new Uint32Array(read.getMappedRange()).slice();read.unmap()
+    if(finalStateRead){lastStates=new Uint32Array(finalStateRead.getMappedRange()).slice();finalStateRead.unmap()}
     return indices.map((index,i)=>{
-      const start=i*outputStride,status=dynamic&&lastStates?.[i*STATE_WORDS]!==4?4:data[start],keep=!!data[start+1],n=data[start+2],escaped=!!data[start+3]
+      const start=i*outputStride,status=dynamic&&!allCompleted&&lastStates?.[i*STATE_WORDS]!==4?4:data[start],keep=!!data[start+1],n=data[start+2],escaped=!!data[start+3]
       if(status>=2)return {index,status,keep:false,visits:[]}
       if(n>opts.maxIter+1)throw Error('Invalid GPU orbit length')
       const points=new Int32Array(n*2)
@@ -815,19 +1087,20 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
         const k=start+4+j*pointStride
         return {pixel:[data[k]|0,data[k+1]|0],z:[unpackB(data,k+2,limbs),unpackB(data,k+2+stride,limbs)]}
       }):undefined
-      return {index,status,keep,escaped,visits,points,sweeps,slices,divisionDispatches:lastStates?.[i*STATE_WORDS+9]}
+      return {index,status,keep,escaped,visits,points,sweeps,slices,stateReadBytes,divisionDispatches:lastStates?.[i*STATE_WORDS+9]}
     })
   }finally{for(const b of buffers)b.destroy()}
 }
 
 // 一標本全履歴がアドレス可能な場合は、標本を連続したメモリーページに分割する。
 // バッファ上限を超えることとlimb不足を区別し、桁不足だけを容量を増やして再投入する。
-export function universalPageCapacity(device,job,limbs,split,requested=8,maxPageBytes=Infinity){
+export function universalPageCapacity(device,job,limbs,split,requested=8,maxPageBytes=Infinity,zetaWorkers=16){
   const stride=limbs+2,cap=Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize,0x80000000*4,maxPageBytes)
   const constantBytes=(HEADER+job.constants.length*stride)*4,pointWords=job.rawVisits?2+2*stride:2
-  const memoryBytes=((job.program.registers+job.historySlots)*2+SCRATCH_SLOTS+(split==='dynamic'?RESUME_SLOTS:0))*stride*4
+  const workers=split==='dynamic'&&job.program.used.includes('ZSUM')?zetaWorkers:0
+  const memoryBytes=((job.program.registers+job.historySlots)*2+SCRATCH_SLOTS+(split==='dynamic'?RESUME_SLOTS:0)+workers*ZETA_WORK_SLOTS)*stride*4
   const outputBytes=(4+(job.opts.maxIter+1)*pointWords)*4
-  const capacity=Math.max(0,Math.min(requested,device.limits.maxComputeWorkgroupsPerDimension*8,
+  const capacity=Math.max(0,Math.min(requested,device.limits.maxComputeWorkgroupsPerDimension*8,workers?Math.floor(device.limits.maxComputeWorkgroupsPerDimension*32/workers):Infinity,
     Math.floor((cap-constantBytes)/(4*stride*4)),Math.floor(cap/memoryBytes),Math.floor(cap/outputBytes),Math.floor(cap/(STATE_WORDS*4))))
   return {capacity,memoryBytes,outputBytes,constantBytes,cap}
 }
@@ -835,14 +1108,14 @@ export function universalPageCapacity(device,job,limbs,split,requested=8,maxPage
 // Pは変えず作業桁だけを増やし、未完了標本を同じ番号で再投入する。
 // 取消・仕事量上限・バッファ不足は確定標本と別に残す。
 export async function executeUniversalJob(device,job,{initialLimbs,maxRetries=Infinity,batchSize=8,split=false,...execution}={}) {
-  for(const v of [execution.stepsPerDispatch??32,execution.divisionDigits??8,execution.chunkSweeps??16,batchSize]){
+  for(const v of [execution.stepsPerDispatch??32,execution.divisionDigits??8,execution.chunkSweeps??16,execution.zetaWorkers??16,execution.tailChunk??4,execution.workgroupSize??32,batchSize]){
     if(!Number.isSafeInteger(v)||v<1||v>65536)throw new RangeError('Invalid GPU scheduling budget')
   }
   let limbs=Math.max(2,initialLimbs??job.constants.reduce((n,v)=>Math.max(n,Math.ceil((v<0n?-v:v).toString(2).length/16)),Math.ceil((3*job.precision+128)/16)))
   let pending=job.samples.map((_,i)=>i),results=Array(pending.length),attempts=0,rounds=[],unresolved=[],pages=[]
   for(let r=0;r<=maxRetries&&pending.length;r++,limbs*=2){
     const next=[];let at=0
-    const page=universalPageCapacity(device,job,limbs,split,batchSize,execution.maxPageBytes)
+    const page=universalPageCapacity(device,job,limbs,split,batchSize,execution.maxPageBytes,execution.zetaWorkers)
     if(page.capacity<1){
       unresolved.push(...pending.map(index=>({index,status:5})));pending=[];break
     }
@@ -865,7 +1138,12 @@ export async function executeUniversalJob(device,job,{initialLimbs,maxRetries=In
 // 旧readの契約（null: 未確定、0: 棄却、>0: 全訪問の画素）と乱数順を維持する。
 export function prepareExperimentalUniversalGpu(device,opts,primary,stopped){
   const job=prepareUniversalJob(opts,[],{rawVisits:false})
-  const capacity=Math.min(primary?.capacity??32,32)
+  const heavy=job.historySlots>0||job.program.used.some(n=>['ZSUM','ZTAIL','EXP','LOG','LOG10','SQRT','ATANSQRT','SIN','COS','TAN','SINH','COSH','TANH','POWER','MULDIV','DIVINT','ABS','ARG'].includes(n))
+  const requested=heavy?32:512
+  const limbs=Math.max(Math.ceil((3*job.precision+128)/16),...job.constants.map(v=>Math.ceil((v<0n?-v:v).toString(2).length/16)))
+  const cap=universalPageCapacity(device,job,limbs,'dynamic',requested,48*1024**2).capacity
+  if(cap<1)return primary
+  const capacity=Math.min(primary?.capacity??cap,cap)
   const trialPoints=new Int32Array(2*(opts.maxIter+1))
   let disposed=false,unavailable=false
   return {
@@ -890,7 +1168,7 @@ export function prepareExperimentalUniversalGpu(device,opts,primary,stopped){
           try{
             const prepared={...job,samples:indices.map(i=>job.sample(coordinates[i]))}
             const solved=await executeUniversalJob(device,prepared,{split:'dynamic',batchSize:capacity,
-              chunkSweeps:4,cancelled:()=>disposed||stopped()})
+              chunkSweeps:4,targetSliceMs:heavy?12:16,interleaved:!heavy,workgroupSize:heavy?8:32,maxPageBytes:48*1024**2,cancelled:()=>disposed||stopped()})
             for(const [i,row]of solved.results.entries())if(row)result.set(indices[i],row)
           }catch(error){
             // デバイスの制限や未対応の式で標本を棄却しない。従来のCPU保険へ戻す。
