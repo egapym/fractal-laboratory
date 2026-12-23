@@ -1,6 +1,6 @@
 import { BUDDHA_ANALYTIC_WGSL } from './buddhabrotDeepAnalyticGpu.mjs'
 import { getParsedIteration } from './customFunctionParser.mjs'
-import { BUDDHA_GPU_STRIDE as STRIDE, BUDDHA_GPU_VISITS as VISITS, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
+import { BUDDHA_GPU_VISITS as VISITS, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
 import { parseExprFromString } from './wgslCompiler.mjs'
 
 const constant = value => [0, 0, 0, 0, value]
@@ -126,7 +126,7 @@ export function getBuddhabrotDrivenModel(formula) {
 const pipelineCache = new WeakMap()
 const drivenPipelineCache = new WeakMap()
 const analyticPipelineCache = new WeakMap()
-const shader = (driven, analytic) => /* wgsl */ `
+const shader = (driven, analytic, slots) => /* wgsl */ `
 struct Params {
   row0:vec4f, row1:vec4f, aNorm:f32, bNorm:f32, radius:f32, projection:f32,
   inputExponent:i32, pixelExponent:i32, width:u32, height:u32,
@@ -169,6 +169,11 @@ fn pixel(x:f32,error:f32,size:u32,e:i32)->i32 {
     return -2;
   }
   let factor=p.projection*pow2(max(e,-64));
+  // 深部の偶数サイズでは中心が画素境界。加算で微小な変位が消えても、符号と片側1画素内を証明できる。
+  let extent=(abs(x)+error)*factor*1.00002;
+  if((size&1u)==0u && extent < 0.9999 && abs(x)>error*1.00002){
+    return i32(size/2u)-i32(x<0.0);
+  }
   let distance=x*factor;
   let addGuard=select(0.0,abs(distance),e < -64);
   let u=s*0.5+distance;
@@ -182,15 +187,19 @@ fn pixel(x:f32,error:f32,size:u32,e:i32)->i32 {
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id:vec3u) {
-  if(id.x>=arrayLength(&inputs)/${driven ? 6 : 1}u){return;}
-  let base=id.x*${STRIDE}u;
+  if(id.x>=arrayLength(&inputs)/${driven ? analytic?.highOrder ? 9 : 6 : 1}u){return;}
+  let base=id.x*${2 + 2 * slots}u;
   result[base]=0xffffffffu;
   ${driven ? `
-  let field=id.x*6u;
+  let field=id.x*${analytic?.highOrder ? 9 : 6}u;
   var e=bitcast<i32>(inputs[field+4u]);
   if(e==2147483647){return;}
   var z=vec2f(bitcast<f32>(inputs[field]),bitcast<f32>(inputs[field+1u]));
   var c=vec2f(bitcast<f32>(inputs[field+2u]),bitcast<f32>(inputs[field+3u]));
+  ${analytic?.highOrder ? `
+  let originalParameter=Ball(vec2f(bitcast<f32>(inputs[field+6u]),bitcast<f32>(inputs[field+7u])),bitcast<f32>(inputs[field+8u]));
+  let parameterExtent=(length(originalParameter.z)+originalParameter.r)*1.00002;
+  ` : ''}
   ` : `
   let picked=inputs[id.x];
   let mask=p.mask;
@@ -201,6 +210,9 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   var error=8e-7;
   var inputError=8e-7;
   var shown=0u;
+  var runStart=0u;
+  var runCount=0u;
+  var runPixel=0xffffffffu;
   var count=0u;
   ${driven ? `
   count=p.mask;
@@ -208,6 +220,8 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   if(first!=0xffffffffu){
     result[base+2u]=0u;
     result[base+3u]=first;
+    runPixel=first;
+    runCount=1u;
     shown=1u;
   }
   ` : ''}
@@ -243,31 +257,42 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
       let x=pixel(u,pointError,p.width,e+p.pixelExponent);
       let y=pixel(-v,pointError,p.height,e+p.pixelExponent);
       if(x!=-1&&y!=-1){
-        if(x==-2||y==-2||shown==${VISITS}u){uncertain=true;}
+        if(x==-2||y==-2){uncertain=true;}
         else{
-          result[base+2u+2u*shown]=count;
-          result[base+3u+2u*shown]=u32(y)*p.width+u32(x);
-          shown++;
+          let index=u32(y)*p.width+u32(x);
+          // 同じ画素に連続する反復だけを圧縮し、転送後に元の反復番号で全訪問を復元する。
+          if(shown>0u&&runPixel==index&&count==runStart+runCount&&runCount<32768u){
+            runCount++;
+            result[base+2u+2u*(shown-1u)]=runStart|((runCount-1u)<<17u);
+          }else if(shown==${slots}u){uncertain=true;}
+          else{
+            runStart=count;
+            runCount=1u;
+            runPixel=index;
+            result[base+2u+2u*shown]=count;
+            result[base+3u+2u*shown]=index;
+            shown++;
+          }
         }
       }
     }
     if(n!=0u||p.julia!=0u){count++;}
     if(n==p.maxIter){break;}
     ${analytic ? `
-    let extent=${analytic.centered ? 'max(length(z)+error,length(c)+inputError)' : 'length(z)+error'};
+    let extent=${analytic.centered && !analytic.highOrder ? 'max(length(z)+error,length(c)+inputError)' : 'length(z)+error'};
     let magnitudeScale=pow2(clamp(e,-64,32));
     if(e<=0 && extent*magnitudeScale<=0.001){
       // 捨てる非線形部分の絶対幅を仮数へ変換し、丸め・固定小数点側の誤差と合成する。
       let terms=vec4f(z,c);
-      let extra=p.anchor.z*extent*extent*magnitudeScale${analytic.cubicRemainder ? '*extent*magnitudeScale' : ''};
-      let cpu=pow2(clamp(i32(p.anchor.w)-e,-90,-18));
+      let extra=p.anchor.z*extent*${analytic.highOrder ? '(extent*magnitudeScale+parameterExtent)' : 'extent*magnitudeScale'}${analytic.cubicRemainder ? analytic.highOrder ? '*(extent*magnitudeScale+parameterExtent)' : '*extent*magnitudeScale' : ''};
+      let cpu=pow2(clamp(i32(p.anchor.w)-e,-90,${analytic.highOrder ? '64' : '-18'}));
       let rounding=1.2e-6*(p.aNorm*length(z)+${analytic.centered ? 'p.bNorm*' : ''}length(c))+2e-9;
       error=(p.aNorm*error+${analytic.centered ? 'p.bNorm*' : ''}inputError+rounding+extra+cpu)*1.00002;
       z=vec2f(dot(p.row0,terms),dot(p.row1,terms));
     }else{
       if(e>32||e< -24){return;}
       let state=Ball(z*magnitudeScale,error*magnitudeScale);
-      let parameter=Ball(c*magnitudeScale,inputError*magnitudeScale);
+      let parameter=${analytic.highOrder ? 'originalParameter' : 'Ball(c*magnitudeScale,inputError*magnitudeScale)'};
       let next=${analytic.centered ? 'model(state,parameter)' : 'badd(model(state),parameter,1.0)'};
       ${analytic.centered ? 'if(!safeBall(next)){return;}' : ''}
       let normalizer=pow2(-e);
@@ -307,19 +332,20 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
   // 非増幅・定数式では既存の摂動と軌道短縮が速い。
   const aNorm = norm(0)
   if (aNorm <= 1.0001 || preferExisting?.()) return null
-  const capacity = buddhabrotSparseCapacity(device)
+  const slots = analytic?.highOrder ? 16 : VISITS
+  const capacity = buddhabrotSparseCapacity(device, slots)
   if (!(capacity > 0)) return null
   let cache = drivenInput ? drivenPipelineCache : pipelineCache
   let key = device
   if (analytic) {
     if (!analyticPipelineCache.has(device)) analyticPipelineCache.set(device, new Map())
     cache = analyticPipelineCache.get(device)
-    key = analytic.code + ':' + Number(analytic.cubicRemainder)
+    key = analytic.code + ':' + Number(analytic.cubicRemainder) + ':' + Number(!!analytic.highOrder)
   }
   if (!cache.has(key)) {
     if (analytic && cache.size >= 24) cache.delete(cache.keys().next().value)
     const label = analytic ? 'Buddhabrot verified analytic trajectories' : 'Buddhabrot verified linear trajectories'
-    const module = device.createShaderModule({ code: shader(!!drivenInput, analytic), label })
+    const module = device.createShaderModule({ code: shader(!!drivenInput, analytic, slots), label })
     cache.set(key, device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } }))
   }
   const pipeline = await cache.get(key)
@@ -332,22 +358,25 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
     const fields = new Float32Array(uniforms.buffer)
     fields.set(anchor, 24)
     if (analytic) fields.set([analytic.remainder, analytic.roundingBits - precision], 26)
-    const coordinates = new Uint32Array(capacity * 6)
+    const inputWords = analytic?.highOrder ? 9 : 6
+    const coordinates = new Uint32Array(capacity * inputWords)
     const floats = new Float32Array(coordinates.buffer)
     return prepareBuddhabrotSparseGpu(device, {
-      pipeline, uniforms, capacity, width, coordinates, inputWords: 6, inputStop: stopped,
+      pipeline, uniforms, capacity, width, coordinates, inputWords, inputStop: stopped, runLimit: maxIter + 1, slots,
       writeSample(target, offset, rx, ry) {
         const values = drivenInput(rx, ry)
         if (values) {
           for (let i = 0; i < 4; i++) floats[offset + i] = values[i]
           target[offset + 4] = values[4]
           target[offset + 5] = values[5]
+          if (analytic?.highOrder)
+            for (let i = 6; i < 9; i++) floats[offset + i] = values[i]
         } else target[offset + 4] = 0x7fffffff
       },
     })
   }
   return prepareBuddhabrotSparseGpu(device, {
-    pipeline, uniforms, capacity, width, inputWords: 2,
+    pipeline, uniforms, capacity, width, inputWords: 2, runLimit: maxIter + 1, slots,
     coordinates: new Float32Array(capacity * 2),
     writeSample: (target, offset, rx, ry) => target.set(sample(rx, ry), offset),
   })

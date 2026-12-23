@@ -385,7 +385,17 @@ export function createDeepTrajectory(opts, projection) {
             // 数式上と固定小数点評価の両方で同一の固定点であることを確認する。
             const result = model && evaluate({ z: anchor, c, n: 0, history: [] })
             if (result && result.every((v, i) => v === anchor[i])) {
-              analytic = model
+              // c の一次係数が消える式では、正確な駆動値と c の変位を別々に保持する。
+              // 狭い矩形の |δc| は 1/256 未満。広域の場合は従来の同一指数モデルを残す。
+              const narrow = !opts.samplingRadius && half <= unit / 4096n && vertical <= unit / 4096n &&
+                [source[0], -source[1]].every((v, i) => mask & (1 << i) || math.abs(v - c[i]) <= unit / 4096n)
+              const fixedInitial = !isJulia && !(mask & 12) && initial.every((v, i) => v === anchor[i])
+              analytic = model.zeroParameterDerivative && narrow && fixedInitial ? {
+                ...model, highOrder: true, rows: model.rows.map((row, i) => [...row.slice(0, 2), Number(i === 0), Number(i === 1)]),
+                // 二変数の Cauchy 評価：純粋な c 項を除いた剰余は 2r|δz|(|δz|+|δc|) 以下。
+                remainder: model.quadraticRemainder * (model.oddDifference ? 32 : 2),
+                cubicRemainder: model.oddDifference, roundingBits: model.roundingBits + 1,
+              } : model
               parameterAnchor = c
               break
             }
@@ -408,7 +418,8 @@ export function createDeepTrajectory(opts, projection) {
         const firstPoint = new Int32Array(2)
         let constantDrive
         const fixedDrive = (mask & 3) === 3
-        const driveAnchor = parameterAnchor ?? anchor
+        const separateDrive = analytic?.highOrder
+        const driveAnchor = separateDrive ? anchor : parameterAnchor ?? anchor
         function drivenInput(rx, ry) {
           const distance = disk ? disk * Math.sqrt(rx) : 0
           const angle = disk ? 2 * Math.PI * ry : 0
@@ -420,7 +431,7 @@ export function createDeepTrajectory(opts, projection) {
           if (!small(z, maxCoordinate)) return null
           frame.z = anchor
           let drive = frame.c
-          if (!parameterAnchor) {
+          if (!parameterAnchor || separateDrive) {
             drive = analytic?.parameterSign === 1 ? frame.c :
               analytic?.parameterSign === -1 ? [-frame.c[0], -frame.c[1]] :
               fixedDrive && constantDrive !== undefined ? constantDrive : evaluate(frame)
@@ -439,8 +450,15 @@ export function createDeepTrajectory(opts, projection) {
           }
           const offsets = [z[0] - anchor[0], z[1] - anchor[1], drive[0] - driveAnchor[0], drive[1] - driveAnchor[1]]
           const magnitude = offsets.reduce((m, v) => math.abs(v) > m ? math.abs(v) : m, 0n)
-          const e = Math.max((analytic ? 64 : 40) - precision, exponent(magnitude, precision))
-          return [...offsets.map(v => toNumber(v, precision + e)), e, first]
+          const e = Math.max((analytic && !separateDrive ? 64 : 40) - precision, exponent(magnitude, precision))
+          const values = [...offsets.map(v => toNumber(v, precision + e)), e, first]
+          if (separateDrive) {
+            const [cr, ci] = frame.c.map((v, i) => toNumber(v - parameterAnchor[i], precision))
+            const error = (Math.abs(cr) + Math.abs(ci)) * 1e-6 + 1e-28
+            if (!(Math.hypot(cr, ci) + error < 1 / 256)) return null
+            values.push(cr, ci, error)
+          }
+          return values
         }
         try {
           const batch = await prepareBuddhabrotDeepLinearGpu(device, opts, {
@@ -492,6 +510,10 @@ export function createDeepTrajectory(opts, projection) {
     const result = deep.program.local ? deep.direct(1, 1, null, record) : ref.result
     if (recorded !== ref.orbit.length || deep.stopped()) return null
     const keep = (result[0] === 2) === (opts.mode === 'antibuddha')
+    // 履歴を含む零参照では、f32 で丸められた高次の初期変位が後から増幅する場合がある。
+    // この参照の非脱出だけで採否や全訪問を確定せず、固定小数点で個別に確認する。
+    if (result[0] === 2 && deep.program.history &&
+      ref.orbit.every(([x, y]) => x === 0 && y === 0)) return null
     // 参照と脱出判定が一致すれば棄却する軌道では、同じ許容幅で成否だけを転送する。
     // 一致しない標本は従来どおり CPU で再計算する。
     const batch = await createOrbitBatch(device, deep, 2 * 1024 ** 2, !keep, null, {

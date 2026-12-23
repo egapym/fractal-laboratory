@@ -4,19 +4,20 @@ export const BUDDHA_GPU_VISITS = 8
 export const BUDDHA_GPU_VISITS_OVERFLOW = BUDDHA_GPU_VISITS + 1
 export const BUDDHA_GPU_STRIDE = 2 + 2 * BUDDHA_GPU_VISITS
 
-export function buddhabrotSparseCapacity(device) {
+export function buddhabrotSparseCapacity(device, slots = BUDDHA_GPU_VISITS) {
   const { maxStorageBufferBindingSize, maxBufferSize, maxComputeWorkgroupsPerDimension } = device.limits
-  const bytes = BUDDHA_GPU_STRIDE * 4
+  const bytes = (2 + 2 * slots) * 4
   return Math.min(4096, Math.floor(maxStorageBufferBindingSize / bytes),
     Math.floor(maxBufferSize / bytes), maxComputeWorkgroupsPerDimension * 64)
 }
 
 // 両方の高精度軌道で同じ疎な結果を返す。必要なときだけ全歩数のキャッシュ表現へ戻す。
 export function prepareBuddhabrotSparseGpu(device, {
-  pipeline, uniforms, capacity, width, coordinates, inputWords, writeSample, leadingPixel, inputStop, capacityTag,
+  pipeline, uniforms, capacity, width, coordinates, inputWords, writeSample, leadingPixel, inputStop, capacityTag, runLimit, slots = BUDDHA_GPU_VISITS,
 }) {
   const { allocate, finish } = borrowDeepGpuScratch(device)
-  const bytes = BUDDHA_GPU_STRIDE * 4
+  const stride = 2 + 2 * slots
+  const bytes = stride * 4
   const leading = leadingPixel ? 1 : 0
   let inFlight = false, reusable = false, disposed = false
   try {
@@ -29,7 +30,7 @@ export function prepareBuddhabrotSparseGpu(device, {
     device.queue.writeBuffer(settings, 0, uniforms)
     return {
       capacity,
-      sparse: BUDDHA_GPU_VISITS + leading,
+      sparse: runLimit ?? (slots + leading),
       dispose() {
         if (disposed) return
         disposed = true
@@ -71,33 +72,40 @@ export function prepareBuddhabrotSparseGpu(device, {
           try { result = new Uint32Array(read.getMappedRange(0, size)).slice() } finally { read.unmap() }
           reusable = true
           const decode = (points, i, visible) => {
-            const offset = i * BUDDHA_GPU_STRIDE, length = result[offset]
+            const offset = i * stride, length = result[offset]
             if (length === 0xffffffff) return null
             if (!length) return 0
             const first = leadingPixel ? leadingPixel(...random(i)) : 0
             if (first === null) return null
             const shown = result[offset + 1]
             const initial = first >= 0 ? leading : 0
-            if (visible) visible[0] = shown + initial
-            else points.fill(-1, 0, 2 * length)
+            let visits = initial
+            if (!visible) points.fill(-1, 0, 2 * length)
             if (initial) {
               if (visible) visible[1] = 0
               points[0] = first % width
               points[1] = Math.floor(first / width)
             }
             for (let k = 0; k < shown; k++) {
-              const step = result[offset + 2 + k * 2], pixel = result[offset + 3 + k * 2]
-              if (visible) visible[k + 1 + initial] = step
-              points[2 * step] = pixel % width
-              points[2 * step + 1] = Math.floor(pixel / width)
+              const packed = result[offset + 2 + k * 2], pixel = result[offset + 3 + k * 2]
+              // 17bit の開始反復と 15bit の連続回数。既存の1点形式は回数1と同じビット列。
+              const start = runLimit ? packed & 0x1ffff : packed
+              const count = runLimit ? (packed >>> 17) + 1 : 1
+              const x = pixel % width, y = Math.floor(pixel / width)
+              for (let step = start; step < start + count; step++) {
+                if (visible) visible[++visits] = step
+                points[2 * step] = x
+                points[2 * step + 1] = y
+              }
             }
+            if (visible) visible[0] = visits
             return length
           }
           decode.needsFallback = i => {
-            const length = result[i * BUDDHA_GPU_STRIDE]
+            const length = result[i * stride]
             return length === 0xffffffff || (length !== 0 && leading !== 0 && leadingPixel(...random(i)) === null)
           }
-          decode.exceedsCapacity = i => capacityTag !== undefined && result[i * BUDDHA_GPU_STRIDE + 1] === capacityTag
+          decode.exceedsCapacity = i => capacityTag !== undefined && result[i * stride + 1] === capacityTag
           return decode
         } finally { inFlight = false }
       },

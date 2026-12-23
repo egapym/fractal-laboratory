@@ -446,6 +446,81 @@ async function checkAnalyticDeepTrajectories() {
   return cases.length + ' nonlinear GPU and fixed-point CPU comparisons, through 10^500, including shifted anchors, disk, Julia and Anti'
 }
 
+// 深い高次駆動では、同じ画素に数十回留まってから別の画素へ向かう。全訪問を元の反復順で照合する。
+async function checkLongVisibleDeepTrajectories() {
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice()
+  const options = { ...params, width: 377, height: 440, samples: 256, sampleSeed: 324508264,
+    fractalType: 'custom', center: { x: 0, y: 0 } }
+  const cases = [
+    ['4*z+c^2', 20, { maxIter: 320 }, 0.8],
+    ['2*z+(z+c-0.5)^3-0.25', 15, { center: { x: 0.25, y: 0 }, z0Real: 0.25, maxIter: 256 }, 0.4],
+    ['3*z+0.25*(z+c)^3', 15, { maxIter: 256 }, 0.8],
+    ['2*z+(z+c)^3', 15, { maxIter: 25, mode: 'antibuddha' }, 0.9],
+  ]
+  const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
+  const random = i => {
+    const x = mixBuddhabrotSampleWord(i ^ key)
+    return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
+  }
+  function sceneFor(iterationFunction, power, overrides) {
+    const center = overrides.center ?? options.center
+    const p = Math.ceil(power * Math.log2(10)) + 68
+    return { ...options, ...overrides, iterationFunction, zoom: 10 ** power, fixedView: {
+      center: [fromNumber(center.x, p).toJSON(), fromNumber(center.y, p).toJSON()],
+      zoom: { bigInt: String(10n ** BigInt(power) << BigInt(p)), scale: p },
+    } }
+  }
+  const pixel = (buf, k) => buf[2*k] < 0 || buf[2*k + 1] < 0 ? -1 : buf[2*k + 1]*options.width + buf[2*k]
+  try {
+    for (const [expression, power, overrides, minimum] of cases) {
+      const scene = sceneFor(expression, power, overrides)
+      const projection = getBuddhabrotProjection(expression, scene.fractalType)
+      const cpu = createDeepTrajectory({ ...scene, directOnly: true }, projection)
+      const gpu = await createDeepTrajectory(scene, projection).prepareGpu(device, () => false)
+      assert(gpu?.sparse >= scene.maxIter, 'Missing long-visible GPU batch')
+      const a = new Int32Array((scene.maxIter + 1) * 2), b = new Int32Array(a.length), c = new Int32Array(a.length)
+      const visible = new Uint32Array(gpu.sparse + 1)
+      try {
+        const read = await gpu.compute(scene.samples, random)
+        let certified = 0, long = 0
+        for (let i = 0; i < scene.samples; i++) {
+          const n = read(b, i)
+          if (n === null) continue
+          certified++
+          assert(n === cpu(a, ...random(i)) && n === read(c, i, visible), 'High-order orbit length differs')
+          if (n === 0) continue
+          let shown = 0
+          for (let j = 0; j < n; j++) {
+            const p = pixel(a, j)
+            assert(p === pixel(b, j), 'High-order complete visit differs: ' + expression + '/' + i + '/' + j)
+            if (p >= 0) {
+              assert(visible[++shown] === j && pixel(c, j) === p, 'Compressed visit order differs')
+            }
+          }
+          assert(shown === visible[0], 'Compressed visit count differs')
+          if (shown > 8) long++
+        }
+        assert(certified > scene.samples * minimum && long > 0, 'Missing high-order or long visible GPU visits: ' + expression)
+      } finally { gpu.dispose() }
+    }
+    // 零参照の履歴式では、極小の c³ が f32 で消えても後に固定小数点軌道が脱出する。
+    for (const mode of ['buddha', 'antibuddha']) {
+      const expression = '2*z+(z+c)^3+zDelay(n/2)'
+      const scene = sceneFor(expression, 15, { mode, height: 439, maxIter: 256 })
+      const projection = getBuddhabrotProjection(expression, scene.fractalType)
+      const trace = createDeepTrajectory(scene, projection)
+      assert(await trace.prepareGpu(device, () => false) === null, 'Uncertified zero-reference history accepted')
+      const cpu = createDeepTrajectory({ ...scene, directOnly: true }, projection)
+      const a = new Int32Array((scene.maxIter + 1)*2), b = new Int32Array(a.length)
+      for (let i = 0; i < 32; i++) {
+        const n = cpu(a, ...random(i))
+        assert(trace(b, ...random(i)) === n && a.subarray(0, 2*n).every((v, j) => v === b[j]), 'History fallback differs')
+      }
+    }
+  } finally { device.destroy() }
+  return '4 high-order/long visible GPU comparisons preserve full and sparse visit order; 2 zero-reference history fallbacks'
+}
+
 // 中心の参照では脱出しないが標本ごとに脱出する式を、CPU の固定小数点軌道と照合する。
 async function checkScaledLinearWorker() {
   const cases = [
@@ -622,5 +697,5 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkAnalyticDeepTrajectories()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkAnalyticDeepTrajectories()}; ${await checkLongVisibleDeepTrajectories()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

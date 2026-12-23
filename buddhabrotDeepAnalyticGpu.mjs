@@ -47,14 +47,17 @@ function seriesModel(node, centers) {
   const code = []
   let nodes = 0
   const ball = p => 'Ball(vec2f(' + p.map(scalar).join(',') + '),0.0)'
-  function make(k, a, b, r, q, operation, parity) {
+  // 差分だけの偶奇。2 は恒等的に0、-1 は不明。絶対座標の定数部分は区別する。
+  const sumParity = (a, b) => a === 2 ? b : b === 2 || a === b ? a : -1
+  const productParity = (a, b) => a === 2 || b === 2 ? 2 : a < 0 || b < 0 ? -1 : a ^ b
+  function make(k, a, b, r, q, operation, parity, differenceParity) {
     if (!coefOk(k) || !coefOk(a) || !coefOk(b) || !(r >= 0 && r <= 4096) || !(q >= 0 && q <= 2 ** 30)) return null
     const id = 'b' + code.length
     code.push('let ' + id + '=' + operation + ';')
     const slope = norm(a) + norm(b)
-    return { k, a, b, r, q, id, parity, slope, bound: norm(k) + slope * RADIUS + r * RADIUS * RADIUS }
+    return { k, a, b, r, q, id, parity, differenceParity, slope, bound: norm(k) + slope * RADIUS + r * RADIUS * RADIUS }
   }
-  const constant = p => make(p, zero, zero, 0, 0, ball(centers ? zero : p), 0)
+  const constant = p => make(p, zero, zero, 0, 0, ball(centers ? zero : p), 0, 2)
   function product(a, b) {
     if (!a || !b) return null
     const u = a.slope, v = b.slope
@@ -65,8 +68,10 @@ function seriesModel(node, centers) {
     if (centers && a.k.some(Boolean)) operation = 'bcadd(' + operation + ',bcmul(' + ball(a.k) + ',' + b.id + '),1.0)'
     if (centers && b.k.some(Boolean)) operation = 'bcadd(' + operation + ',bcmul(' + ball(b.k) + ',' + a.id + '),1.0)'
     const slope = key => add(multiply(a[key], b.k), multiply(a.k, b[key]))
+    const differenceParity = sumParity(sumParity(a.k.some(Boolean) ? b.differenceParity : 2,
+      b.k.some(Boolean) ? a.differenceParity : 2), productParity(a.differenceParity, b.differenceParity))
     return make(multiply(a.k, b.k), slope('a'), slope('b'), r,
-      2 * (a.bound * b.q + b.bound * a.q) + 8, operation, a.parity < 0 || b.parity < 0 ? -1 : a.parity ^ b.parity)
+      2 * (a.bound * b.q + b.bound * a.q) + 8, operation, a.parity < 0 || b.parity < 0 ? -1 : a.parity ^ b.parity, differenceParity)
   }
   function visit(n) {
     if (!n || ++nodes > 32) return null
@@ -75,7 +80,7 @@ function seriesModel(node, centers) {
     if (parameter || n.type === 'ident' && n.name === 'z') {
       const k = centers?.[Number(Boolean(parameter))] ?? zero, one = [1, 0]
       return { k, a: parameter ? zero : one, b: parameter ? one : zero, r: 0, q: 0,
-        id: parameter ? 'parameter' : 'value', parity: k.some(Boolean) ? -1 : 1, slope: 1, bound: norm(k) + RADIUS }
+        id: parameter ? 'parameter' : 'value', parity: k.some(Boolean) ? -1 : 1, differenceParity: 1, slope: 1, bound: norm(k) + RADIUS }
     }
     if (n.type === 'tuple' && n.items.length === 2) {
       const p = n.items.map(literal)
@@ -100,8 +105,11 @@ function seriesModel(node, centers) {
       const [op, derivative, value] = ANALYTIC.get(n.name), linear = a.slope + a.r * RADIUS
       // 単位円内の二階導関数の上界は e<3。固定小数点の級数打ち切りも別に覆う。
       const evaluate = centers && value ? op + 'm1' : op
+      const dp = a.differenceParity
+      const differenceParity = dp === 2 ? 2 : value === 0 ? dp : (op === 'bcos' && dp >= 0 || dp === 0) ? 0 : -1
       return make([value, 0], a.a.map(x => x * derivative), a.b.map(x => x * derivative), derivative * a.r + 1.5 * linear * linear,
-        4 * a.q + 4096, evaluate + '(' + a.id + ')', op === 'bcos' ? (a.parity < 0 ? -1 : 0) : value === 0 ? a.parity : a.parity === 0 ? 0 : -1)
+        4 * a.q + 4096, evaluate + '(' + a.id + ')', op === 'bcos' ? (a.parity < 0 ? -1 : 0) : value === 0 ? a.parity : a.parity === 0 ? 0 : -1,
+        differenceParity)
     }
     if (n.args.length !== 2) return null
     const b = visit(n.args[1])
@@ -110,7 +118,7 @@ function seriesModel(node, centers) {
     if (n.name === 'complexAdd' || n.name === 'complexSubtract') {
       const sign = n.name === 'complexAdd' ? 1 : -1
       return make(add(a.k, b.k, sign), add(a.a, b.a, sign), add(a.b, b.b, sign), a.r + b.r, a.q + b.q,
-        (centers ? 'bcadd(' : 'badd(') + a.id + ',' + b.id + ',' + sign + '.0)', a.parity === b.parity ? a.parity : -1)
+        (centers ? 'bcadd(' : 'badd(') + a.id + ',' + b.id + ',' + sign + '.0)', a.parity === b.parity ? a.parity : -1, sumParity(a.differenceParity, b.differenceParity))
     }
     return null
   }
@@ -155,6 +163,10 @@ export function getBuddhabrotCenteredAnalyticModel(formula, centers) {
   const [r, i] = model.a, [s, j] = model.b
   return {
     centered: true,
+    // 一次の c 項が消えると、c の桁と F(B,c)-B の桁は大きく離れる。
+    zeroParameterDerivative: s === 0 && j === 0,
+    quadraticRemainder: model.r * 1.00002,
+    oddDifference: model.differenceParity === 1,
     rows: [[r, -i, s, -j], [i, r, j, s]],
     cubicRemainder: model.parity === 1,
     remainder: model.r * 1.00002 / (model.parity === 1 ? RADIUS : 1),
