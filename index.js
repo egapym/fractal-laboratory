@@ -552,7 +552,6 @@ const DOM = {
     renderSpeed: document.getElementById('buddha-draw-speed'),
     pointBatchSize: document.getElementById('buddha-point-batch-size'),
     render: document.getElementById('buddha-render'),
-    stop: document.getElementById('buddha-stop'),
     mode: document.getElementById('buddhaMode'),
     bandMode: document.getElementById('buddha-bandmode'),
     samplingRange: document.getElementById('buddha-sampling-range'),
@@ -3852,8 +3851,18 @@ function hideInactiveBuddhabrotProgress(targetKind = BuddhabrotState.targetKind)
   hideProgressMonitor(getBuddhabrotProgressMonitor(targetKind === 'julia' ? 'main' : 'julia'))
 }
 
+function setBuddhabrotRenderButton(canStop) {
+  if (buddhaRenderButtonIsStop === canStop) return
+  buddhaRenderButtonIsStop = canStop
+  const button = DOM.buddha.render
+  button.textContent = t(canStop ? 'Stop' : 'Render Buddhabrot')
+  button.title = t(canStop ? 'Stop Buddhabrot' : 'Start Buddhabrot rendering.')
+  button.classList.toggle('btn-primary', !canStop)
+  button.classList.toggle('btn-outline-danger', canStop)
+}
+
 function finishBuddhabrotProgress(targetKind = BuddhabrotState.targetKind, options = {}) {
-  DOM.buddha.stop.hidden = true
+  setBuddhabrotRenderButton(false)
   const progressMonitor = getBuddhabrotProgressMonitor(targetKind)
   if (!progressMonitor) return
   try {
@@ -4804,7 +4813,7 @@ async function startBuddhaRender({
       // ProgressMonitor はタスク数前提なので、sample 数をそのまま使う
       const progress = getBuddhabrotProgressMonitor(target.kind)
       // Julia は通常時間を表示しないが、Buddhabrot は共通の Render time を使う。
-      DOM.buddha.stop.hidden = false
+      setBuddhabrotRenderButton(true)
       progress?.start(samples, {
         timeElementId: 'renderTimeValue',
         backend: buddhaRunner.devicePromise ? 'WebGPU' : 'CPU',
@@ -5938,6 +5947,7 @@ let buddhaRunnerGeneration = 0
 // runner 生成前の非同期 Buddhabrot 開始リクエストをキャンセルするための世代番号
 let buddhaRenderRequestGeneration = 0
 let buddhaRenderPending = false
+let buddhaRenderButtonIsStop = false
 
 // 明るさとガンマの連続更新をまとめ、高解像度での重い再描画を減らす
 let buddhaRedrawScheduled = false
@@ -10283,46 +10293,25 @@ function initListeners() {
     redrawBuddhaForExecutionSettingChange({ showIfHidden: true })
   })
 
-  // Buddhabrot 実行ボタン
-  try {
-    const buddhaBtn = document.getElementById('buddha-render')
-    if (buddhaBtn) {
-      buddhaBtn.addEventListener('click', async () => {
-        try {
-          await startBuddhaRender()
-        } catch (e) {
-          buddhaRenderPending = false
-          console.warn('Error handling buddha-render button click:', e)
-        }
-      })
+  // Buddhabrot 描画・停止ボタン
+  DOM.buddha.render.addEventListener('click', async () => {
+    if (buddhaRenderButtonIsStop) {
+      if (!buddhaActive || !(buddhaRunner?.running || realtimeBuddhaDrag)) return
+      stopBuddhaPreserveDisplay()
+      buddhaContinuousStopped = !!DOM.buddha.continuous?.checked
+      syncBuddhaFixedSamplesUi()
+      // 停止後も描画済みの画像を表示し続ける。
+      DOM.buddha.toggle.disabled = false
+      DOM.buddha.toggle.checked = true
+      return
     }
-  } catch (e) {
-    console.warn('Error wiring buddha-render button:', e)
-  }
-
-  // Buddhabrot 停止ボタン
-  try {
-    const stopBtn = document.getElementById('buddha-stop')
-    if (stopBtn) {
-      stopBtn.addEventListener('click', () => {
-        if (buddhaActive && (buddhaRunner?.running || realtimeBuddhaDrag)) {
-          stopBuddhaPreserveDisplay()
-          buddhaContinuousStopped = !!DOM.buddha.continuous?.checked
-          syncBuddhaFixedSamplesUi()
-          // 保持表示を見せ続けるため、トグルを有効にしてオンのまま保つ
-          const t = document.getElementById('buddha-toggle')
-          if (t) {
-            t.disabled = false
-            t.checked = true
-          }
-          buddhaPreservedDisplay = true
-          buddhaActive = false
-        }
-      })
+    try {
+      await startBuddhaRender()
+    } catch (e) {
+      buddhaRenderPending = false
+      console.warn('Error handling buddha-render button click:', e)
     }
-  } catch (e) {
-    console.warn('Error wiring buddha-stop button:', e)
-  }
+  })
 
   // 画像保存ボタン
   try {

@@ -125,12 +125,13 @@ try {
         if (params.has('qualityOnly')) continue
         // 別々のフレームで以前の500msの抑止不具合を検証し、同じフレームでの変更では最新レイアウトに作用する切り替えコールバックを検証する。
         for (const interval of [75, 0]) {
-          // 進捗アイコンは直前の描画から500ms以内は出ないため、共通欄の停止ボタンで開始を検出する。
-          const stop = doc.getElementById('buddha-stop')
-          if (!stop.hidden) throw new Error('Previous Buddhabrot render still active')
+          // 進捗アイコンは直前の描画から500ms以内は出ないため、描画ボタンの切り替えで開始を検出する。
+          const renderButton = doc.getElementById('buddha-render')
+          const isStop = () => renderButton.textContent === 'Stop'
+          if (isStop()) throw new Error('Previous Buddhabrot render still active')
           const started = new Promise((resolve, reject) => {
             const observer = new MutationObserver(() => {
-              if (stop.hidden) return
+              if (!isStop()) return
               clearTimeout(timeout)
               observer.disconnect()
               resolve()
@@ -139,9 +140,9 @@ try {
               observer.disconnect()
               reject(new Error('Buddhabrot did not start'))
             }, 15000)
-            observer.observe(stop, { attributes: true, attributeFilter: ['hidden'] })
+            observer.observe(renderButton, { childList: true })
           })
-          doc.getElementById('buddha-render').click()
+          renderButton.click()
           await started
           setToggle(doc, 'julia-toggle', false)
           if (interval) await delay(interval)

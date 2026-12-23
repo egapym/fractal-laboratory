@@ -115,6 +115,8 @@ async function checkAppDisplay() {
   toggle.dispatchEvent(new frame.contentWindow.Event('change', { bubbles: true }))
   doc.getElementById('buddha-iterations').value = '1000000000'
   const view = doc.getElementById('buddha-toggle')
+  const renderButton = doc.getElementById('buddha-render')
+  const renderLabel = renderButton.textContent.trim()
   const canvas = doc.getElementById('mandelbrot-canvas')
   const context = canvas.getContext('2d')
   const draw = context.drawImage.bind(context)
@@ -123,12 +125,13 @@ async function checkAppDisplay() {
   try {
     for (const stop of [false, true]) {
       draws = 0
-      doc.getElementById('buddha-render').click()
+      renderButton.click()
       await waitFor(() => draws > 0, 'App did not display GPU preview')
       assert(view.disabled, 'App displayed GPU image only after completion')
       const previewDraws = draws
-      if (stop) doc.querySelector('button[title="Stop Buddhabrot"]').click()
-      await waitFor(() => view.checked && !view.disabled && draws > previewDraws,
+      assert(renderButton.textContent === 'Stop', 'Render button did not switch to Stop')
+      if (stop) renderButton.click()
+      await waitFor(() => view.checked && !view.disabled && draws > previewDraws && renderButton.textContent === renderLabel,
         'Completion/Stop did not publish final image and restore View')
       const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
       assert(pixels.some((v, i) => i % 4 !== 3 && v > 0), 'Completion/Stop left app canvas blank')

@@ -538,7 +538,7 @@ html.embedded-mode #mandelbrot-canvas {
   display: none;
 }
 
-#settings .settings-status:has(#animation-stop:not([hidden])) :is(#render-progress, #render-backend, #buddha-stop) {
+#settings .settings-status:has(#animation-stop:not([hidden])) :is(#render-progress, #render-backend) {
   display: none;
 }
 

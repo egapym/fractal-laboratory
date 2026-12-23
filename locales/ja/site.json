@@ -184,7 +184,6 @@
     "Unitless control for slowing CPU rendering. 0 renders at full speed; higher values draw trajectories more slowly. The value is not a time interval.": "0で最速、値を大きくすると軌道をゆっくり描きます。秒やミリ秒などの時間を表す値ではありません。",
     "Start Buddhabrot rendering.": "ブッダブロの描画を始めます。",
     "Render Buddhabrot": "ブッダブロを描画",
-    "Stop Buddhabrot": "ブッダブロの描画を停止",
     "Stop": "停止",
     "Toggle fullscreen mode.": "全画面表示を切り替えます。",
     "Fullscreen": "全画面",

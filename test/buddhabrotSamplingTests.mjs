@@ -212,7 +212,7 @@ fixed.apply(first, 'main')
 fixed.apply(first, 'julia')
 const rangeStart = source.indexOf("  DOM.buddha.samplingRange?.addEventListener('change', () => {")
 assert.ok(rangeStart >= 0)
-runInNewContext(source.slice(rangeStart, source.indexOf('// Buddhabrot 実行ボタン', rangeStart)), rangeContext)
+runInNewContext(source.slice(rangeStart, source.indexOf('// Buddhabrot 描画・停止ボタン', rangeStart)), rangeContext)
 for (const enabled of [true, false]) {
   expectedFixedSamples = enabled
   rangeContext.DOM.buddha.fixedSamples.checked = enabled
@@ -237,12 +237,11 @@ let rendered
 let redraws = 0
 const buttonContext = {
   t: (text) => text,
+  buddhaRenderButtonIsStop: false,
   DOM: { buddha: {
     fixedSamples: { checked: true }, continuous: { checked: false },
     regenerateSeed: { addEventListener(event, callback) { callbacks.reseed = callback } },
-  } },
-  document: { getElementById() {
-    return { addEventListener(event, callback) { callbacks.render = callback } }
+    render: { addEventListener(event, callback) { callbacks.render = callback } },
   } },
   fixedBuddhaSamples: renderFixed,
   getBuddhabrotTargetSnapshot: () => ({ kind: 'main' }),
@@ -256,7 +255,7 @@ const buttonContext = {
 const buttonStart = source.indexOf("  DOM.buddha.regenerateSeed?.addEventListener('click'")
 runInNewContext(source.slice(source.indexOf('let buddhaFiniteSampleValue = null'),
   source.indexOf('function wrapContinuousBuddhaRunner(')), buttonContext)
-runInNewContext(source.slice(buttonStart, source.indexOf('// Buddhabrot 停止ボタン', buttonStart)), buttonContext)
+runInNewContext(source.slice(buttonStart, source.indexOf('// 画像保存ボタン', buttonStart)), buttonContext)
 await callbacks.render()
 await callbacks.render()
 assert.equal(rendered.sampleSeed, locked.sampleSeed, 'Repeated Render must keep the locked seed')

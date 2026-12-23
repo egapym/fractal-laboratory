@@ -325,13 +325,21 @@ async function checkSettings(width, height, url) {
     get('reset').click()
     await waitFor(() => canvas.toDataURL() === image, 'Reset did not restore initial colors')
 
-    // 設定をスクロールした後も共通欄から連続描画を停止できる。
+    // 描画ボタンが同じ位置で停止に切り替わり、停止後は元に戻る。
+    navigation.querySelector('[aria-controls="panel-buddha"]').click()
+    const buddhaButton = get('buddha-render')
+    const renderLabel = buddhaButton.textContent.trim()
+    const isStop = () => buddhaButton.textContent.trim() === (doc.documentElement.lang === 'ja' ? '停止' : 'Stop')
+    const buttonRect = rect('buddha-render')
     get('buddha-continuous').click()
-    get('buddha-render').click()
-    await waitFor(() => !get('buddha-stop').hidden && get('buddha-toggle').checked, 'Render did not start')
-    navigation.querySelector('[aria-controls="panel-colors"]').click()
-    get('buddha-stop').click()
-    await waitFor(() => get('buddha-stop').hidden && !get('buddha-toggle').disabled, 'Stop failed')
+    buddhaButton.click()
+    await waitFor(() => isStop() && get('buddha-toggle').checked, 'Render did not start')
+    const stopRect = rect('buddha-render')
+    assert(Math.abs(stopRect.top - buttonRect.top) <= 1 && stopRect.width === buttonRect.width,
+      'Render button moved when it changed to Stop')
+    assert(!doc.querySelector('.settings-status button:not(#animation-stop)'), 'A Buddhabrot stop button remains in the status area')
+    buddhaButton.click()
+    await waitFor(() => buddhaButton.textContent.trim() === renderLabel && !get('buddha-toggle').disabled, 'Stop failed')
     assert(get('buddha-toggle').checked, 'Stopped view was cleared')
     get('anim-speed').value = '0.42'
     get('buddhaMode').value = 'antibuddha'
@@ -342,10 +350,10 @@ async function checkSettings(width, height, url) {
       get('anim-speed').value === '0.42', 'Buddhabrot reset failed')
     await waitFor(() => canvas.toDataURL() === image, 'Fractal not restored after Buddhabrot reset')
     get('buddha-continuous').click()
-    get('buddha-render').click()
-    await waitFor(() => !get('buddha-stop').hidden && get('buddha-toggle').checked, 'Restart failed')
+    buddhaButton.click()
+    await waitFor(() => isStop() && get('buddha-toggle').checked, 'Restart failed')
     get('buddha-reset').click()
-    await waitFor(() => get('buddha-stop').hidden && !get('buddha-toggle').checked && canvas.toDataURL() === image,
+    await waitFor(() => buddhaButton.textContent.trim() === renderLabel && !get('buddha-toggle').checked && canvas.toDataURL() === image,
       'Reset during continuous rendering failed')
     jumps.at(-1).click()
     get('julia-toggle').click()
