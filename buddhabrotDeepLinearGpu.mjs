@@ -35,9 +35,7 @@ function dyadicLiteral(text) {
 }
 
 // 係数を正確に扱える範囲だけ採用し、原点を保つ実2×4の行列へ落とす。
-export function getBuddhabrotLinearModel(formula) {
-  const step = getParsedIteration(formula)
-  if (step.seed !== undefined) return null
+function homogeneousRows(expression, allowConstant = false) {
   const zero = constant(0)
   let nodes = 0
   function visit(node) {
@@ -83,24 +81,83 @@ export function getBuddhabrotLinearModel(formula) {
     }
     return null
   }
-  const rows = visit(parseExprFromString(step.step))
-  if (!rows || rows.some(row => row[4] !== 0)) return null
+  const rows = visit(expression)
+  if (!rows || !allowConstant && rows.some(row => row[4] !== 0)) return null
   return rows.map(row => row.slice(0, 4))
 }
 
+export function getBuddhabrotLinearModel(formula) {
+  const { seed, step } = getParsedIteration(formula)
+  return seed === undefined ? homogeneousRows(parseExprFromString(step)) : null
+}
+
+export function getBuddhabrotDrivenModel(formula) {
+  const { seed, step } = getParsedIteration(formula)
+  if (seed !== undefined) return null
+  const expression = parseExprFromString(step)
+  const rows = homogeneousRows(expression, true)
+  if (rows) return rows.map((row, i) => [row[0], row[1], Number(i === 0), Number(i === 1)])
+  // z と混ざらない加減算の一辺だけを不変項として扱う。反復番号と履歴・束縛式は不可。
+  if (expression?.type !== 'call' || !['complexAdd', 'complexSubtract'].includes(expression.name)) return null
+  let budget = 256
+  function onlyC(node) {
+    if (!node || --budget < 0) return false
+    switch (node.type) {
+      case 'number': return true
+      case 'ident': return ['c', 'cReal', 'cImag', 'Math.PI', 'Math.E'].includes(node.name)
+      case 'tuple': return node.items.every(onlyC)
+      case 'unary': return onlyC(node.arg)
+      case 'binary': return onlyC(node.left) && onlyC(node.right)
+      case 'call': return !/^(?:form|complexZAt$|complexZDelay$)/.test(node.name) && node.args.every(onlyC)
+      default: return false
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    budget = 256
+    const linear = homogeneousRows(expression.args[i], true)
+    if (!linear || !onlyC(expression.args[1 - i])) continue
+    const sign = i === 1 && expression.name === 'complexSubtract' ? -1 : 1
+    return linear.map(([x, y], k) => [sign * x, sign * y, Number(k === 0), Number(k === 1)])
+  }
+  return null
+}
+
 const pipelineCache = new WeakMap()
-const source = /* wgsl */ `
+const drivenPipelineCache = new WeakMap()
+const shader = driven => /* wgsl */ `
 struct Params {
   row0:vec4f, row1:vec4f, aNorm:f32, bNorm:f32, radius:f32, projection:f32,
   inputExponent:i32, pixelExponent:i32, width:u32, height:u32,
   maxIter:u32, mask:u32, julia:u32, anti:u32,
   view:vec4f,
+${driven ? '  anchor:vec4f,' : ''}
 }
-@group(0) @binding(0) var<storage,read> inputs:array<vec2f>;
+@group(0) @binding(0) var<storage,read> inputs:array<${driven ? 'u32' : 'vec2f'}>;
 @group(0) @binding(1) var<storage,read> p:Params;
 @group(0) @binding(2) var<storage,read_write> result:array<u32>;
 fn bound(v:vec2f)->f32 { return max(abs(v.x),abs(v.y)); }
 fn pow2(n:i32)->f32 { return bitcast<f32>(u32(n+127)<<23u); }
+${driven ? `
+fn escape(z:vec2f,error:f32,e:i32)->u32 {
+  let anchor=p.anchor.xy;
+  if(e < -24){
+    let m=length(anchor);
+    let guard=(length(z)+error)*pow2(max(e,-64))*1.00001+4e-6*(1.0+m+p.radius);
+    if(abs(m-p.radius)<=guard){return 2u;}
+    return u32(m>p.radius);
+  }
+  let inv=pow2(-min(e,64));
+  let base=anchor*inv;
+  let r=p.radius*inv;
+  if(e>64){
+    return select(2u,1u,length(z)>(error+length(base)+r+2e-6*length(z))*1.00001);
+  }
+  let m=length(z+base);
+  let guard=(error+4e-6*(length(z)+length(base)+r+inv))*1.00001+1e-25;
+  if(abs(m-r)<=guard){return 2u;}
+  return u32(m>r);
+}
+` : ''}
 
 fn pixel(x:f32,error:f32,size:u32,e:i32)->i32 {
   let s=f32(size);
@@ -122,22 +179,40 @@ fn pixel(x:f32,error:f32,size:u32,e:i32)->i32 {
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id:vec3u) {
-  if(id.x>=arrayLength(&inputs)){return;}
+  if(id.x>=arrayLength(&inputs)/${driven ? 6 : 1}u){return;}
   let base=id.x*${STRIDE}u;
   result[base]=0xffffffffu;
+  ${driven ? `
+  let field=id.x*6u;
+  var e=bitcast<i32>(inputs[field+4u]);
+  if(e==2147483647){return;}
+  var z=vec2f(bitcast<f32>(inputs[field]),bitcast<f32>(inputs[field+1u]));
+  var c=vec2f(bitcast<f32>(inputs[field+2u]),bitcast<f32>(inputs[field+3u]));
+  ` : `
   let picked=inputs[id.x];
   let mask=p.mask;
   var z=select(vec2f(0),picked,vec2<bool>((mask&4u)!=0u,(mask&8u)!=0u));
   var c=select(picked,vec2f(0),vec2<bool>((mask&1u)!=0u,(mask&2u)!=0u));
+  var e=p.inputExponent;
+  `}
   var error=8e-7;
   var inputError=8e-7;
-  var e=p.inputExponent;
   var shown=0u;
   var count=0u;
+  ${driven ? `
+  count=p.mask;
+  let first=inputs[field+5u];
+  if(first!=0xffffffffu){
+    result[base+2u]=0u;
+    result[base+3u]=first;
+    shown=1u;
+  }
+  ` : ''}
   var uncertain=false;
   // 物理座標は z * 2^e。拡大しても同じ f32 の仮数範囲で一歩ずつ評価する。
   for(var n=0u;n<=p.maxIter;n++){
     if(!(error<=0.125)){return;}
+    ${driven ? `let decision=escape(z,error,e); if(decision==2u){return;} let escaped=decision==1u;` : `
     var escaped=false;
     if(e>=-24){
       let m=length(z);
@@ -151,6 +226,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
         escaped=m>r;
       }
     }
+    `}
     if(escaped){
       if(p.anti!=0u){result[base]=0u;}
       else if(!uncertain){result[base+1u]=shown;result[base]=count;}
@@ -192,7 +268,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
 }`
 
 export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stopped) {
-  const { rows, inputExponent, pixelExponent, projection, radius, mask, isJulia, sample, view } = scene
+  const { rows, inputExponent, pixelExponent, projection, radius, mask, isJulia, sample, view, drivenInput, anchor, leading = false, preferExisting } = scene
   const { width, height, maxIter, mode } = opts
   if (stopped() || !rows || !(radius >= 1 / 256 && radius <= 64) || maxIter > 100000 ||
     width > 32768 || height > 32768 || Math.abs(inputExponent) > 16777216 || Math.abs(pixelExponent) > 16777216) return null
@@ -204,19 +280,36 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
   }
   // 非増幅・定数式では既存の摂動と軌道短縮が速い。
   const aNorm = norm(0)
-  if (aNorm <= 1.0001) return null
+  if (aNorm <= 1.0001 || preferExisting?.()) return null
   const capacity = buddhabrotSparseCapacity(device)
   if (!(capacity > 0)) return null
-  if (!pipelineCache.has(device)) {
-    const module = device.createShaderModule({ code: source, label: 'Buddhabrot verified linear trajectories' })
-    pipelineCache.set(device, device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } }))
+  const cache = drivenInput ? drivenPipelineCache : pipelineCache
+  if (!cache.has(device)) {
+    const module = device.createShaderModule({ code: shader(!!drivenInput), label: 'Buddhabrot verified linear trajectories' })
+    cache.set(device, device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } }))
   }
-  const pipeline = await pipelineCache.get(device)
+  const pipeline = await cache.get(device)
   if (stopped()) return null
-  const uniforms = new Uint32Array(24)
+  const uniforms = new Uint32Array(drivenInput ? 28 : 24)
   new Float32Array(uniforms.buffer).set([...rows[0], ...rows[1], aNorm, norm(2), radius, projection])
   new Float32Array(uniforms.buffer).set(view, 20)
-  uniforms.set([inputExponent, pixelExponent, width, height, maxIter, mask, Number(isJulia), Number(mode === 'antibuddha')], 12)
+  uniforms.set([inputExponent, pixelExponent, width, height, maxIter - Number(leading), drivenInput ? Number(leading) : mask, Number(isJulia), Number(mode === 'antibuddha')], 12)
+  if (drivenInput) {
+    new Float32Array(uniforms.buffer).set(anchor, 24)
+    const coordinates = new Uint32Array(capacity * 6)
+    const floats = new Float32Array(coordinates.buffer)
+    return prepareBuddhabrotSparseGpu(device, {
+      pipeline, uniforms, capacity, width, coordinates, inputWords: 6, inputStop: stopped,
+      writeSample(target, offset, rx, ry) {
+        const values = drivenInput(rx, ry)
+        if (values) {
+          for (let i = 0; i < 4; i++) floats[offset + i] = values[i]
+          target[offset + 4] = values[4]
+          target[offset + 5] = values[5]
+        } else target[offset + 4] = 0x7fffffff
+      },
+    })
+  }
   return prepareBuddhabrotSparseGpu(device, {
     pipeline, uniforms, capacity, width, inputWords: 2,
     coordinates: new Float32Array(capacity * 2),

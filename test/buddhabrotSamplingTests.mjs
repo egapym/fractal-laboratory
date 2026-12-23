@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { getBuddhabrotLinearModel } from '../buddhabrotDeepLinearGpu.mjs'
+import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel } from '../buddhabrotDeepLinearGpu.mjs'
 import { FixedBuddhabrotSamples, getBuddhabrotSampleSeed, getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
 
 // 倍精度で0に見える定数でも、固定小数点では深い画角の中心を動かす。
@@ -10,6 +10,12 @@ assert.equal(getBuddhabrotLinearModel('4*z+c+(0.250000000000000000000001-0.25)')
 assert.equal(getBuddhabrotLinearModel('4*z+c+1e-400'), null)
 assert.equal(getBuddhabrotLinearModel('4*z+c+c*z'), null)
 assert.equal(getBuddhabrotLinearModel('4*z+c+zDelay(n/2)'), null)
+// c だけを読む不変項は分離できるが、z 依存の非線形・履歴・時変の項は分離しない。
+assert.deepEqual(getBuddhabrotDrivenModel('(2+i)*z+(exp(c)-1)'), [[2, -1, 1, 0], [1, 2, 0, 1]])
+assert.ok(getBuddhabrotDrivenModel('2*z+c+0.125'))
+assert.equal(getBuddhabrotDrivenModel('2*z+sin(z)+c'), null)
+assert.equal(getBuddhabrotDrivenModel('2*z+zDelay(n/2)'), null)
+assert.equal(getBuddhabrotDrivenModel('2*z+n+c'), null)
 
 let seeds = 10
 const fixed = new FixedBuddhabrotSamples(() => seeds++)

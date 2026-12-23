@@ -1,4 +1,4 @@
-import { getBuddhabrotLinearModel, prepareBuddhabrotDeepLinearGpu } from './buddhabrotDeepLinearGpu.mjs'
+import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel, prepareBuddhabrotDeepLinearGpu } from './buddhabrotDeepLinearGpu.mjs'
 import { prepareBuddhabrotDeepQuadraticGpu } from './buddhabrotDeepQuadraticGpu.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
 import { fixedFormula } from './customFixedFormula.mjs'
@@ -309,6 +309,88 @@ export function createDeepTrajectory(opts, projection) {
           } catch (error) {
             if (!stopped()) console.warn('Buddhabrot scaled linear WebGPU:', error)
           }
+        }
+      }
+    }
+    // ごく狭い標本域で参照がすぐ画面外へ脱出する場合は、標本ごとに不変項を評価せず既存摂動を使う。
+    function preferShortReference() {
+      if (!sampling || opts.samplingRadius || half > literal(1e-12) || vertical > literal(1e-12)) return false
+      const x = source[0], y = -source[1]
+      const center = {
+        c: [mask & 1 ? fixedC[0] : x, mask & 2 ? fixedC[1] : y],
+        z: [mask & 4 ? x : initial[0], mask & 8 ? y : initial[1]], n: 0, history: [],
+      }
+      const point = new Int32Array(2)
+      for (; center.n <= Math.min(8, maxIter); center.n++) {
+        if (outside(center.z)) return true
+        if (center.n || isJulia) {
+          project(point, 0, ...center.z)
+          if (point[0] >= 0 && point[1] >= 0) return false
+        }
+        const next = evaluate(center)
+        if (!next || (next[0] === center.z[0] && next[1] === center.z[1])) return false
+        center.z = next
+      }
+      return false
+    }
+    const axisIdentity = projection.xx === 1 && projection.yy === 1 && projection.xy === 0 && projection.yx === 0
+    const anchor = [display[0] - tx, -display[1] - ty]
+    if (!quadratic && !stationary && radius !== null && validProjection &&
+      (axisIdentity || display.every(v => v === 0n) && tx === 0n && ty === 0n) &&
+      view.every(x => Number.isFinite(x) && Math.abs(x) <= 16) && anchor.every(v => math.abs(v) <= 8n * unit)) {
+      const rows = getBuddhabrotDrivenModel(formula)
+      if (rows) {
+        const leading = !isJulia && maxIter > 0 && anchor.some(v => v !== 0n)
+        const exponent = (v, bits) => {
+          const digits = v.toString(16)
+          return (digits.length - 1) * 4 + 31 - Math.clz32(parseInt(digits[0], 16)) - bits
+        }
+        const pixelExponent = exponent(scale, precision + 2)
+        const disk = opts.samplingRadius
+        const maxCoordinate = 64n * unit
+        const small = (pair, cap) => pair.every(v => math.abs(v) <= cap)
+        const frame = { z: anchor, c: [0n, 0n], n: 0, history: [] }
+        const firstPoint = new Int32Array(2)
+        let constantDrive
+        const fixedDrive = (mask & 3) === 3
+        function drivenInput(rx, ry) {
+          const distance = disk ? disk * Math.sqrt(rx) : 0
+          const angle = disk ? 2 * Math.PI * ry : 0
+          const x = sampleX(rx, distance * Math.cos(angle)), y = sampleY(ry, -distance * Math.sin(angle))
+          frame.c[0] = mask & 1 ? fixedC[0] : x
+          frame.c[1] = mask & 2 ? fixedC[1] : y
+          if (!small(frame.c, maxCoordinate)) return null
+          let z = [mask & 4 ? x : initial[0], mask & 8 ? y : initial[1]]
+          if (!small(z, maxCoordinate)) return null
+          frame.z = anchor
+          const forceAtAnchor = fixedDrive && constantDrive !== undefined ? constantDrive : evaluate(frame)
+          if (fixedDrive) constantDrive = forceAtAnchor
+          if (!forceAtAnchor || !small(forceAtAnchor, 1024n * unit)) return null
+          let first = 0xffffffff
+          if (leading) {
+            // 深い非原点の打ち消しで最初の可視点を失わないように、最初だけ厳密な画素を渡す。
+            if (outside(z)) return null
+            frame.z = z
+            z = z[0] === anchor[0] && z[1] === anchor[1] ? forceAtAnchor : evaluate(frame)
+            if (!z || outside(z)) return null
+            project(firstPoint, 0, z[0], z[1])
+            if (firstPoint[0] >= 0 && firstPoint[1] >= 0) first = firstPoint[1] * width + firstPoint[0]
+          }
+          const offsets = [z[0] - anchor[0], z[1] - anchor[1],
+            forceAtAnchor[0] - anchor[0], forceAtAnchor[1] - anchor[1]]
+          const magnitude = offsets.reduce((m, v) => math.abs(v) > m ? math.abs(v) : m, 0n)
+          const e = Math.max(40 - precision, exponent(magnitude, precision))
+          return [...offsets.map(v => toNumber(v, precision + e)), e, first]
+        }
+        try {
+          const batch = await prepareBuddhabrotDeepLinearGpu(device, opts, {
+            rows, inputExponent: 0, pixelExponent, projection: toNumber(scale, precision + 2 + pixelExponent),
+            radius: toNumber(radius, precision), isJulia, view, drivenInput, leading, preferExisting: preferShortReference,
+            anchor: anchor.map(v => toNumber(v, precision)),
+          }, stopped)
+          if (batch) return batch
+        } catch (error) {
+          if (!stopped()) console.warn('Buddhabrot driven linear WebGPU:', error)
         }
       }
     }

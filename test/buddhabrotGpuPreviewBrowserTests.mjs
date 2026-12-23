@@ -1,5 +1,8 @@
 import { BuddhabrotRunner } from '../buddhabrot.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
+import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
+import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
+import { getBuddhabrotSampleSeed, mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { getBuddhaPalette } from '../buddhaPalettes.mjs'
 import { fromNumber } from '../fxp.mjs'
 import { mapBuddhabrotFrame } from '../buddhabrotCpuColorMap.mjs'
@@ -268,6 +271,39 @@ async function checkFixedQuadraticWorker() {
   return '9 deep GPU/CPU density and RGBA comparisons, including Initial View, Anti, partial Julia, bounded visits and extreme offscreen'
 }
 
+// 軌道ごとに照合し、時間で区切る進捗チャンクの Float32 加算順と座標精度を分けて検査する。
+async function checkExactDrivenVisits(options) {
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice()
+  const projection = getBuddhabrotProjection(options.iterationFunction, options.fractalType)
+  const gpu = createDeepTrajectory(options, projection)
+  const cpu = createDeepTrajectory({ ...options, directOnly: true }, projection)
+  const batch = await gpu.prepareGpu(device, () => false)
+  const expected = new Int32Array(options.maxIter * 2), actual = new Int32Array(expected.length)
+  const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
+  const random = i => {
+    const x = mixBuddhabrotSampleWord(i ^ key)
+    return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
+  }
+  const pixel = (points, i) => points[i] < 0 || points[i + 1] < 0 ? -1 : points[i + 1] * options.width + points[i]
+  let proven = 0
+  try {
+    assert(batch && batch.capacity >= options.samples, 'Missing driven GPU batch')
+    const read = await batch.compute(options.samples, random)
+    for (let i = 0; i < options.samples; i++) {
+      const length = read(actual, i)
+      if (length === null) continue
+      proven++
+      assert(length === cpu(expected, ...random(i)), 'Exact driven escape length mismatch: ' + i)
+      for (let step = 0; step < length * 2; step += 2)
+        assert(pixel(expected, step) === pixel(actual, step), 'Exact driven visit mismatch: ' + i + '/' + (step / 2))
+    }
+    assert(proven >= 448, 'Missing certified driven visits')
+  } finally {
+    batch?.dispose()
+    device.destroy()
+  }
+}
+
 // 中心の参照では脱出しないが標本ごとに脱出する式を、CPU の固定小数点軌道と照合する。
 async function checkScaledLinearWorker() {
   const cases = [
@@ -282,12 +318,25 @@ async function checkScaledLinearWorker() {
       samplingCenter: { x: 0, y: 0 }, samplingRadius: 4, samplingZoom: 0.5, visible: false },
     { name: 'Anti-Buddhabrot before escape', power: 100, iterationFunction: '2*z+c',
       maxIter: 32, mode: 'antibuddha' },
+    { name: 'Nonlinear parameter at 10^45', power: 45, iterationFunction: '2*z+sin(c)' },
+    { name: 'Nonlinear parameter at 10^100', power: 100, iterationFunction: '2*z+sin(c)' },
+    { name: 'Nonlinear parameter beyond Number range', power: 350, iterationFunction: '2*z+sin(c)', maxIter: 1500, checkVisits: true },
+    { name: 'Rotating exponential parameter', power: 100, iterationFunction: '(2+i)*z+(exp(c)-1)' },
+    { name: 'Nonlinear parameter, Anti', power: 100, iterationFunction: '2*z+sin(c)', mode: 'antibuddha', maxIter: 32 },
+    { name: 'Nonlinear parameter sampled by disk', power: 100, iterationFunction: '2*z+sin(c)', visible: false,
+      samplingCenter: { x: 0, y: 0 }, samplingRadius: 4, samplingZoom: 0.5 },
+    { name: 'Nonzero Julia anchor', power: 100, iterationFunction: '2*z-c', center: { x: 0.25, y: 0 },
+      fractalType: 'julia-custom', juliaComponents: 'real', juliaRe: 0.25, juliaIm: 0.32 },
+    { name: 'Exact first visit at translated nonzero anchor', power: 100, iterationFunction: '2*z+c+0.125',
+      center: { x: 0.25, y: 0 } },
   ]
-  for (const { name, power, visible = true, ...spec } of cases) {
+  for (const { name, power, visible = true, checkVisits = false, ...spec } of cases) {
     const scale = Math.ceil(power * Math.log2(10)) + 64
     const fixed = bigInt => ({ bigInt: String(bigInt), scale })
-    const fixedView = { center: [fixed(0n), fixed(0n)], zoom: fixed(10n ** BigInt(power) << BigInt(scale)) }
-    const options = { ...params, fixedView, width: 53, height: 37, center: { x: 0, y: 0 }, zoom: 10 ** power,
+    const center = spec.center ?? { x: 0, y: 0 }
+    const fixedView = { center: [fromNumber(center.x, scale).toJSON(), fromNumber(center.y, scale).toJSON()],
+      zoom: fixed(10n ** BigInt(power) << BigInt(scale)) }
+    const options = { ...params, fixedView, width: 53, height: 37, center, zoom: 10 ** power,
       samples: 512, sampleSeed: 2317, workerCount: 1, maxIter: 640, fractalType: 'custom', ...spec }
     const runner = new BuddhabrotRunner(options)
     const render = async gpu => {
@@ -303,11 +352,17 @@ async function checkScaledLinearWorker() {
       assert(runner.deepGpuSamples >= 448, 'Scaled GPU did not certify samples: ' + name + ' (' + runner.deepGpuSamples + ')')
       if (visible) assert(expected.slice(0, 3).some(channel => channel.some(Boolean)),
         'Missing visible reference density: ' + name)
-      assert(expected.every((buffer, ch) => buffer.every((v, i) => v === actual[ch][i])),
+      if (checkVisits) await checkExactDrivenVisits(options)
+      const matchesDensity = expected.slice(0, 3).every((buffer, ch) => buffer.every((v, i) => {
+        const next = actual[ch][i]
+        // 遅い CPU だけが途中チャンクを出す場合、Float32 の加算の結合順が異なる。
+        return v === next || (checkVisits && Math.abs(v - next) <= Math.max(v, next) * 2 ** -23)
+      }))
+      assert(matchesDensity && expected[3].every((v, i) => v === actual[3][i]),
         'Scaled linear density or RGBA mismatch: ' + name)
     } finally { runner.terminate() }
   }
-  return '8 exponent-separated linear GPU/CPU density and RGBA comparisons including Julia, Anti and Initial View'
+  return '16 exponent-separated linear/parameter GPU/CPU density and RGBA comparisons including nonzero Julia, Anti and Initial View'
 }
 
 // GPU の短軌道融合結果を、workgroup 上限で分割する全軌道の直接計算と比較する。

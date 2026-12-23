@@ -12,7 +12,7 @@ export function buddhabrotSparseCapacity(device) {
 
 // 両方の高精度軌道で同じ疎な結果を返す。必要なときだけ全歩数のキャッシュ表現へ戻す。
 export function prepareBuddhabrotSparseGpu(device, {
-  pipeline, uniforms, capacity, width, coordinates, inputWords, writeSample, leadingPixel,
+  pipeline, uniforms, capacity, width, coordinates, inputWords, writeSample, leadingPixel, inputStop,
 }) {
   const { allocate, finish } = borrowDeepGpuScratch(device)
   const bytes = BUDDHA_GPU_STRIDE * 4
@@ -40,7 +40,18 @@ export function prepareBuddhabrotSparseGpu(device, {
         reusable = false
         const size = count * bytes
         try {
-          for (let i = 0; i < count; i++) writeSample(coordinates, i * inputWords, ...random(i))
+          if (inputStop) {
+            // 固定小数点の不変項が重い式でも、標本の準備中に Stop や新しい描画を受け付ける。
+            let started = performance.now()
+            for (let i = 0; i < count; i++) {
+              writeSample(coordinates, i * inputWords, ...random(i))
+              if ((i & 31) === 31 && performance.now() - started >= 8) {
+                await new Promise(resolve => setTimeout(resolve, 0))
+                if (inputStop()) return () => null
+                started = performance.now()
+              }
+            }
+          } else for (let i = 0; i < count; i++) writeSample(coordinates, i * inputWords, ...random(i))
           device.queue.writeBuffer(positions, 0, coordinates.subarray(0, count * inputWords))
           const bindGroup = device.createBindGroup({ layout, entries: [
             { binding: 0, resource: { buffer: positions, size: count * inputWords * 4 } },
