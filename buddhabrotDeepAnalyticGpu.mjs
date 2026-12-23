@@ -175,12 +175,7 @@ export function getBuddhabrotCenteredAnalyticModel(formula, centers) {
   }
 }
 
-// B は固定点である必要はない。F(B+d,c) の d の多項式係数を、標本域全体の c を含む球で囲う。
-// 定数項はCPUで F(B,c)-B を厳密に求めるため、GPUで近い絶対座標同士を引かない。
-export function getBuddhabrotPolynomialModel(formula, center, parameter, parameterRadius, escapeRadius) {
-  const { seed, step } = getParsedIteration(formula)
-  if (seed !== undefined || step.length > 4096 || ![...center, ...parameter, parameterRadius, escapeRadius].every(Number.isFinite))
-    return null
+function shiftedBallMath() {
   const padding = 1.0000000000001
   const guard = 32 * Number.EPSILON
   const ball = (z, r = 0) => ({ z, r })
@@ -191,6 +186,28 @@ export function getBuddhabrotPolynomialModel(formula, center, parameter, paramet
   const times = (a, b) => ball(multiply(a.z, b.z),
     (size(a) * b.r + norm(b.z) * a.r + guard * size(a) * size(b) + 1e-300) * padding)
   const empty = ball(zero)
+  return { padding, ball, size, rounded, plus, times, empty }
+}
+
+// 元の10進リテラルは Number と固定小数点の両方で丸められる。後者は q に1量子を加える。
+function boundedLiteral(n) {
+  if (n.type === 'unary' && (n.op === '+' || n.op === '-')) {
+    const x = boundedLiteral(n.arg)
+    return x === null ? null : n.op === '-' ? -x : x
+  }
+  if (n.type !== 'number' || n.value.length > 64) return null
+  const e = Number(n.value.toLowerCase().split('e')[1] ?? 0)
+  const x = Number(n.value)
+  return Math.abs(e) <= 128 && Number.isFinite(x) && Math.abs(x) <= 16 ? x : null
+}
+
+// B は固定点である必要はない。F(B+d,c) の d の多項式係数を、標本域全体の c を含む球で囲う。
+// 定数項はCPUで F(B,c)-B を厳密に求めるため、GPUで近い絶対座標同士を引かない。
+export function getBuddhabrotPolynomialModel(formula, center, parameter, parameterRadius, escapeRadius) {
+  const { seed, step } = getParsedIteration(formula)
+  if (seed !== undefined || step.length > 4096 || ![...center, ...parameter, parameterRadius, escapeRadius].every(Number.isFinite))
+    return null
+  const { padding, ball, size, rounded, plus, times, empty } = shiftedBallMath()
   const centerBall = rounded(center)
   const parameterBall = rounded(parameter, parameterRadius)
   const cBound = size(parameterBall) * padding
@@ -220,17 +237,6 @@ export function getBuddhabrotPolynomialModel(formula, center, parameter, paramet
     }
     return checked(coefficients, combineBounds(a.small, b.small, product), combineBounds(a.full, b.full, product))
   }
-  // 元の10進リテラルは Number と固定小数点の両方で丸められる。後者は q に1量子を加える。
-  function numeric(n) {
-    if (n.type === 'unary' && (n.op === '+' || n.op === '-')) {
-      const x = numeric(n.arg)
-      return x === null ? null : n.op === '-' ? -x : x
-    }
-    if (n.type !== 'number' || n.value.length > 64) return null
-    const e = Number(n.value.toLowerCase().split('e')[1] ?? 0)
-    const x = Number(n.value)
-    return Math.abs(e) <= 128 && Number.isFinite(x) && Math.abs(x) <= 16 ? x : null
-  }
   const constant = z => {
     const a = rounded(z)
     const m = size(a)
@@ -243,11 +249,11 @@ export function getBuddhabrotPolynomialModel(formula, center, parameter, paramet
     if (n.type === 'tuple' && n.items.length === 2) {
       if (n.items[0].name === 'cReal' && n.items[1].name === 'cImag')
         return checked([parameterBall], [cBound, 0], [cBound, 0])
-      const z = n.items.map(numeric)
+      const z = n.items.map(boundedLiteral)
       return z.every(x => x !== null) ? constant(z) : null
     }
     if (n.type === 'number' || n.type === 'unary') {
-      const x = numeric(n)
+      const x = boundedLiteral(n)
       return x === null ? null : constant([x, 0])
     }
     if (n.type !== 'call' || n.args.length !== 2) return null
@@ -282,6 +288,131 @@ export function getBuddhabrotPolynomialModel(formula, center, parameter, paramet
     rows: [[r, -i, 1, 0], [i, r, 0, 1]],
     remainder: remainder * 1.00002,
     roundingBits: Math.ceil(Math.log2(Math.max(1, model.small[1]))) + 1,
+  }
+}
+
+// 非固定点の解析式でも F(B,c) を固定小数点で求め、残りの差分を原点に移して評価する。
+// 係数球は c の標本域全体を覆う。加法公式により近い超越関数の値同士を引かない。
+export function getBuddhabrotShiftedAnalyticModel(formula, center, parameter, parameterRadius, escapeRadius) {
+  const { seed, step } = getParsedIteration(formula)
+  if (seed !== undefined || step.length > 4096 || ![...center, ...parameter, parameterRadius, escapeRadius].every(Number.isFinite))
+    return null
+  const { padding, ball, size, rounded, plus, times, empty } = shiftedBallMath()
+  const rho = 0.002
+  const one = ball([1, 0])
+  const centerBall = rounded(center), parameterBall = rounded(parameter, parameterRadius)
+  if (!(size(parameterBall) <= 16 && parameterRadius >= 0 && parameterRadius < 0.01 && escapeRadius <= 64)) return null
+  const coefficients = [null], code = []
+  const coefficient = b => {
+    const index = coefficients.length
+    coefficients.push(b)
+    return 'bcoef(' + index + 'u)'
+  }
+  function make(k, a, r, q, full, operation) {
+    if (!(size(k) < 2 ** 48 && size(a) < 4096 && r >= 0 && r < 4096 && q >= 0 && q < 2 ** 80 &&
+      full[0] < 2 ** 48 && full[1] < 2 ** 80)) return null
+    const id = operation === 'zeroDelta' || operation === 'value' ? operation : 'd' + code.length
+    if (id !== operation) code.push('let ' + id + '=' + operation + ';')
+    return { k, a, r, q, full, id, bound: (size(k) + size(a)*rho + r*rho*rho)*padding }
+  }
+  const constant = z => {
+    const k = rounded(z)
+    return make(k, empty, 0, 2, [size(k), 2], 'zeroDelta')
+  }
+  function combine(a, b, product, sign = 1) {
+    if (!a || !b) return null
+    const [m, q] = a.full, [n, t] = b.full
+    if (!product) return make(plus(a.k,b.k,sign), plus(a.a,b.a,sign), (a.r+b.r)*padding, (a.q+b.q)*padding,
+      [(m+n)*padding,(q+t)*padding], a.id === 'zeroDelta' && b.id === 'zeroDelta' ? 'zeroDelta' :
+        'bcadd('+a.id+','+b.id+','+sign+'.0)')
+    const u = size(a.a), v = size(b.a)
+    const remainder = u*v + (size(a.k)+u*rho)*b.r + (size(b.k)+v*rho)*a.r + a.r*b.r*rho*rho
+    let operation = 'zeroDelta'
+    if (a.id !== 'zeroDelta') operation = 'bcmul('+coefficient(b.k)+','+a.id+')'
+    if (b.id !== 'zeroDelta') {
+      const term = 'bcmul('+coefficient(a.k)+','+b.id+')'
+      operation = operation === 'zeroDelta' ? term : 'bcadd(bcadd('+operation+','+term+',1.0),bcmul('+a.id+','+b.id+'),1.0)'
+    }
+    return make(times(a.k,b.k), plus(times(a.a,b.k),times(a.k,b.a)), remainder*padding,
+      (2*(a.bound*b.q+b.bound*a.q)+8)*padding, [m*n*padding,(2*(m*t+n*q)+8)*padding], operation)
+  }
+  // |k|≤4。40次までの冪級数を球で評価する。残りは e^4 * 4^41 / 41! < 1e-20。
+  function series(k, circular) {
+    if (!(size(k) <= 4)) return null
+    let even = one, odd = empty, term = one
+    for (let n = 1; n <= 40; n++) {
+      term = times(times(term,k), rounded([1/n,0]))
+      const sign = circular && (n & 2) ? -1 : 1
+      if (n & 1) odd = plus(odd,term,sign)
+      else even = plus(even,term,sign)
+    }
+    return [ball(even.z,even.r+1e-20), ball(odd.z,odd.r+1e-20)]
+  }
+  let nodes = 0, transcendentals = 0
+  function visit(n) {
+    if (!n || ++nodes > 40) return null
+    if (n.type === 'ident' && n.name === 'z')
+      return make(centerBall, one, 0, 0, [Math.max(size(centerBall)+rho,escapeRadius+rho),0], 'value')
+    if (n.type === 'tuple' && n.items.length === 2) {
+      if (n.items[0].name === 'cReal' && n.items[1].name === 'cImag')
+        return make(parameterBall,empty,0,0,[size(parameterBall),0], 'zeroDelta')
+      const z = n.items.map(boundedLiteral)
+      return z.every(x=>x!==null) ? constant(z) : null
+    }
+    if (n.type === 'number' || n.type === 'unary') {
+      const x = boundedLiteral(n)
+      return x===null ? null : constant([x,0])
+    }
+    if (n.type !== 'call') return null
+    const a = visit(n.args[0])
+    if (!a) return null
+    if (n.name === 'complexPower' && n.args.length === 2) {
+      const power = literal(n.args[1])
+      if (power!==2 && power!==3 && power!==4) return null
+      const b = combine(a,a,true)
+      return power===2 ? b : power===3 ? combine(a,b,true) : combine(b,b,true)
+    }
+    if (n.args.length===1 && ['complexSin','complexCos','complexSinh','complexCosh','complexExp'].includes(n.name)) {
+      if (++transcendentals > 8 || !(a.bound <= 4)) return null
+      const circular = n.name==='complexSin' || n.name==='complexCos'
+      const pair = series(a.k,circular)
+      if (!pair) return null
+      const [even,odd] = pair
+      const exp = n.name==='complexExp', cosine = n.name==='complexCos' || n.name==='complexCosh'
+      const k = exp ? plus(even,odd) : cosine ? even : odd
+      const deriv = exp ? k : cosine ? circular ? times(odd,ball([-1,0])) : odd : even
+      const lipschitz = 2 ** Math.ceil(2*(a.bound+0.001))
+      const second = !exp && !cosine ? Math.min(1,a.bound+0.001)*lipschitz : lipschitz
+      const slope = size(a.a) + rho*a.r
+      // 固定小数点の級数・縮約の打ち切りも囲う。小さい入力では縮約不要。
+      const q = (lipschitz*a.q + (a.bound<0.5 ? 2**20 : 2**44))*padding
+      // 全軌道側では元の引数が各成分 ±8 以内のときだけ差分を採る。
+      const full = [8192,(8192*a.full[1]+2**48)*padding]
+      const fn = exp ? 'bexpdiff' : circular ? cosine ? 'bcosdiff' : 'bsindiff' : cosine ? 'bcoshdiff' : 'bsinhdiff'
+      const operation = a.id === 'zeroDelta' ? 'zeroDelta' : fn+'('+coefficient(a.k)+','+coefficient(k)+','+
+        (exp ? '' : coefficient(deriv)+',')+a.id+')'
+      return make(k,times(deriv,a.a),(size(deriv)*a.r+0.5*second*slope*slope)*padding,q,full,operation)
+    }
+    if (n.args.length!==2) return null
+    const b = visit(n.args[1])
+    if (n.name==='complexMultiply') return combine(a,b,true)
+    if (n.name==='complexAdd'||n.name==='complexSubtract') return combine(a,b,false,n.name==='complexAdd'?1:-1)
+    return null
+  }
+  const model = visit(parseExprFromString(step))
+  if (!model || !transcendentals || model.id==='zeroDelta') return null
+  coefficients[0] = model.a
+  const gpuCoefficients = coefficients.map(b => {
+    const [x,y] = b.z.map(Math.fround)
+    return [x,y,(b.r+Math.hypot(x-b.z[0],y-b.z[1])+1e-28)*1.00002,0]
+  })
+  const [r,i,uncertainty] = gpuCoefficients[0]
+  if (!(Math.hypot(r,i)-uncertainty>1.01 && uncertainty<1e-3)) return null
+  return {
+    shiftedAnalytic: true, coefficients: gpuCoefficients,
+    rows: [[r,-i,1,0],[i,r,0,1]],
+    remainder: model.r*1.00002, roundingBits: Math.ceil(Math.log2(Math.max(1,model.q)))+1,
+    code: 'fn model(value:Ball)->Ball{\nlet zeroDelta=Ball(vec2f(0),0);\n'+code.join('\n')+'\nreturn '+model.id+';\n}',
   }
 }
 
@@ -362,4 +493,36 @@ fn bcosm1(a:Ball)->Ball {
   return bmul(Ball(vec2f(-2.0,0),0),bmul(sine,sine));
 }
 fn bexpm1(a:Ball)->Ball { return badd(bexp(a),Ball(vec2f(1.0,0),0),-1.0); }
+
+fn shiftedArgument(k:Ball,d:Ball)->bool {
+  let a=bcadd(k,d,1.0);
+  return max(abs(a.z.x),abs(a.z.y))+a.r<=7.99;
+}
+fn bcoshm1(a:Ball)->Ball {
+  if(!(max(abs(a.z.x),abs(a.z.y))+a.r<=8.0)){return Ball(vec2f(0),1e20);}
+  let sine=bsinh(Ball(a.z*0.5,a.r*0.5+1e-28));
+  return bcmul(Ball(vec2f(2.0,0),0),bcmul(sine,sine));
+}
+fn bsindiff(k:Ball,v:Ball,a:Ball,d:Ball)->Ball {
+  if(!shiftedArgument(k,d)){return Ball(vec2f(0),1e20);}
+  return bcadd(bcmul(v,bcosm1(d)),bcmul(a,bsin(d)),1.0);
+}
+fn bcosdiff(k:Ball,v:Ball,a:Ball,d:Ball)->Ball {
+  if(!shiftedArgument(k,d)){return Ball(vec2f(0),1e20);}
+  return bcadd(bcmul(v,bcosm1(d)),bcmul(a,bsin(d)),1.0);
+}
+fn bsinhdiff(k:Ball,v:Ball,a:Ball,d:Ball)->Ball {
+  if(!shiftedArgument(k,d)){return Ball(vec2f(0),1e20);}
+  return bcadd(bcmul(v,bcoshm1(d)),bcmul(a,bsinh(d)),1.0);
+}
+fn bcoshdiff(k:Ball,v:Ball,a:Ball,d:Ball)->Ball {
+  if(!shiftedArgument(k,d)){return Ball(vec2f(0),1e20);}
+  return bcadd(bcmul(v,bcoshm1(d)),bcmul(a,bsinh(d)),1.0);
+}
+fn bexpdiff(k:Ball,v:Ball,d:Ball)->Ball {
+  if(!shiftedArgument(k,d)||!(max(abs(d.z.x),abs(d.z.y))+d.r<=8.0)){return Ball(vec2f(0),1e20);}
+  // exp(d)-1 = 2 exp(d/2) sinh(d/2) として、微小な差分の桁落ちを避ける。
+  let half=Ball(d.z*0.5,d.r*0.5+1e-28);
+  return bcmul(v,bcmul(Ball(vec2f(2.0,0),0),bcmul(bexp(half),bsinh(half))));
+}
 `

@@ -1,4 +1,4 @@
-import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel, getBuddhabrotPolynomialModel } from './buddhabrotDeepAnalyticGpu.mjs'
+import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel, getBuddhabrotPolynomialModel, getBuddhabrotShiftedAnalyticModel } from './buddhabrotDeepAnalyticGpu.mjs'
 import { prepareBuddhabrotLimbGpu, refineBuddhabrotLimbGpu } from './buddhabrotDeepLimbGpu.mjs'
 import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel, prepareBuddhabrotDeepLinearGpu } from './buddhabrotDeepLinearGpu.mjs'
 import { prepareBuddhabrotDeepQuadraticGpu } from './buddhabrotDeepQuadraticGpu.mjs'
@@ -407,8 +407,10 @@ export function createDeepTrajectory(opts, projection) {
         // 非固定点でも B への距離を保つ。軌道が B から離れても、標本ごとの固定小数点駆動値を使って続ける。
         const c = [mask & 1 ? fixedC[0] : source[0], mask & 2 ? fixedC[1] : -source[1]]
         const extent = Math.hypot(mask & 1 ? 0 : toNumber(half, precision), mask & 2 ? 0 : toNumber(vertical, precision))
-        const candidate = getBuddhabrotPolynomialModel(formula, anchor.map(v => toNumber(v, precision)),
-          c.map(v => toNumber(v, precision)), extent * 1.00002 + 1e-300, toNumber(radius, precision))
+        const center = anchor.map(v => toNumber(v, precision)), parameter = c.map(v => toNumber(v, precision))
+        const span = extent * 1.00002 + 1e-300, bailout = toNumber(radius, precision)
+        const candidate = getBuddhabrotPolynomialModel(formula, center, parameter, span, bailout) ||
+          getBuddhabrotShiftedAnalyticModel(formula, center, parameter, span, bailout)
         // 参照の移動が入力幅に比べて大きい場合、従来の共有軌道を優先する。
         // 表示中心近傍で脱出時刻が標本ごとに変わる条件には、個別軌道が有効。
         const drift = candidate && evaluate({ z: anchor, c, n: 0, history: [] })
@@ -463,7 +465,7 @@ export function createDeepTrajectory(opts, projection) {
           }
           const offsets = [z[0] - anchor[0], z[1] - anchor[1], drive[0] - driveAnchor[0], drive[1] - driveAnchor[1]]
           const magnitude = offsets.reduce((m, v) => math.abs(v) > m ? math.abs(v) : m, 0n)
-          const e = Math.max((analytic && !separateDrive && !analytic.polynomial ? 64 : 40) - precision, exponent(magnitude, precision))
+          const e = Math.max((analytic && !separateDrive && !analytic.polynomial && !analytic.shiftedAnalytic ? 64 : 40) - precision, exponent(magnitude, precision))
           const values = [...offsets.map(v => toNumber(v, precision + e)), e, first]
           if (separateDrive) {
             const [cr, ci] = frame.c.map((v, i) => toNumber(v - parameterAnchor[i], precision))

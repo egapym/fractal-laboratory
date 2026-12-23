@@ -133,7 +133,7 @@ struct Params {
   maxIter:u32, mask:u32, julia:u32, anti:u32,
   view:vec4f,
 ${driven ? '  anchor:vec4f,' : ''}
-${analytic?.polynomial ? '  coefficients:array<vec4f,' + analytic.coefficients.length + '>,' : ''}
+${(analytic?.polynomial || analytic?.shiftedAnalytic) ? '  coefficients:array<vec4f,' + analytic.coefficients.length + '>,' : ''}
 }
 @group(0) @binding(0) var<storage,read> inputs:array<${driven ? 'u32' : 'vec2f'}>;
 @group(0) @binding(1) var<storage,read> p:Params;
@@ -149,7 +149,8 @@ fn centralCode(index:u32)->u32 {
 }
 ` : ''}
 
-${analytic ? BUDDHA_ANALYTIC_WGSL + (analytic.code ?? '') : ''}
+${analytic ? BUDDHA_ANALYTIC_WGSL + (analytic.shiftedAnalytic ?
+  'fn bcoef(i:u32)->Ball{return Ball(p.coefficients[i].xy,p.coefficients[i].z);}' : '') + (analytic.code ?? '') : ''}
 ${driven ? `
 fn escape(z:vec2f,error:f32,e:i32)->u32 {
   let anchor=p.anchor.xy;
@@ -301,7 +302,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     }
     if(n!=0u||p.julia!=0u){count++;}
     if(n==p.maxIter){break;}
-    ${analytic?.polynomial ? `
+    ${analytic?.polynomial || analytic?.shiftedAnalytic ? `
     let extent=length(z)+error;
     let magnitudeScale=pow2(clamp(e,-64,32));
     if(e<=0 && extent*magnitudeScale<=0.001){
@@ -314,6 +315,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     }else{
       if(e>32||e< -24){return;}
       let state=Ball(z*magnitudeScale,error*magnitudeScale);
+      ${analytic.shiftedAnalytic ? 'let delta=model(state);' : `
       // F(B+d,c)-F(B,c) = d*(a1+d*(a2+...))。係数は c の標本域全体を覆う。
       let last=${analytic.coefficients.length-1}u;
       var value=Ball(p.coefficients[last].xy,p.coefficients[last].z);
@@ -321,7 +323,9 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
         let coefficient=p.coefficients[i-1u];
         value=bcadd(bcmul(value,state),Ball(coefficient.xy,coefficient.z),1.0);
       }
-      let next=bcadd(bcmul(value,state),Ball(c*magnitudeScale,inputError*magnitudeScale),1.0);
+      let delta=bcmul(value,state);
+      `}
+      let next=bcadd(delta,Ball(c*magnitudeScale,inputError*magnitudeScale),1.0);
       if(!safeBall(next)){return;}
       let normalizer=pow2(-e);
       z=next.z*normalizer;
@@ -382,7 +386,7 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
   // 非増幅・定数式では既存の摂動と軌道短縮が速い。
   const aNorm = norm(0)
   if (aNorm <= 1.0001 || preferExisting?.()) return null
-  const slots = analytic?.highOrder || analytic?.polynomial ? 16 : VISITS
+  const slots = analytic?.highOrder || analytic?.polynomial || analytic?.shiftedAnalytic ? 16 : VISITS
   const capacity = buddhabrotSparseCapacity(device, slots)
   if (!(capacity > 0)) return null
   let cache = drivenInput ? drivenPipelineCache : pipelineCache
@@ -391,6 +395,7 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
     if (!analyticPipelineCache.has(device)) analyticPipelineCache.set(device, new Map())
     cache = analyticPipelineCache.get(device)
     key = analytic.polynomial ? 'polynomial:' + analytic.coefficients.length :
+      analytic.shiftedAnalytic ? 'shifted:' + analytic.coefficients.length + ':' + analytic.code :
       analytic.code + ':' + Number(analytic.cubicRemainder) + ':' + Number(!!analytic.highOrder)
   }
   if (!cache.has(key)) {
@@ -401,7 +406,7 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
   }
   const pipeline = await cache.get(key)
   if (stopped()) return null
-  const uniforms = new Uint32Array((drivenInput ? 28 : 24) + (analytic?.polynomial ? 4 * analytic.coefficients.length : 0))
+  const uniforms = new Uint32Array((drivenInput ? 28 : 24) + ((analytic?.polynomial || analytic?.shiftedAnalytic) ? 4 * analytic.coefficients.length : 0))
   new Float32Array(uniforms.buffer).set([...rows[0], ...rows[1], aNorm, norm(2), radius, projection])
   new Float32Array(uniforms.buffer).set(view, 20)
   uniforms.set([inputExponent, pixelExponent, width, height, maxIter - Number(leading), drivenInput ? Number(leading) : mask, Number(isJulia), Number(mode === 'antibuddha')], 12)
@@ -409,7 +414,7 @@ export async function prepareBuddhabrotDeepLinearGpu(device, opts, scene, stoppe
     const fields = new Float32Array(uniforms.buffer)
     fields.set(anchor, 24)
     if (analytic) fields.set([analytic.remainder, analytic.roundingBits - precision], 26)
-    if (analytic?.polynomial) fields.set(analytic.coefficients.flat(), 28)
+    if (analytic?.polynomial || analytic?.shiftedAnalytic) fields.set(analytic.coefficients.flat(), 28)
     const inputWords = analytic?.highOrder ? 9 : 6
     const coordinates = new Uint32Array(capacity * inputWords)
     const floats = new Float32Array(coordinates.buffer)

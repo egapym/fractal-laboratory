@@ -1,6 +1,6 @@
 import { BuddhabrotRunner } from '../buddhabrot.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
-import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel, getBuddhabrotPolynomialModel } from '../buddhabrotDeepAnalyticGpu.mjs'
+import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel, getBuddhabrotPolynomialModel, getBuddhabrotShiftedAnalyticModel } from '../buddhabrotDeepAnalyticGpu.mjs'
 import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { getBuddhabrotSampleSeed, mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
@@ -539,11 +539,21 @@ async function checkNonfixedPolynomialTrajectories() {
     ['2*z-c+0.25*(z-c)^3', 100, { maxIter: 640, julia: true }, 0.45],
     ['2*z-c+0.25*(z-c)^3', 350, { maxIter: 1600, julia: true }, 0.4],
     ['2*z-c+0.25*(z-c)^3', 100, { maxIter: 25, julia: true, mode: 'antibuddha' }, 0.9],
+    ['2*z+sin(z+c)', 100, { maxIter: 640 }, 0.9],
+    ['2*z+sin(z+c)', 500, { maxIter: 1600 }, 0.9],
+    ['2*z+exp(z+c)-1', 100, { maxIter: 640 }, 0.9],
+    ['2*z-c+sin(z+c)-sin(2*c)', 100, { maxIter: 640, julia: true }, 0.9],
+    ['2*z-c+exp(z)-exp(c)', 100, { maxIter: 640, julia: true }, 0.9],
+    ['2*z-c+0.5*(cosh(z+c)-cosh(2*c))', 100, { maxIter: 640, julia: true }, 0.65],
   ]
   for (const expression of ['2*z+z/(1-c)', '2*z+sin(z+c)', '2*z+c+n', '2*z+zDelay(n/2)+c',
     'converge(z+c, z/2, z, 1e-4)'])
     assert(!getBuddhabrotPolynomialModel(expression, [0,0], [0,0], 1e-30, 4),
       'Unsupported nonfixed certificate: ' + expression)
+  for (const expression of ['2*z+sin(z)/(1-c)', '2*z+sin(z+c+n)', '2*z+sin(zDelay(n/2))+c',
+    'converge(z+c, sin(z), z, 1e-4)'])
+    assert(!getBuddhabrotShiftedAnalyticModel(expression, [0,0], [0,0], 1e-30, 4),
+      'Unsupported nonfixed analytic certificate: ' + expression)
   const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
   const random = i => {
     const x = mixBuddhabrotSampleWord(i ^ key)
@@ -565,7 +575,7 @@ async function checkNonfixedPolynomialTrajectories() {
       const projection = getBuddhabrotProjection(iterationFunction, scene.fractalType)
       const cpu = createDeepTrajectory({ ...scene, directOnly: true }, projection)
       const gpu = await createDeepTrajectory(scene, projection).prepareGpu(device, () => false)
-      assert(gpu?.sparse, 'Nonfixed polynomial GPU missing: ' + iterationFunction)
+      assert(gpu?.sparse, 'Nonfixed polynomial/analytic GPU missing: ' + iterationFunction)
       const a = new Int32Array((scene.maxIter + 1)*2), b = new Int32Array(a.length)
       try {
         const actual = await gpu.compute(scene.samples, random)
@@ -610,7 +620,7 @@ async function checkNonfixedPolynomialTrajectories() {
       assert(certified > 24, 'Large drift reference lost the fast path')
     } finally { gpu.dispose() }
   } finally { device.destroy() }
-  return cases.length + ' nonfixed polynomial GPU and direct fixed-point comparisons, including Julia and 10^500; large drift retains legacy GPU'
+  return cases.length + ' nonfixed polynomial/analytic GPU and direct fixed-point comparisons, including Julia and 10^500; large drift retains legacy GPU'
 }
 
 // 中心の参照では脱出しないが標本ごとに脱出する式を、CPU の固定小数点軌道と照合する。
