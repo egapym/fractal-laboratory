@@ -457,6 +457,8 @@ async function checkLongVisibleDeepTrajectories() {
     ['3*z+0.25*(z+c)^3', 15, { maxIter: 256 }, 0.8],
     ['2*z+(z+c)^3', 15, { maxIter: 25, mode: 'antibuddha' }, 0.9],
     ['(2+i)*z+0.5*(z+c)^3', 15, { maxIter: 256 }, 0.7],
+    ['2*z+(exp(z+c)-1-(z+c))', 10, { maxIter: 256 }, 0.5],
+    ['2*z+(exp(z+c)-(1+(z+c)))', 15, { maxIter: 256 }, 0.7],
   ]
   const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
   const random = i => {
@@ -524,7 +526,7 @@ async function checkLongVisibleDeepTrajectories() {
       }
     }
   } finally { device.destroy() }
-  return '5 high-order/long visible GPU comparisons preserve full and sparse visit order; 2 zero-reference history fallbacks'
+  return cases.length + ' high-order/long visible GPU comparisons preserve full and sparse visit order; 2 zero-reference history fallbacks'
 }
 
 // 任意中心への移動で固定点の条件を外れても、標本ごとの脱出と可視訪問が一致する。
@@ -621,6 +623,64 @@ async function checkNonfixedPolynomialTrajectories() {
     } finally { gpu.dispose() }
   } finally { device.destroy() }
   return cases.length + ' nonfixed polynomial/analytic GPU and direct fixed-point comparisons, including Julia and 10^500; large drift retains legacy GPU'
+}
+
+// 移動する参照、除算、非零特殊項、履歴の指数分離を独立の固定小数点CPUと照合する。
+async function checkMovingReferenceTrajectories() {
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice()
+  const cases = [
+    ['z^3+c', 21, {x:0.7,y:-0.21}, 256],
+    ['z^3+c', 500, {x:0.7,y:-0.21}, 256],
+    ['2*z+sin(z)+c', 350, {x:0.3,y:-0.12}, 256],
+    ['2*z+sin(z/(2+z))+c', 350, {x:0.3,y:-0.12}, 256],
+    ['z/(2+z)+c', 350, {x:0.7,y:-0.21}, 128, {mode:'antibuddha'}],
+    ['0.5*z+c+0.25*zDelay(n/2)', 350, {x:0.7,y:-0.21}, 128, {mode:'antibuddha'}],
+    ['0.5*z+c+0.25*zDelay(2)', 350, {x:0,y:0}, 128, {mode:'antibuddha'}],
+    ['2*z+c+0.25*zDelay(2)', 100, {x:0,y:0}, 640],
+    ['2*z+c+0.25*zDelay(2)', 500, {x:0,y:0}, 2000],
+    ['2*z+z^2+0.00001*zeta(c+2)', 350, {x:0.0001,y:0}, 64, {fractalType:'julia-custom'}],
+    ['2*z+z^2+0.00001*c!', 350, {x:0.0001,y:0}, 64, {fractalType:'julia-custom'}],
+  ]
+  const key=mixBuddhabrotSampleWord(0x12579368)
+  const random=i=>{
+    const x=mixBuddhabrotSampleWord(i^key)
+    return [x/2**32,mixBuddhabrotSampleWord(key^x^0x9e3779b9)/2**32]
+  }
+  try {
+    for(const [iterationFunction,power,center,maxIter,extra] of cases) {
+      const scale=Math.ceil(power*Math.log2(10))+68, unit=1n<<BigInt(scale)
+      const centerFixed=[fromNumber(center.x,scale).toJSON(),fromNumber(center.y,scale).toJSON()]
+      const fixedView={center:centerFixed,zoom:{bigInt:String(10n**BigInt(power)*unit),scale}}
+      const scene={...params,width:377,height:440,samples:128,fractalType:'custom',center,iterationFunction,
+        maxIter,zoom:10**power,fixedView,...extra}
+      if(scene.fractalType==='julia-custom') {
+        scene.juliaFixed=centerFixed;scene.juliaComponents='both'
+      }
+      const projection=getBuddhabrotProjection(iterationFunction,scene.fractalType)
+      const cpu=createDeepTrajectory({...scene,directOnly:true},projection)
+      const gpu=await createDeepTrajectory(scene,projection).prepareGpu(device,()=>false)
+      assert(gpu,'Missing moving-reference GPU: '+iterationFunction)
+      try {
+        const result=await gpu.compute(scene.samples,random)
+        const a=new Int32Array(2*(maxIter+1)), b=new Int32Array(a.length)
+        const pixel=(buf,j)=>buf[2*j]<0||buf[2*j+1]<0?-1:buf[2*j+1]*scene.width+buf[2*j]
+        let certified=0, visible=0
+        for(let i=0;i<scene.samples;i++) {
+          const got=result(b,i)
+          if(got===null)continue
+          certified++
+          assert(got===cpu(a,...random(i)),'Moving-reference length differs: '+iterationFunction)
+          for(let j=0;j<got;j++) {
+            const p=pixel(a,j)
+            assert(p===pixel(b,j),'Moving-reference visit differs: '+iterationFunction+'/'+i+'/'+j)
+            if(p>=0)visible++
+          }
+        }
+        assert(certified>0.8*scene.samples&&visible>0,'Moving-reference coverage: '+iterationFunction)
+      } finally {gpu.dispose()}
+    }
+  } finally {device.destroy()}
+  return cases.length+' moving-reference/history/division/invariant special GPU/CPU comparisons'
 }
 
 // 中心の参照では脱出しないが標本ごとに脱出する式を、CPU の固定小数点軌道と照合する。
@@ -799,5 +859,5 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkAnalyticDeepTrajectories()}; ${await checkLongVisibleDeepTrajectories()}; ${await checkNonfixedPolynomialTrajectories()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkAnalyticDeepTrajectories()}; ${await checkLongVisibleDeepTrajectories()}; ${await checkNonfixedPolynomialTrajectories()}; ${await checkMovingReferenceTrajectories()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

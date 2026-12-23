@@ -45,7 +45,7 @@ const ANALYTIC = new Map([
 // t=max(|δz|,|δc|)≤1/16 で F=k+aδz+bδc+E, |E|≤rt² を構文木から囲う。
 function seriesModel(node, centers) {
   const code = []
-  let nodes = 0
+  let nodes = 0, stableResidual = false
   const ball = p => 'Ball(vec2f(' + p.map(scalar).join(',') + '),0.0)'
   // 差分だけの偶奇。2 は恒等的に0、-1 は不明。絶対座標の定数部分は区別する。
   const sumParity = (a, b) => a === 2 ? b : b === 2 || a === b ? a : -1
@@ -73,8 +73,33 @@ function seriesModel(node, centers) {
     return make(multiply(a.k, b.k), slope('a'), slope('b'), r,
       2 * (a.bound * b.q + b.bound * a.q) + 8, operation, a.parity < 0 || b.parity < 0 ? -1 : a.parity ^ b.parity, differenceParity)
   }
+  // exp(u)-1-u のような消える一次項を構文木で認識する。式全体やプリセット名には依存しない。
+  const same = (a,b) => JSON.stringify(a)===JSON.stringify(b)
+  const isOne = n => n?.type==='tuple' && n.items.length===2 && literal(n.items[0])===1 && literal(n.items[1])===0
+  const binary = (n,name) => n?.type==='call' && n.name===name && n.args.length===2
+  const expArg = n => n?.type==='call'&&n.name==='complexExp'&&n.args.length===1?n.args[0]:null
+  function expResidual(n) {
+    if(!binary(n,'complexSubtract'))return null
+    const [a,b]=n.args
+    if(binary(a,'complexSubtract')) {
+      const [l,r]=a.args, u=expArg(l)
+      if(u&&(isOne(r)&&same(u,b)||isOne(b)&&same(u,r)))return u
+    }
+    const u=expArg(a)
+    if(u&&binary(b,'complexAdd')&&(isOne(b.args[0])&&same(u,b.args[1])||isOne(b.args[1])&&same(u,b.args[0])))return u
+    return null
+  }
   function visit(n) {
     if (!n || ++nodes > 32) return null
+    const residual=centers&&expResidual(n)
+    if(residual) {
+      const a=visit(residual)
+      if(!a||a.k.some(Boolean)||!(a.bound<=0.5))return null
+      stableResidual=true
+      // |exp(u)-1-u|≤exp(1/2)|u|²/2<|u|²。固定小数点の元の評価順の誤差は変更しない。
+      return make(zero,zero,zero,(a.slope+a.r*RADIUS)**2,8*a.q+2**20,
+        'bexp2('+a.id+')',-1,-1)
+    }
     const parameter = centers && n.type === 'tuple' && n.items.length === 2 &&
       n.items[0].name === 'cReal' && n.items[1].name === 'cImag'
     if (parameter || n.type === 'ident' && n.name === 'z') {
@@ -124,7 +149,7 @@ function seriesModel(node, centers) {
   }
   const a = visit(node)
   if (!a || a.k.some((v, i) => v !== (centers?.[0][i] ?? 0)) || norm(a.a) <= 1.01 || !(a.r > 0)) return null
-  return { ...a, code: code.join('\n') }
+  return { ...a, stableResidual, code: code.join('\n') }
 }
 
 export function getBuddhabrotAnalyticModel(formula) {
@@ -162,7 +187,7 @@ export function getBuddhabrotCenteredAnalyticModel(formula, centers) {
   if (!model) return null
   const [r, i] = model.a, [s, j] = model.b
   return {
-    centered: true,
+    centered: true, stableResidual: model.stableResidual,
     // 一次の c 項が消えると、c の桁と F(B,c)-B の桁は大きく離れる。
     zeroParameterDerivative: s === 0 && j === 0,
     quadraticRemainder: model.r * 1.00002,
@@ -493,6 +518,21 @@ fn bcosm1(a:Ball)->Ball {
   return bmul(Ball(vec2f(-2.0,0),0),bmul(sine,sine));
 }
 fn bexpm1(a:Ball)->Ball { return badd(bexp(a),Ball(vec2f(1.0,0),0),-1.0); }
+fn bexp2(a:Ball)->Ball {
+  let extent=length(a.z)+a.r;
+  if(!(extent<=0.75)){return bcadd(bexpm1(a),a,-1.0);}
+  // 2次以上だけをホーナー法で評価する。剰余 e^.75 |a|^13/13! は 2e-10 |a|² 未満。
+  let coefficients=array<f32,11>(0.5,0.1666666666666667,0.0416666666666667,0.008333333333333333,
+    0.001388888888888889,0.0001984126984126984,0.0000248015873015873,0.000002755731922398589,
+    0.0000002755731922398589,0.00000002505210838544172,0.00000000208767569878681);
+  var value=Ball(vec2f(coefficients[10],0.0),2e-7*coefficients[10]);
+  for(var k=10u;k>0u;k--){
+    let c=coefficients[k-1u];
+    value=badd(bmul(value,a),Ball(vec2f(c,0.0),2e-7*c),1.0);
+  }
+  let result=bmul(bmul(a,a),value);
+  return Ball(result.z,(result.r+2e-10*extent*extent)*1.00002);
+}
 
 fn shiftedArgument(k:Ball,d:Ball)->bool {
   let a=bcadd(k,d,1.0);

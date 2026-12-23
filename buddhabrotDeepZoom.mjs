@@ -1,3 +1,4 @@
+import { prepareBuddhabrotReferenceGpu } from './buddhabrotDeepReferenceGpu.mjs'
 import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel, getBuddhabrotPolynomialModel, getBuddhabrotShiftedAnalyticModel } from './buddhabrotDeepAnalyticGpu.mjs'
 import { prepareBuddhabrotLimbGpu, refineBuddhabrotLimbGpu } from './buddhabrotDeepLimbGpu.mjs'
 import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel, prepareBuddhabrotDeepLinearGpu } from './buddhabrotDeepLinearGpu.mjs'
@@ -7,6 +8,7 @@ import { fixedFormula } from './customFixedFormula.mjs'
 import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getParsedIteration, getQuadraticOrbitVariant, isAutonomousIteration } from './customFunctionParser.mjs'
 import { createOrbitBatch } from './customOrbitGpu.mjs'
+import { perturbationProgram } from './customPerturbation.mjs'
 import { FxP, fromJSON, toNumber } from './fxp.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
@@ -490,7 +492,53 @@ export function createDeepTrajectory(opts, projection) {
     }
     if (!sampling || opts.samplingRadius || stopped()) return null
     const requiredPrecision = fromJSON(sampling.zoom).bits() + Math.ceil(Math.log2(width)) + 5
-    if (requiredPrecision > MAX_DELTA_BITS || maxIter > 100000) return null
+    // 既存の汎用摂動では大きい仮数の差を投影できない。正確な参照の反復ごとに局所差分を検証する。
+    // 履歴の零参照は従来の不正確な棄却を戻さず、元の固定小数点と同じ添字を使う場合だけ対象。
+    const coarseJulia = isJulia && juliaFixed && juliaFixed[0].scale + 64 < (fixedView?.zoom.scale ?? 0) &&
+      fixedC.some(v=>v % (unit >> 16n) !== 0n)
+    async function referenceGpu() {
+      if (quadratic || stationary || radius === null || !projection.identity || half <= 0n || vertical <= 0n ||
+        coarseJulia || !(requiredPrecision > 48 || !autonomous) || stopped()) return null
+      const magnitude = half > vertical ? half : vertical
+      const exponent = magnitude.toString(2).length - 1 - precision
+      const c = [mask & 1 ? fixedC[0] : source[0], mask & 2 ? fixedC[1] : -source[1]]
+      const z = [mask & 4 ? source[0] : initial[0], mask & 8 ? -source[1] : initial[1]]
+      try {
+        const scene = {
+          math, evaluate, formula, mask, c, initial: z, exponent, radius: toNumber(radius, precision), outside, isJulia,
+          projectionFactor: toNumber(scale, precision + 2 - exponent),
+          projectReference: (point, z) => project(point, 0, z[0], z[1], true),
+          sample: (rx, ry) => [toNumber(sampleX(rx, 0) - source[0], precision + exponent),
+            toNumber(sampleY(ry, 0) + source[1], precision + exponent)],
+        }
+        // 原点が取得域内にあり、固定成分が零なら、零参照の一次履歴に限って指数分離の軌道を試せる。
+        // 履歴付き非線形の零参照に対してこの短縮は行わない。
+        if (!autonomous && math.abs(source[0]) <= half && math.abs(source[1]) <= vertical &&
+          fixedC.every((v,i)=>!(mask & (1 << i)) || v===0n) &&
+          initial.every((v,i)=>(mask & (4 << i)) || v===0n) &&
+          math.abs(display[0]) <= half && math.abs(display[1]) <= vertical && scene.radius >= 1/256) {
+          const batch = await prepareBuddhabrotReferenceGpu(device, opts, {
+            ...scene, c:[0n,0n], initial:[0n,0n], originAlternative:true,
+            sample: (rx,ry)=>[toNumber(sampleX(rx,0),precision+exponent),toNumber(sampleY(ry,0),precision+exponent)],
+          }, stopped)
+          if (batch) return batch
+        }
+        const batch = await prepareBuddhabrotReferenceGpu(device, opts, scene, stopped)
+        if (batch) return batch
+      } catch (error) {
+        if (!stopped()) console.warn('Buddhabrot moving-reference WebGPU:', error)
+      }
+      return null
+    }
+    // 非発散軌道が長い Anti では、従来の汎用摂動で既に確定できる式の係数準備を増やさない。
+    // 従来経路を準備できないときは検証付き移動参照を試す。履歴式は新しい検証を優先。
+    const preferLegacy = anti && autonomous && !!perturbationProgram(formula)
+    if (!preferLegacy) {
+      const verified = await referenceGpu()
+      if (verified) return verified
+    }
+    const referenceFallback = () => preferLegacy ? referenceGpu() : null
+    if (requiredPrecision > MAX_DELTA_BITS || maxIter > 100000) return referenceFallback()
     const edge = (sign) => [
       new FxP(source[0] + sign * half, precision),
       new FxP(source[1] + sign * vertical, precision),
@@ -519,11 +567,11 @@ export function createDeepTrajectory(opts, projection) {
     }
     // 参照軌道の固定小数点座標を計算した時点で投影する。倍精度からの再構築や同じ式の再評価は不要。
     const deep = new CustomDeepZoom(task, stopped, true, record)
-    if (!deep.program || deep.stopped()) return null
+    if (!deep.program || deep.stopped()) return referenceFallback()
     const ref = deep.references[0]
     // 数値局所モデルは固定小数点ではなく倍精度の脱出判定を使うため、従来の独立した記録・照合を残す。
     const result = deep.program.local ? deep.direct(1, 1, null, record) : ref.result
-    if (recorded !== ref.orbit.length || deep.stopped()) return null
+    if (recorded !== ref.orbit.length || deep.stopped()) return referenceFallback()
     const keep = (result[0] === 2) === (opts.mode === 'antibuddha')
     // 履歴を含む零参照では、f32 で丸められた高次の初期変位が後から増幅する場合がある。
     // この参照の非脱出だけで採否や全訪問を確定せず、固定小数点で個別に確認する。
@@ -534,7 +582,7 @@ export function createDeepTrajectory(opts, projection) {
     const batch = await createOrbitBatch(device, deep, 2 * 1024 ** 2, !keep, null, {
       compactRadius: fixedView ? 1e-12 : 0.01,
     })
-    if (!batch) return null
+    if (!batch) return referenceFallback()
     const end = recorded - (result[0] !== 2 && !result[4] ? 1 : 0)
     const projectionScale = toNumber(scale, precision + deep.exponent + 2)
     const dx = deep.scaledStep[0]

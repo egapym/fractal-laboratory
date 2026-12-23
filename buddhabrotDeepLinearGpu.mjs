@@ -335,7 +335,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     ` : analytic ? `
     let extent=${analytic.centered && !analytic.highOrder ? 'max(length(z)+error,length(c)+inputError)' : 'length(z)+error'};
     let magnitudeScale=pow2(clamp(e,-64,32));
-    if(e<=0 && extent*magnitudeScale<=0.001){
+    if(e<=0 && extent*magnitudeScale<=${analytic.highOrder && analytic.stableResidual ? 'min(0.001,max(0.00003,0.0003/max(p.anchor.z,1.0)))' : '0.001'}){
       // 捨てる非線形部分の絶対幅を仮数へ変換し、丸め・固定小数点側の誤差と合成する。
       let terms=vec4f(z,c);
       let extra=p.anchor.z*extent*${analytic.highOrder ? '(extent*magnitudeScale+parameterExtent)' : 'extent*magnitudeScale'}${analytic.cubicRemainder ? analytic.highOrder ? '*(extent*magnitudeScale+parameterExtent)' : '*extent*magnitudeScale' : ''};

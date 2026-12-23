@@ -15,7 +15,7 @@ export function buddhabrotSparseCapacity(device, slots = BUDDHA_GPU_VISITS) {
 
 // 両方の高精度軌道で同じ疎な結果を返す。必要なときだけ全歩数のキャッシュ表現へ戻す。
 export function prepareBuddhabrotSparseGpu(device, {
-  pipeline, uniforms, capacity, width, height, coordinates, inputWords, writeSample, leadingPixel, inputStop, capacityTag, runLimit, slots = BUDDHA_GPU_VISITS,
+  pipeline, uniforms, capacity, width, height, coordinates, inputWords, writeSample, leadingPixel, inputStop, capacityTag, runLimit, scratchBytes = 0, slots = BUDDHA_GPU_VISITS,
 }) {
   const { allocate, finish } = borrowDeepGpuScratch(device)
   const stride = 2 + 2 * slots
@@ -28,6 +28,7 @@ export function prepareBuddhabrotSparseGpu(device, {
     const settings = allocate(uniforms.byteLength, input)
     const output = allocate(capacity * bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(capacity * bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
+    const scratch = scratchBytes ? allocate(scratchBytes, GPUBufferUsage.STORAGE) : null
     const layout = pipeline.getBindGroupLayout(0)
     device.queue.writeBuffer(settings, 0, uniforms)
     return {
@@ -60,6 +61,7 @@ export function prepareBuddhabrotSparseGpu(device, {
           const bindGroup = device.createBindGroup({ layout, entries: [
             { binding: 0, resource: { buffer: positions, size: count * inputWords * 4 } },
             { binding: 1, resource: { buffer: settings } }, { binding: 2, resource: { buffer: output } },
+            ...(scratch ? [{ binding: 3, resource: { buffer: scratch } }] : []),
           ] })
           const encoder = device.createCommandEncoder()
           const pass = encoder.beginComputePass()
