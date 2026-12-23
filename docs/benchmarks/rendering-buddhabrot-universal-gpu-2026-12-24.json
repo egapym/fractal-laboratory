@@ -1,0 +1,2549 @@
+{
+  "revision": "51e4d562b2f3ace9435df7f96de030c62733162d",
+  "environment": {
+    "gpu": "Apple M5 Metal",
+    "chrome": "159.0.8154.113",
+    "architecture": "metal-3",
+    "sampleSeed": "0x13579268",
+    "canvas": [
+      65,
+      47
+    ]
+  },
+  "individualCases": [
+    {
+      "name": "moving polynomial",
+      "formula": "z^3+c",
+      "precision": 202,
+      "samples": 4,
+      "kept": 4,
+      "visited": 16,
+      "visible": 4,
+      "gpuMs": 2970.9000000953674,
+      "cpuMs": 0.5,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 4
+        }
+      ],
+      "attempts": 4,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.7,
+          "y": -0.21
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "243914400608928675136296427539838017732608",
+              "scale": 138
+            },
+            {
+              "bigInt": "-73174320182678604475170239645358084849664",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "z^3+c",
+        "fractalType": "custom",
+        "mode": "buddha",
+        "maxIter": 16,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "quadratic rounding",
+      "formula": "z^2+c",
+      "precision": 202,
+      "samples": 4,
+      "kept": 4,
+      "visited": 20,
+      "visible": 4,
+      "gpuMs": 19.5,
+      "cpuMs": 0.5,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 4
+        }
+      ],
+      "attempts": 4,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.5,
+          "y": -0.5
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "174224571863520493293247799005065324265472",
+              "scale": 138
+            },
+            {
+              "bigInt": "-174224571863520493293247799005065324265472",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "z^2+c",
+        "fractalType": "custom",
+        "mode": "buddha",
+        "maxIter": 24,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "dynamic history",
+      "formula": "2*z+c+0.25*zDelay(n/2)",
+      "precision": 465,
+      "samples": 4,
+      "kept": 4,
+      "visited": 1333,
+      "visible": 5,
+      "gpuMs": 398.5,
+      "cpuMs": 4.099999904632568,
+      "rounds": [
+        {
+          "limbs": 96,
+          "pending": 0,
+          "attempted": 4
+        }
+      ],
+      "attempts": 4,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "zoom": 1e+100,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "172149991872460572643",
+              "scale": 401
+            },
+            {
+              "bigInt": "-73778567945340245418",
+              "scale": 401
+            }
+          ],
+          "zoom": {
+            "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "scale": 401
+          }
+        },
+        "iterationFunction": "2*z+c+0.25*zDelay(n/2)",
+        "fractalType": "custom",
+        "mode": "buddha",
+        "maxIter": 360,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "spatial history",
+      "formula": "0.5*z+c+0.25*zAt(Re(z)+1)",
+      "precision": 465,
+      "samples": 4,
+      "kept": 4,
+      "visited": 48,
+      "visible": 26,
+      "gpuMs": 30.600000143051147,
+      "cpuMs": 0.8999998569488525,
+      "rounds": [
+        {
+          "limbs": 96,
+          "pending": 0,
+          "attempted": 4
+        }
+      ],
+      "attempts": 4,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "zoom": 1e+100,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "172149991872460572643",
+              "scale": 401
+            },
+            {
+              "bigInt": "-73778567945340245418",
+              "scale": 401
+            }
+          ],
+          "zoom": {
+            "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "scale": 401
+          }
+        },
+        "iterationFunction": "0.5*z+c+0.25*zAt(Re(z)+1)",
+        "fractalType": "custom",
+        "mode": "antibuddha",
+        "maxIter": 12,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "moving division 500",
+      "formula": "2*z+z/(2+z)+c",
+      "precision": 1793,
+      "samples": 2,
+      "kept": 2,
+      "visited": 6,
+      "visible": 2,
+      "gpuMs": 1289.5999999046326,
+      "cpuMs": 0.7999999523162842,
+      "rounds": [
+        {
+          "limbs": 345,
+          "pending": 0,
+          "attempted": 2
+        }
+      ],
+      "attempts": 2,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.3,
+          "y": -0.12
+        },
+        "zoom": null,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "9077865790710057156106986323497616587707101730547243798047022786333025983652604417195878454231721531503033454011205920143340461021283664446324151637183729478955611460361561012053534753813485050577082787837931852770157103210876468445891997413210154601019485793568593158222670132781487019351675163414720942772655698924797356952367852203250494351564799964114498403366368978483845512637128980941166624671308540026638969767191295746230129959591939690933313675612363994518845560393090401041377555667493332341454552551087144960",
+              "scale": 1729
+            },
+            {
+              "bigInt": "-3631146316284022862442794529399046635082840692218897519218809114533210393461041766878351381692688612601213381604482368057336184408513465778529660654873491791582244584144624404821413901525394020230833115135172741108062841284350587378356798965284061840407794317427437263289068053112594807740670065365888377109062279569918942780947140881300197740625919985645799361346547591393538205054851592376466649868523416010655587906876518298492051983836775876373325470244945597807538224157236160416551022266997332936581821020434857984",
+              "scale": 1729
+            }
+          ],
+          "zoom": {
+            "bigInt": "3025955263570019164018502277869853398058543745963126397283707470775892712704232437030043920740033026198847216426264951289188498307633591122471111874163926157374989814610878574225506571713008520940845805558579429855707382314196875257835647882856218717417250856125102284683546912020709544155188247379716859572950811281937944702307676679453365814328593305957854274867553594143460475201489987084725797475032257007739929467758191052369579260681352907875927458926484892315482757871323905647524505025315981027903769053444125491200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "scale": 1729
+          }
+        },
+        "iterationFunction": "2*z+z/(2+z)+c",
+        "fractalType": "custom",
+        "mode": "buddha",
+        "maxIter": 12,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "capacity retry",
+      "formula": "z/(2+z)+c",
+      "precision": 465,
+      "samples": 2,
+      "kept": 2,
+      "visited": 16,
+      "visible": 2,
+      "gpuMs": 7496.599999904633,
+      "cpuMs": 0.40000009536743164,
+      "rounds": [
+        {
+          "limbs": 60,
+          "pending": 2,
+          "attempted": 2
+        },
+        {
+          "limbs": 120,
+          "pending": 0,
+          "attempted": 2
+        }
+      ],
+      "attempts": 4,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.1,
+          "y": -0.2
+        },
+        "zoom": 1e+100,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "516449975617381746599916534276496270001202349841931462523194235911643571123228731262465021762087667162412548271120580608",
+              "scale": 401
+            },
+            {
+              "bigInt": "-1032899951234763493199833068552992540002404699683862925046388471823287142246457462524930043524175334324825096542241161216",
+              "scale": 401
+            }
+          ],
+          "zoom": {
+            "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "scale": 401
+          }
+        },
+        "iterationFunction": "z/(2+z)+c",
+        "fractalType": "custom",
+        "mode": "antibuddha",
+        "maxIter": 8,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "quantized high-order exp",
+      "formula": "2*z+(exp(z+c)-1-(z+c))",
+      "precision": 465,
+      "samples": 4,
+      "kept": 4,
+      "visited": 80,
+      "visible": 80,
+      "gpuMs": 35.59999990463257,
+      "cpuMs": 1.5,
+      "rounds": [
+        {
+          "limbs": 96,
+          "pending": 0,
+          "attempted": 4
+        }
+      ],
+      "attempts": 4,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "zoom": 1e+100,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "0",
+              "scale": 401
+            },
+            {
+              "bigInt": "0",
+              "scale": 401
+            }
+          ],
+          "zoom": {
+            "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "scale": 401
+          }
+        },
+        "iterationFunction": "2*z+(exp(z+c)-1-(z+c))",
+        "fractalType": "custom",
+        "mode": "antibuddha",
+        "maxIter": 20,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "nested division",
+      "formula": "2*z+sin(z/(2+z))+c",
+      "precision": 465,
+      "samples": 2,
+      "kept": 2,
+      "visited": 6,
+      "visible": 2,
+      "gpuMs": 164.40000009536743,
+      "cpuMs": 1.0999999046325684,
+      "rounds": [
+        {
+          "limbs": 96,
+          "pending": 0,
+          "attempted": 2
+        }
+      ],
+      "attempts": 2,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.3,
+          "y": -0.12
+        },
+        "zoom": 1e+100,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "1549349926852145096456086103450019334327301093145360587784270884717360479770383732104715309755962497111078075430506332160",
+              "scale": 401
+            },
+            {
+              "bigInt": "-619739970740858038582434441380007733730920437258144235113708353886944191908153492841886123902384998844431230172202532864",
+              "scale": 401
+            }
+          ],
+          "zoom": {
+            "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "scale": 401
+          }
+        },
+        "iterationFunction": "2*z+sin(z/(2+z))+c",
+        "fractalType": "custom",
+        "mode": "buddha",
+        "maxIter": 16,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "branch and local",
+      "formula": "let(w,z+c,iflt(Re(w),0,conj(w)*w+c,w/(2+w)))",
+      "precision": 202,
+      "samples": 4,
+      "kept": 4,
+      "visited": 48,
+      "visible": 0,
+      "gpuMs": 33.5,
+      "cpuMs": 1.0999999046325684,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 4
+        }
+      ],
+      "attempts": 4,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": -0.21,
+          "y": -0.3
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "-73174320182678604475170239645358084849664",
+              "scale": 138
+            },
+            {
+              "bigInt": "-104534743118112292107386056636225835499520",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "let(w,z+c,iflt(Re(w),0,conj(w)*w+c,w/(2+w)))",
+        "fractalType": "custom",
+        "mode": "antibuddha",
+        "maxIter": 12,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "convergence",
+      "formula": "converge(z+c,(2/3)*z+1/(3*z^2),z^3-1,1e-5)",
+      "precision": 202,
+      "samples": 2,
+      "kept": 2,
+      "visited": 12,
+      "visible": 2,
+      "gpuMs": 58.59999990463257,
+      "cpuMs": 0.6000001430511475,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 2
+        }
+      ],
+      "attempts": 2,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.7,
+          "y": -0.32
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "243914400608928675136296427539838017732608",
+              "scale": 138
+            },
+            {
+              "bigInt": "-111503725992653118028816165023329822965760",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "converge(z+c,(2/3)*z+1/(3*z^2),z^3-1,1e-5)",
+        "fractalType": "custom",
+        "mode": "buddha",
+        "maxIter": 16,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "nonanalytic fold",
+      "formula": "(|Re(z)|-i*|Im(z)|)^2+c",
+      "precision": 202,
+      "samples": 4,
+      "kept": 4,
+      "visited": 128,
+      "visible": 4,
+      "gpuMs": 30.799999952316284,
+      "cpuMs": 0.5999999046325684,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 4
+        }
+      ],
+      "attempts": 4,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.1,
+          "y": -0.5
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "34844914372704100592930871184419744382976",
+              "scale": 138
+            },
+            {
+              "bigInt": "-174224571863520493293247799005065324265472",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "(|Re(z)|-i*|Im(z)|)^2+c",
+        "fractalType": "custom",
+        "mode": "antibuddha",
+        "maxIter": 32,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both"
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    },
+    {
+      "name": "transcendental Julia",
+      "formula": "0.3*exp(z)+0.5*sin(z)+c",
+      "precision": 202,
+      "samples": 2,
+      "kept": 0,
+      "visited": 14,
+      "visible": 0,
+      "strategy": "split",
+      "gpuMs": 1477.3999998569489,
+      "cpuMs": 0.7999999523162842,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 2
+        }
+      ],
+      "attempts": 2,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.1,
+          "y": -0.2
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "34844914372704100592930871184419744382976",
+              "scale": 138
+            },
+            {
+              "bigInt": "-69689828745408201185861742368839488765952",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "0.3*exp(z)+0.5*sin(z)+c",
+        "fractalType": "julia-custom",
+        "mode": "antibuddha",
+        "maxIter": 8,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both",
+        "juliaFixed": [
+          {
+            "bigInt": "87112285931760246646623899502532662132736",
+            "scale": 138
+          },
+          {
+            "bigInt": "-34844914372704100592930871184419744382976",
+            "scale": 138
+          }
+        ]
+      },
+      "differences": 0
+    },
+    {
+      "name": "log sqrt Julia",
+      "formula": "sqrt(z+2)+0.1*log(z+2)+c",
+      "precision": 202,
+      "samples": 2,
+      "kept": 2,
+      "visited": 14,
+      "visible": 2,
+      "gpuMs": 786.5,
+      "cpuMs": 0.9000000953674316,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 2
+        }
+      ],
+      "attempts": 2,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.1,
+          "y": -0.2
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "34844914372704100592930871184419744382976",
+              "scale": 138
+            },
+            {
+              "bigInt": "-69689828745408201185861742368839488765952",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "sqrt(z+2)+0.1*log(z+2)+c",
+        "fractalType": "julia-custom",
+        "mode": "antibuddha",
+        "maxIter": 6,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both",
+        "juliaFixed": [
+          {
+            "bigInt": "-139379657490816402371723484737678977531904",
+            "scale": 138
+          },
+          {
+            "bigInt": "-34844914372704100592930871184419744382976",
+            "scale": 138
+          }
+        ]
+      },
+      "differences": 0,
+      "strategy": "split"
+    },
+    {
+      "name": "initial disk",
+      "formula": "2*z+0.5*c",
+      "precision": 202,
+      "samples": 6,
+      "kept": 6,
+      "visited": 10,
+      "visible": 0,
+      "gpuMs": 4208,
+      "cpuMs": 0.8999998569488525,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 6
+        }
+      ],
+      "attempts": 6,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "0",
+              "scale": 138
+            },
+            {
+              "bigInt": "0",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "2*z+0.5*c",
+        "fractalType": "custom",
+        "mode": "buddha",
+        "maxIter": 12,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both",
+        "samplingRadius": 4
+      },
+      "differences": 0,
+      "strategy": "monolithic"
+    }
+  ],
+  "rejected": {
+    "valuePassing": "Incorrect stored limb metadata and raw fixed-point coordinates",
+    "monolithicExpSin": "55s timeout",
+    "monolithicLogSqrt": "55s timeout",
+    "staticTrigExpSin": {
+      "name": "transcendental Julia",
+      "formula": "0.3*exp(z)+0.5*sin(z)+c",
+      "precision": 202,
+      "samples": 2,
+      "kept": 0,
+      "visited": 14,
+      "visible": 0,
+      "gpuMs": 45546.800000190735,
+      "cpuMs": 1,
+      "rounds": [
+        {
+          "limbs": 46,
+          "pending": 0,
+          "attempted": 2
+        }
+      ],
+      "attempts": 2,
+      "settings": {
+        "width": 65,
+        "height": 47,
+        "center": {
+          "x": 0.1,
+          "y": -0.2
+        },
+        "zoom": 1e+21,
+        "fixedView": {
+          "center": [
+            {
+              "bigInt": "34844914372704100592930871184419744382976",
+              "scale": 138
+            },
+            {
+              "bigInt": "-69689828745408201185861742368839488765952",
+              "scale": 138
+            }
+          ],
+          "zoom": {
+            "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+            "scale": 138
+          }
+        },
+        "iterationFunction": "0.3*exp(z)+0.5*sin(z)+c",
+        "fractalType": "julia-custom",
+        "mode": "antibuddha",
+        "maxIter": 8,
+        "escapeRadius": 4,
+        "z0Real": 0,
+        "z0Imag": 0,
+        "juliaComponents": "both",
+        "z0Components": "both",
+        "juliaFixed": [
+          {
+            "bigInt": "87112285931760246646623899502532662132736",
+            "scale": 138
+          },
+          {
+            "bigInt": "-34844914372704100592930871184419744382976",
+            "scale": 138
+          }
+        ]
+      },
+      "differences": 0
+    }
+  },
+  "limitations": "GPU times include cold shader setup and transfer; individual single runs not a paired performance benchmark; density is integer visit counts, not production RGB bands. No production renderer changed.",
+  "browserEntryMetal": {
+    "architecture": "metal-3",
+    "results": [
+      {
+        "name": "moving polynomial",
+        "formula": "z^3+c",
+        "precision": 202,
+        "samples": 4,
+        "kept": 4,
+        "visited": 16,
+        "visible": 4,
+        "strategy": "monolithic",
+        "gpuMs": 19.5,
+        "cpuMs": 0.5,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 4
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.7,
+            "y": -0.21
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "243914400608928675136296427539838017732608",
+                "scale": 138
+              },
+              {
+                "bigInt": "-73174320182678604475170239645358084849664",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "z^3+c",
+          "fractalType": "custom",
+          "mode": "buddha",
+          "maxIter": 16,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "quadratic rounding",
+        "formula": "z^2+c",
+        "precision": 202,
+        "samples": 4,
+        "kept": 4,
+        "visited": 20,
+        "visible": 4,
+        "strategy": "monolithic",
+        "gpuMs": 2802.300000190735,
+        "cpuMs": 0.20000004768371582,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 4
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.5,
+            "y": -0.5
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "174224571863520493293247799005065324265472",
+                "scale": 138
+              },
+              {
+                "bigInt": "-174224571863520493293247799005065324265472",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "z^2+c",
+          "fractalType": "custom",
+          "mode": "buddha",
+          "maxIter": 24,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "dynamic history",
+        "formula": "2*z+c+0.25*zDelay(n/2)",
+        "precision": 465,
+        "samples": 4,
+        "kept": 4,
+        "visited": 1333,
+        "visible": 5,
+        "strategy": "monolithic",
+        "gpuMs": 6445.900000095367,
+        "cpuMs": 3.1999998092651367,
+        "rounds": [
+          {
+            "limbs": 96,
+            "pending": 0,
+            "attempted": 4
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0,
+            "y": 0
+          },
+          "zoom": 1e+100,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "172149991872460572643",
+                "scale": 401
+              },
+              {
+                "bigInt": "-73778567945340245418",
+                "scale": 401
+              }
+            ],
+            "zoom": {
+              "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+              "scale": 401
+            }
+          },
+          "iterationFunction": "2*z+c+0.25*zDelay(n/2)",
+          "fractalType": "custom",
+          "mode": "buddha",
+          "maxIter": 360,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "spatial history",
+        "formula": "0.5*z+c+0.25*zAt(Re(z)+1)",
+        "precision": 465,
+        "samples": 4,
+        "kept": 4,
+        "visited": 48,
+        "visible": 26,
+        "strategy": "monolithic",
+        "gpuMs": 3195.4000000953674,
+        "cpuMs": 0.20000004768371582,
+        "rounds": [
+          {
+            "limbs": 96,
+            "pending": 0,
+            "attempted": 4
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0,
+            "y": 0
+          },
+          "zoom": 1e+100,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "172149991872460572643",
+                "scale": 401
+              },
+              {
+                "bigInt": "-73778567945340245418",
+                "scale": 401
+              }
+            ],
+            "zoom": {
+              "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+              "scale": 401
+            }
+          },
+          "iterationFunction": "0.5*z+c+0.25*zAt(Re(z)+1)",
+          "fractalType": "custom",
+          "mode": "antibuddha",
+          "maxIter": 12,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "nested division",
+        "formula": "2*z+sin(z/(2+z))+c",
+        "precision": 465,
+        "samples": 2,
+        "kept": 2,
+        "visited": 6,
+        "visible": 2,
+        "strategy": "monolithic",
+        "gpuMs": 22179.700000047684,
+        "cpuMs": 0.3000001907348633,
+        "rounds": [
+          {
+            "limbs": 96,
+            "pending": 0,
+            "attempted": 2
+          }
+        ],
+        "attempts": 2,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.3,
+            "y": -0.12
+          },
+          "zoom": 1e+100,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "1549349926852145096456086103450019334327301093145360587784270884717360479770383732104715309755962497111078075430506332160",
+                "scale": 401
+              },
+              {
+                "bigInt": "-619739970740858038582434441380007733730920437258144235113708353886944191908153492841886123902384998844431230172202532864",
+                "scale": 401
+              }
+            ],
+            "zoom": {
+              "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+              "scale": 401
+            }
+          },
+          "iterationFunction": "2*z+sin(z/(2+z))+c",
+          "fractalType": "custom",
+          "mode": "buddha",
+          "maxIter": 16,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "moving division 500",
+        "formula": "2*z+z/(2+z)+c",
+        "precision": 1793,
+        "samples": 2,
+        "kept": 2,
+        "visited": 6,
+        "visible": 2,
+        "strategy": "monolithic",
+        "gpuMs": 7003.900000095367,
+        "cpuMs": 0.2999999523162842,
+        "rounds": [
+          {
+            "limbs": 345,
+            "pending": 0,
+            "attempted": 2
+          }
+        ],
+        "attempts": 2,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.3,
+            "y": -0.12
+          },
+          "zoom": null,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "9077865790710057156106986323497616587707101730547243798047022786333025983652604417195878454231721531503033454011205920143340461021283664446324151637183729478955611460361561012053534753813485050577082787837931852770157103210876468445891997413210154601019485793568593158222670132781487019351675163414720942772655698924797356952367852203250494351564799964114498403366368978483845512637128980941166624671308540026638969767191295746230129959591939690933313675612363994518845560393090401041377555667493332341454552551087144960",
+                "scale": 1729
+              },
+              {
+                "bigInt": "-3631146316284022862442794529399046635082840692218897519218809114533210393461041766878351381692688612601213381604482368057336184408513465778529660654873491791582244584144624404821413901525394020230833115135172741108062841284350587378356798965284061840407794317427437263289068053112594807740670065365888377109062279569918942780947140881300197740625919985645799361346547591393538205054851592376466649868523416010655587906876518298492051983836775876373325470244945597807538224157236160416551022266997332936581821020434857984",
+                "scale": 1729
+              }
+            ],
+            "zoom": {
+              "bigInt": "3025955263570019164018502277869853398058543745963126397283707470775892712704232437030043920740033026198847216426264951289188498307633591122471111874163926157374989814610878574225506571713008520940845805558579429855707382314196875257835647882856218717417250856125102284683546912020709544155188247379716859572950811281937944702307676679453365814328593305957854274867553594143460475201489987084725797475032257007739929467758191052369579260681352907875927458926484892315482757871323905647524505025315981027903769053444125491200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+              "scale": 1729
+            }
+          },
+          "iterationFunction": "2*z+z/(2+z)+c",
+          "fractalType": "custom",
+          "mode": "buddha",
+          "maxIter": 12,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "quantized high-order exp",
+        "formula": "2*z+(exp(z+c)-1-(z+c))",
+        "precision": 465,
+        "samples": 4,
+        "kept": 4,
+        "visited": 80,
+        "visible": 80,
+        "strategy": "monolithic",
+        "gpuMs": 13432.299999952316,
+        "cpuMs": 0.9000000953674316,
+        "rounds": [
+          {
+            "limbs": 96,
+            "pending": 0,
+            "attempted": 4
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0,
+            "y": 0
+          },
+          "zoom": 1e+100,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "0",
+                "scale": 401
+              },
+              {
+                "bigInt": "0",
+                "scale": 401
+              }
+            ],
+            "zoom": {
+              "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+              "scale": 401
+            }
+          },
+          "iterationFunction": "2*z+(exp(z+c)-1-(z+c))",
+          "fractalType": "custom",
+          "mode": "antibuddha",
+          "maxIter": 20,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "branch and local",
+        "formula": "let(w,z+c,iflt(Re(w),0,conj(w)*w+c,w/(2+w)))",
+        "precision": 202,
+        "samples": 4,
+        "kept": 4,
+        "visited": 48,
+        "visible": 0,
+        "strategy": "monolithic",
+        "gpuMs": 5755,
+        "cpuMs": 0.6000001430511475,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 4
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": -0.21,
+            "y": -0.3
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "-73174320182678604475170239645358084849664",
+                "scale": 138
+              },
+              {
+                "bigInt": "-104534743118112292107386056636225835499520",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "let(w,z+c,iflt(Re(w),0,conj(w)*w+c,w/(2+w)))",
+          "fractalType": "custom",
+          "mode": "antibuddha",
+          "maxIter": 12,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "convergence",
+        "formula": "converge(z+c,(2/3)*z+1/(3*z^2),z^3-1,1e-5)",
+        "precision": 202,
+        "samples": 2,
+        "kept": 2,
+        "visited": 12,
+        "visible": 2,
+        "strategy": "monolithic",
+        "gpuMs": 6031.099999904633,
+        "cpuMs": 0.39999985694885254,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 2
+          }
+        ],
+        "attempts": 2,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.7,
+            "y": -0.32
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "243914400608928675136296427539838017732608",
+                "scale": 138
+              },
+              {
+                "bigInt": "-111503725992653118028816165023329822965760",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "converge(z+c,(2/3)*z+1/(3*z^2),z^3-1,1e-5)",
+          "fractalType": "custom",
+          "mode": "buddha",
+          "maxIter": 16,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "nonanalytic fold",
+        "formula": "(|Re(z)|-i*|Im(z)|)^2+c",
+        "precision": 202,
+        "samples": 4,
+        "kept": 4,
+        "visited": 128,
+        "visible": 4,
+        "strategy": "monolithic",
+        "gpuMs": 11.099999904632568,
+        "cpuMs": 0.3000001907348633,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 4
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.1,
+            "y": -0.5
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "34844914372704100592930871184419744382976",
+                "scale": 138
+              },
+              {
+                "bigInt": "-174224571863520493293247799005065324265472",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "(|Re(z)|-i*|Im(z)|)^2+c",
+          "fractalType": "custom",
+          "mode": "antibuddha",
+          "maxIter": 32,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      },
+      {
+        "name": "transcendental Julia",
+        "formula": "0.3*exp(z)+0.5*sin(z)+c",
+        "precision": 202,
+        "samples": 2,
+        "kept": 0,
+        "visited": 14,
+        "visible": 0,
+        "strategy": "split",
+        "gpuMs": 104.20000004768372,
+        "cpuMs": 0.40000009536743164,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 2
+          }
+        ],
+        "attempts": 2,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.1,
+            "y": -0.2
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "34844914372704100592930871184419744382976",
+                "scale": 138
+              },
+              {
+                "bigInt": "-69689828745408201185861742368839488765952",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "0.3*exp(z)+0.5*sin(z)+c",
+          "fractalType": "julia-custom",
+          "mode": "antibuddha",
+          "maxIter": 8,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both",
+          "juliaFixed": [
+            {
+              "bigInt": "87112285931760246646623899502532662132736",
+              "scale": 138
+            },
+            {
+              "bigInt": "-34844914372704100592930871184419744382976",
+              "scale": 138
+            }
+          ]
+        },
+        "differences": 0
+      },
+      {
+        "name": "log sqrt Julia",
+        "formula": "sqrt(z+2)+0.1*log(z+2)+c",
+        "precision": 202,
+        "samples": 2,
+        "kept": 2,
+        "visited": 14,
+        "visible": 2,
+        "strategy": "split",
+        "gpuMs": 649,
+        "cpuMs": 0.6000001430511475,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 2
+          }
+        ],
+        "attempts": 2,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.1,
+            "y": -0.2
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "34844914372704100592930871184419744382976",
+                "scale": 138
+              },
+              {
+                "bigInt": "-69689828745408201185861742368839488765952",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "sqrt(z+2)+0.1*log(z+2)+c",
+          "fractalType": "julia-custom",
+          "mode": "antibuddha",
+          "maxIter": 6,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both",
+          "juliaFixed": [
+            {
+              "bigInt": "-139379657490816402371723484737678977531904",
+              "scale": 138
+            },
+            {
+              "bigInt": "-34844914372704100592930871184419744382976",
+              "scale": 138
+            }
+          ]
+        },
+        "differences": 0
+      },
+      {
+        "name": "initial disk",
+        "formula": "2*z+0.5*c",
+        "precision": 202,
+        "samples": 6,
+        "kept": 6,
+        "visited": 10,
+        "visible": 0,
+        "strategy": "monolithic",
+        "gpuMs": 5.400000095367432,
+        "cpuMs": 0.40000009536743164,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 6
+          }
+        ],
+        "attempts": 6,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0,
+            "y": 0
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "0",
+                "scale": 138
+              },
+              {
+                "bigInt": "0",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "2*z+0.5*c",
+          "fractalType": "custom",
+          "mode": "buddha",
+          "maxIter": 12,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both",
+          "samplingRadius": 4
+        },
+        "differences": 0
+      },
+      {
+        "name": "capacity retry",
+        "formula": "z/(2+z)+c",
+        "precision": 465,
+        "samples": 2,
+        "kept": 2,
+        "visited": 16,
+        "visible": 2,
+        "strategy": "monolithic",
+        "gpuMs": 7131,
+        "cpuMs": 0.09999990463256836,
+        "rounds": [
+          {
+            "limbs": 60,
+            "pending": 2,
+            "attempted": 2
+          },
+          {
+            "limbs": 120,
+            "pending": 0,
+            "attempted": 2
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.1,
+            "y": -0.2
+          },
+          "zoom": 1e+100,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "516449975617381746599916534276496270001202349841931462523194235911643571123228731262465021762087667162412548271120580608",
+                "scale": 401
+              },
+              {
+                "bigInt": "-1032899951234763493199833068552992540002404699683862925046388471823287142246457462524930043524175334324825096542241161216",
+                "scale": 401
+              }
+            ],
+            "zoom": {
+              "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+              "scale": 401
+            }
+          },
+          "iterationFunction": "z/(2+z)+c",
+          "fractalType": "custom",
+          "mode": "antibuddha",
+          "maxIter": 8,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      }
+    ]
+  },
+  "nodeRegressions": {
+    "passed": 120,
+    "failed": 0,
+    "files": [
+      "cpuRenderingTests.mjs",
+      "customDeepZoomTests.mjs",
+      "complexIterationTests.mjs",
+      "customFunctionRenderabilityTests.mjs",
+      "buddhabrotSamplingTests.mjs",
+      "buddhabrotContinuousTests.mjs",
+      "buddhabrotProjectionTests.mjs",
+      "buddhabrotGpuSamplingTests.mjs",
+      "buddhabrotWorkerTests.mjs",
+      "buddhabrotRunnerTests.mjs",
+      "siteLocalizationTests.mjs"
+    ]
+  },
+  "browserEntrySwift": {
+    "chrome": "Chrome/159.0.8154.113",
+    "text": "Running moving polynomial…",
+    "timeout": true
+  },
+  "minimalSplitSwift": {
+    "chrome": "Chrome/159.0.8154.113",
+    "architecture": "swiftshader",
+    "results": [
+      {
+        "name": "moving polynomial",
+        "formula": "z^3+c",
+        "precision": 202,
+        "samples": 4,
+        "kept": 4,
+        "visited": 16,
+        "visible": 4,
+        "strategy": "split",
+        "gpuMs": 30907.10000014305,
+        "cpuMs": 0.5,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 4
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.7,
+            "y": -0.21
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "243914400608928675136296427539838017732608",
+                "scale": 138
+              },
+              {
+                "bigInt": "-73174320182678604475170239645358084849664",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "z^3+c",
+          "fractalType": "custom",
+          "mode": "buddha",
+          "maxIter": 16,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      }
+    ]
+  },
+  "finalGuardMetal": {
+    "chrome": "Chrome/159.0.8154.113",
+    "architecture": "metal-3",
+    "results": [
+      {
+        "name": "log sqrt Julia",
+        "formula": "sqrt(z+2)+0.1*log(z+2)+c",
+        "precision": 202,
+        "samples": 2,
+        "kept": 2,
+        "visited": 14,
+        "visible": 2,
+        "strategy": "split",
+        "gpuMs": 1096.7999999523163,
+        "cpuMs": 1.2000000476837158,
+        "rounds": [
+          {
+            "limbs": 46,
+            "pending": 0,
+            "attempted": 2
+          }
+        ],
+        "attempts": 2,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.1,
+            "y": -0.2
+          },
+          "zoom": 1e+21,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "34844914372704100592930871184419744382976",
+                "scale": 138
+              },
+              {
+                "bigInt": "-69689828745408201185861742368839488765952",
+                "scale": 138
+              }
+            ],
+            "zoom": {
+              "bigInt": "348449143727040986586495598010130648530944000000000000000000000",
+              "scale": 138
+            }
+          },
+          "iterationFunction": "sqrt(z+2)+0.1*log(z+2)+c",
+          "fractalType": "julia-custom",
+          "mode": "antibuddha",
+          "maxIter": 6,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both",
+          "juliaFixed": [
+            {
+              "bigInt": "-139379657490816402371723484737678977531904",
+              "scale": 138
+            },
+            {
+              "bigInt": "-34844914372704100592930871184419744382976",
+              "scale": 138
+            }
+          ]
+        },
+        "differences": 0
+      },
+      {
+        "name": "capacity retry",
+        "formula": "z/(2+z)+c",
+        "precision": 465,
+        "samples": 2,
+        "kept": 2,
+        "visited": 16,
+        "visible": 2,
+        "strategy": "monolithic",
+        "gpuMs": 222,
+        "cpuMs": 0.2999999523162842,
+        "rounds": [
+          {
+            "limbs": 60,
+            "pending": 2,
+            "attempted": 2
+          },
+          {
+            "limbs": 120,
+            "pending": 0,
+            "attempted": 2
+          }
+        ],
+        "attempts": 4,
+        "settings": {
+          "width": 65,
+          "height": 47,
+          "center": {
+            "x": 0.1,
+            "y": -0.2
+          },
+          "zoom": 1e+100,
+          "fixedView": {
+            "center": [
+              {
+                "bigInt": "516449975617381746599916534276496270001202349841931462523194235911643571123228731262465021762087667162412548271120580608",
+                "scale": 401
+              },
+              {
+                "bigInt": "-1032899951234763493199833068552992540002404699683862925046388471823287142246457462524930043524175334324825096542241161216",
+                "scale": 401
+              }
+            ],
+            "zoom": {
+              "bigInt": "51644997561738171793118383440060237486594115856584470256613187130812952440336823892592907065602756628718063439454949867520000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+              "scale": 401
+            }
+          },
+          "iterationFunction": "z/(2+z)+c",
+          "fractalType": "custom",
+          "mode": "antibuddha",
+          "maxIter": 8,
+          "escapeRadius": 4,
+          "z0Real": 0,
+          "z0Imag": 0,
+          "juliaComponents": "both",
+          "z0Components": "both"
+        },
+        "differences": 0
+      }
+    ]
+  },
+  "productExactSmoke": {
+    "cfg": {
+      "variants": [
+        "product"
+      ],
+      "continuous": true
+    },
+    "all": [
+      {
+        "variant": "product",
+        "ms": 1531.5,
+        "width": 377,
+        "height": 440,
+        "hash": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf",
+        "colors": 43,
+        "reported": 1530,
+        "backend": "WebGPU + CPU",
+        "attempts": 3000000,
+        "gpuVerified": 3000000,
+        "workerCount": 10,
+        "workers": [
+          {
+            "seed": 3209675228,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 3522121496,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 3560076223,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 2907570405,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 825208862,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 1412170271,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 2751958700,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 3670671356,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 1604670004,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 4173303635,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          }
+        ],
+        "continuous": {
+          "backend": "WebGPU + CPU",
+          "attempts": 7630100,
+          "seconds": 2.5988999998569486,
+          "samplesPerSecond": 2935895.9561429773,
+          "firstVisibleWorkMs": 1602.1999998092651,
+          "stopped": true
+        }
+      }
+    ]
+  },
+  "productShallowSmoke": {
+    "cfg": {
+      "variants": [
+        "product"
+      ],
+      "rounds": 1,
+      "zoom": 1,
+      "x": 0,
+      "y": 0,
+      "n": 3000000,
+      "maxIter": 1000,
+      "seed": 324508264,
+      "scale": "50"
+    },
+    "all": [
+      {
+        "pair": 0,
+        "variant": "product",
+        "raw": null,
+        "ms": 177.70000004768372,
+        "reported": 172,
+        "backend": "WebGPU",
+        "hash": "3f2060aad57d58a25613478a2299c133dee02273afe754d81235f2cb0d28f501",
+        "colors": 5000,
+        "width": 377,
+        "height": 440,
+        "speed": null,
+        "samples": null,
+        "first": null,
+        "paint": [
+          177.20000004768372
+        ],
+        "workerCount": 0,
+        "proven": 0,
+        "done": 0,
+        "workers": [],
+        "view": "Showing Buddhabrot."
+      }
+    ]
+  },
+  "productCadenceSmoke": {
+    "cfg": {
+      "variants": [
+        "product"
+      ],
+      "continuous": true
+    },
+    "all": [
+      {
+        "variant": "product",
+        "ms": 1324.5999999046326,
+        "width": 377,
+        "height": 440,
+        "hash": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf",
+        "colors": 43,
+        "reported": 1323,
+        "backend": "WebGPU + CPU",
+        "attempts": 3000000,
+        "gpuVerified": 3000000,
+        "workerCount": 10,
+        "workers": [
+          {
+            "seed": 3209675228,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 3522121496,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 3560076223,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 2907570405,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 825208862,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 1412170271,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 2751958700,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 3670671356,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 1604670004,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          },
+          {
+            "seed": 4173303635,
+            "done": 300000,
+            "verified": 300000,
+            "finished": true,
+            "samples": 300000,
+            "continuous": false,
+            "width": 377,
+            "height": 440,
+            "maxIter": 1000,
+            "view": {
+              "zoom": {
+                "bigInt": "36824378704135490510405163",
+                "scale": 64
+              },
+              "center": [
+                {
+                  "bigInt": "1999622954866232969",
+                  "scale": 64
+                },
+                {
+                  "bigInt": "-11757899915840301658",
+                  "scale": 64
+                }
+              ]
+            }
+          }
+        ],
+        "continuous": {
+          "backend": "WebGPU + CPU",
+          "attempts": 7614400,
+          "seconds": 2.5912999999523163,
+          "samplesPerSecond": 2938447.8833558895,
+          "firstVisibleWorkMs": 1404.5,
+          "stopped": true,
+          "paintMs": [
+            1023.7999999523163,
+            2018,
+            3023.0999999046326,
+            3647.7999999523163
+          ]
+        }
+      }
+    ]
+  },
+  "previousExactImageSha256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+}

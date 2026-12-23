@@ -566,14 +566,27 @@ async function runSampling(opts) {
     return keep ? trajLen : 0
   }
 
-  let gpuDevice, gpu, readOrbit, batchStart = 0, batchEnd = 0, gpuSamples = 0
+  let gpuDevice, gpu, readOrbit, batchStart = 0, batchEnd = 0, gpuSamples = 0, universalSamples = 0, firstUniversal = 0
   if (deep && opts.deepGpu && renderDelay === 0 && self.navigator?.gpu) {
     try {
       const adapter = await self.navigator.gpu.requestAdapter()
       const device = await adapter?.requestDevice()
       if (device) {
         gpuDevice = device
-        gpu = await deep.prepareGpu(device, () => !jobCtx.isActive())
+        try {
+          gpu = await deep.prepareGpu(device, () => !jobCtx.isActive())
+        } catch (error) {
+          ErrorHelpers.warn('Buddhabrot GPU', error)
+        }
+        if (opts.experimentalUniversalGpu === true && jobCtx.isActive()) {
+          // 通常の高速経路を置き換えない。内部の検証指定時だけ未確定標本への汎用VMを接続する。
+          try {
+            const { prepareExperimentalUniversalGpu } = await import('./buddhabrotUniversalGpu.mjs')
+            if (jobCtx.isActive()) gpu = prepareExperimentalUniversalGpu(device, opts, gpu, () => !jobCtx.isActive())
+          } catch (error) {
+            ErrorHelpers.warn('Buddhabrot universal GPU', error)
+          }
+        }
       }
     } catch (error) {
       ErrorHelpers.warn('Buddhabrot GPU', error)
@@ -628,8 +641,13 @@ async function runSampling(opts) {
         if (trajLen === null) {
           visible = null
           trajLen = deep(trajBuf, randomX, randomY, radius * Math.cos(angle), -radius * Math.sin(angle))
-        } else if (++gpuSamples === 1 && jobCtx.isActive()) {
-          postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: 1 })
+        } else {
+          if (readOrbit.isUniversal?.(sampleIndex - batchStart)) universalSamples++
+          if (++gpuSamples === 1 && jobCtx.isActive()) {
+            firstUniversal = universalSamples
+            postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: 1,
+              ...(opts.experimentalUniversalGpu === true ? { universalSamples: firstUniversal } : {}) })
+          }
         }
       } else {
         trajLen = traceOrbit(sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm, cr, ci)
@@ -751,7 +769,8 @@ async function runSampling(opts) {
     gpu?.dispose()
     gpuDevice?.destroy()
   }
-  if (gpuSamples > 1 && jobCtx.isActive()) postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: gpuSamples - 1 })
+  if (gpuSamples > 1 && jobCtx.isActive()) postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: gpuSamples - 1,
+    ...(opts.experimentalUniversalGpu === true ? { universalSamples: universalSamples - firstUniversal } : {}) })
 
   async function drawSamples() {
     while (jobCtx.isActive() && (nextSample < samples || trajectories.length > 0)) {

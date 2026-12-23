@@ -370,6 +370,7 @@ export class BuddhabrotRunner {
     }
     this._finishedWorkers = new Set()
     this.deepGpuSamples = 0
+    this.universalGpuSamples = 0
     this._assignedSamples = this.workers.map((_, i) => base + (i < rem ? 1 : 0))
     this._assignTrajectorySlots(false)
     for (let i = 0; i < this.workers.length; i++) {
@@ -391,6 +392,7 @@ export class BuddhabrotRunner {
         samplingCenter: params.samplingCenter,
         samplingZoom: params.samplingZoom,
         deepGpu: !!params.gpu,
+        ...(params.experimentalUniversalGpu === true ? { experimentalUniversalGpu: true } : {}),
         fixedView: params.fixedView,
         fixedSampling: params.fixedSampling,
         juliaFixed: params.juliaFixed,
@@ -529,6 +531,7 @@ export class BuddhabrotRunner {
     if (data.type === 'deepGpu') {
       const first = this.deepGpuSamples === 0
       this.deepGpuSamples += data.gpuSamples
+      this.universalGpuSamples += data.universalSamples ?? 0
       if (first) this.onProgress({ delta: 0, total: this.samples, deepGpu: true })
       return
     }

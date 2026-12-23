@@ -1,0 +1,918 @@
+// ユーザー式から型付き命令を生成し、GPUで固定点演算・軌道・投影を実行する。
+// 通常の高速経路は維持し、実験指定された未確定標本だけに使用する。
+import { getParsedIteration, getQuadraticOrbitVariant } from './customFunctionParser.mjs'
+import { parseExprFromString } from './wgslCompiler.mjs'
+import { fixedSpecialCoefficients } from './customFixedFormula.mjs'
+import { fixedMath } from './customFixedMath.mjs'
+import { fromJSON } from './fxp.mjs'
+import { coordinateMask } from './sharedCalculations.mjs'
+import { FORMULA_FORMS, FORMULA_QUADRATURE, FORMULA_QUADRATURE_24 } from './formulaForms.mjs'
+import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
+import { integerShader, SCRATCH_SLOTS } from './buddhabrotUniversalGpuIntegers.mjs'
+
+const OP = Object.fromEntries('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL DIV SQUARE POWINT POWER CONJ FOLD ABS ABS2 ARG BOXFOLD FRAC MOD ROTATE EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY JLT JMP BUDGET RET QUAD JLE JEQ INDEX LIMIT SPEND TABLE FAIL DIVINT MULDIV FLOORABS'.split(' ').map((name,i)=>[name,i+1]))
+const HEADER=20
+const BASE_CONSTANTS=24
+const operations = {
+  complexAdd:'ADD',complexSubtract:'SUB',complexMultiply:'MUL',complexDivide:'DIV',
+  convergenceDivide:'DIV',complexConj:'CONJ',complexFold:'FOLD',complexAbs:'ABS',
+  complexAbs2:'ABS2',complexArg:'ARG',complexRe:'REAL',complexIm:'IMAG',
+  complexBoxFold:'BOXFOLD',complexFract:'FRAC',complexMod:'MOD',complexRotate:'ROTATE',
+  complexExp:'EXP',complexLog:'LOG',complexLog10:'LOG10',complexSqrt:'SQRT',complexAtanSqrt:'ATANSQRT',
+  complexZAt:'AT',complexZDelay:'DELAY',
+}
+const scalarOps=new Set(['REAL','IMAG','ABS','ABS2','ARG','AT','DELAY'])
+const trigNames=['complexSin','complexCos','complexTan','complexSinh','complexCosh','complexTanh']
+const trigOpcodes=['SIN','COS','TAN','SINH','COSH','TANH']
+const scalarTrig={'Math.sin':0,'Math.cos':1,'Math.sinh':3,'Math.cosh':4}
+function isReal(node) {
+  if(['number','unary','binary'].includes(node.type))return true
+  if(node.type==='ident')return ['Math.PI','Math.E','zReal','zImag','cReal','cImag','iterIndex'].includes(node.name)
+  return node.type==='call'&&(['complexRe','complexIm','complexAbs','complexAbs2','complexArg','abs','Math.exp'].includes(node.name)||node.name in scalarTrig)
+}
+
+export function compileUniversalProgram(formula,math,constants,quadratic) {
+  const parsed=getParsedIteration(formula), words=[],used=new Set(),locals=new Map()
+  let registers=3 // z, c, n
+  let historyFull=false,historyDelay=0
+  const reg=()=>registers++
+  function instruction(name,dst=0,a=0,b=0,aux=0) {
+    if(!OP[name])throw new Error('Unsupported prototype opcode: '+name)
+    used.add(name)
+    const pc=words.length/5
+    words.push(OP[name],dst,a,b,aux)
+    return pc
+  }
+  const emit=(name,a=0,b=0,aux=0)=>{const dst=reg();instruction(name,dst,a,b,aux);return dst}
+  const patch=(pc,target)=>words[pc*5+4]=target
+  const pc=()=>words.length/5
+  const literal=value=>{const index=constants.length;constants.push(value);return emit('CONST',index)}
+  function local(slot) {
+    if(!locals.has(slot))locals.set(slot,reg())
+    return locals.get(slot)
+  }
+  function slot(n) {
+    const value=Number(n?.items?.[0]?.value)
+    if(!Number.isSafeInteger(value)||value<0)throw Error('Invalid local slot')
+    return value
+  }
+  function compileLoop(name,a,forms){
+    const slots=a.slice(0,FORMULA_FORMS[name][0]).map(n=>local(slot(n)))
+    const args=a.slice(slots.length),body=args.at(-1)
+    const zero=emit('CONST',23),one=emit('CONST',0)
+    const copy=(dst,src)=>instruction('COPY',dst,src)
+    const address=(r)=>emit('COPY',r)
+    const add=(x,y,check=0)=>emit('ADD',x,y,check)
+    const sub=(x,y,check=0)=>emit('SUB',x,y,check)
+    const mul=(x,y,check=0)=>emit('MUL',x,y,check)
+    const div=(x,y)=>emit('DIV',x,y)
+    const first=address(compile(args[0],forms)),second=address(compile(args[1],forms))
+    const range=name==='sum'||name==='prod',iterate=name==='iterate'||name==='iterateuntil'
+    let start=zero,count
+    if(range){
+      start=emit('INDEX',first);count=emit('INDEX',second)
+      count=add(sub(count,start),one)
+      const positive=instruction('JLE',0,zero,count)
+      copy(count,zero);patch(positive,pc())
+    }else count=emit('INDEX',name==='integral'?compile(args[2],forms):name==='series'?second:first)
+    instruction('LIMIT',0,count)
+    if(name==='integral'){
+      const points=emit('INDEX',compile(args[3],forms)),four=literal(math.integer(4)),twentyFour=literal(math.integer(24))
+      const offset=address(four)
+      const small=instruction('JEQ',0,points,four),large=instruction('JEQ',0,points,twentyFour)
+      instruction('FAIL')
+      patch(small,pc());copy(offset,zero);patch(large,pc())
+      const valid=instruction('JLT',0,zero,count);instruction('FAIL');patch(valid,pc())
+      instruction('SPEND',0,mul(count,points))
+      const step=div(sub(second,first),count),sum=address(zero),k=address(zero),j=address(zero)
+      const nodeBase=constants.length;for(const [node]of [...FORMULA_QUADRATURE,...FORMULA_QUADRATURE_24])constants.push(math.literal(node))
+      const weightBase=constants.length;for(const [,weight]of [...FORMULA_QUADRATURE,...FORMULA_QUADRATURE_24])constants.push(math.literal(weight))
+      const outer=pc(),exit=instruction('JLE',0,count,k)
+      copy(j,zero)
+      const inner=pc(),innerExit=instruction('JLE',0,points,j)
+      const tableIndex=add(j,offset)
+      const node=emit('TABLE',tableIndex,nodeBase,28*4),weight=emit('TABLE',tableIndex,weightBase,28*4)
+      copy(slots[0],add(first,mul(step,add(k,node))))
+      copy(sum,add(sum,mul(compile(body,forms),weight)))
+      copy(j,add(j,one));instruction('JMP',0,0,0,inner);patch(innerExit,pc())
+      copy(k,add(k,one));instruction('JMP',0,0,0,outer);patch(exit,pc())
+      return mul(sum,step)
+    }
+    instruction('SPEND',0,count)
+    const term=address(name==='seriesslope'?second:one)
+    const result=address(iterate?second:name==='sum'?zero:name==='seriesslope'?compile(args[2],forms):one)
+    const slope=address(result)
+    const tolerance=name==='iterateuntil'?emit('ABS',compile(args[2],forms)):null
+    const k=address(zero),loop=pc(),exit=instruction('JLE',0,count,k)
+    copy(slots[0],add(add(k,start),range||iterate?zero:one))
+    if(iterate)copy(slots[1],result)
+    const value=compile(body,forms)
+    let early
+    if(iterate){
+      const previous=address(result);copy(result,value)
+      if(tolerance!==null){
+        const delta=emit('ABS',sub(result,previous)),threshold=mul(tolerance,add(one,emit('ABS',result)))
+        early=instruction('JLE',0,delta,threshold)
+      }
+    }else if(name==='series'){
+      copy(term,mul(mul(term,first),value,1));copy(result,add(result,term))
+    }else if(name==='seriesslope'){
+      const ratio=compile(args[3],forms)
+      copy(slope,add(mul(slope,ratio),mul(term,value),1));copy(term,mul(term,ratio,1));copy(result,add(result,slope))
+    }else copy(result,name==='sum'?add(result,value):mul(result,value,1))
+    copy(k,add(k,one));instruction('JMP',0,0,0,loop)
+    patch(exit,pc());if(early!==undefined)patch(early,pc())
+    return result
+  }
+  // CPUと同じ係数生成を共有する。標本別の特殊関数値は入力には含めない。
+  let specialTables
+  function tables(needZeta){
+    if(!specialTables){
+      const {order,coefficients}=fixedSpecialCoefficients(math)
+      const addTable=values=>{const base=constants.length;for(const v of values)constants.push(v);return base}
+      specialTables={order,addTable,coefs:coefficients,gamma:addTable(coefficients.map(x=>x.gamma)),
+        logTwoPi:math.log(2n*math.pi())}
+    }
+    const t=specialTables
+    if(needZeta&&t.logs===undefined){
+      t.bernoulli=t.addTable(t.coefs.map(x=>x.bernoulli))
+      t.divisor=t.addTable(t.coefs.map(x=>x.divisor))
+      // 正確な整数対数を全標本で共有。項の指数・三角関数評価はGPUのみ。
+      t.logs=t.addTable([0n,...Array.from({length:2048},(_,i)=>-math.log(math.integer(i+1)))])
+    }
+    return t
+  }
+  function specialArithmetic(){
+    const zero=emit('CONST',23),one=emit('CONST',0),half=literal(math.unit/2n)
+    const copy=(dst,src)=>instruction('COPY',dst,src)
+    const save=src=>emit('COPY',src)
+    const add=(a,b)=>emit('ADD',a,b),sub=(a,b)=>emit('SUB',a,b),mul=(a,b)=>emit('MUL',a,b),div=(a,b)=>emit('DIV',a,b)
+    return {zero,one,half,copy,save,add,sub,mul,div,int:n=>literal(math.integer(n))}
+  }
+  function gamma(source){
+    const t=tables(false),{zero,one,half,copy,save,add,sub,mul,div,int}=specialArithmetic()
+    const z=save(source),reflect=save(zero),sine=save(zero),scale=save(one)
+    // 反射時は先にsinを評価し、正実部のGammaへ進む。
+    const positive=instruction('JLE',0,zero,z)
+    copy(reflect,one);copy(sine,emit('SIN',mul(z,emit('CONST',1))));copy(z,sub(one,z));patch(positive,pc())
+    const order=int(t.order),loop=pc(),exit=instruction('JLE',0,order,z)
+    copy(scale,mul(scale,z));copy(z,add(z,one));instruction('JMP',0,0,0,loop);patch(exit,pc())
+    const value=add(sub(mul(sub(z,half),emit('LOG',z)),z),literal(t.logTwoPi/2n))
+    const correction=save(zero),square=mul(z,z),k=save(int(t.order-1)),negative=pc()
+    const end=instruction('JLT',0,k,zero)
+    copy(correction,add(emit('TABLE',k,t.gamma,4*t.order),div(correction,square)))
+    copy(k,sub(k,one));instruction('JMP',0,0,0,negative);patch(end,pc())
+    const result=save(emit('EXP',sub(add(value,div(correction,z)),emit('LOG',scale))))
+    const noReflect=instruction('JEQ',0,reflect,zero)
+    copy(result,div(emit('CONST',1),mul(sine,result)));patch(noReflect,pc())
+    return result
+  }
+  function zeta(source){
+    const t=tables(true),{zero,one,half,copy,save,add,sub,mul,div,int}=specialArithmetic()
+    const s=save(source),reflect=save(zero),factor=save(zero),sine=save(zero),gammaValue=save(zero),result=save(zero)
+    const positive=instruction('JLE',0,zero,s)
+    // 負の偶整数はCPU実装と同様に厳密な零を返す。
+    const offAxis=instruction('JLT',0,zero,emit('ABS',emit('IMAG',s)))
+    const mod=emit('MOD',emit('REAL',s),int(2)),trivial=instruction('JEQ',0,mod,zero)
+    patch(offAxis,pc())
+    copy(reflect,one);copy(factor,emit('EXP',mul(s,literal(t.logTwoPi))))
+    copy(sine,emit('SIN',mul(s,literal(math.pi()/2n))))
+    copy(s,sub(one,s));copy(gammaValue,gamma(s));patch(positive,pc())
+    const count=save(add(int(t.order),emit('FLOORABS',emit('IMAG',s)))),cap=int(2048)
+    const within=instruction('JLE',0,count,cap);copy(count,cap);patch(within,pc())
+    const squared=mul(count,count),sum=save(zero),k=save(one)
+    const term=(index)=>emit('EXP',mul(s,emit('TABLE',index,t.logs,4*2049)))
+    const loop=pc(),end=instruction('JLE',0,count,k)
+    copy(sum,add(sum,term(k)));copy(k,add(k,one));instruction('JMP',0,0,0,loop);patch(end,pc())
+    const tail=save(add(half,div(count,sub(s,one)))),rising=save(emit('DIVINT',s,count))
+    copy(k,zero);const order=int(t.order),correction=pc(),correctionEnd=instruction('JLE',0,order,k)
+    const bernoulli=emit('TABLE',k,t.bernoulli,4*t.order),divisor=emit('TABLE',k,t.divisor,4*t.order)
+    copy(tail,add(tail,emit('MULDIV',rising,bernoulli,4*divisor)))
+    const odd=add(add(k,k),one),even=add(odd,one)
+    copy(rising,emit('DIVINT',mul(mul(rising,add(s,odd)),add(s,even)),squared,1))
+    copy(k,add(k,one));instruction('JMP',0,0,0,correction);patch(correctionEnd,pc())
+    copy(result,add(sum,mul(term(count),tail)))
+    const noReflect=instruction('JEQ',0,reflect,zero)
+    copy(result,div(mul(mul(factor,sine),mul(gammaValue,result)),emit('CONST',1)))
+    const done=pc();patch(noReflect,done);patch(trivial,done)
+    return result
+  }
+  function compile(n,forms) {
+    if(!n)throw Error('Empty AST')
+    if(n.type==='number')return literal(math.literal(n.value))
+    if(n.type==='ident') {
+      if(n.name==='z')return 0
+      if(n.name==='c')return 1
+      if(n.name==='iterIndex')return 2
+      if(n.name==='Math.PI')return emit('CONST',1)
+      if(n.name==='Math.E')return literal(math.exp(math.unit))
+      if(n.name.startsWith('formlocal'))return local(Number(n.name.slice(9)))
+      const m=/^([zc])(Real|Imag)$/.exec(n.name)
+      if(m)return emit(m[2]==='Real'?'REAL':'IMAG',m[1]==='z'?0:1)
+      throw Error('Unsupported identifier '+n.name)
+    }
+    if(n.type==='tuple')return emit('TUPLE',compile(n.items[0],forms),compile(n.items[1],forms))
+    if(n.type==='unary')return emit('NEG',compile(n.arg,forms))
+    if(n.type==='binary') {
+      const name={'+':'ADD','-':'SUB','*':'MUL'}[n.op]
+      if(!name)throw Error('Unsupported scalar binary '+n.op)
+      return emit(name,compile(n.left,forms),compile(n.right,forms))
+    }
+    if(n.type!=='call')throw Error('Unsupported AST')
+    const a=n.args
+    if(n.name==='formlet') {
+      const source=compile(a[1],forms)
+      instruction('COPY',local(slot(a[0])),source)
+      return compile(a[2],forms)
+    }
+    if(n.name==='formiflt') {
+      const l=compile(a[0],forms), r=compile(a[1],forms), result=reg()
+      const branch=instruction('JLT',0,l,r)
+      instruction('COPY',result,compile(a[3],forms))
+      const jump=instruction('JMP')
+      patch(branch,pc())
+      instruction('COPY',result,compile(a[2],forms))
+      patch(jump,pc())
+      return result
+    }
+    if(n.name==='formpoly') {
+      instruction('BUDGET',0,a.length-3)
+      const x=compile(a[1],forms)
+      let result=compile(a.at(-1),forms)
+      for(let i=a.length-2;i>=2;i--){
+        // CPUのcheckは多項式の各加算の後。積の直後には行わない。
+        result=emit('ADD',emit('MUL',result,x),compile(a[i],forms),1)
+      }
+      return result
+    }
+    if(n.name.startsWith('form')){
+      const name=n.name.slice(4)
+      if(!(name in FORMULA_FORMS))throw Error('Unknown form '+name)
+      return compileLoop(name,a,forms)
+    }
+    if(n.name==='complexZeta')return emit('COPY',zeta(compile(a[0],forms)),0,1)
+    if(n.name==='complexFactorial')return emit('COPY',gamma(emit('ADD',compile(a[0],forms),emit('CONST',0))),0,1)
+    if(n.name==='complexPower') {
+      if(a[1].type==='number'&&a[1].value==='2')return emit('SQUARE',compile(a[0],forms),0,1)
+      // 固定点CPUが指数を先に評価する順序も保持する。
+      const exponent=compile(a[1],forms),base=compile(a[0],forms)
+      const guarded=!forms&&isReal(a[1])?2:0
+      if(a[1].type==='number'){
+        const n=math.literal(a[1].value)
+        if(n%math.unit===0n&&math.abs(n/math.unit)<=16777216n){
+          // 固定整数指数はCPUと同じ二進法を命令列へ展開し、不要な汎用対数・除算を呼ばない。
+          let magnitude=Number(math.abs(n/math.unit)),result=emit('CONST',0),z=base
+          while(magnitude){
+            if(magnitude%2)result=emit('MUL',result,z,1)
+            magnitude=Math.floor(magnitude/2)
+            if(magnitude)z=emit('MUL',z,z,1)
+          }
+          return n<0n?emit('DIV',emit('CONST',0),result,guarded):result
+        }
+      }
+      return emit('POWER',base,exponent,guarded)
+    }
+    if(trigNames.includes(n.name))return emit(trigOpcodes[trigNames.indexOf(n.name)],compile(a[0],forms),0,1)
+    if(n.name==='abs')return emit('ABS',compile(a[0],forms))
+    if(n.name==='Math.exp')return emit('REAL',emit('EXP',compile(a[0],forms)))
+    if(n.name in scalarTrig)return emit('REAL',emit(trigOpcodes[scalarTrig[n.name]],compile(a[0],forms)))
+    const name=operations[n.name]
+    if(!name)throw Error('Unimplemented prototype operation: '+n.name)
+    // 固定添字の遅延だけなら最後のmaxDelay+1点で十分。一般の履歴は全点を保持する。
+    if(name==='AT')historyFull=true
+    if(name==='DELAY'){
+      const x=a[0]?.type==='tuple'?a[0].items[0]:null
+      const v=x?.type==='number'?math.literal(x.value):x?.type==='unary'&&x.arg?.type==='number'?-math.literal(x.arg.value):null
+      if(v===null)historyFull=true
+      else historyDelay=Math.max(historyDelay,Number(v<=0n?0n:v/math.unit))
+    }
+    const left=compile(a[0],forms),right=a.length>1?compile(a[1],forms):0
+    const flags=name==='DIV'?1+(n.name==='complexDivide'&&!forms?2:0):scalarOps.has(name)?0:1
+    return emit(name,left,right,flags)
+  }
+  function entry(code,binding=false) {
+    if(!code)return 0xffffffff
+    const start=pc(),result=compile(parseExprFromString(code),binding||/\bform/.test(code))
+    instruction('RET',0,result)
+    return start
+  }
+  let step
+  if(quadratic) {
+    step=pc()
+    const kind=['mandelbrot','tricorn','burning_ship','burning_ship_conjugate'].indexOf(quadratic)
+    if(kind<0)throw Error('Unknown quadratic variant')
+    instruction('RET',0,emit('QUAD',0,1,4*kind))
+  }else step=entry(parsed.step,parsed.binding!==undefined)
+  const seed=entry(parsed.seed),residual=entry(parsed.residual),tolerance=entry(parsed.tolerance)
+  const binding=parsed.binding===undefined?0xffffffff:local(parsed.binding)
+  return { words:Uint32Array.from(words),used:[...used].sort(),registers,step,seed,residual,tolerance,binding,historyFull,historyDelay }
+}
+
+const cases = {
+ CONST:'v=scalar(getConst(a));', COPY:'v=getReg(a);', TUPLE:'v=C(getReg(a).x,getReg(b).x);',
+ REAL:'v=scalar(getReg(a).x);', IMAG:'v=scalar(getReg(a).y);', NEG:'v=cneg(getReg(a));',
+ ADD:'v=cadd(getReg(a),getReg(b));', SUB:'v=csub(getReg(a),getReg(b));', MUL:'v=cmul(getReg(a),getReg(b));',
+ DIV:'v=cdiv(getReg(a),getReg(b),(flags&2u)!=0u);', SQUARE:'v=csquare(getReg(a));',
+ POWINT:'v=cpowInteger(getReg(a),shrT(getReg(b).x,P),(flags&2u)!=0u);',
+ POWER:'v=cpow(getReg(a),getReg(b),(flags&2u)!=0u);',
+ CONJ:'let x=getReg(a);v=C(x.x,negB(x.y));', FOLD:'let x=getReg(a);v=C(absB(x.x),absB(x.y));',
+ ABS:'v=scalar(magnitude(getReg(a)));', ABS2:'v=scalar(cnorm(getReg(a)));', ARG:'v=scalar(arg(getReg(a)));',
+ BOXFOLD:'let x=getReg(a);let r=getReg(b).x;v=C(fold(x.x,r),fold(x.y,r));',
+ FRAC:'let x=getReg(a);v=C(modulo(x.x,unitB()),modulo(x.y,unitB()));',
+ MOD:'let x=getReg(a);let y=getReg(b);v=C(modulo(x.x,y.x),modulo(x.y,y.y));',
+ ROTATE:'let x=getReg(a);let y=getReg(b);v=cmul(x,polar(expB(negB(y.y)),y.x));',
+ EXP:'v=cexp(getReg(a));', LOG:'v=clog(getReg(a));',
+ LOG10:'let x=clog(getReg(a));let d=logB(integer(10u));v=C(divF(x.x,d),divF(x.y,d));',
+ SQRT:'v=csqrt(getReg(a));', ATANSQRT:'v=catansqrt(getReg(a));',
+ ...Object.fromEntries(trigOpcodes.map((name,i)=>[name,'v=trig(getReg(a),'+i+'u);'])),
+ AT:'v=getHistory(getReg(a).x,false);', DELAY:'v=getHistory(getReg(a).x,true);',
+ DIVINT:'let x=getReg(a);let k=shrT(getReg(b).x,P);v=C(divRaw(x.x,k),divRaw(x.y,k));',
+ MULDIV:'let x=getReg(a);let k=getReg(b).x;let d=getReg(flags>>2u).x;v=C(divRaw(mulRaw(x.x,k),d),divRaw(mulRaw(x.y,k),d));',
+ FLOORABS:'v=scalar(shl(shrT(absB(getReg(a).x),P),P));',
+ INDEX:'v=getReg(a);let q=shrT(v.x,P);if(alen(v.y)!=0u||cmp(shl(q,P),v.x)!=0||bitLen(q)>25u||lowU(q)>16777216u){fail(1u);}',
+ LIMIT:'let q=getReg(a);let k=shrT(q.x,P);if(signB(k)!=0u||bitLen(k)>9u||lowU(k)>256u){fail(1u);}continue;',
+ SPEND:'let k=shrT(getReg(a).x,P);if(signB(k)!=0u||bitLen(k)>13u||lowU(k)>budget){fail(1u);}else{budget-=lowU(k);}continue;',
+ TABLE:'let k=shrT(getReg(a).x,P);if(signB(k)!=0u||bitLen(k)>31u||lowU(k)>=(flags>>2u)){fail(3u);v=czero();}else{v=scalar(getConst(b+lowU(k)));}',
+ FAIL:'fail(1u);continue;',
+ JLE:'if(cmp(getReg(a).x,getReg(b).x)<=0){pc=flags;}continue;',
+ JEQ:'if(cmp(getReg(a).x,getReg(b).x)==0){pc=flags;}continue;',
+ JLT:'if(cmp(getReg(a).x,getReg(b).x)<0){pc=flags;}continue;',
+ JMP:'pc=flags;continue;',
+ BUDGET:'if(a>budget){fail(1u);}else{budget-=a;}continue;',
+ RET:'return getReg(a);',
+ QUAD:`let z=getReg(a);let c=getReg(b);let kind=flags>>2u;
+ let rr=mulF(z.x,z.x);let ii=mulF(z.y,z.y);
+ var cross=zeroB();
+ if(kind==1u){cross=shl(mulF(z.x,negB(z.y)),1u);}
+ else if(kind==0u){cross=shrF(shl(mulRaw(z.x,z.y),1u),P);}
+ else{cross=shrF(shl(mulRaw(absB(z.x),absB(z.y)),1u),P);if(kind==3u){cross=negB(cross);}}
+ v=C(addB(subB(rr,ii),c.x),addB(cross,c.y));`,
+}
+
+function vmShader(precision,limbs,used) {
+  const opCases=used.map(name=>'case '+OP[name]+'u:{'+cases[name]+'}').join('\n')
+  return integerShader(precision,limbs)+/* wgsl */`
+@group(0) @binding(0) var<storage,read> prog:array<u32>;
+@group(0) @binding(1) var<storage,read> data:array<u32>;
+@group(0) @binding(2) var<storage,read_write> mem:array<u32>;
+@group(0) @binding(3) var<storage,read_write> outputData:array<u32>;
+var<private> lane:u32;
+var<private> budget:u32;
+var<private> iteration:u32;
+fn getConst(index:u32)->B{return DATA_TAG|(${HEADER}u+index*STRIDE);}
+fn offset(reg:u32)->u32{return (lane*((data[0]+data[18])*2u+${SCRATCH_SLOTS}u+data[16])+reg*2u)*STRIDE;}
+fn getReg(reg:u32)->C{let a=offset(reg);return C(a,a+STRIDE);}
+fn setReg(reg:u32,v:C){copyC(getReg(reg),v);}
+fn getHistory(x:B,delay:bool)->C{
+  let n=shrT(x,P);
+  var k=0u;if(signB(n)==0u){if(bitLen(n)>32u){return czero();}k=lowU(n);}
+  if(k>iteration){return czero();}
+  var index=select(k,iteration-k,delay);if(data[19]!=0u){index%=data[18];}return getReg(data[0]+index);
+}
+fn storeHistory(z:C){if(data[18]!=0u){var index=iteration;if(data[19]!=0u){index%=data[18];}setReg(data[0]+index,z);}}
+fn vm(entry:u32)->C{
+  var pc=entry;
+  loop{
+    if(fault!=0u){return czero();}
+    if(pc>=arrayLength(&prog)/5u){fail(3u);return czero();}
+    sp=scratchStart;
+    let i=pc*5u;let op=prog[i];let dst=prog[i+1u];let a=prog[i+2u];let b=prog[i+3u];let flags=prog[i+4u];pc++;
+    var v:C;
+    switch op{
+      ${opCases}
+      default:{fail(3u);return czero();}
+    }
+    if((flags&1u)!=0u){v=check(v);}
+    setReg(dst,v);
+  }
+  return czero();
+}
+fn outside(z:C,convergence:bool)->bool{
+  sp=scratchStart;
+  let limit=getConst(4u);
+  if(cmpAbs(z.x,limit)>=0||cmpAbs(z.y,limit)>=0){return true;}
+  if(convergence){return false;}
+  return cmpAbs(rawNorm(z),getConst(5u))>0;
+}
+fn project(z0:C)->vec2i{
+  sp=scratchStart;
+  var z=z0;
+  if(data[13]==0u){
+    z=C(addB(addB(mulF(getConst(17u),z0.x),mulF(getConst(18u),z0.y)),getConst(21u)),
+        addB(addB(mulF(getConst(19u),z0.x),mulF(getConst(20u),z0.y)),getConst(22u)));
+  }
+  var x=-1;var y=-1;
+  if(cmp(z.x,getConst(13u))>=0&&cmp(z.x,getConst(14u))<=0){
+    let u=addB(getConst(9u),mulRaw(subB(z.x,getConst(6u)),getConst(8u)));
+    x=i32(lowU(shrT(u,2u*P+2u)));
+  }
+  if(cmp(z.y,getConst(15u))>=0&&cmp(z.y,getConst(16u))<=0){
+    let v=subB(getConst(10u),mulRaw(addB(z.y,getConst(7u)),getConst(8u)));
+    y=i32(lowU(shrT(v,2u*P+2u)));
+  }
+  return vec2i(x,y);
+}
+fn storeOut(offset:u32,b:B){
+  outputData[offset]=alen(b);outputData[offset+1u]=signB(b);
+  for(var i=0u;i<alen(b);i++){outputData[offset+2u+i]=digit(b,i);}
+}
+fn pointWords()->u32{return select(2u,2u+2u*STRIDE,data[17]!=0u);}
+fn visit(base:u32,n:u32,z:C){
+  let pos=project(z);let k=base+4u+n*pointWords();
+  outputData[k]=bitcast<u32>(pos.x);outputData[k+1u]=bitcast<u32>(pos.y);
+  if(data[17]!=0u){storeOut(k+2u,z.x);storeOut(k+2u+STRIDE,z.y);}
+}
+@compute @workgroup_size(8)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  lane=id.x;if(lane>=data[14]){return;}fault=0u;
+  scratchStart=offset(data[0]+data[18])+data[16]*STRIDE;scratchEnd=scratchStart+${SCRATCH_SLOTS}u*STRIDE;sp=scratchStart;
+  let base=lane*(4u+(data[1]+1u)*pointWords());
+  let inputOffset=${HEADER}u+(data[15]+4u*lane)*STRIDE;
+  let c=C(DATA_TAG|inputOffset,DATA_TAG|(inputOffset+STRIDE));
+  var z=C(DATA_TAG|(inputOffset+2u*STRIDE),DATA_TAG|(inputOffset+3u*STRIDE));
+  let convergence=data[6]!=0u;let anti=data[4]!=0u;
+  var count=0u;var escaped=false;var stopped=false;var keep=false;
+  if(outside(z,convergence)){stopped=true;}
+  else{
+    if(data[5]!=0u){visit(base,count,z);count++;}
+    setReg(1u,c);
+    for(var n=0u;n<data[1]&&fault==0u;n++){
+      iteration=n;budget=4096u;sp=scratchStart;setReg(0u,z);setReg(2u,scalar(integer(n)));storeHistory(z);
+      var next:C;
+      if(convergence){
+        if(n==0u){next=vm(data[8]);}
+        else{
+          let residual=vm(data[9]);if(data[11]!=0xffffffffu){setReg(data[11],residual);}
+          let tolerance=vm(data[10]);
+          if(fault==0u&&cmpAbs(rawNorm(residual),rawNorm(tolerance))<=0){escaped=true;break;}
+          next=vm(data[7]);
+        }
+      }else{next=vm(data[7]);}
+      if(fault!=0u){if(fault==1u){escaped=true;}break;}
+      if(outside(next,convergence)){escaped=true;break;}
+      visit(base,count,next);count++;z=next;
+    }
+    keep=escaped!=anti;
+  }
+  if(fault>=2u||stopped){keep=false;}
+  outputData[base]=fault;outputData[base+1u]=u32(keep);
+  outputData[base+2u]=count;outputData[base+3u]=u32(escaped);
+}`
+}
+
+// 分岐なしの命令列を対象に、個別カーネルで軌道を進める第二の試作。
+// 反復状態・レジスタ・履歴・投影結果はstorageに保持し、命令間のCPU読み戻しは行わない。
+function splitShader(precision,limbs,stage) {
+  const instruction=stage in OP
+  const source=vmShader(precision,limbs,instruction?[stage]:['RET'])
+  const head=source.slice(0,source.indexOf('@compute @workgroup_size(8)'))
+  const body={
+    INIT:`let inputOffset=${HEADER}u+(data[15]+4u*lane)*STRIDE;
+      setReg(1u,C(DATA_TAG|inputOffset,DATA_TAG|(inputOffset+STRIDE)));
+      setReg(0u,C(DATA_TAG|(inputOffset+2u*STRIDE),DATA_TAG|(inputOffset+3u*STRIDE)));
+      if(outside(getReg(0u),false)){outputData[base]=fault;outputData[base+1u]=0u;return;}
+      outputData[base+1u]=1u;
+      if(data[5]!=0u){visit(base,0u,getReg(0u));outputData[base+2u]=1u;}`,
+    PRE:`setReg(2u,scalar(integer(iteration)));storeHistory(getReg(0u));`,
+    POST:`let z=getReg(0u);
+      if(outside(z,false)){outputData[base+3u]=1u;outputData[base+1u]=2u;}
+      else{let n=outputData[base+2u];visit(base,n,z);outputData[base+2u]=n+1u;}`,
+    FINAL:`let didStart=outputData[base+1u]!=0u;
+      outputData[base+1u]=u32(fault<2u&&didStart&&((outputData[base+3u]!=0u)!=(data[4]!=0u)));return;`,
+    RET:`let a=prog[command.x*5u+2u];setReg(0u,getReg(a));`,
+  }[stage]??`let i=command.x*5u;let dst=prog[i+1u];let a=prog[i+2u];let b=prog[i+3u];let flags=prog[i+4u];var v:C;
+    ${cases[stage]}
+    if((flags&1u)!=0u){v=check(v);}setReg(dst,v);`
+  return head+`
+@group(0) @binding(4) var<uniform> command:vec4u;
+@compute @workgroup_size(8)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  lane=id.x;if(lane>=data[14]){return;}
+  scratchStart=offset(data[0]+data[18])+data[16]*STRIDE;scratchEnd=scratchStart+${SCRATCH_SLOTS}u*STRIDE;sp=scratchStart;
+  let base=lane*(4u+(data[1]+1u)*pointWords());
+  fault=outputData[base];iteration=command.y;
+  ${stage==='INIT'||stage==='FINAL'?'':'if(outputData[base+1u]!=1u||fault!=0u){return;}'}
+  ${body}
+  outputData[base]=fault;
+  if(fault!=0u){outputData[base+1u]=2u;if(fault==1u){outputData[base+3u]=1u;}}
+}`
+}
+const opcodeNames=Object.fromEntries(Object.entries(OP).map(([name,id])=>[id,name]))
+function splitCommands(program,opts){
+  const instructions=[]
+  for(let pc=program.step;pc<program.words.length/5;pc++){
+    const name=opcodeNames[program.words[pc*5]]
+    if(['JLT','JMP','BUDGET'].includes(name))throw Error('Split prototype: branch/form scheduling not implemented')
+    instructions.push({name,pc})
+    if(name==='RET')break
+  }
+  if(instructions.at(-1)?.name!=='RET')throw Error('Split prototype: missing return')
+  const commands=[{name:'INIT',pc:0,n:0}]
+  for(let n=0;n<opts.maxIter;n++){
+    commands.push({name:'PRE',pc:0,n},...instructions.map(i=>({...i,n})),{name:'POST',pc:0,n})
+  }
+  commands.push({name:'FINAL',pc:0,n:0})
+  return commands
+}
+
+// 動的な分岐・反復・収束を標本別pcで進める。storageに状態を保持したまま少量ずつ投入する。
+const STATE_WORDS=12
+const RESUME_SLOTS=8
+const SIMPLE_OPS=new Set('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 BOXFOLD QUAD AT DELAY JLT JLE JEQ JMP BUDGET INDEX LIMIT SPEND TABLE FAIL FLOORABS RET'.split(' '))
+function dynamicGroups(program){
+  return [
+    ['CONTROL',[]],
+    ['BASIC',program.used.filter(n=>SIMPLE_OPS.has(n))],
+    ...program.used.filter(n=>!SIMPLE_OPS.has(n)).map(n=>[n,[n]]),
+  ].filter(([name,ops])=>name==='CONTROL'||ops.length)
+}
+function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits){
+  const source=vmShader(precision,limbs,ops.length?ops:['RET'])
+  const head=source.slice(0,source.indexOf('@compute @workgroup_size(8)'))
+  const casesForGroup=ops.map(op=>{
+    let code=cases[op],store=true
+    if(op==='RET'){code='state[s+6u]=a;state[s]=3u;';store=false}
+    else if(code.includes('continue;')){code=code.replaceAll('continue;','');store=false}
+    return 'case '+OP[op]+'u:{'+code+(store?'if((flags&1u)!=0u){v=check(v);}setReg(dst,v);':'')+'}'
+  }).join('\n')
+  const control=`
+  switch state[s]{
+    case 0u:{
+      let inputOffset=${HEADER}u+(data[15]+4u*lane)*STRIDE;
+      setReg(1u,C(DATA_TAG|inputOffset,DATA_TAG|(inputOffset+STRIDE)));
+      setReg(0u,C(DATA_TAG|(inputOffset+2u*STRIDE),DATA_TAG|(inputOffset+3u*STRIDE)));
+      if(outside(getReg(0u),data[6]!=0u)){state[s]=4u;outputData[base]=fault;return;}
+      if(data[5]!=0u){visit(base,0u,getReg(0u));outputData[base+2u]=1u;}
+      state[s]=1u;
+    }
+    case 1u:{
+      if(iteration>=data[1]){finish(false);return;}
+      setReg(2u,scalar(integer(iteration)));storeHistory(getReg(0u));state[s+3u]=4096u;
+      state[s+1u]=data[7];state[s+4u]=0u;
+      if(data[6]!=0u){
+        if(iteration==0u){state[s+1u]=data[8];}
+        else{state[s+1u]=data[9];state[s+4u]=1u;}
+      }
+      state[s]=2u;
+    }
+    case 3u:{
+      let result=getReg(state[s+6u]);let kind=state[s+4u];
+      if(kind==1u){
+        state[s+5u]=state[s+6u];if(data[11]!=0xffffffffu){setReg(data[11],result);}
+        state[s+1u]=data[10];state[s+4u]=2u;state[s]=2u;
+      }else if(kind==2u){
+        if(cmpAbs(rawNorm(getReg(state[s+5u])),rawNorm(result))<=0){finish(true);return;}
+        state[s+1u]=data[7];state[s+4u]=0u;state[s]=2u;
+      }else{
+        if(outside(result,data[6]!=0u)){finish(true);return;}
+        let count=outputData[base+2u];visit(base,count,result);setReg(0u,result);
+        outputData[base+2u]=count+1u;state[s+2u]=iteration+1u;state[s]=1u;
+      }
+    }
+    default:{}
+  }`
+  const evaluate=`if(state[s]!=2u){return;}
+  var pc=state[s+1u];budget=state[s+3u];
+  for(var step=0u;step<${stepLimit}u&&state[s]==2u&&fault==0u;step++){
+    if(pc>=arrayLength(&prog)/5u){fail(3u);break;}
+    sp=scratchStart;
+    let i=pc*5u;let op=prog[i];let dst=prog[i+1u];let a=prog[i+2u];let b=prog[i+3u];let flags=prog[i+4u];
+    if(!(${ops.map(op=>'op=='+OP[op]+'u').join('||')||'false'})){break;}
+    pc++;var v:C;
+    switch op{${casesForGroup} default:{fail(3u);}}
+  }
+  state[s+1u]=pc;state[s+3u]=budget;`
+  const resumableDivision=['DIV','DIVINT','MULDIV'].includes(name)
+  const division=`if(state[s]!=2u){return;}
+  let pc=state[s+1u];
+  if(pc>=arrayLength(&prog)/5u){fail(3u);finish(false);return;}
+  let i=pc*5u;if(prog[i]!=${OP[name]??0}u){return;}
+  let dst=prog[i+1u];let a=prog[i+2u];let b=prog[i+3u];let flags=prog[i+4u];
+  // 専用永続スロットはscratchの外側。商桁ごとに同じ被除数・除数・商を更新する。
+  let nr=scratchStart-${RESUME_SLOTS}u*STRIDE;let ni=nr+STRIDE;let den=ni+STRIDE;
+  let q=den+STRIDE;let u=q+STRIDE;let v=u+STRIDE;let realResult=v+STRIDE;
+  state[s+9u]++;
+  if(state[s+7u]==0u){
+    let x=getReg(a);
+    ${name==='DIV'?`let y=getReg(b);var d=rawNorm(y);if((flags&2u)!=0u&&cmpAbs(d,getConst(3u))<0){d=getConst(3u);}
+      copyB(den,d);copyB(nr,shl(addB(mulRaw(x.x,y.x),mulRaw(x.y,y.y)),P));
+      copyB(ni,shl(subB(mulRaw(x.y,y.x),mulRaw(x.x,y.y)),P));`:
+      name==='DIVINT'?`copyB(den,shrT(getReg(b).x,P));copyB(nr,x.x);copyB(ni,x.y);`:
+      `let k=getReg(b).x;copyB(den,getReg(flags>>2u).x);copyB(nr,mulRaw(x.x,k));copyB(ni,mulRaw(x.y,k));`}
+    sp=scratchStart;state[s+8u]=divideStart(nr,den,q,u,v);state[s+7u]=1u;
+  }
+  for(var step=0u;step<${divisionDigits}u&&fault==0u;step++){
+    let count=state[s+8u];
+    if(count>0u){divideDigit(q,u,v,count-1u);state[s+8u]=count-1u;}
+    else{
+      trim(q);
+      if(state[s+7u]==1u){
+        copyB(realResult,q);sp=scratchStart;state[s+8u]=divideStart(ni,den,q,u,v);state[s+7u]=2u;
+      }else{
+        var result=C(realResult,q);if((flags&1u)!=0u){result=check(result);}
+        setReg(dst,result);state[s+1u]=pc+1u;state[s+7u]=0u;break;
+      }
+    }
+  }`
+  return head+`
+@group(0) @binding(4) var<storage,read_write> state:array<u32>;
+var<private> s:u32;var<private> base:u32;
+fn finish(escaped:bool){
+  state[s]=4u;outputData[base]=fault;outputData[base+3u]=u32(escaped);
+  outputData[base+1u]=u32(fault<2u&&(escaped!=(data[4]!=0u)));
+}
+@compute @workgroup_size(8)
+fn main(@builtin(global_invocation_id) id:vec3u){
+  lane=id.x;if(lane>=data[14]){return;}
+  s=lane*${STATE_WORDS}u;base=lane*(4u+(data[1]+1u)*pointWords());
+  if(state[s]==4u){return;}fault=outputData[base];iteration=state[s+2u];
+  scratchStart=offset(data[0]+data[18])+data[16]*STRIDE;scratchEnd=scratchStart+${SCRATCH_SLOTS}u*STRIDE;sp=scratchStart;
+  ${name==='CONTROL'?control:resumableDivision?division:evaluate}
+  if(fault!=0u){finish(fault==1u);}
+}`
+}
+
+// CPUで準備するのは既存の乱数→10進→固定小数点座標と、描画に共通する設定・定数のみ。
+// CPUの軌道計算や描画結果はGPU入力に含めない。
+export function prepareUniversalJob(opts,randoms,{rawVisits=true}={}) {
+  const {width,height,maxIter,fixedView,fixedSampling,juliaFixed}=opts
+  const precision=Math.max(128,fixedView?.zoom.scale??0,fixedSampling?.zoom.scale??0,juliaFixed?.[0].scale??0)+64
+  const math=fixedMath(precision),u=math.unit,formula=opts.iterationFunction||'z^2+c'
+  const parsed=getParsedIteration(formula)
+  const julia=opts.fractalType==='julia'||opts.fractalType==='julia-custom'
+  const mask=coordinateMask(julia,opts)
+  const fixed=v=>fromJSON(v).withScale(precision).bigInt
+  const center=(view,fallback)=>view?view.center.map(fixed):[fallback.x,fallback.y].map(math.literal)
+  const display=center(fixedView,opts.center),zoom=fixedView?fixed(fixedView.zoom):math.literal(opts.zoom)
+  const sampling=fixedSampling??(opts.samplingCenter?null:fixedView)
+  const source=center(sampling,opts.samplingCenter??opts.center)
+  const sampleZoom=sampling?fixed(sampling.zoom):math.literal(opts.samplingZoom??opts.zoom)
+  const half=2n*u*u/sampleZoom,vertical=opts.samplingAspect===undefined?half*BigInt(height)/BigInt(width):math.mul(half,math.literal(opts.samplingAspect))
+  const cFixed=juliaFixed?[fixed(juliaFixed[0]),-fixed(juliaFixed[1])]:[opts.juliaRe??0,opts.juliaIm??0].map(math.literal)
+  const initial=[opts.z0Real??0,opts.z0Imag??0].map(math.literal)
+  const radius=parsed.seed?0n:math.abs(math.literal(opts.escapeRadius??4))
+  const projection=getBuddhabrotProjection(formula,opts.fractalType)
+  const span=4n*u*u,scale=zoom*BigInt(width),shiftX=span*BigInt(width)/2n,shiftY=span*BigInt(height)/2n
+  if(!(scale>0n))throw Error('Unrepresentable view')
+  const constants=[u,math.pi(),math.log(2n*u),math.literal(1e-12)*u,math.literal(1e20),radius*radius,
+    ...display,scale,shiftX,shiftY,span*BigInt(width),span*BigInt(height),
+    display[0]-shiftX/scale,display[0]+(shiftX-1n)/scale,-display[1]-(shiftY-1n)/scale,-display[1]+shiftY/scale,
+    ...[projection.xx,projection.xy,projection.yx,projection.yy,projection.tx,projection.ty].map(math.literal),0n]
+  if(constants.length!==BASE_CONSTANTS)throw Error('Constant layout')
+  const variant=!parsed.seed&&radius<=64n*u?getQuadraticOrbitVariant(formula):null
+  const program=compileUniversalProgram(formula,math,constants,variant)
+  const sample=([rx,ry])=>{
+    const r=opts.samplingRadius?opts.samplingRadius*Math.sqrt(rx):0,a=2*Math.PI*ry
+    const x=source[0]+(opts.samplingRadius?math.literal(r*Math.cos(a)):math.mul(half,math.literal(2*rx-1)))
+    const y=-source[1]+(opts.samplingRadius?math.literal(-r*Math.sin(a)):math.mul(vertical,math.literal(1-2*ry)))
+    return [mask&1?cFixed[0]:x,mask&2?cFixed[1]:y,mask&4?x:initial[0],mask&8?y:initial[1]]
+  }
+  const historyUsed=program.used.some(x=>x==='AT'||x==='DELAY'),historyRing=historyUsed&&!program.historyFull
+  const historySlots=historyUsed?(historyRing?Math.min(maxIter+1,program.historyDelay+1):maxIter+1):0
+  return {opts,precision,constants,samples:randoms.map(sample),sample,program,julia,convergence:!!parsed.seed,projection,variant,rawVisits,historySlots,historyRing}
+}
+
+function packB(target,offset,value,limbs) {
+  let v=value<0n?-value:value,n=0
+  target[offset+1]=Number(value<0n)
+  while(v) {
+    if(n>=limbs)throw new RangeError('GPU working capacity')
+    target[offset+2+n++]=Number(v&65535n);v>>=16n
+  }
+  target[offset]=n
+}
+function unpackB(data,offset,limbs) {
+  const n=data[offset]
+  if(n>limbs)throw Error('Invalid GPU limb length')
+  let v=0n
+  for(let i=n-1;i>=0;i--)v=v*65536n+BigInt(data[offset+2+i])
+  return data[offset+1]?-v:v
+}
+const pipelines=new WeakMap()
+async function runBatch(device,job,indices,limbs,split,execution={}) {
+  const {opts,precision,program,constants,samples,convergence,julia,projection}=job
+  const dynamic=split==='dynamic',reserved=dynamic?RESUME_SLOTS:0
+  const stride=limbs+2,pointStride=job.rawVisits?2+2*stride:2,outputStride=4+(opts.maxIter+1)*pointStride
+  const configuration=new Uint32Array(HEADER+(constants.length+indices.length*4)*stride)
+  configuration.set([program.registers,opts.maxIter,opts.width,opts.height,Number(opts.mode==='antibuddha'),Number(julia),Number(convergence),
+    program.step,program.seed,program.residual,program.tolerance,program.binding,0,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing)])
+  constants.forEach((v,i)=>packB(configuration,HEADER+i*stride,v,limbs))
+  indices.forEach((index,i)=>samples[index].forEach((v,j)=>packB(configuration,HEADER+(constants.length+i*4+j)*stride,v,limbs)))
+  let cache=pipelines.get(device)
+  if(!cache)pipelines.set(device,cache=new Map())
+  const key=[precision,limbs,...program.used].join(':')
+  async function compile(key,code,layout){
+    if(!cache.has(key)){
+      const shader=device.createShaderModule({code,label:'Universal fixed-point GPU prototype'})
+      const info=await shader.getCompilationInfo()
+      if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+      cache.set(key,device.createComputePipelineAsync({layout,compute:{module:shader,entryPoint:'main'}}))
+    }
+    return cache.get(key)
+  }
+  let pipeline,commands,stages,bindLayout,commandStride
+  if(dynamic){
+    const dynamicKey=['dynamic',precision,limbs,...program.used,execution.stepsPerDispatch??32,execution.divisionDigits??8].join(':')
+    if(!cache.has(dynamicKey))cache.set(dynamicKey,(async()=>{
+      const bindLayout=device.createBindGroupLayout({entries:[
+        ...['read-only-storage','read-only-storage','storage','storage','storage'].map((type,binding)=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type}})),
+      ]})
+      const layout=device.createPipelineLayout({bindGroupLayouts:[bindLayout]})
+      const stages=new Map()
+      for(const [name,ops]of dynamicGroups(program)){
+        const shader=device.createShaderModule({code:dynamicShader(precision,limbs,name,ops,name==='BASIC'?(execution.stepsPerDispatch??32):1,execution.divisionDigits??8),label:'Universal resumable GPU '+name})
+        const info=await shader.getCompilationInfo()
+        if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+        stages.set(name,await device.createComputePipelineAsync({layout,compute:{module:shader,entryPoint:'main'}}))
+      }
+      return {bindLayout,stages}
+    })())
+    ;({bindLayout,stages}=await cache.get(dynamicKey))
+  }else if(split){
+    if(convergence)throw Error('Split prototype: convergence scheduling not implemented')
+    commands=splitCommands(program,opts)
+    bindLayout=device.createBindGroupLayout({entries:[
+      ...['read-only-storage','read-only-storage','storage','storage'].map((type,binding)=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type}})),
+      {binding:4,visibility:GPUShaderStage.COMPUTE,buffer:{type:'uniform',hasDynamicOffset:true,minBindingSize:16}},
+    ]})
+    const layout=device.createPipelineLayout({bindGroupLayouts:[bindLayout]})
+    stages=new Map()
+    for(const name of new Set(commands.map(c=>c.name))){
+      // 分割試作のレイアウトはジョブごとに構成するため、pipelineはジョブ内で共有する。
+      const shader=device.createShaderModule({code:splitShader(precision,limbs,name),label:'Universal GPU stage '+name})
+      const info=await shader.getCompilationInfo()
+      if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+      stages.set(name,await device.createComputePipelineAsync({layout,compute:{module:shader,entryPoint:'main'}}))
+    }
+    commandStride=Math.max(16,device.limits.minUniformBufferOffsetAlignment)
+  }else pipeline=await compile(key,vmShader(precision,limbs,program.used),'auto')
+  const buffers=[]
+  const allocate=(size,usage)=>{
+    if(!Number.isSafeInteger(size)||size>device.limits.maxBufferSize||size>device.limits.maxStorageBufferBindingSize||size>0x80000000*4)
+      throw new RangeError('GPU buffer capacity')
+    const b=device.createBuffer({size,usage});buffers.push(b);return b
+  }
+  try {
+    const upload=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST
+    const p=allocate(program.words.byteLength,upload),d=allocate(configuration.byteLength,upload)
+    const m=allocate(indices.length*((program.registers+job.historySlots)*2+SCRATCH_SLOTS+reserved)*stride*4,GPUBufferUsage.STORAGE)
+    const out=allocate(indices.length*outputStride*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
+    const read=allocate(out.size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
+    device.queue.writeBuffer(p,0,program.words);device.queue.writeBuffer(d,0,configuration)
+    const entries=[p,d,m,out].map((buffer,binding)=>({binding,resource:{buffer}}))
+    let encoder=device.createCommandEncoder()
+    let sweeps=0,slices=0,lastStates=null
+    if(dynamic){
+      const state=allocate(indices.length*STATE_WORDS*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
+      const stateRead=allocate(state.size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
+      const bind=device.createBindGroup({layout:bindLayout,entries:[...entries,{binding:4,resource:{buffer:state}}]})
+      const maxSweeps=execution.maxSweeps??65536,chunk=execution.chunkSweeps??16
+      let finished=false
+      for(;sweeps<maxSweeps&&!finished;){
+        if(execution.cancelled?.())break
+        const steps=Math.min(chunk,maxSweeps-sweeps)
+        for(let i=0;i<steps;i++){
+          const pass=encoder.beginComputePass()
+          for(const pipeline of stages.values()){
+            pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(Math.ceil(indices.length/8))
+          }
+          pass.end()
+        }
+        encoder.copyBufferToBuffer(state,0,stateRead,0,state.size);device.queue.submit([encoder.finish()])
+        await stateRead.mapAsync(GPUMapMode.READ)
+        const states=new Uint32Array(stateRead.getMappedRange()).slice();stateRead.unmap();lastStates=states
+        sweeps+=steps;slices++
+        finished=indices.every((_,i)=>states[i*STATE_WORDS]===4)
+        execution.onSlice?.({sweeps,states:Array.from(states)})
+        encoder=device.createCommandEncoder()
+      }
+    }else if(split){
+      const commandWords=new Uint32Array(commands.length*commandStride/4)
+      commands.forEach((c,i)=>commandWords.set([c.pc,c.n,0,0],i*commandStride/4))
+      const commandBuffer=allocate(commandWords.byteLength,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST)
+      device.queue.writeBuffer(commandBuffer,0,commandWords)
+      const bind=device.createBindGroup({layout:bindLayout,entries:[...entries,{binding:4,resource:{buffer:commandBuffer,size:16}}]})
+      for(const [i,c] of commands.entries()){
+        const pass=encoder.beginComputePass()
+        pass.setPipeline(stages.get(c.name));pass.setBindGroup(0,bind,[i*commandStride])
+        pass.dispatchWorkgroups(Math.ceil(indices.length/8));pass.end()
+      }
+    }else{
+      const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries})
+      const pass=encoder.beginComputePass()
+      pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(Math.ceil(indices.length/8));pass.end()
+    }
+    encoder.copyBufferToBuffer(out,0,read,0,out.size);device.queue.submit([encoder.finish()])
+    await read.mapAsync(GPUMapMode.READ)
+    const data=new Uint32Array(read.getMappedRange()).slice();read.unmap()
+    return indices.map((index,i)=>{
+      const start=i*outputStride,status=dynamic&&lastStates?.[i*STATE_WORDS]!==4?4:data[start],keep=!!data[start+1],n=data[start+2],escaped=!!data[start+3]
+      if(status>=2)return {index,status,keep:false,visits:[]}
+      if(n>opts.maxIter+1)throw Error('Invalid GPU orbit length')
+      const points=new Int32Array(n*2)
+      for(let j=0;j<n;j++){const k=start+4+j*pointStride;points[j*2]=data[k]|0;points[j*2+1]=data[k+1]|0;}
+      const visits=job.rawVisits?Array.from({length:n},(_,j)=>{
+        const k=start+4+j*pointStride
+        return {pixel:[data[k]|0,data[k+1]|0],z:[unpackB(data,k+2,limbs),unpackB(data,k+2+stride,limbs)]}
+      }):undefined
+      return {index,status,keep,escaped,visits,points,sweeps,slices,divisionDispatches:lastStates?.[i*STATE_WORDS+9]}
+    })
+  }finally{for(const b of buffers)b.destroy()}
+}
+
+// 一標本全履歴がアドレス可能な場合は、標本を連続したメモリーページに分割する。
+// バッファ上限を超えることとlimb不足を区別し、桁不足だけを容量を増やして再投入する。
+export function universalPageCapacity(device,job,limbs,split,requested=8,maxPageBytes=Infinity){
+  const stride=limbs+2,cap=Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize,0x80000000*4,maxPageBytes)
+  const constantBytes=(HEADER+job.constants.length*stride)*4,pointWords=job.rawVisits?2+2*stride:2
+  const memoryBytes=((job.program.registers+job.historySlots)*2+SCRATCH_SLOTS+(split==='dynamic'?RESUME_SLOTS:0))*stride*4
+  const outputBytes=(4+(job.opts.maxIter+1)*pointWords)*4
+  const capacity=Math.max(0,Math.min(requested,device.limits.maxComputeWorkgroupsPerDimension*8,
+    Math.floor((cap-constantBytes)/(4*stride*4)),Math.floor(cap/memoryBytes),Math.floor(cap/outputBytes),Math.floor(cap/(STATE_WORDS*4))))
+  return {capacity,memoryBytes,outputBytes,constantBytes,cap}
+}
+
+// Pは変えず作業桁だけを増やし、未完了標本を同じ番号で再投入する。
+// 取消・仕事量上限・バッファ不足は確定標本と別に残す。
+export async function executeUniversalJob(device,job,{initialLimbs,maxRetries=Infinity,batchSize=8,split=false,...execution}={}) {
+  for(const v of [execution.stepsPerDispatch??32,execution.divisionDigits??8,execution.chunkSweeps??16,batchSize]){
+    if(!Number.isSafeInteger(v)||v<1||v>65536)throw new RangeError('Invalid GPU scheduling budget')
+  }
+  let limbs=Math.max(2,initialLimbs??job.constants.reduce((n,v)=>Math.max(n,Math.ceil((v<0n?-v:v).toString(2).length/16)),Math.ceil((3*job.precision+128)/16)))
+  let pending=job.samples.map((_,i)=>i),results=Array(pending.length),attempts=0,rounds=[],unresolved=[],pages=[]
+  for(let r=0;r<=maxRetries&&pending.length;r++,limbs*=2){
+    const next=[];let at=0
+    const page=universalPageCapacity(device,job,limbs,split,batchSize,execution.maxPageBytes)
+    if(page.capacity<1){
+      unresolved.push(...pending.map(index=>({index,status:5})));pending=[];break
+    }
+    for(;at<pending.length;at+=page.capacity){
+      if(execution.cancelled?.()){unresolved.push(...pending.slice(at).map(index=>({index,status:4})));break;}
+      const ids=pending.slice(at,at+page.capacity);let got
+      try{got=await runBatch(device,job,ids,limbs,split,execution);}
+      catch(error){if(!(error instanceof RangeError))throw error;next.push(...ids);continue;}
+      attempts+=ids.length
+      pages.push({firstIndex:ids[0],samples:ids.length,limbs,memoryBytes:page.memoryBytes*ids.length,outputBytes:page.outputBytes*ids.length})
+      for(const x of got)if(x.status===2)next.push(x.index);else if(x.status>=3)unresolved.push({index:x.index,status:x.status});else results[x.index]=x
+    }
+    rounds.push({limbs,pending:next.length,attempted:pending.length})
+    pending=next
+  }
+  return {results,pending:[...pending,...unresolved.map(x=>x.index)],unresolved,attempts,rounds,pages}
+}
+
+// 既存GPUで確定しない標本だけを汎用VMへ渡す。通常ランナーは明示的実験指定なしに呼び出さない。
+// 旧readの契約（null: 未確定、0: 棄却、>0: 全訪問の画素）と乱数順を維持する。
+export function prepareExperimentalUniversalGpu(device,opts,primary,stopped){
+  const job=prepareUniversalJob(opts,[],{rawVisits:false})
+  const capacity=Math.min(primary?.capacity??32,32)
+  const trialPoints=new Int32Array(2*(opts.maxIter+1))
+  let disposed=false,unavailable=false
+  return {
+    capacity,
+    sparse:primary?.sparse?Math.max(primary.sparse,opts.maxIter+1):undefined,
+    dispose(){if(disposed)return;disposed=true;primary?.dispose()},
+    async compute(count,random){
+      const coordinates=Array.from({length:count},(_,i)=>random(i))
+      let readPrimary
+      if(primary){
+        try{readPrimary=await primary.compute(count,i=>coordinates[i])}
+        catch(error){
+          primary.dispose();primary=null
+          if(!stopped())console.warn('Buddhabrot primary GPU:',error)
+        }
+      }
+      const result=new Map()
+      if(!disposed&&!stopped()&&!unavailable){
+        const indices=[]
+        for(let i=0;i<count;i++)if(!readPrimary||readPrimary(trialPoints,i)===null)indices.push(i)
+        if(indices.length){
+          try{
+            const prepared={...job,samples:indices.map(i=>job.sample(coordinates[i]))}
+            const solved=await executeUniversalJob(device,prepared,{split:'dynamic',batchSize:capacity,
+              chunkSweeps:4,cancelled:()=>disposed||stopped()})
+            for(const [i,row]of solved.results.entries())if(row)result.set(indices[i],row)
+          }catch(error){
+            // デバイスの制限や未対応の式で標本を棄却しない。従来のCPU保険へ戻す。
+            unavailable=true
+            if(!stopped())console.warn('Buddhabrot universal WebGPU:',error)
+          }
+        }
+      }
+      const read=(points,i,visible)=>{
+        const row=result.get(i)
+        if(!row)return readPrimary?readPrimary(points,i,visible):null
+        if(!row.keep)return 0
+        points.set(row.points)
+        if(visible){
+          let n=0
+          for(let k=0;k<row.points.length/2;k++)if(row.points[2*k]>=0&&row.points[2*k+1]>=0)visible[++n]=k
+          visible[0]=n
+        }
+        return row.points.length/2
+      }
+      read.isUniversal=i=>result.has(i)
+      return read
+    },
+  }
+}

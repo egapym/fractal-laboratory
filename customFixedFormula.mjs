@@ -28,8 +28,8 @@ function tangentNumbers(order) {
 }
 
 // 特殊関数は参照精度に応じて項数を増やす。ベルヌーイ係数の丸め方は旧実装と同じ。
-function specialFunctions(m) {
-  const { unit, real, one, functions: f, add, sub, product, divide, integer, abs, log, pi, check } = m
+export function fixedSpecialCoefficients(m) {
+  const { unit, real } = m
   const order = Math.ceil(Number(m.bits) / 5) + 4
   const tangent = tangentNumbers(order)
   const coefficients = []
@@ -44,6 +44,12 @@ function specialFunctions(m) {
       odd: real(2 * k - 1), even: real(2 * k),
     })
   }
+  return { order, coefficients }
+}
+
+function specialFunctions(m) {
+  const { unit, real, one, functions: f, add, sub, product, divide, integer, abs, log, pi, check } = m
+  const { order, coefficients } = fixedSpecialCoefficients(m)
   const logs = []
   const logInt = (k) => (logs[k] ??= log(integer(k)))
   let logTwoPi

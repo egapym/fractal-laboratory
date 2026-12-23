@@ -12,6 +12,8 @@ import { checkComplexRotateCpu } from './complexRotateTests.mjs'
 import { checkFormulaFormsCpu } from './formulaFormsCases.mjs'
 import { compileIterationFunction, functionCache, getIterationHistoryRequirements, getParsedExpression } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'
+import { fixedMath } from '../customFixedMath.mjs'
+import { compileUniversalProgram } from '../buddhabrotUniversalGpu.mjs'
 import { compileIterationToWGSL, CUSTOM_FUNCTION_WGSL_HELPERS, jsExprToWGSL_safe } from '../wgslCompiler.mjs'
 
 function linspace(a, b, n) {
@@ -435,6 +437,8 @@ async function main() {
       z0Real: preset.z0Real || 0,
       z0Imag: preset.z0Imag || 0,
     }
+    const universal = compileUniversalProgram(expr, fixedMath(192), Array(24).fill(0n), null)
+    assert.ok(universal.words.length > 0 && universal.words.length % 5 === 0, 'Universal GPU opcode coverage: ' + expr)
     results.push(testRenderability(expr, opts))
   }
 

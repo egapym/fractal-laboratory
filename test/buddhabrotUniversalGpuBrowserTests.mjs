@@ -1,0 +1,353 @@
+import { executeUniversalJob,prepareUniversalJob,universalPageCapacity,prepareExperimentalUniversalGpu } from '../buddhabrotUniversalGpu.mjs'
+import { fixedFormula } from '../customFixedFormula.mjs'
+import { fixedEscapeCheck } from '../customFixedMath.mjs'
+import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
+import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
+import { mixBuddhabrotSampleWord as mix } from '../buddhabrotSampling.mjs'
+import { fromNumber } from '../fxp.mjs'
+import { BuddhabrotRunner } from '../buddhabrot.mjs'
+import { mapBuddhabrotFrame } from '../buddhabrotCpuColorMap.mjs'
+import { integerShader,SCRATCH_SLOTS } from '../buddhabrotUniversalGpuIntegers.mjs'
+
+const assert=(ok,message)=>{if(!ok)throw Error(message)}
+const fixed=(n,scale)=>({bigInt:String(n),scale})
+const seed=0x13579268
+function makeCase(name,formula,power,{center=[0,0],maxIter=16,count=4,mode='buddha',julia=false,juliaC=center,samplingRadius,escapeRadius=4,pan=false,scaleBonus=68,limbs}={}) {
+  const p=Math.ceil(power*Math.log2(10))+scaleBonus,u=1n<<BigInt(p),zoom=10n**BigInt(power)
+  const position=center.map(v=>fromNumber(v,p).bigInt)
+  if(pan){position[0]+=u/(3n*zoom);position[1]-=u/(7n*zoom);}
+  const view={center:position.map(n=>fixed(n,p)),zoom:fixed(zoom*u,p)}
+  const opts={width:65,height:47,center:{x:center[0],y:center[1]},zoom:10**power,fixedView:view,
+    iterationFunction:formula,fractalType:julia?'julia-custom':'custom',mode,maxIter,escapeRadius,
+    z0Real:0,z0Imag:0,juliaComponents:'both',z0Components:'both'}
+  if(julia)opts.juliaFixed=juliaC.map(v=>fromNumber(v,p).toJSON())
+  if(samplingRadius)opts.samplingRadius=samplingRadius
+  return {name,opts,count,limbs}
+}
+const cases=[
+  makeCase('moving polynomial','z^3+c',21,{center:[0.7,-0.21],maxIter:16}),
+  makeCase('quadratic rounding','z^2+c',21,{center:[0.5,-0.5],maxIter:24}),
+  makeCase('dynamic history','2*z+c+0.25*zDelay(n/2)',100,{pan:true,maxIter:360,count:4}),
+  makeCase('vm ring history','0.5*z+c+0.25*zDelay(2)',100,{pan:true,maxIter:360,count:2,mode:'antibuddha'}),
+  makeCase('spatial history','0.5*z+c+0.25*zAt(Re(z)+1)',100,{pan:true,maxIter:12,mode:'antibuddha'}),
+  makeCase('nested division','2*z+sin(z/(2+z))+c',100,{center:[0.3,-0.12],maxIter:16,count:2}),
+  makeCase('moving division 500','2*z+z/(2+z)+c',500,{center:[0.3,-0.12],maxIter:12,count:2}),
+  makeCase('quantized high-order exp','2*z+(exp(z+c)-1-(z+c))',100,{maxIter:20,mode:'antibuddha'}),
+  makeCase('branch and local','let(w,z+c,iflt(Re(w),0,conj(w)*w+c,w/(2+w)))',21,{center:[-0.21,-0.3],maxIter:12,mode:'antibuddha'}),
+  makeCase('convergence','converge(z+c,(2/3)*z+1/(3*z^2),z^3-1,1e-5)',21,{center:[0.7,-0.32],maxIter:16,count:2}),
+  makeCase('nonanalytic fold','(|Re(z)|-i*|Im(z)|)^2+c',21,{center:[0.1,-0.5],maxIter:32,mode:'antibuddha'}),
+  makeCase('transcendental Julia','0.3*exp(z)+0.5*sin(z)+c',21,{center:[0.1,-0.2],julia:true,juliaC:[0.25,-0.1],mode:'antibuddha',maxIter:8,count:2}),
+  makeCase('log sqrt Julia','sqrt(z+2)+0.1*log(z+2)+c',21,{center:[0.1,-0.2],julia:true,juliaC:[-0.4,-0.1],mode:'antibuddha',maxIter:6,count:2}),
+  makeCase('initial disk','2*z+0.5*c',21,{samplingRadius:4,center:[0,0],maxIter:12,count:6}),
+  makeCase('vm dynamic sum','z+sum(k,iflt(Re(c),0,-2,1),n+2,k*c)',100,{maxIter:4,count:2,mode:'antibuddha'}),
+  makeCase('vm prod','z+prod(k,1,n+2,1+k*c)-1',21,{center:[0.01,-0.01],maxIter:3,count:2,mode:'antibuddha'}),
+  makeCase('vm nested loops','sum(k,1,2,prod(j,1,k,z+c*j))+c',100,{maxIter:3,count:2,mode:'antibuddha'}),
+  makeCase('vm iterate','iterate(k,w,n+2,z,w/2+c)+c',21,{center:[0.1,-0.07],maxIter:4,count:2,mode:'antibuddha'}),
+  makeCase('vm iterateuntil','iterateuntil(k,w,5,z,0.01,w/2+c)',21,{center:[0.1,-0.07],maxIter:4,count:2,mode:'antibuddha'}),
+  makeCase('vm series','0.1*series(k,z+c,n+2,1/(k+1))+c',21,{center:[0.1,-0.07],maxIter:3,count:2,mode:'antibuddha'}),
+  makeCase('vm series slope','0.1*seriesslope(k,n+2,z+c,1,z+c,c)+c',21,{center:[0.1,-0.07],maxIter:3,count:2,mode:'antibuddha'}),
+  makeCase('vm poly and def','def(f,w,poly(w,1,c,-0.1),0.2*f(z)+c)',21,{center:[0.1,-0.07],maxIter:3,count:2,mode:'antibuddha'}),
+  makeCase('vm quadrature 4','integral(t,0,z+c,1,4,t*t+1)',21,{center:[0.1,-0.07],maxIter:2,count:2,mode:'antibuddha'}),
+  makeCase('vm quadrature 24','integral(t,z,z+c,1,24,t*t+1)',21,{center:[0.1,-0.07],maxIter:2,count:2,mode:'antibuddha'}),
+  makeCase('vm index error','z+sum(k,0,1.5,k*c)',21,{center:[0.1,-0.07],maxIter:2,count:2}),
+  makeCase('vm nested budget error','sum(k,1,256,sum(j,1,256,j*c))',21,{maxIter:1,count:1}),
+  makeCase('vm gamma positive','0.1*(z+c)!+c',21,{center:[0.12,-0.09],maxIter:2,count:2,mode:'antibuddha'}),
+  makeCase('vm gamma reflection','0.01*(z+c-2.2)!+c',21,{center:[0.12,-0.09],maxIter:2,count:1,mode:'antibuddha'}),
+  makeCase('vm zeta positive','0.1*zeta(z+c+2)+c',21,{center:[0.12,-0.09],maxIter:2,count:2,mode:'antibuddha'}),
+  makeCase('vm zeta reflection','0.1*zeta(z+c-1.5)+c',21,{center:[0.12,-0.09],maxIter:2,count:1,mode:'antibuddha'}),
+  makeCase('vm zeta special zero','zeta(-2)+c',100,{maxIter:2,count:1,mode:'antibuddha'}),
+  makeCase('vm zeta pole','zeta(1)+c',21,{maxIter:1,count:1}),
+  makeCase('vm gamma pole','(-1)!+c',21,{maxIter:1,count:1}),
+  makeCase('vm zeta deep','0.1*zeta(z+c+2)+c',100,{center:[0.12,-0.09],maxIter:1,count:1,mode:'antibuddha'}),
+  makeCase('capacity retry','z/(2+z)+c',100,{center:[0.1,-0.2],mode:'antibuddha',maxIter:8,count:2,limbs:60}),
+]
+function oracle(job,sample) {
+  const {opts,precision,variant,convergence,projection,julia}=job
+  const {evaluate,math}=fixedFormula(opts.iterationFunction,precision)
+  const {unit,abs,mul,literal}=math, bits=BigInt(precision)
+  const radius=convergence?null:abs(literal(opts.escapeRadius??4)),escape=fixedEscapeCheck(radius),limit=literal(1e20)
+  const outside=([x,y])=>abs(x)>=limit||abs(y)>=limit||escape(x,y)
+  const f={z:sample.slice(2),c:sample.slice(0,2),n:0,history:[]}
+  const visits=[], anti=opts.mode==='antibuddha'
+  function point(z) {
+    let [x,y]=z
+    if(!projection.identity) {
+      const [xx,xy,yx,yy,tx,ty]=[projection.xx,projection.xy,projection.yx,projection.yy,projection.tx,projection.ty].map(literal)
+      ;[x,y]=[mul(xx,x)+mul(xy,y)+tx,mul(yx,x)+mul(yy,y)+ty]
+    }
+    const fixed=v=>BigInt(v.bigInt) << BigInt(precision-v.scale)
+    const [a,b]=opts.fixedView.center.map(fixed)
+    const scale=fixed(opts.fixedView.zoom)*BigInt(opts.width), span=4n*unit*unit
+    const u=span*BigInt(opts.width)/2n+(x-a)*scale
+    const v=span*BigInt(opts.height)/2n-(y+b)*scale
+    visits.push({z,pixel:[u<0n||u>=span*BigInt(opts.width)?-1:Number(u/span),v<0n||v>=span*BigInt(opts.height)?-1:Number(v/span)]})
+  }
+  if(outside(f.z))return {keep:false,visits}
+  if(julia)point(f.z)
+  let escaped=false
+  for(;f.n<opts.maxIter;f.n++){
+    let z
+    if(variant) {
+      const [x,y]=f.z
+      const xy=variant==='mandelbrot'?(2n*x*y)>>bits:
+        variant==='tricorn'?((x*-y)>>bits)*2n:
+        variant==='burning_ship'?(2n*abs(x)*abs(y))>>bits:-((2n*abs(x)*abs(y))>>bits)
+      z=[(x*x>>bits)-(y*y>>bits)+f.c[0],xy+f.c[1]]
+    }else z=evaluate(f)
+    if(!z||outside(z)){escaped=true;break;}
+    point(z);f.z=z
+  }
+  return {keep:escaped!==anti,visits}
+}
+function density(rows,width,height) {
+  const out=new Uint32Array(width*height)
+  for(const row of rows)if(row.keep)for(const {pixel:[x,y]}of row.visits)if(x>=0&&y>=0)out[y*width+x]++
+  return out
+}
+// 生の整数除算をCPU BigIntと独立照合する。符号、正規化、商の過大推定、桁境界を含む。
+export async function runDivisionOracleTests({shader=integerShader,count=256,limbs=128,rounds=3}={}){
+  const adapter=await navigator.gpu?.requestAdapter(),device=await adapter?.requestDevice()
+  if(!device)throw Error('WebGPU adapter unavailable')
+  const stride=limbs+2,outputStride=stride+1,inputs=[]
+  let state=0x827e94ab
+  const word=()=>{state^=state<<13;state^=state>>>17;state^=state<<5;return state>>>0}
+  function integer(bits){
+    let n=1n<<BigInt(bits-1)
+    for(let i=0;i<bits;i+=16)n|=BigInt(word()&65535)<<BigInt(i)
+    return n&((1n<<BigInt(bits))-1n)
+  }
+  for(let k=0;k<count;k++){
+    const bits=3+word()%(limbs*16-32),other=1+word()%(bits+1)
+    let a=integer(bits),b=integer(other)
+    if(k%7===0)b=1n<<BigInt(other-1)
+    if(k%11===0)a=b-1n
+    if(k%13===0)a=b*65535n+1n
+    if(k%17===0)b=(1n<<BigInt(Math.min(16,other)))-1n
+    if(k%2===0)a=-a;if(k%3===0)b=-b
+    inputs.push([a,b])
+  }
+  const words=new Uint32Array(count*stride*2)
+  function pack(offset,x){
+    words[offset+1]=Number(x<0n);if(x<0n)x=-x
+    let n=0;while(x){words[offset+2+n++]=Number(x&65535n);x>>=16n;}words[offset]=n
+  }
+  inputs.forEach(([a,b],i)=>{pack(i*stride*2,a);pack((i*2+1)*stride,b)})
+  const code=shader(192,limbs)+`
+@group(0) @binding(0) var<storage,read> data:array<u32>;
+@group(0) @binding(1) var<storage,read_write> mem:array<u32>;
+@group(0) @binding(2) var<storage,read_write> result:array<u32>;
+fn getConst(i:u32)->B{return DATA_TAG|0u;}
+@compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id:vec3u){
+  let lane=id.x;if(lane>=${count}u){return;}
+  scratchStart=lane*${SCRATCH_SLOTS}u*STRIDE;scratchEnd=scratchStart+${SCRATCH_SLOTS}u*STRIDE;sp=scratchStart;fault=0u;
+  let q=divRaw(DATA_TAG|(lane*2u*STRIDE),DATA_TAG|((lane*2u+1u)*STRIDE));
+  let dst=lane*(STRIDE+1u);
+  result[dst]=fault;result[dst+1u]=alen(q);result[dst+2u]=signB(q);
+  for(var j=0u;j<alen(q);j++){result[dst+3u+j]=digit(q,j);}
+}`
+  const buffers=[]
+  try{
+    const module=device.createShaderModule({code}),info=await module.getCompilationInfo()
+    if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+    const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:'main'}})
+    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b}
+    const input=alloc(words.byteLength,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST)
+    const memory=alloc(count*stride*SCRATCH_SLOTS*4,GPUBufferUsage.STORAGE)
+    const output=alloc(count*outputStride*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
+    const read=alloc(output.size,GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST)
+    const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[input,memory,output].map((buffer,binding)=>({binding,resource:{buffer}}))})
+    device.queue.writeBuffer(input,0,words)
+    const times=[]
+    for(let r=0;r<=rounds;r++){
+      const time=performance.now(),encoder=device.createCommandEncoder(),pass=encoder.beginComputePass()
+      pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(Math.ceil(count/32));pass.end()
+      encoder.copyBufferToBuffer(output,0,read,0,output.size);device.queue.submit([encoder.finish()])
+      await read.mapAsync(GPUMapMode.READ)
+      const values=new Uint32Array(read.getMappedRange()).slice();read.unmap()
+      if(r)times.push(performance.now()-time)
+      for(const [i,[a,b]]of inputs.entries()){
+        const k=i*outputStride,n=values[k+1];let raw=0n
+        assert(values[k]===0&&n<=limbs,'division fault '+i+' '+values[k])
+        for(let j=n;j>0;j--)raw=raw*65536n+BigInt(values[k+2+j])
+        if(values[k+2])raw=-raw
+        assert(raw===a/b,'division quotient '+i+' '+raw+' vs '+a/b)
+      }
+    }
+    return {architecture:adapter.info.architecture,count,limbs,times,median:[...times].sort((a,b)=>a-b)[Math.floor(times.length/2)],differences:0}
+  }finally{for(const buffer of buffers)buffer.destroy();device.destroy()}
+}
+export async function runUniversalSchedulingTests(){
+  const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice()
+  try{
+    const item=makeCase('schedule','iflt(Re(c),0,100,sum(k,1,256,k*c)+z)',21,{maxIter:2,count:2})
+    const randoms=[[0.25,0.5],[0.75,0.5]],job=prepareUniversalJob(item.opts,randoms)
+    let cancelled=false
+    const partial=await executeUniversalJob(device,job,{split:'dynamic',stepsPerDispatch:4,chunkSweeps:1,onSlice:({states})=>{
+      if(states[0]===4&&states[states.length/2]!==4)cancelled=true
+    },cancelled:()=>cancelled})
+    assert(cancelled&&partial.results[0]?.keep&&partial.pending.length===1&&partial.pending[0]===1&&partial.unresolved[0].status===4,'partial cancellation')
+    const complete=await executeUniversalJob(device,job,{split:'dynamic',stepsPerDispatch:16,chunkSweeps:16})
+    assert(!complete.pending.length&&complete.results[0].keep&&!complete.results[1].keep,'completed mixed lanes')
+    // 履歴付きの同じ標本列を通常ページと一標本ページ、内部商一桁ずつ、投影のみの転送で照合。
+    const history=makeCase('page','z/(2+z)+0.125*zDelay(n/2)+c',100,{maxIter:8,count:4,mode:'antibuddha'})
+    const rs=[[0.1,0.3],[0.4,0.7],[0.7,0.2],[0.9,0.9]]
+    const raw=prepareUniversalJob(history.opts,rs),compact=prepareUniversalJob(history.opts,rs,{rawVisits:false})
+    const regular=await executeUniversalJob(device,raw,{split:'dynamic',batchSize:4})
+    const pageLimit=universalPageCapacity(device,compact,96,'dynamic',4)
+    // 同時2標本分のmemoryより小さく、定数+座標を保持できる容量を指定。
+    const upper=Math.max(pageLimit.memoryBytes,pageLimit.constantBytes+4*(96+2)*4)
+    const paged=await executeUniversalJob(device,compact,{split:'dynamic',batchSize:4,maxPageBytes:upper,divisionDigits:1,stepsPerDispatch:4,chunkSweeps:2})
+    assert(!regular.pending.length&&!paged.pending.length&&paged.pages.length>=4,'paged capacity '+JSON.stringify(paged.pages))
+    assert(regular.results.every((r,i)=>r.keep===paged.results[i].keep&&r.points.length===paged.results[i].points.length&&r.points.every((v,j)=>v===paged.results[i].points[j])),'paged points')
+    const tooSmall=await executeUniversalJob(device,compact,{split:'dynamic',maxPageBytes:256})
+    assert(tooSmall.attempts===0&&tooSmall.unresolved.every(r=>r.status===5)&&tooSmall.pending.length===rs.length,'resource limit')
+    let disposed=0
+    const primary={capacity:4,sparse:1,dispose(){disposed++},async compute(){throw Error('injected primary failure')}}
+    const recovery=prepareExperimentalUniversalGpu(device,history.opts,primary,()=>false)
+    const read=await recovery.compute(1,()=>rs[0])
+    const points=new Int32Array(2*(history.opts.maxIter+1)),visible=new Uint32Array(history.opts.maxIter+2)
+    const length=read(points,0,visible),expected=regular.results[0]
+    assert(read.isUniversal(0)&&length===expected.points.length/2&&expected.points.every((v,j)=>v===points[j]),'primary failure recovery')
+    recovery.dispose();assert(disposed===1,'primary release')
+
+    return {architecture:adapter.info.architecture,cancelled:partial.unresolved,completedAfterCancellation:partial.results.filter(Boolean).length,primaryFailureRecovered:true,
+      regular:regular.pages,paged:paged.pages,resourceLimit:tooSmall.unresolved,divisionDispatches:paged.results.map(r=>r.divisionDispatches),slices:paged.results.map(r=>r.slices),differences:0}
+  }finally{device.destroy()}
+}
+export async function runUniversalThroughput({power=100,count=64,maxIter=4,formula='0.3*zeta(z+2)+c',rounds=3,center=[0.1,-0.07],batchSize=count}={}){
+  const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice()
+  try{
+    const {opts}=makeCase('throughput',formula,power,{center,maxIter,count,mode:'antibuddha'})
+    const randoms=Array.from({length:count},(_,i)=>{const x=mix(i^seed);return [x/2**32,mix(seed^x^0x9e3779b9)/2**32]})
+    const prep=performance.now(),job=prepareUniversalJob(opts,randoms,{rawVisits:false}),prepMs=performance.now()-prep
+    const deep=createDeepTrajectory({...opts,directOnly:true},getBuddhabrotProjection(formula,opts.fractalType))
+    const points=new Int32Array((maxIter+1)*2)
+    function runCpu(){return randoms.map(([x,y])=>{const n=deep(points,x,y,0,0);return points.slice(0,n*2)})}
+    function compare(cpu,gpu){
+      assert(!gpu.pending.length,'throughput unresolved '+JSON.stringify(gpu.rounds))
+      assert(cpu.every((r,i)=>{
+        const g=gpu.results[i];return !g.keep?r.length===0:r.length===g.points.length&&r.every((v,j)=>v===g.points[j])
+      }),'throughput points')
+    }
+    const options={split:'dynamic',batchSize,chunkSweeps:32},pairs=[]
+    const start=performance.now(),cold=await executeUniversalJob(device,job,options),coldMs=performance.now()-start
+    compare(runCpu(),cold)
+    let a,b
+    for(let r=0;r<rounds;r++){
+      let cpuMs,gpuMs
+      for(const backend of r%2?['gpu','cpu']:['cpu','gpu']){
+        const t=performance.now()
+        if(backend==='cpu'){a=runCpu();cpuMs=performance.now()-t}
+        else{b=await executeUniversalJob(device,job,options);gpuMs=performance.now()-t}
+      }
+      compare(a,b);pairs.push({cpuMs,gpuMs})
+    }
+    return {architecture:adapter.info.architecture,formula,power,count,maxIter,center,prepMs,coldMs,pairs,
+      rounds:cold.rounds,pages:cold.pages,pending:cold.pending.length,differences:0}
+  }finally{device.destroy()}
+}
+// 実Worker/Runnerの確定GPU標本→バンド配色→生密度→完成RGBAをCPUと照合。
+export async function runUniversalProductTests(){
+  const reports=[]
+  const tests=[
+    makeCase('worker dynamic forms','sum(k,1,n+1,(c+zAt(Re(z)+1))*k)+0.2*z',100,{maxIter:4,count:12,mode:'antibuddha'}),
+    makeCase('worker dynamic zeta','z+c+0.1*(zeta(z+2)-zeta(2))+0.1*zAt(Re(z)+1)',21,{maxIter:2,count:4,mode:'antibuddha'}),
+    makeCase('worker Julia convergence','converge(z+c,z/2+0.1*zAt(Re(z)+1),z,1e-150)',21,{maxIter:4,count:4,julia:true,juliaC:[0,0],mode:'antibuddha'}),
+    makeCase('worker preserve quadratic','z^2+c',21,{maxIter:4,count:8,mode:'antibuddha'}),
+  ]
+  for(const item of tests){
+    for(const band of ['perPoint','perTrajectory']){
+      // 特殊関数と収束はサンプルが少なくても重いため、それぞれ一つのバンドで確認する。
+      if(item!==tests[0]&&band==='perTrajectory')continue
+      const params={...item.opts,samples:item.count,sampleSeed:seed,renderDelay:0,buddhaBandMode:band,
+        palette:[{color:[255,80,20],weight:0.5},{color:[30,150,255],weight:0.5}],brightness:1,gamma:1.5}
+      const rows=[]
+      for(const kind of ['cpu','old-gpu','experimental']){
+        let resolve,reject
+        const complete=new Promise((r,j)=>{resolve=r;reject=j})
+        let count=0
+        const runner=new BuddhabrotRunner({workerCount:1,width:params.width,height:params.height,
+          onProgress:e=>{count+=e.delta||0},onComplete:r=>r.error?reject(r.error):resolve(r)})
+        try{
+          const start=performance.now()
+          await runner.start({...params,gpu:kind!=='cpu',experimentalUniversalGpu:kind==='experimental'})
+          await complete
+          const density=[runner.densityR.slice(),runner.densityG.slice(),runner.densityB.slice()]
+          const rgba=new Uint8ClampedArray(params.width*params.height*4)
+          mapBuddhabrotFrame(...density,rgba,params.brightness,params.gamma)
+          rows.push({kind,ms:performance.now()-start,count,gpu:runner.deepGpuSamples,universal:runner.universalGpuSamples,density,rgba})
+        }finally{runner.terminate()}
+      }
+      const [cpu,old,gpu]=rows
+      assert(cpu.density.some(d=>d.some(v=>v>0)),item.name+' no visible density')
+      assert(rows.every(r=>r.count===item.count&&r.density.every((d,i)=>d.every((v,j)=>v===cpu.density[i][j]))&&r.rgba.every((v,j)=>v===cpu.rgba[j])),item.name+' worker density/RGBA')
+      assert(gpu.gpu===item.count&&gpu.universal===item.count-old.gpu,item.name+' universal confirmation '+JSON.stringify(rows.map(r=>[r.kind,r.gpu,r.universal])))
+      if(item===tests[0])assert(gpu.universal>0,'no unresolved forms were solved')
+      reports.push({name:item.name,band,nonzero:cpu.density[0].filter(v=>v>0).length,comparisons:rows.map(({density,rgba,...r})=>r),differences:0})
+    }
+  }
+  return {reports}
+}
+export async function runUniversalGpuTests(config={}) {
+  const results=[]
+  let architecture
+  const selected=cases.filter(c=>!config.limit||config.limit.some(s=>c.name.includes(s)))
+  if(!selected.length)throw Error('No matching prototype case')
+  for(const item of selected) {
+    const adapter=await navigator.gpu?.requestAdapter()
+    if(!adapter)throw Error('WebGPU adapter unavailable')
+    architecture??=adapter.info.architecture
+    const device=await adapter.requestDevice()
+    try{
+      config.started?.(item.name)
+      const randoms=Array.from({length:item.count},(_,i)=>{
+        const x=mix(i^seed),y=mix(seed^x^0x9e3779b9);return [x/2**32,y/2**32]
+      })
+      const job=prepareUniversalJob(item.opts,randoms)
+      const start=performance.now(),expected=job.samples.map(s=>oracle(job,s)),cpuMs=performance.now()-start
+      const deep=createDeepTrajectory({...item.opts,directOnly:true},getBuddhabrotProjection(item.opts.iterationFunction,item.opts.fractalType))
+      const points=new Int32Array((item.opts.maxIter+1)*2)
+      for(const [i,[rx,ry]]of randoms.entries()){
+        const r=item.opts.samplingRadius?item.opts.samplingRadius*Math.sqrt(rx):0,a=2*Math.PI*ry
+        const len=deep(points,rx,ry,r*Math.cos(a),-r*Math.sin(a)),e=expected[i]
+        assert(len===(e.keep?e.visits.length:0),item.name+' CPU contract length '+i)
+        if(e.keep)for(let j=0;j<len;j++)assert(points[2*j]===e.visits[j].pixel[0]&&points[2*j+1]===e.visits[j].pixel[1],item.name+' CPU contract pixel')
+      }
+      const t=performance.now()
+      const split=config.split??(item.name.startsWith('vm ')?'dynamic':['log sqrt Julia','transcendental Julia'].includes(item.name))
+      const gpu=await executeUniversalJob(device,job,{...(item.limbs?{initialLimbs:item.limbs}:{}),split,stepsPerDispatch:config.stepsPerDispatch,chunkSweeps:config.chunkSweeps,divisionDigits:config.divisionDigits,batchSize:config.batchSize})
+      const gpuMs=performance.now()-t
+      assert(gpu.pending.length===0,item.name+' GPU capacity exhausted: '+JSON.stringify(gpu.rounds))
+      let visited=0,visible=0,kept=0
+      for(const [i,e]of expected.entries()){
+        const g=gpu.results[i]
+        assert(g.keep===e.keep&&g.visits.length===e.visits.length,item.name+' orbit length '+i+' GPU '+g.visits.length+' CPU '+e.visits.length)
+        for(let j=0;j<g.visits.length;j++){
+          visited++;const a=g.visits[j],b=e.visits[j]
+          assert(a.z[0]===b.z[0]&&a.z[1]===b.z[1],item.name+' raw fixed-point difference sample '+i+' step '+j+' '+a.z.map(String)+' vs '+b.z.map(String))
+          assert(a.pixel[0]===b.pixel[0]&&a.pixel[1]===b.pixel[1],item.name+' pixel difference sample '+i+' step '+j)
+          if(e.keep&&a.pixel[0]>=0&&a.pixel[1]>=0)visible++
+        }
+        if(e.keep)kept++
+      }
+      const a=density(expected,item.opts.width,item.opts.height),b=density(gpu.results,item.opts.width,item.opts.height)
+      assert(a.every((v,i)=>v===b[i]),item.name+' density difference')
+      if(item.limbs)assert(gpu.rounds.length>1,item.name+' failed to exercise capacity retry')
+      if(item.name==='vm ring history')assert(job.historyRing&&job.historySlots===3,'literal history ring')
+      results.push({name:item.name,formula:item.opts.iterationFunction,precision:job.precision,samples:item.count,kept,visited,visible,
+        strategy:split==='dynamic'?'dynamic':split?'split':'monolithic',sweeps:gpu.results[0]?.sweeps,slices:gpu.results[0]?.slices,divisionDispatches:gpu.results.reduce((n,r)=>n+(r?.divisionDispatches??0),0),historySlots:job.historySlots,historyRing:job.historyRing,pages:gpu.pages,gpuMs,cpuMs,rounds:gpu.rounds,attempts:gpu.attempts,settings:item.opts,differences:0})
+      if(config.progress)config.progress(results.at(-1))
+    }finally{device.destroy()}
+  }
+  return {architecture,results}
+}
+if(document.getElementById('result')){
+  const el=document.getElementById('result'),limit=new URLSearchParams(location.search).get('case')
+  try{
+    const report=limit==='division arithmetic'?await runDivisionOracleTests():limit==='scheduling'?await runUniversalSchedulingTests():limit==='product worker'?await runUniversalProductTests():await runUniversalGpuTests({limit:limit?[limit]:undefined,started:name=>{el.textContent='Running '+name+'…'}})
+    el.textContent='PASS: universal GPU prototype\n'+JSON.stringify(report,null,2)
+  }catch(error){
+    el.textContent='FAIL: '+(error.stack||error)
+    throw error
+  }
+}
