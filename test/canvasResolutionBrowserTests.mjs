@@ -126,13 +126,11 @@ try {
     await waitFor(() => checkCanvas(mb, 100), '100% should still cover the fullscreen area')
     choose(25)
     await waitFor(() => checkCanvas(mb, 25, visibleFullscreenArea()), '25% should restore fullscreen centering')
-    if (width === 1921) {
-      byId('julia-toggle').click()
-      await waitFor(() => checkCanvas(julia, 25, visibleFullscreenArea()), 'Fullscreen Julia is not centered beside settings')
-      assertOverlay(byId('julia-coordinate-grid-canvas'), julia)
-      byId('julia-toggle').click()
-      await waitFor(() => checkCanvas(mb, 25, visibleFullscreenArea()), 'Main canvas did not recenter after Julia')
-    }
+    byId('julia-toggle').click()
+    await waitFor(() => checkCanvas(julia, 25, visibleFullscreenArea()), 'Fullscreen Julia is not centered beside settings at width ' + width)
+    assertOverlay(byId('julia-coordinate-grid-canvas'), julia)
+    byId('julia-toggle').click()
+    await waitFor(() => checkCanvas(mb, 25, visibleFullscreenArea()), 'Main canvas did not recenter after Julia')
     byId('fullscreen').click()
     await waitFor(() => !fullscreen() && checkCanvas(mb, 25), 'Fullscreen exit did not restore geometry')
   }

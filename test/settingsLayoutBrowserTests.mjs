@@ -34,8 +34,10 @@ async function checkSettings(width, height, url) {
     function checkShortcutSpacing() {
       const shortcuts = visibleJumps()
       for (const button of shortcuts) {
-        const { paddingTop, paddingBottom } = style(button)
-        assert(paddingTop === '4px' && paddingBottom === '4px', 'Uneven shortcut spacing')
+        const { paddingTop, paddingBottom, lineHeight } = style(button)
+        const rootFont = parseFloat(style(doc.documentElement).fontSize)
+        assert(paddingTop === '4px' && paddingBottom === '4px' &&
+          Math.abs(parseFloat(lineHeight) - rootFont * 1.05) < 0.1, 'Shortcut sizing changed')
       }
       const rows = new Map()
       for (const button of shortcuts) {
@@ -61,10 +63,29 @@ async function checkSettings(width, height, url) {
     const canvas = get('mandelbrot-canvas')
     const image = canvas.toDataURL()
     const rect = (id) => get(id).getBoundingClientRect()
+    const actionHeight = rect('resetPosition').height
+    const actionButtons = [...doc.querySelectorAll(
+      '#settings button.btn:not(#save-image, #buddha-regenerate-seed, .slider-reset)',
+    )].filter((button) => button.offsetHeight)
+    assert(actionButtons.length >= 5 &&
+      actionButtons.every((button) => Math.abs(button.getBoundingClientRect().height - actionHeight) < 0.1),
+    'Settings action buttons should match the height of Reset Coordinates')
+    assert(Math.abs(rect('reset').height - rect('buddha-render').height) < 0.1,
+      'Reset All Settings should match the height of Render Buddhabrot')
+    assert(['anim-reset', 'buddha-reset', 'ot-reset', 'reset-buddha-gamma', 'buddha-regenerate-seed']
+      .every((id) => rect(id).height > 0 && rect(id).height < actionHeight),
+    'Reset and seed controls should retain their compact height')
     assert(!scroll.querySelector('hr') && style(navigation).borderTopWidth === '0px' &&
       style(navigation).borderBottomWidth === '0px' &&
       style(doc.querySelector('.settings-status')).borderTopWidth === '0px',
-      'Settings separators should appear only between main sections')
+      'Settings separators should not appear in navigation or status')
+    const resetPanel = get('reset').parentElement
+    const resetBorder = style(resetPanel)
+    const normalBorder = style(get('panel-navigate'))
+    assert(resetBorder.borderTopWidth === normalBorder.borderTopWidth &&
+      resetBorder.borderTopStyle === normalBorder.borderTopStyle &&
+      resetBorder.borderTopColor === normalBorder.borderTopColor,
+    'Reset All Settings should share the section divider style')
     const sectionDividers = [...scroll.querySelectorAll(':scope > section + section')]
     assert(sectionDividers.length === 5 &&
       sectionDividers.every((section) => style(section).borderTopWidth === '1px' &&
@@ -150,8 +171,15 @@ async function checkSettings(width, height, url) {
     function checkFullscreenPlacement() {
       const button = rect('fullscreen')
       const menu = rect('menu-toggle')
-      assert(mobile ? !button.width : button.width > 0 && button.right === menu.right && button.top >= menu.bottom,
-        'Wrong fullscreen placement')
+      const headerBottom = doc.querySelector('.site-header').getBoundingClientRect().bottom
+      const compactGap = parseFloat(style(doc.documentElement).fontSize) * 0.25
+      const settings = get('settings')
+      const rightEdge = settings.classList.contains('hidden') ? rect('mandelbrot').right :
+        rect('settings').left + parseFloat(style(settings).borderLeftWidth)
+      assert(mobile ? !button.width : button.width > 0 && button.right === menu.right &&
+        Math.abs(menu.right - rightEdge) < 0.1 &&
+        Math.abs(menu.top - headerBottom - compactGap) < 0.1 &&
+        Math.abs(button.top - menu.bottom - compactGap) < 0.1, 'Wrong canvas controls placement')
     }
     checkFullscreenPlacement()
     if (mobile) {
@@ -159,6 +187,7 @@ async function checkSettings(width, height, url) {
       frame.contentWindow.focus()
       await waitFor(() => doc.hasFocus(), 'Focus the browser tab before simulating keyboard input')
       const initialHeight = canvas.height
+      const initialDisplayHeight = rect('mandelbrot-canvas').height
       const initialTop = rect('settings').top
       for (const [id, h] of [['max-iterations', 580], ['max-iterations', 420], ['iterationFunction', 420]]) {
         get(id).focus()
@@ -170,8 +199,9 @@ async function checkSettings(width, height, url) {
           const field = rect(id)
           return field.top >= Math.max(0, panel.top) && field.bottom <= Math.min(h, panel.bottom)
         }, 'Focused field outside panel: ' + id)
-        assert(canvas.height === initialHeight && rect('mandelbrot-canvas').height === initialHeight,
-          'Keyboard resized canvas')
+        assert(canvas.height === initialHeight && Math.abs(rect('mandelbrot-canvas').height - initialDisplayHeight) < 0.1,
+          'Keyboard resized canvas: ' + canvas.height + ' / ' + rect('mandelbrot-canvas').height +
+            ' vs ' + initialHeight + ' / ' + initialDisplayHeight)
       }
       // 収納がフォーカス解除から350msを超えても、途中でバッファを消去しない。
       const changes = []
@@ -223,12 +253,16 @@ async function checkSettings(width, height, url) {
     const spacing = reset.top - real.bottom
     const apply = rect('applyCoords')
     const resetAll = rect('reset')
+    const resetPanelRect = resetPanel.getBoundingClientRect()
+    const trapRect = rect('panel-trap')
+    assert(same(resetPanelRect.top, trapRect.bottom) && same(resetPanelRect.left, trapRect.left) &&
+      same(resetPanelRect.right, trapRect.right), 'Reset All Settings divider is not aligned')
     const gaps = [
       doc.querySelector('.settings-common').getBoundingClientRect().bottom - rect('resetPosition').bottom,
       apply.top - rect('coordZoom').bottom,
       rect('animation-panel').top - apply.bottom,
-      resetAll.top - rect('panel-trap').bottom,
-      get('reset').parentElement.getBoundingClientRect().bottom - resetAll.bottom,
+      resetAll.top - resetPanelRect.top - parseFloat(resetBorder.borderTopWidth),
+      resetPanelRect.bottom - resetAll.bottom,
     ]
     assert(spacing >= 6 && gaps.every((gap) => Math.abs(gap - spacing) < 0.1), 'Uneven button spacing')
     // スクロール位置の丸めによる端数を許容する。
@@ -330,17 +364,33 @@ async function checkSettings(width, height, url) {
     const buddhaButton = get('buddha-render')
     const renderLabel = buddhaButton.textContent.trim()
     const isStop = () => buddhaButton.textContent.trim() === (doc.documentElement.lang === 'ja' ? '停止' : 'Stop')
+    const viewGroup = get('canvas-view')
+    const viewOptions = Array.from(viewGroup.querySelectorAll('label'))
+    assert(viewGroup.closest('#panel-buddha') && !get('mandelbrot').querySelector('#canvas-view') &&
+      rect('buddha-render').bottom <= rect('canvas-view-label').top &&
+      viewOptions.length === 2 && viewOptions.every((label) =>
+        label.scrollWidth <= label.clientWidth &&
+        Math.abs(label.getBoundingClientRect().height - rect('buddha-render').height) < 0.1),
+    'Image choices must be visible in Buddhabrot settings without clipping')
     const buttonRect = rect('buddha-render')
     get('buddha-continuous').click()
     buddhaButton.click()
     await waitFor(() => isStop() && get('buddha-toggle').checked, 'Render did not start')
     const stopRect = rect('buddha-render')
-    assert(Math.abs(stopRect.top - buttonRect.top) <= 1 && stopRect.width === buttonRect.width,
+    assert(Math.abs(stopRect.top - buttonRect.top) <= 1 &&
+      stopRect.width === buttonRect.width && stopRect.height === buttonRect.height,
       'Render button moved when it changed to Stop')
     assert(!doc.querySelector('.settings-status button:not(#animation-stop)'), 'A Buddhabrot stop button remains in the status area')
+    const viewStatus = get('canvas-view-status')
+    const liveStatus = get('buddha-view-announcement')
+    assert(!get('settings').contains(liveStatus) && liveStatus.getAttribute('role') === 'status' &&
+      !viewStatus.hasAttribute('role'), 'Drawing announcements must remain available with settings hidden')
+    await waitFor(() => /preview|途中画像/.test(viewStatus.textContent) &&
+      liveStatus.textContent === viewStatus.textContent, 'Missing continuous preview before Stop')
+    assert(get('canvas-view-normal').checked, 'A temporary preview changed the selected view')
     buddhaButton.click()
     await waitFor(() => buddhaButton.textContent.trim() === renderLabel && !get('buddha-toggle').disabled, 'Stop failed')
-    assert(get('buddha-toggle').checked, 'Stopped view was cleared')
+    assert(get('canvas-view-buddhabrot').checked, 'Stopping a visible preview cleared the image')
     get('anim-speed').value = '0.42'
     get('buddhaMode').value = 'antibuddha'
     get('buddha-reset').click()

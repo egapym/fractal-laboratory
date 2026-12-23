@@ -238,6 +238,7 @@ let redraws = 0
 const buttonContext = {
   t: (text) => text,
   buddhaRenderButtonIsStop: false,
+  buddhaRenderRequestGeneration: 0,
   DOM: { buddha: {
     fixedSamples: { checked: true }, continuous: { checked: false },
     regenerateSeed: { addEventListener(event, callback) { callbacks.reseed = callback } },

@@ -11,6 +11,13 @@ async function waitFor(check, message) {
   }
 }
 function toggle(doc, id, checked) {
+  if (id === 'buddha-toggle') {
+    const view = doc.getElementById(checked ? 'canvas-view-buddhabrot' : 'canvas-view-normal')
+    if (view.disabled) throw new Error('The requested canvas view is unavailable')
+    view.click()
+    if (!view.checked) throw new Error('The native radio did not select the requested view')
+    return
+  }
   const input = doc.getElementById(id)
   input.checked = checked
   input.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true }))
@@ -76,9 +83,28 @@ try {
         toggle(linkedDoc, 'buddha-toggle', false)
         await waitFor(() => !view.checked && hasColoredPixels(targetCanvas), `Permalink View OFF left ${julia ? 'Julia' : 'main'} canvas blank`)
         if (cycle === 0) {
-          toggle(linkedDoc, 'buddha-toggle', true)
-          await waitFor(() => view.checked && hasColoredPixels(targetCanvas), 'View ON did not restore Buddhabrot')
+          const render = linkedDoc.getElementById('buddha-render')
+          const idleLabel = render.textContent
+          const buttons = []
+          const observer = new linkedDoc.defaultView.MutationObserver(() => buttons.push(render.textContent))
+          observer.observe(render, { childList: true })
+          try {
+            toggle(linkedDoc, 'buddha-toggle', true)
+            await waitFor(() => view.checked && hasColoredPixels(targetCanvas) &&
+              linkedDoc.getElementById('canvas-view-buddhabrot').checked, 'View ON did not restore Buddhabrot')
+            if (buttons.some(label => label !== idleLabel)) throw new Error('Switching View started a new sampling job')
+          } finally { observer.disconnect() }
         }
+      }
+      if (julia) {
+        toggle(linkedDoc, 'buddha-toggle', true)
+        await waitFor(() => linkedDoc.getElementById('canvas-view-buddhabrot').checked, 'Julia Buddhabrot was not selected')
+        toggle(linkedDoc, 'julia-toggle', false)
+        await waitFor(() => linkedDoc.getElementById('canvas-view-normal').checked &&
+          linkedDoc.getElementById('canvas-view-target').hidden &&
+          !linkedDoc.getElementById('canvas-view-status').textContent.startsWith('Switching') &&
+          hasColoredPixels(linkedDoc.getElementById('mandelbrot-canvas')),
+        'Leaving Julia left the canvas view switcher in a pending state')
       }
       passed.push(`PASS: GPU ${gpu ? 'ON' : 'OFF'}, ${julia ? 'Julia' : 'main'} permalink: View OFF restores colored fractal`)
       result.textContent = passed.join('\n')

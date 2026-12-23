@@ -2346,6 +2346,7 @@ class Offscreen {
       this.offscreen.width * this.scale,
       this.offscreen.height * this.scale,
     )
+    onNormalBuddhabrotSourcePresented(this.canvas)
   }
 
   render(palette, _max_iter, withSmooth, paletteObj = null, rotate = 0) {
@@ -2401,6 +2402,7 @@ class Offscreen {
       )
     }
 
+    onNormalBuddhabrotSourcePresented(this.canvas)
   }
 }
 
@@ -3419,10 +3421,7 @@ const BuddhabrotState = {
 
   lockByFractalChange() {
     this.lockedByFractalChange = true
-    if (DOM.buddha.toggle) {
-      DOM.buddha.toggle.disabled = true
-      DOM.buddha.toggle.checked = false
-    }
+    selectNormalBuddhabrotSource({ keepPreviousImage: true })
   },
 }
 
@@ -3547,17 +3546,6 @@ function syncBuddhaPalettePanel() {
   )
 }
 
-// 起動時はトグルを無効・オフ状態でそろえる
-try {
-  const toggleInit = document.getElementById('buddha-toggle')
-  if (toggleInit) {
-    toggleInit.checked = false
-    toggleInit.disabled = true
-  }
-} catch (e) {
-  ErrorHelpers.warn('Error initializing buddha toggle state:', e)
-}
-
 // buddha-gpu トグルも初期状態をそろえる
 try {
   const bgpuInit = document.getElementById('buddha-gpu')
@@ -3569,141 +3557,200 @@ try {
   ErrorHelpers.warn('Error initializing buddha-gpu toggle state:', e)
 }
 
-// Buddhabrot 表示と通常フラクタル表示の切り替えを結び付ける
-try {
-  const buddhaToggle = document.getElementById('buddha-toggle')
-  if (buddhaToggle) {
-    buddhaToggle.addEventListener('change', async (_e) => {
-      const target = getBuddhabrotTargetSnapshot()
-      const turningBuddhaViewOff = !buddhaToggle.checked
-      if (turningBuddhaViewOff) {
-        // fullscreen 再描画や GPU の bitmap 化は非同期で完了する。View OFF より
-        // 後に古い Buddhabrot がキャンバスへ戻らないよう、先に表示世代を無効化する。
-        buddhaDisplaySuppressed = true
-        buddhaDensityDrawGeneration++
-        buddhaRunnerGeneration++
-        buddhaRenderRequestGeneration++
-        buddhaRenderPending = false
-        buddhaRedrawScheduled = false
-        fullscreenBuddhaRestartGeneration++
-        fullscreenBuddhaResizeRedrawGeneration++
-        if (fullscreenBuddhaResizeRedrawRafId != null) {
-          cancelAnimationFrame(fullscreenBuddhaResizeRedrawRafId)
-          fullscreenBuddhaResizeRedrawRafId = null
-        }
-      }
-      // ビットマップ保存中なら少し待ち、停止済み Buddhabrot の復元を安定させる
-      try {
-        if (!savedBuddhaImageData && savedBuddhaImageDataPromise) {
-          await savedBuddhaImageDataPromise
-        }
-      } catch (_err) {}
-      // 準備済みフレームの破棄中は input と change の間や保存画像の読み込み中に操作が一時的に無効になる。開始時に有効だった View の変更は受け付ける。
-      const lockedByAnimationCleanup = animationLockedControls.get(buddhaToggle) === false &&
-        !preparedAnimation?.busy && !animationUiPending
-      if (buddhaToggle.disabled && !lockedByAnimationCleanup) return
-      if (buddhaToggle.checked) {
-        buddhaDisplaySuppressed = false
-        // フラクタル変更でロックされているときは有効化を許可しない
-        if (buddhaLockedByFractalChange) {
-          buddhaToggle.checked = false
-          buddhaToggle.disabled = true
-          return
-        }
-        // すでに Buddhabrot 表示中なら何もしない
-        if (buddhaActive) return
-        // 停止前の Buddhabrot 画像があれば先に復元する
-        if (savedBuddhaImageData && savedBuddhaImageData.targetKind === target.kind) {
-          try {
-            if (target.kind === 'julia') {
-              clearJuliaOrbitCanvas()
-              if (detailEnabled) _renderDetailIndicator()
-              if (juliaCanvasElement) juliaCanvasElement.style.cursor = ''
-            }
-            restoreSavedImageToCanvas(savedBuddhaImageData, target.canvas)
-            BuddhabrotState.targetKind = target.kind
-            buddhaActive = true
-            buddhaToggle.disabled = false
-            return
-          } catch (err) {
-            ErrorHelpers.warn('Error restoring saved Buddhabrot image:', err)
-            // 復元できなければ下の再開処理へ進む
-          }
-        } else if (savedBuddhaImageData && savedBuddhaImageData.targetKind !== target.kind) {
-          discardSavedBuddhaImageData()
-        }
+// 選んだ表示と、サンプリング中に一時表示する画像を別々に扱う。
+const buddhaViewDisplay = { selected: false, phase: 'idle', kind: 'main', presented: false, request: 0 }
 
-        // 以前の density バッファが残っていれば復元を試す
-        if (buddhaRunner?.densityR && buddhaRunner.densityG && buddhaRunner.densityB) {
-          // まずは軽い確認として、一部サンプルに非ゼロがあるか見る
-          let found = false
-          const dr = buddhaRunner.densityR
-          const step = Math.max(1, Math.floor(dr.length / 1000))
-          for (let i = 0; i < dr.length; i += step) {
-            if (dr[i]) {
-              found = true
-              break
-            }
-          }
-          if (found) {
-            try {
-              buddhaActive = true
-              if (target.kind === 'julia') {
-                clearJuliaOrbitCanvas()
-                if (detailEnabled) _renderDetailIndicator()
-                if (juliaCanvasElement) juliaCanvasElement.style.cursor = ''
-              }
-              // トグルは使える状態に戻す
-              buddhaToggle.disabled = false
-              // 保存済み density バッファを描画する
-              const palNow = buddhaRunner.palette || buildPaletteFromId(document.getElementById('buddha-palette').value)
-              drawBuddhaDensityChannels(
-                buddhaRunner.densityR,
-                buddhaRunner.densityG,
-                buddhaRunner.densityB,
-                buddhaRunner.width,
-                buddhaRunner.height,
-                palNow,
-                buddhaRunner.brightness,
-                buddhaRunner.gamma,
-              )
-              return
-            } catch (err) {
-              console.warn('Error restoring previous Buddhabrot display:', err?.message ? err.message : err)
-              // だめなら新規描画へ進む
-            }
-          }
-        }
-        // 復元できる density がなければ新しく描画を始める
-        try {
-          startBuddhaRender()
-        } catch (err) {
-          console.warn('Error starting Buddhabrot from toggle:', err?.message ? err.message : err)
-          buddhaToggle.checked = false
-        }
-      } else {
-        // View OFF は保存済みの通常フラクタル画像を復元しない。fullscreen 前の
-        // 小さい ImageData を戻すと下端が未更新になり、Buddhabrot の旧フレームが
-        // 帯として残るため、現在の canvas サイズで通常フラクタルを必ず描画する。
-        if (buddhaActive || buddhaPreservedDisplay || savedBuddhaImageData) {
-          // Stop 後の保持表示だけ残っている場合もある
-          if (buddhaActive) stopBuddhaPreserveDisplay()
-          try {
-            const displayTargetKind = BuddhabrotState.targetKind || target.kind
-            // 移動直後の通常描画用オフスクリーンには移動前の画像が残る。古い画素を表示せずパレットデータだけを更新する。
-            fractal.initPallete(false)
-            redrawBuddhabrotSourceView(displayTargetKind)
-          } catch (e) {
-            ErrorHelpers.warn('Error redrawing fractal image after turning off Buddha:', e)
-            redrawBuddhabrotSourceView(BuddhabrotState.targetKind || target.kind)
-          }
-        }
-      }
-    })
+function syncBuddhabrotViewUi() {
+  const { selected, phase } = buddhaViewDisplay
+  const group = document.getElementById('canvas-view')
+  const normal = document.getElementById('canvas-view-normal')
+  const buddha = document.getElementById('canvas-view-buddhabrot')
+  const status = document.getElementById('canvas-view-status')
+  const locked = animationControlsLocked
+  const busy = phase === 'rendering' || phase === 'preview' || phase === 'finishing'
+  // 復元待ちの選択と、共有リンクに入れる確定表示は別にする。
+  const requestedBuddha = selected || phase === 'buddha-pending'
+  normal.checked = !requestedBuddha
+  buddha.checked = requestedBuddha
+  // 描画中は別の表示を選べないが、選択済みのラジオはフォーカス可能なままにする。
+  normal.disabled = locked || (requestedBuddha && (busy || DOM.buddha.toggle.disabled))
+  buddha.disabled = locked || (!requestedBuddha && (busy || DOM.buddha.toggle.disabled))
+  document.getElementById('canvas-view-target').hidden = !juliaState.active
+  const describedBy = juliaState.active ? 'canvas-view-target canvas-view-status' : 'canvas-view-status'
+  if (group.getAttribute('aria-describedby') !== describedBy) group.setAttribute('aria-describedby', describedBy)
+  const message =
+    locked ? t('View switching is unavailable during animation.') :
+    phase === 'rendering' ? t('Rendering Buddhabrot. Stop to switch views.') :
+    phase === 'preview' ? t('Showing a Buddhabrot preview. Stop to switch views.') :
+    phase === 'finishing' ? t('Showing the completed Buddhabrot image…') :
+    phase === 'normal-pending' ? t('Switching to the normal image…') :
+    phase === 'buddha-pending' ? t('Switching to the Buddhabrot image…') :
+    phase === 'failed' ? t('Could not display the Buddhabrot image. Use Render to try again.') :
+    selected ? t('Showing Buddhabrot.') :
+    !buddha.disabled ? t('Showing the normal image.') :
+    t('Choose Render Buddhabrot to make this view available.')
+  if (status.textContent !== message) {
+    status.textContent = message
+    // 設定を閉じても描画状態を伝え、設定表示中にも同じ通知を二重に読ませない。
+    if (!EMBEDDED_MODE) document.getElementById('buddha-view-announcement').textContent = message
   }
-} catch (e) {
-  ErrorHelpers.warn('Error wiring buddha-toggle handler:', e)
 }
+
+function selectNormalBuddhabrotSource({ keepPreviousImage = false, disableBuddha = true } = {}) {
+  const state = buddhaViewDisplay
+  if (keepPreviousImage && (state.selected || state.presented)) {
+    state.kind = juliaState.active ? 'julia' : 'main'
+    state.phase = 'normal-pending'
+  } else if (state.phase !== 'normal-pending') state.phase = 'idle'
+  state.selected = false
+  state.presented = false
+  DOM.buddha.toggle.checked = false
+  DOM.buddha.toggle.disabled = disableBuddha
+  syncBuddhabrotViewUi()
+}
+
+function onNormalBuddhabrotSourcePresented(canvas) {
+  if (buddhaViewDisplay.phase !== 'normal-pending' || getBuddhabrotDisplayCanvas(buddhaViewDisplay.kind) !== canvas) return
+  buddhaViewDisplay.phase = 'idle'
+  syncBuddhabrotViewUi()
+}
+
+function onBuddhabrotImagePresented(kind) {
+  const state = buddhaViewDisplay
+  if (kind !== state.kind) return
+  state.presented = true
+  if (state.phase === 'rendering') {
+    state.phase = 'preview'
+    syncBuddhabrotViewUi()
+  } else if (state.phase === 'finishing' || state.phase === 'buddha-pending') {
+    state.selected = true
+    state.phase = 'idle'
+    DOM.buddha.toggle.checked = true
+    DOM.buddha.toggle.disabled = false
+    syncBuddhabrotViewUi()
+    updatePermalink()
+  }
+}
+
+function showBuddhabrotViewError() {
+  const state = buddhaViewDisplay
+  if (!state.presented) {
+    buddhaActive = false
+    buddhaPreservedDisplay = false
+    selectNormalBuddhabrotSource()
+  } else {
+    state.selected = true
+    DOM.buddha.toggle.checked = true
+    DOM.buddha.toggle.disabled = false
+  }
+  state.phase = 'failed'
+  syncBuddhabrotViewUi()
+  updatePermalink()
+}
+
+// 保存結果を切り替えるだけ。新しい標本の計算は描画・停止ボタンと既存の再描画経路に任せる。
+async function changeBuddhabrotView(showBuddha) {
+  const state = buddhaViewDisplay
+  const toggle = DOM.buddha.toggle
+  const unlockedByAnimationCleanup = animationLockedControls.get(toggle) === false &&
+    !preparedAnimation?.busy && !animationUiPending
+  if ((toggle.disabled && !unlockedByAnimationCleanup) || (showBuddha && buddhaLockedByFractalChange)) {
+    toggle.checked = state.selected
+    syncBuddhabrotViewUi()
+    return
+  }
+  const target = getBuddhabrotTargetSnapshot()
+  const request = ++state.request
+  toggle.checked = showBuddha
+  if (!showBuddha) {
+    // 通常描画へ戻した後の古い GPU / Worker の結果を描かない。
+    buddhaDisplaySuppressed = true
+    buddhaDensityDrawGeneration++
+    buddhaRunnerGeneration++
+    buddhaRenderRequestGeneration++
+    buddhaRenderPending = false
+    buddhaRedrawScheduled = false
+    fullscreenBuddhaRestartGeneration++
+    fullscreenBuddhaResizeRedrawGeneration++
+    if (fullscreenBuddhaResizeRedrawRafId != null) {
+      cancelAnimationFrame(fullscreenBuddhaResizeRedrawRafId)
+      fullscreenBuddhaResizeRedrawRafId = null
+    }
+  }
+  const renderRequest = buddhaRenderRequestGeneration
+  try {
+    if (!savedBuddhaImageData && savedBuddhaImageDataPromise) await savedBuddhaImageDataPromise
+  } catch (_error) { /* 密度が残っていれば下で描き直す。 */ }
+  if (request !== state.request || renderRequest !== buddhaRenderRequestGeneration) return
+
+  if (!showBuddha) {
+    const needsRedraw = buddhaActive || buddhaPreservedDisplay || savedBuddhaImageData
+    if (needsRedraw) {
+      const kind = BuddhabrotState.targetKind || target.kind
+      if (buddhaActive) stopBuddhaPreserveDisplay()
+      selectNormalBuddhabrotSource({ keepPreviousImage: true, disableBuddha: false })
+      invalidateAnimation()
+      fractal.initPallete(false)
+      redrawBuddhabrotSourceView(kind)
+    } else {
+      selectNormalBuddhabrotSource()
+    }
+    updatePermalink()
+    return
+  }
+
+  const hasSavedFrame = savedBuddhaImageData?.targetKind === target.kind
+  const hasDensity = BuddhabrotState.targetKind === target.kind && buddhaRunner?.densityR?.length
+  if (!hasSavedFrame && !hasDensity) {
+    selectNormalBuddhabrotSource()
+    return
+  }
+  state.kind = target.kind
+  state.phase = 'buddha-pending'
+  buddhaDisplaySuppressed = false
+  invalidateAnimation()
+  if (target.kind === 'julia') cancelActiveJuliaRender()
+  else cancelActiveMainRender()
+  syncBuddhabrotViewUi()
+  if (hasSavedFrame) {
+    try {
+      if (target.kind === 'julia') {
+        clearJuliaOrbitCanvas()
+        if (detailEnabled) _renderDetailIndicator()
+        juliaCanvasElement.style.cursor = ''
+      }
+      restoreSavedImageToCanvas(savedBuddhaImageData, target.canvas)
+      BuddhabrotState.targetKind = target.kind
+      buddhaActive = true
+      onBuddhabrotImagePresented(target.kind)
+      return
+    } catch (error) {
+      console.warn('Error restoring saved Buddhabrot image:', error)
+      discardSavedBuddhaImageData()
+    }
+  }
+
+  if (hasDensity) {
+    buddhaActive = true
+    drawBuddhaDensityChannels(
+      buddhaRunner.densityR, buddhaRunner.densityG, buddhaRunner.densityB,
+      buddhaRunner.width, buddhaRunner.height, buddhaRunner.palette, buddhaRunner.brightness, buddhaRunner.gamma,
+    )
+    return
+  }
+
+  // キャッシュを使えない場合も勝手に描画を始めない。
+  selectNormalBuddhabrotSource()
+}
+
+document.getElementById('canvas-view-normal').addEventListener('change', (event) => {
+  if (event.target.checked) void changeBuddhabrotView(false)
+})
+document.getElementById('canvas-view-buddhabrot').addEventListener('change', (event) => {
+  if (event.target.checked) void changeBuddhabrotView(true)
+})
+// 旧来の内部フックからも同じ表示切替だけを行う。
+DOM.buddha.toggle.addEventListener('change', () => { void changeBuddhabrotView(DOM.buddha.toggle.checked) })
 
 // Buddhabrot の GPU 利用設定トグルを接続する
 const buddhaGpuToggle = document.getElementById('buddha-gpu')
@@ -3996,6 +4043,7 @@ function activateRealtimeBuddhaNavigation(drag) {
   buddhaPreservedDisplay = false
   DOM.buddha.toggle.checked = true
   DOM.buddha.toggle.disabled = !!DOM.buddha.continuous?.checked
+  syncBuddhabrotViewUi()
 }
 
 function requestRealtimeBuddhaFrame(drag) {
@@ -4159,11 +4207,7 @@ function hasJuliaBuddhabrotState() {
 
 function lockBuddhabrotViewToggle() {
   buddhaLockedByFractalChange = true
-  const toggle = DOM.buddha.toggle || document.getElementById('buddha-toggle')
-  if (toggle) {
-    toggle.checked = false
-    toggle.disabled = true
-  }
+  selectNormalBuddhabrotSource({ keepPreviousImage: true })
 }
 
 function invalidateJuliaBuddhabrotView({ clearVisible = false } = {}) {
@@ -4433,11 +4477,13 @@ async function startBuddhaRender({
 
   // 新しい Buddhabrot が完成するまでは View 表示を切り替えられないようにする。
   // 既に同じ対象で表示中なら、OFF に戻さず表示状態のまま固定する。
-  const viewToggle = DOM.buddha.toggle || document.getElementById('buddha-toggle')
-  if (viewToggle) {
-    viewToggle.checked = targetWasShowingBuddha
-    viewToggle.disabled = !animationFrameParams
-  }
+  const viewToggle = DOM.buddha.toggle
+  buddhaViewDisplay.kind = target.kind
+  buddhaViewDisplay.phase = 'rendering'
+  buddhaViewDisplay.presented = buddhaViewDisplay.selected && targetWasShowingBuddha
+  viewToggle.checked = targetWasShowingBuddha
+  viewToggle.disabled = !animationFrameParams
+  syncBuddhabrotViewUi()
 
   // 通常フラクタル描画が進行中なら止め、Buddhabrot に計算資源を譲る
   try {
@@ -4515,8 +4561,6 @@ async function startBuddhaRender({
     if (juliaCanvasElement) juliaCanvasElement.style.cursor = ''
   }
 
-  // 開始前に対象キャンバス上の描画を整理する
-  const ctx = targetCanvas.getContext('2d')
   // 後で戻せるよう、通常フラクタル側の画像を必要時だけ保存する
   if (!wasBuddhaActive && captureFractalImage) {
     try {
@@ -4576,12 +4620,7 @@ async function startBuddhaRender({
   }
   if (abortIfBuddhaRenderCanceled()) return
 
-  if (!targetWasShowingBuddha) {
-    ctx.save()
-    ctx.fillStyle = 'black'
-    ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height)
-    ctx.restore()
-  }
+  // 新しい画像が届くまで直前のキャンバスを保持する。黒い計算結果も到着後に表示する。
 
   // 必要なら runner を作る。
   // ただし GPU runner が残っていて GPU トグルが OFF なら停止し、CPU runner を作り直す。
@@ -4704,7 +4743,15 @@ async function startBuddhaRender({
           } catch (e) {
             console.warn('Error finishing progress after buddha complete:', e?.message ? e.message : e)
           }
-          // 最終描画
+          if (result.error) {
+            showBuddhabrotViewError()
+            return
+          }
+          if (!(result.aborted && buddhaViewDisplay.selected)) {
+            buddhaViewDisplay.phase = 'finishing'
+            syncBuddhabrotViewUi()
+          }
+          // 画像がキャンバスに届くまでプレビューと確定表示を区別する。
           try {
             drawBuddhaDensityChannels(
               buddhaRunner.densityR,
@@ -4719,18 +4766,12 @@ async function startBuddhaRender({
           } catch (e) {
             console.warn('Error drawing final buddha density on complete:', e?.message ? e.message : e)
           }
-          // 描画完了後に Buddha view トグルを有効化する
-          const toggle = document.getElementById('buddha-toggle')
-          if (toggle) {
-            toggle.disabled = false
-            toggle.checked = true
-          }
-          updatePermalink()
           // 通常フラクタルへ戻せるよう、savedFractalImageData は保持したままにする
 
           // 途中停止後は古い画像を掴んでいることがあるため、ここで取り直しておく
           if (buddhaPreservedDisplay) {
             requestAnimationFrame(() => {
+              if (buddhaRunnerGeneration !== runnerGeneration || buddhaDisplaySuppressed) return
               try {
                 const displayCanvas = getBuddhabrotDisplayCanvas(BuddhabrotState.targetKind)
                 const captureTargetKind = BuddhabrotState.targetKind
@@ -4902,14 +4943,7 @@ function stopAndClearBuddha(suppressToggleChange = false, { preserveCanvas = fal
 
   // 停止時のトグル状態を整える
   // 明示的に抑止されていない場合だけトグル更新を行う。
-  if (!suppressToggleChange) {
-    const toggle = document.getElementById('buddha-toggle')
-    if (toggle) {
-      // 無効状態で ON に見えないよう、先に OFF にしておく
-      toggle.checked = false
-      toggle.disabled = true
-    }
-  }
+  if (!suppressToggleChange) selectNormalBuddhabrotSource({ keepPreviousImage: preserveCanvas })
 
   // 進捗が積み上がらないようリセットする
   try {
@@ -5076,7 +5110,8 @@ function stopBuddhaPreserveDisplay() {
 const cpuBuddhaColorMaps = new WeakMap()
 
 function drawBuddhaDensityChannels(
-  rBuf, gBuf, bBuf, width, height, _pal, brightness = BUDDHA_DEFAULT_BRIGHTNESS, gamma = BUDDHA_DEFAULT_GAMMA, synchronous = false, presentedChunks,
+  rBuf, gBuf, bBuf, width, height, _pal, brightness = BUDDHA_DEFAULT_BRIGHTNESS, gamma = BUDDHA_DEFAULT_GAMMA,
+  synchronous = false, presentedChunks, preserveEmpty = false,
 ) {
   if (buddhaDisplaySuppressed) return
   // Buddhabrot が非アクティブなら早めに抜ける
@@ -5121,6 +5156,8 @@ function drawBuddhaDensityChannels(
     }
   }
   if (max === 0) {
+    // サイズ変更だけで、次の結果がまだないキャンバスを黒く塗り直さない。
+    if (preserveEmpty) return
     // Preset-04 の黒 band だけが選ばれた場合も、前回の画像を残さず今回の
     // 計算結果として黒いキャンバスへ更新する。drawGeneration はこの関数の
     // 先頭で更新済みなので、古い非同期 bitmap の後着も抑止される。
@@ -5134,6 +5171,7 @@ function drawBuddhaDensityChannels(
       lastHighResBuddhaBitmap.close()
     }
     lastHighResBuddhaBitmap = null
+    onBuddhabrotImagePresented(displayTargetKind)
     return
   }
 
@@ -5180,9 +5218,14 @@ function drawBuddhaDensityChannels(
 	          const dy = Math.round((displayCanvas.height - drawH) / 2)
 	          mainCtx.drawImage(bitmap, 0, 0, width, height, dx, dy, drawW, drawH)
 	          mainCtx.restore()
+	          onBuddhabrotImagePresented(displayTargetKind)
 	        } catch (err) {
           console.warn('Error drawing bitmap from colorMapDensity:', err?.message ? err.message : err)
         }
+      }).catch(error => {
+        if (drawGeneration !== buddhaDensityDrawGeneration) return
+        console.warn('Buddhabrot GPU coloring failed; using CPU coloring:', error)
+        drawBuddhaDensityChannels(rBuf, gBuf, bBuf, width, height, _pal, brightness, gamma, true)
       })
     }
   } catch (e) {
@@ -5222,6 +5265,7 @@ function drawBuddhaDensityChannels(
         mainCtx.clearRect(0, 0, dstW, dstH)
         mainCtx.imageSmoothingEnabled = true
         mainCtx.drawImage(source, 0, 0, srcW, srcH, dx, dy, drawW, drawH)
+        onBuddhabrotImagePresented(displayTargetKind)
       } finally {
         mainCtx.restore()
       }
@@ -5454,7 +5498,7 @@ function updateAnimationUi() {
     for (const control of document.querySelectorAll(
       '#settings input, #settings select, #settings button, #settings textarea, #fullscreen',
     )) {
-      if (exceptions.has(control.id) || control.closest('.settings-jumps')) continue
+      if (exceptions.has(control.id) || control.closest('.settings-jumps, #canvas-view')) continue
       if (!animationLockedControls.has(control)) animationLockedControls.set(control, control.disabled)
       control.disabled = true
     }
@@ -5463,6 +5507,7 @@ function updateAnimationUi() {
     for (const [control, disabled] of animationLockedControls) control.disabled = disabled
     animationLockedControls.clear()
   }
+  syncBuddhabrotViewUi()
   const reason = animationUnavailableReason()
   const adjustmentError = animationAdjustmentError()
   document.getElementById('anim-auto-adjust').closest('.form-check').classList.toggle('d-none', isBuddhabrotAnimation())
@@ -5646,6 +5691,11 @@ async function playAnimation() {
       BuddhabrotState.targetKind = 'main'
       buddhaPreservedDisplay = true
       DOM.buddha.toggle.checked = true
+      buddhaViewDisplay.selected = true
+      buddhaViewDisplay.presented = true
+      buddhaViewDisplay.kind = 'main'
+      buddhaViewDisplay.phase = 'idle'
+      syncBuddhabrotViewUi()
       // 完了・停止後に他の操作と一緒にロックを解除する。通常描画の処理は再生前に View を一時無効にした際にクリア済み。
       animationLockedControls.set(DOM.buddha.toggle, false)
       savedBuddhaImageData = {
@@ -5720,7 +5770,7 @@ function initAnimationControls() {
           !allowed &&
           (target.closest?.('canvas, .canvas-wrap') ||
             (!['wheel', 'touchstart', 'touchmove', 'pointermove', 'mousemove'].includes(type) &&
-              target.closest?.('#settings, #fullscreen')))
+              target.closest?.('#settings')))
         ) {
           event.preventDefault()
           event.stopImmediatePropagation()
@@ -5729,6 +5779,7 @@ function initAnimationControls() {
         if (
           (type === 'input' || type === 'change') &&
           !target.id?.startsWith('anim-') &&
+          !target.closest?.('#canvas-view') && target.id !== 'buddha-toggle' &&
           !['coordX', 'coordY', 'coordZoom'].includes(target.id) &&
           (!target.closest?.('#buddhabrot-section') || isBuddhabrotAnimation())
         ) {
@@ -5739,7 +5790,9 @@ function initAnimationControls() {
       { capture: true, passive: false },
     )
   }
-  document.getElementById('buddhabrot-section').addEventListener('change', () => {
+  document.getElementById('buddhabrot-section').addEventListener('change', (event) => {
+    // 表示の切替自身が更新を行う。画像取得待ちの切替を設定変更として中断しない。
+    if (event.target.closest('#canvas-view') || event.target === DOM.buddha.toggle) return
     invalidateAnimation()
     queueMicrotask(updateAnimationUi)
   })
@@ -6587,11 +6640,7 @@ function stopRenderingForJuliaToggleDuringBuddhabrot() {
   } else {
     finishBuddhabrotProgress(BuddhabrotState.targetKind, { showRenderTime: false })
     hideInactiveBuddhabrotProgress(BuddhabrotState.targetKind)
-    const toggle = DOM.buddha.toggle || document.getElementById('buddha-toggle')
-    if (toggle) {
-      toggle.checked = false
-      toggle.disabled = true
-    }
+    selectNormalBuddhabrotSource({ keepPreviousImage: true })
   }
 
   return true
@@ -6922,11 +6971,7 @@ function zoomWithFactor(factor, cooldown, options = {}) {
     if (!buddhaOnJuliaView) {
       buddhaLockedByFractalChange = true
       buddhaPreservedDisplay = false
-      const t = document.getElementById('buddha-toggle')
-      if (t) {
-        t.checked = false
-        t.disabled = true
-      }
+      selectNormalBuddhabrotSource({ keepPreviousImage: true })
     }
     // main 側を動かすと、元の Julia スナップショットは古くなる。
     savedFractalImageData = null
@@ -7249,11 +7294,7 @@ function applyCoordinates() {
     stopBuddhaForFractalRedraw()
     // 明示的に表示を変えたので、Buddha トグルをロックして無効化する
     buddhaLockedByFractalChange = true
-    const t = document.getElementById('buddha-toggle')
-    if (t) {
-      t.checked = false
-      t.disabled = true
-    }
+    selectNormalBuddhabrotSource({ keepPreviousImage: true })
     // 表示が変わるので保存済み画像を無効化する
     savedFractalImageData = null
 
@@ -8196,11 +8237,7 @@ function onMouseMove(evt) {
     if (!buddhaOnJuliaView) {
       buddhaLockedByFractalChange = true
       buddhaPreservedDisplay = false
-      const t = document.getElementById('buddha-toggle')
-      if (t) {
-        t.checked = false
-        t.disabled = true
-      }
+      selectNormalBuddhabrotSource({ keepPreviousImage: true })
     }
     // 表示を動かしたので保存済み画像を無効化する
     savedFractalImageData = null
@@ -8840,7 +8877,11 @@ function onResize(entries) {
   }
   lastKnownDevicePixelRatio = getWindowDevicePixelRatio()
   updateFullResToggleAvailability()
-  return resizeToCanvasSize()
+  // 設定欄の開閉などで解像度が変わっても、次の結果まで表示中の画像を残す。
+  return resizeToCanvasSize({
+    preservePixels: true,
+    keepStoppedBuddha: buddhaPreservedDisplay && !buddhaActive && !buddhaRenderPending && BuddhabrotState.isViewEnabled(),
+  })
 }
 
 function refreshDevicePixelBoxSize() {
@@ -8868,6 +8909,19 @@ function updateCanvasResolutionUi(width, height, scale) {
   if (canvasSizeReduce.textContent !== text) canvasSizeReduce.textContent = text
   canvasSizeReduce.value = String(recommended)
   canvasSizeWarning.hidden = false
+}
+
+function refitBuddhabrotDensity(preserveEmpty) {
+  const runner = buddhaRunner
+  if (!runner?.densityR?.length) return
+  try {
+    const pal = runner.palette || buildPaletteFromId(DOM.buddha.palette.value)
+    // 描画済みの密度を新しい寸法に合わせる。サンプリングは開始しない。
+    drawBuddhaDensityChannels(runner.densityR, runner.densityG, runner.densityB,
+      runner.width, runner.height, pal, runner.brightness, runner.gamma, false, undefined, preserveEmpty)
+  } catch (e) {
+    console.warn('Error fitting Buddhabrot density after resize:', e?.message ? e.message : e)
+  }
 }
 
 function resizeToCanvasSize({ preservePixels = false, keepStoppedBuddha = false, enteringJulia = false, leavingJulia = false } = {}) {
@@ -8918,6 +8972,8 @@ function resizeToCanvasSize({ preservePixels = false, keepStoppedBuddha = false,
       updateCanvasResolutionUi(juliaBufferWidth, juliaBufferHeight, scale)
       showZoomFactor()
       const canvasSizeChanged = mainCanvasChanged || mainRendererSizeChanged || juliaCanvasChanged
+      if (preservePixels && juliaCanvasChanged && BuddhabrotState.targetKind === 'julia' &&
+        (buddhaActive || keepStoppedBuddha)) refitBuddhabrotDensity(true)
       if (canvasSizeChanged && !keepStoppedBuddha) redraw()
       else if (keepStoppedBuddha && (mainCanvasChanged || mainRendererSizeChanged)) fractal.render()
       return canvasSizeChanged
@@ -9054,7 +9110,8 @@ function resizeToCanvasSize({ preservePixels = false, keepStoppedBuddha = false,
 
   if (mainCanvasChanged) resizeTmpCanvas()
   if (keepStoppedBuddha) {
-    // Stop した画像は転写済み。縮小だけで通常描画やサンプリングを再開しない。
+    // 停止時の密度から元の縦横比で描き、開閉を繰り返しても再拡大でぼかさない。
+    if (preservePixels && mainCanvasChanged) refitBuddhabrotDensity(true)
     showZoomFactor()
     return mainCanvasChanged
   }
@@ -9071,22 +9128,7 @@ function resizeToCanvasSize({ preservePixels = false, keepStoppedBuddha = false,
     // サイズが変わらない通常の resize 通知では、進行中の density を維持する。
     // runner 内部バッファのサイズは変えず、既存 density を描き直して
     // アスペクト比を保ったままキャンバスへ合わせる。
-    try {
-      const pal = buddhaRunner.palette || buildPaletteFromId(document.getElementById('buddha-palette')?.value)
-      drawBuddhaDensityChannels(
-        buddhaRunner.densityR,
-        buddhaRunner.densityG,
-        buddhaRunner.densityB,
-        // 元の内部バッファサイズをそのまま使う
-        buddhaRunner.width,
-        buddhaRunner.height,
-        pal,
-        buddhaRunner.brightness,
-        buddhaRunner.gamma,
-      )
-    } catch (e) {
-      console.warn('Error drawing buddha density in resizeToCanvasSize():', e?.message ? e.message : e)
-    }
+    refitBuddhabrotDensity(preservePixels)
     // UI 表示だけ更新し、重い再描画は起こさない
     showZoomFactor()
     return mainCanvasChanged
@@ -9657,11 +9699,7 @@ function initListeners() {
           invalidateJuliaBuddhabrotView({ clearVisible: true })
           buddhaLockedByFractalChange = true
           buddhaPreservedDisplay = false
-          const toggle = document.getElementById('buddha-toggle')
-          if (toggle) {
-            toggle.checked = false
-            toggle.disabled = true
-          }
+          selectNormalBuddhabrotSource({ keepPreviousImage: true })
           savedFractalImageData = null
         }
 
@@ -9826,11 +9864,7 @@ function initListeners() {
     // ユーザーが再開するまで再有効化されないようにする。
     try {
       buddhaLockedByFractalChange = true
-      const toggle = document.getElementById('buddha-toggle')
-      if (toggle) {
-        toggle.checked = false
-        toggle.disabled = true
-      }
+      selectNormalBuddhabrotSource({ keepPreviousImage: true })
     } catch (e) {
       console.warn('Error locking buddha toggle on fractalType change:', e?.message ? e.message : e)
     }
@@ -10243,18 +10277,29 @@ function initListeners() {
   DOM.buddha.render.addEventListener('click', async () => {
     if (buddhaRenderButtonIsStop) {
       if (!buddhaActive || !(buddhaRunner?.running || realtimeBuddhaDrag)) return
-      stopBuddhaPreserveDisplay()
+      const kind = BuddhabrotState.targetKind
+      if (buddhaViewDisplay.presented || buddhaViewDisplay.selected || realtimeBuddhaDrag?.changed) {
+        stopBuddhaPreserveDisplay()
+        buddhaViewDisplay.phase = 'finishing'
+        onBuddhabrotImagePresented(kind)
+      } else {
+        stopAndClearBuddha(false, { preserveCanvas: true })
+        redrawBuddhabrotSourceView(kind)
+      }
       buddhaContinuousStopped = !!DOM.buddha.continuous?.checked
       syncBuddhaFixedSamplesUi()
-      // 停止後も描画済みの画像を表示し続ける。
-      DOM.buddha.toggle.disabled = false
-      DOM.buddha.toggle.checked = true
       return
     }
+    const rendering = startBuddhaRender()
+    const generation = buddhaRenderRequestGeneration
     try {
-      await startBuddhaRender()
+      await rendering
     } catch (e) {
-      buddhaRenderPending = false
+      if (generation === buddhaRenderRequestGeneration) {
+        buddhaRenderPending = false
+        setBuddhabrotRenderButton(false)
+        showBuddhabrotViewError()
+      }
       console.warn('Error handling buddha-render button click:', e)
     }
   })
@@ -10517,6 +10562,9 @@ function initListeners() {
         const nextJuliaActive = e.target.checked
         const stoppedBuddhabrotRendering = stopRenderingForJuliaToggleDuringBuddhabrot()
         juliaState.active = nextJuliaActive
+        if (buddhaViewDisplay.phase === 'normal-pending') {
+          buddhaViewDisplay.kind = nextJuliaActive ? 'julia' : 'main'
+        }
         document.getElementById('julia-components-wrap').hidden = !nextJuliaActive
         const mandelbrotDiv = document.getElementById('mandelbrot')
         const juliaSection = document.getElementById('julia-section')
@@ -10860,7 +10908,7 @@ function updatePermalink() {
     juliaView: juliaState.renderer ? {
       center: juliaState.renderer.center, zoom: juliaState.renderer.zoom,
     } : null,
-    buddhaView: BuddhabrotState.isViewEnabled(),
+    buddhaView: buddhaViewDisplay.selected,
     customColors: Object.fromEntries(Object.entries(customPaletteEditors).map(([id, editor]) => [id, editor.read()])),
   }
 
@@ -10951,6 +10999,7 @@ function showJuliaPreview() {
     previewWrap.removeAttribute('hidden')
     if (previewWrap.parentElement.matches('.settings-body')) previewWrap.parentElement.scrollTop = 0
   }
+  syncBuddhabrotViewUi()
 }
 
 function hideJuliaPreview() {
@@ -10974,6 +11023,7 @@ function hideJuliaPreview() {
     mbWrap.style.flex = ''
   }
   if (previewWrap) previewWrap.setAttribute('hidden', '')
+  syncBuddhabrotViewUi()
 }
 
 function drawDetailsForExport(ctx, popup, rect) {
@@ -11193,7 +11243,8 @@ async function init() {
     if (event.target.closest?.('button:not(.settings-jumps button)')) setTimeout(updatePermalink, 0)
   })
   for (const type of ['input', 'change']) document.addEventListener(type, (event) => {
-    if (event.target.matches?.('input, select') && !event.target.readOnly) updatePermalink()
+    if (event.target.matches?.('input, select') && !event.target.readOnly &&
+      !event.target.closest('#canvas-view') && event.target.id !== 'buddha-toggle') updatePermalink()
   })
 
   let restoredParams
@@ -11221,6 +11272,7 @@ async function init() {
   enforceMainGpuState(fractal.fractalType)
   fractal.useGpu = DOM.gpuToggle.checked
   fractal.supersampling = Number(DOM.supersamplingToggle.value)
+  syncBuddhabrotViewUi()
   await redraw()
   // redraw() は Worker/GPU の処理を予約して戻る。初期描画が完了する前の画像を View OFF 用に保存しない。
   if (restoredParams?.buddhaView) {

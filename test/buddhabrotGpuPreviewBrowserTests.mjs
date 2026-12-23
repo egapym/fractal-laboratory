@@ -141,6 +141,9 @@ async function checkAppDisplay() {
       control.value = value
       control.dispatchEvent(new frame.contentWindow.Event('input', { bubbles: true }))
     }
+    doc.getElementById('canvas-view-normal').click()
+    await waitFor(() => !view.checked && doc.getElementById('canvas-view-status').textContent.includes('normal image.'),
+      'Could not return to the ordinary image before stepped playback')
     input('buddha-iterations', '64')
     const batch = doc.getElementById('buddha-point-batch-size')
     const resetBatch = doc.getElementById('reset-buddha-point-batch-size')
@@ -155,9 +158,13 @@ async function checkAppDisplay() {
     await waitFor(() => draws >= 3, 'Canvas did not show several GPU trajectory steps')
     assert(view.disabled && doc.getElementById('render-backend').textContent === 'WebGPU',
       'Stepped UI completed without playback or used CPU')
+    assert(doc.getElementById('canvas-view-normal').checked &&
+      doc.getElementById('canvas-view-buddhabrot').disabled &&
+      doc.getElementById('canvas-view-status').textContent.includes('preview'),
+    'A temporary preview was selected as the saved display')
     renderButton.click()
-    await waitFor(() => view.checked && !view.disabled && renderButton.textContent === renderLabel,
-      'Stop did not restore controls after stepped playback')
+    await waitFor(() => view.checked && !view.disabled && doc.getElementById('canvas-view-buddhabrot').checked &&
+      renderButton.textContent === renderLabel, 'Stop did not restore controls after stepped playback')
     resetSlowdown.click()
     resetBatch.click()
     assert(toggle.checked && doc.getElementById('buddha-draw-speed').value === '0' &&

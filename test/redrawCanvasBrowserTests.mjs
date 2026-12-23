@@ -87,6 +87,40 @@ try {
     const row = target.getContext('2d').getImageData(0, 0, target.width, 1).data
     return row.some((value, index) => index % 4 !== 3 && value > 0)
   }
+  async function checkSettingsResize(target, label, rapid = false) {
+    const toggle = doc.getElementById('menu-toggle')
+    const originalWidth = target.width
+    const beginHidden = toggle.getAttribute('aria-expanded') === 'false'
+    let resized = false
+    let blank = false
+    const check = () => {
+      resized ||= target.width !== originalWidth
+      blank ||= !hasColor(target)
+    }
+    const observer = new win.MutationObserver(check)
+    observer.observe(target, { attributes: true, attributeFilter: ['width', 'height'] })
+    try {
+      for (let i = 0; i < 12; i++) {
+        if (i === 0 || (rapid && [2, 4, 6, 8].includes(i))) toggle.click()
+        await new Promise((resolve) => win.requestAnimationFrame(resolve))
+        check()
+      }
+      await waitFor(() => resized && target.width === Math.round(target.getBoundingClientRect().width),
+        label + ': backing buffer did not follow the layout')
+      if (blank || !hasColor(target) ||
+        (toggle.getAttribute('aria-expanded') === 'false') === beginHidden) {
+        throw new Error(label + ': settings switch exposed an empty canvas or did not complete')
+      }
+    } finally {
+      observer.disconnect()
+    }
+  }
+
+  // 実際の設定開閉で、幅の変更直後とブラウザーが描画する各フレームを検査する。
+  await checkSettingsResize(canvas, 'Hide Settings')
+  await checkSettingsResize(canvas, 'Show Settings', true)
+  await waitFor(rendered, 'Main render did not finish after settings toggles')
+  passed.push(`PASS: Settings close and rapid reopening retain the canvas (${gpu ? 'WebGPU' : 'CPU'})`)
   const original = canvas.toDataURL()
   const originalWidth = canvas.width
   const juliaToggle = doc.getElementById('julia-toggle')
@@ -97,6 +131,10 @@ try {
   await waitFor(() => canvas.width < originalWidth && rendered(), 'Julia preview did not finish')
   await waitFor(() => hasColor(julia) && julia.toDataURL() !== original, 'Julia image did not replace the preview')
   passed.push(`PASS: Julia ON (${gpu ? 'WebGPU' : 'CPU'})`)
+  await checkSettingsResize(julia, 'Hide Settings with Julia')
+  await checkSettingsResize(julia, 'Show Settings with Julia')
+  await waitFor(() => hasColor(julia) && rendered(), 'Julia did not finish after settings toggles')
+  passed.push(`PASS: Settings close and reopen retain the Julia canvas (${gpu ? 'WebGPU' : 'CPU'})`)
   // 縦横比の異なるプレビューの拡大や低解像度の途中画像が挟まらないことを確認する。
   const juliaImage = julia.toDataURL()
   juliaToggle.click()

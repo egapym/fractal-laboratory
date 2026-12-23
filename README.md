@@ -183,7 +183,7 @@ Costs vary with formula complexity, zoom, orbit length and the amount of CPU ref
 ### Buddhabrot Controls
 
 - Buddhabrot mode selector (Buddhabrot / Anti-Buddhabrot)
-- Buddhabrot view toggle
+- Normal fractal / Buddhabrot selection under Buddhabrot in Settings; switches images without starting sampling
 - Always-on Realtime Navigation: drag, wheel/trackpad zoom, or two-finger pinch on a rendered main or Julia Buddhabrot
 - Continuous toggle: accumulate samples until Stop (at full speed, GPU display updates about once per second)
 - Fixed Samples toggle: lock the previous render’s sample sequence and sampling range across pan/zoom (separate main/Julia sequences); Render Buddhabrot reuses the seed; Regenerate seed chooses a new one
@@ -295,11 +295,11 @@ value saved before enabling Continuous. In live CPU and WebGPU rendering,
 Batch** sets how many trajectories can advance together. A slowdown of zero
 keeps the full-speed renderer. Prepared animations always run at full speed. Automatic iteration/density adjustment
 is available for ordinary fractal animation. Playback retains Buddhabrot View;
-after completion or Stop, the View toggle is enabled and canvas pan/zoom resumes
+after completion or Stop, both image choices are available and canvas pan/zoom resumes
 from the displayed frame with the prepared Buddhabrot settings. The normal
 Buddhabrot renderer rebuilds editable density at that held view, so Brightness
 and Gamma changes work again. Prepared PNGs remain available for replay until a
-setting or view changes. View OFF retains the current image until the ordinary
+setting or view changes. Selecting Normal fractal retains the current image until the ordinary
 renderer presents its replacement, avoiding a blank white transition. Changing
 Buddhabrot settings invalidates the prepared animation.
 Preparation renders the entire path at the current resolution, iterations, smooth

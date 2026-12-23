@@ -56,13 +56,14 @@
       </nav>
     </header>
     <div id="main">
+      <div id="buddha-view-announcement" class="visually-hidden" role="status"></div>
       <div id="mandelbrot">
         <div id="canvas-size-warning" hidden>
           <button type="button" id="canvas-size-reduce"></button>
           <button type="button" id="canvas-size-dismiss" aria-label="Dismiss canvas size warning">×</button>
         </div>
         <div class="canvas-wrap" id="mandelbrot-canvas-wrap">
-          <canvas id="mandelbrot-canvas"></canvas>
+          <canvas id="mandelbrot-canvas" aria-label="Main fractal canvas"></canvas>
           <canvas id="progress-canvas" width="20" height="20"></canvas>
           <textarea id="debug" readonly hidden></textarea>
           <label for="debug" hidden>Debug</label>
@@ -93,7 +94,7 @@
         <!-- Julia モードで表示するキャンバス -->
         <div id="julia-section" hidden>
           <div class="canvas-wrap julia-canvas-wrap">
-            <canvas id="julia-canvas"></canvas>
+            <canvas id="julia-canvas" aria-label="Julia canvas"></canvas>
             <canvas id="julia-progress-canvas" width="20" height="20"></canvas>
             <canvas id="julia-coordinate-grid-canvas"></canvas>
             <!-- Julia キャンバスの軌道表示 -->
@@ -631,6 +632,23 @@
                   </button>
                 </div>
               </div>
+              <div class="buddha-view-control">
+                <fieldset id="canvas-view" role="radiogroup" aria-labelledby="canvas-view-label" aria-describedby="canvas-view-status">
+                  <legend id="canvas-view-label" class="col-form-label py-0">Displayed image</legend>
+                  <div class="buddha-view-options">
+                    <input id="canvas-view-normal" class="visually-hidden" type="radio" name="canvas-view" value="normal" checked />
+                    <label for="canvas-view-normal">Normal fractal</label>
+                    <input id="canvas-view-buddhabrot" class="visually-hidden" type="radio" name="canvas-view" value="buddhabrot" disabled />
+                    <label for="canvas-view-buddhabrot">Buddhabrot</label>
+                  </div>
+                </fieldset>
+                <div id="canvas-view-messages">
+                  <span id="canvas-view-target" hidden>Julia canvas</span>
+                  <span id="canvas-view-status">Choose Render Buddhabrot to make this view available.</span>
+                </div>
+                <!-- 既存の描画処理と互換性を保つ内部状態。操作は上のラジオからのみ。 -->
+                <input id="buddha-toggle" type="checkbox" hidden disabled />
+              </div>
               <div class="row">
                 <div class="col-12">
                   <div class="settings-grid buddha-switches">
@@ -644,21 +662,6 @@
                             type="checkbox"
                             role="switch"
                             title="Use WebGPU acceleration for Buddhabrot rendering (requires a compatible browser and GPU)"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <div>
-                      <label for="buddha-toggle" class="col-form-label py-0 d-block">View</label>
-                      <div class="d-flex align-items-center py-1">
-                        <div class="form-check form-switch m-0">
-                          <input
-                            id="buddha-toggle"
-                            class="form-check-input"
-                            type="checkbox"
-                            role="switch"
-                            disabled
-                            title="Show or hide the Buddhabrot overlay (enabled after rendering)"
                           />
                         </div>
                       </div>

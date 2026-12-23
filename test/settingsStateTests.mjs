@@ -15,6 +15,13 @@ const oversized = restore({ max_iter: 1e14, buddhaView: true, controls: { 'buddh
 assert.equal(oversized.max_iter, 100_000)
 assert.equal(oversized.controls['buddha-iterations'], '10000000')
 assert.equal(oversized.buddhaView, false)
+// 無効なスライダーの値は保存し、表示選択はラジオごとではなく確定した buddhaView を使う。
+const inactiveBuddhaSettings = restore({ buddhaView: false, controls: {
+  'buddha-draw-speed': '0', 'buddha-point-batch-size': '37',
+} })
+assert.equal(inactiveBuddhaSettings.controls['buddha-point-batch-size'], '37')
+assert.equal(inactiveBuddhaSettings.buddhaView, false)
+assert.ok(!SETTING_CONTROL_IDS.some(id => id.startsWith('canvas-view-')))
 assert.throws(() => restore({ zoom: { ...view.zoom, scale: 2 ** 30 } }), /Invalid permalink coordinates/)
 assert.throws(() => decodePermalinkSettings('A'.repeat(256 * 1024 + 1)), /Permalink is too long/)
 const controls = new Map(SETTING_CONTROL_IDS.map((id) => [id, { value: '1', type: 'number' }]))
@@ -36,7 +43,7 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 const modelControls = new Set(['fractalType', 'iterationFunction', 'max-iterations', 'smooth',
   'z0-real', 'z0-imag', 'escape-radius', 'palette-density',
   'palette-density-input', 'palette-rotate-input', 'trap-enabled', 'palette-rotate', 'coordX', 'coordY', 'coordZoom',
-  'buddha-toggle', 'jump-to', 'ot-bitmap-file'])
+  'buddha-toggle', 'canvas-view-normal', 'canvas-view-buddhabrot', 'jump-to', 'ot-bitmap-file'])
 for (const match of html.matchAll(/<(input|select)\b[^>]*\bid="([^"]+)"[^>]*>/gs)) {
   const id = match[2]
   assert.ok(SETTING_CONTROL_IDS.includes(id) || modelControls.has(id) || id.startsWith('ot-'), `Unaccounted control: ${id}`)

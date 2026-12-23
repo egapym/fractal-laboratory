@@ -91,6 +91,7 @@ html.embedded-mode #mandelbrot-canvas {
 #main {
   position: relative;
   --settings-width: clamp(420px, 32vw, 480px);
+  --settings-divider-width: 1px;
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -99,6 +100,7 @@ html.embedded-mode #mandelbrot-canvas {
 }
 
 #mandelbrot {
+  --canvas-tools-top-gap: .25rem;
   position: relative;
   flex: 1 1 0;
   height: 100%;
@@ -202,6 +204,7 @@ html.embedded-mode #mandelbrot-canvas {
   --settings-gap: .375rem;
   --settings-inset: .625rem;
   --settings-editor-inset: .5rem;
+  --settings-action-height: 2.15rem;
   display: flex;
   flex-direction: column;
   flex: none;
@@ -210,7 +213,7 @@ html.embedded-mode #mandelbrot-canvas {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  border-inline-start: 1px solid var(--bs-border-color);
+  border-inline-start: var(--settings-divider-width) solid var(--bs-border-color);
   background: var(--bs-body-bg);
   font-size: .875rem;
   line-height: 1.4;
@@ -247,6 +250,9 @@ html.embedded-mode #mandelbrot-canvas {
   justify-content: center;
   align-items: center;
   gap: .4rem;
+}
+
+.settings-toolbar .btn, .support-button {
   min-height: 2.15rem;
 }
 
@@ -285,7 +291,85 @@ html.embedded-mode #mandelbrot-canvas {
 }
 
 .buddha-switches {
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.buddha-view-control {
+  min-inline-size: 0;
+}
+
+#canvas-view {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+#canvas-view-label {
+  float: none;
+  width: auto;
+  margin: 0 0 var(--settings-label-gap);
+}
+
+.buddha-view-options {
+  display: flex;
+}
+
+.buddha-view-options label {
+  display: grid;
+  flex: 1 1 50%;
+  place-items: center;
+  min-inline-size: 0;
+  padding-inline: .4rem;
+  border: 1px solid var(--bs-border-color);
+  color: var(--bs-body-color);
+  background: var(--bs-body-bg);
+  font-size: .83rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.buddha-view-options label:first-of-type { border-radius: 7px 0 0 7px; }
+.buddha-view-options label:last-of-type { border-radius: 0 7px 7px 0; border-inline-start: 0; }
+
+.buddha-view-options input:checked + label {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #14170f;
+  font-weight: 700;
+}
+
+.buddha-view-options input:disabled:not(:checked) + label {
+  color: var(--bs-secondary-color);
+  cursor: default;
+}
+
+.buddha-view-options input:focus-visible + label {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+}
+
+.buddha-view-options input:checked:focus-visible + label { outline-color: #14170f; }
+
+#canvas-view-messages {
+  margin-block-start: var(--settings-label-gap);
+  color: var(--bs-secondary-color);
+  font-size: .75rem;
+  line-height: 1.35;
+}
+
+#canvas-view-target:not([hidden]) {
+  margin-inline-end: .35rem;
+  color: var(--bs-body-color);
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .buddha-view-options input:checked + label { border: 2px solid Highlight; }
+  .buddha-view-options input:focus-visible + label { outline: 2px dashed CanvasText; }
 }
 
 .settings-common {
@@ -430,7 +514,8 @@ html.embedded-mode #mandelbrot-canvas {
   color: var(--accent);
 }
 
-.settings-scroll > section + section {
+.settings-scroll > section + section,
+.settings-scroll > .settings-reset {
   border-top: 1px solid var(--bs-border-color);
 }
 
@@ -663,6 +748,7 @@ kbd {
 }
 
 #mandelbrot.fullscreen {
+  --canvas-tools-top-gap: .5rem;
   position: absolute;
   inset: 0;
   width: auto;
@@ -735,12 +821,12 @@ kbd {
   max-height: calc(100dvh - 1rem);
 }
 
-/* 開閉ボタンはパネルの内側の端に沿わせ、閉じたら画面端に残す。 */
+/* 開いている設定欄の罫線とボタンの右罫線を重ね、閉じたら画面端に置く。 */
 #menu-toggle, #fullscreen {
   position: absolute;
   z-index: 3;
-  top: max(.5rem, env(safe-area-inset-top));
-  right: 0;
+  top: max(var(--canvas-tools-top-gap), env(safe-area-inset-top));
+  right: calc(0px - var(--settings-divider-width));
   display: grid;
   place-items: center;
   width: 2.25rem;
@@ -753,7 +839,7 @@ kbd {
 }
 
 #fullscreen {
-  top: calc(max(.5rem, env(safe-area-inset-top)) + 2.5rem);
+  top: calc(max(var(--canvas-tools-top-gap), env(safe-area-inset-top)) + 2.5rem);
 }
 
 #mandelbrot:not(.fullscreen) .shrink-view,
@@ -762,7 +848,7 @@ kbd {
 }
 
 :where(#mandelbrot.fullscreen) :is(#menu-toggle, #fullscreen) {
-  right: var(--settings-width);
+  right: calc(var(--settings-width) - var(--settings-divider-width));
 }
 
 :is(#menu-toggle, #fullscreen):is(:hover, :focus-visible) {
@@ -978,6 +1064,11 @@ kbd {
 
 #settings .btn {
   white-space: nowrap;
+}
+
+/* 個別リセットや切替タブはそのままにし、通常の操作とブッダブロの表示切替をそろえる。 */
+#settings :where(button.btn:not(#save-image, #buddha-regenerate-seed, .slider-reset), .buddha-view-options label) {
+  min-block-size: var(--settings-action-height);
 }
 
 .settings-body {
