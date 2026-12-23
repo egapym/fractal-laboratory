@@ -11,7 +11,7 @@ import { MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines, planBuddhabrotGpuBatches } from './buddhabrotGpuSampling.mjs'
 import { BUDDHA_WIDE_DENSITY_WGSL, createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { advanceRecordedTrajectories, createGpuOrbitPlayback, MAX_DEPOSIT_VISITS, ORBIT_VISIT_WORDS } from './buddhabrotGpuPlayback.mjs'
-import { DEFAULT_RENDER_POINT_BATCH_SIZE, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
+import { BUDDHABROT_GPU_PREVIEW_INTERVAL_MS, DEFAULT_RENDER_POINT_BATCH_SIZE, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { getBuddhabrotProjection, getBuddhabrotProjectionWGSL } from './buddhabrotProjection.mjs'
 
@@ -943,7 +943,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
         for (const buffer of buffers) buffer.unmap()
       } finally { for (const buffer of buffers) buffer.destroy() }
     }
-    const displayInterval = params.interactive ? 16 : 1000
+    const displayInterval = params.interactive ? 16 : BUDDHABROT_GPU_PREVIEW_INTERVAL_MS
     let lastDisplay = performance.now()
     let sampleOffset = 0
     const invocationEndAndOffset = new Uint32Array(3)

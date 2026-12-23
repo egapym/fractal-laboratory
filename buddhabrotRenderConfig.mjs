@@ -1,5 +1,6 @@
 export const DEFAULT_RENDER_POINT_BATCH_SIZE = 64
 export const MAX_RENDER_POINT_BATCH_SIZE = 1024
+export const BUDDHABROT_GPU_PREVIEW_INTERVAL_MS = 1000
 
 export function getRenderPointBatchLimit(samples) {
   const count = Number(samples)

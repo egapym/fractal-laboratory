@@ -194,7 +194,8 @@ Costs vary with formula complexity, zoom, orbit length and the amount of CPU ref
 - Buddhabrot mode selector (Buddhabrot / Anti-Buddhabrot)
 - Normal fractal / Buddhabrot selection under Buddhabrot in Settings; switches images without starting sampling
 - Always-on Realtime Navigation: drag, wheel/trackpad zoom, or two-finger pinch on a rendered main or Julia Buddhabrot
-- Continuous toggle: accumulate samples until Stop (at full speed, GPU display updates about once per second)
+- Continuous toggle: accumulate samples until Stop (Samples updates independently of the canvas)
+- At full speed, WebGPU and deep WebGPU + CPU refresh the canvas about once per second, with the latest density shown at completion or Stop. Render Slowdown keeps its step-by-step display.
 - Fixed Samples toggle: lock the previous render’s sample sequence and sampling range across pan/zoom (separate main/Julia sequences); Render Buddhabrot reuses the seed; Regenerate seed chooses a new one
 - Sample count input (computed sample total in Continuous mode)
 - Sampling range selector: Current View (default) or Initial View; Initial View samples uniformly inside a disk derived from the formula and initial z0. For a proven affine parameter term with first iterate `z1 = a*c + b`, its center is `-b/a` and its radius is `Escape Radius / |a|`. If this cannot be determined safely, it falls back to center (0, 0), radius 4. Julia samples initial z0 inside the origin-centered Escape Radius disk. The sampling disk is independent of display position, zoom and aspect ratio; Fixed Samples locks the chosen disk and seed. Orbit hits map to the current view on both CPU and GPU.

@@ -1,0 +1,451 @@
+{
+  "baseline": "43054d6",
+  "environment": "Apple M5 / Chrome 159.0.8154.113 / Metal",
+  "source": "local replay of exact supplied permalink",
+  "settings": {
+    "viewport": [
+      1174,
+      936
+    ],
+    "canvas": [
+      377,
+      440
+    ],
+    "dpr": 1,
+    "canvasScalePercent": 50,
+    "samplingRange": "current",
+    "zoom": 1996253.5695726322,
+    "seed": 324508264,
+    "maxIter": 1000,
+    "finiteSamples": 3000000,
+    "renderSlowdown": 0,
+    "continuousFrameWindowMs": [
+      0,
+      5000
+    ],
+    "continuousCompletedSampleWindowMs": [
+      1300,
+      5000
+    ]
+  },
+  "deepFinitePairs": [
+    [
+      {
+        "stage": "before",
+        "finiteWallMs": 1106,
+        "frames": 34,
+        "frameTimesMs": [
+          118,
+          1106
+        ],
+        "cpuColorTotalMs": 126.6,
+        "chunkMessages": 80,
+        "chunkBytes": 35288592,
+        "sampleCounterUpdates": 0,
+        "samplesPerSecond": null,
+        "gpuCertifiedSamples": 3000000,
+        "rgbaSHA256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      },
+      {
+        "stage": "after",
+        "finiteWallMs": 1083,
+        "frames": 2,
+        "frameTimesMs": [
+          1008,
+          1082
+        ],
+        "cpuColorTotalMs": 9.1,
+        "chunkMessages": 81,
+        "chunkBytes": 35351840,
+        "sampleCounterUpdates": 0,
+        "samplesPerSecond": null,
+        "gpuCertifiedSamples": 3000000,
+        "rgbaSHA256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      }
+    ],
+    [
+      {
+        "stage": "after",
+        "finiteWallMs": 1072.3,
+        "frames": 2,
+        "frameTimesMs": [
+          1015,
+          1066
+        ],
+        "cpuColorTotalMs": 16.0,
+        "chunkMessages": 82,
+        "chunkBytes": 35616656,
+        "sampleCounterUpdates": 0,
+        "samplesPerSecond": null,
+        "gpuCertifiedSamples": 3000000,
+        "rgbaSHA256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      },
+      {
+        "stage": "before",
+        "finiteWallMs": 1094.5,
+        "frames": 42,
+        "frameTimesMs": [
+          124,
+          1093
+        ],
+        "cpuColorTotalMs": 169.4,
+        "chunkMessages": 83,
+        "chunkBytes": 35821408,
+        "sampleCounterUpdates": 0,
+        "samplesPerSecond": null,
+        "gpuCertifiedSamples": 3000000,
+        "rgbaSHA256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      }
+    ],
+    [
+      {
+        "stage": "before",
+        "finiteWallMs": 1082.8,
+        "frames": 41,
+        "frameTimesMs": [
+          130,
+          1083
+        ],
+        "cpuColorTotalMs": 163.3,
+        "chunkMessages": 78,
+        "chunkBytes": 35290976,
+        "sampleCounterUpdates": 0,
+        "samplesPerSecond": null,
+        "gpuCertifiedSamples": 3000000,
+        "rgbaSHA256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      },
+      {
+        "stage": "after",
+        "finiteWallMs": 1080.2,
+        "frames": 2,
+        "frameTimesMs": [
+          1011,
+          1077
+        ],
+        "cpuColorTotalMs": 11.2,
+        "chunkMessages": 80,
+        "chunkBytes": 35330336,
+        "sampleCounterUpdates": 0,
+        "samplesPerSecond": null,
+        "gpuCertifiedSamples": 3000000,
+        "rgbaSHA256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+      }
+    ]
+  ],
+  "deepContinuousPairs": [
+    [
+      {
+        "stage": "before",
+        "finiteWallMs": null,
+        "frames": 252,
+        "frameTimesMs": [
+          119,
+          4991
+        ],
+        "cpuColorTotalMs": 1064.5,
+        "chunkMessages": 446,
+        "chunkBytes": 170126240,
+        "sampleCounterUpdates": 10,
+        "samplesPerSecond": 2881486,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "8d9e05baf46e6814dd6fcbabf5d556c41aa9350e81132e6c3c0c36c9afac3118"
+      },
+      {
+        "stage": "after",
+        "finiteWallMs": null,
+        "frames": 4,
+        "frameTimesMs": [
+          1015,
+          2010,
+          3013,
+          4012
+        ],
+        "cpuColorTotalMs": 30.6,
+        "chunkMessages": 456,
+        "chunkBytes": 175224912,
+        "sampleCounterUpdates": 10,
+        "samplesPerSecond": 2908732,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "a80c65df09d7f76f922e57795af42bc4023085a8498fabb551d7f2d68cf39fae"
+      }
+    ],
+    [
+      {
+        "stage": "after",
+        "finiteWallMs": null,
+        "frames": 4,
+        "frameTimesMs": [
+          1020,
+          2019,
+          3029,
+          4034
+        ],
+        "cpuColorTotalMs": 29.1,
+        "chunkMessages": 462,
+        "chunkBytes": 177787392,
+        "sampleCounterUpdates": 10,
+        "samplesPerSecond": 2912667,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "08eb4a6251e06a7b41f7fed301ba02b33bf6bf1e0d6960a24347089e1f61dc96"
+      },
+      {
+        "stage": "before",
+        "finiteWallMs": null,
+        "frames": 224,
+        "frameTimesMs": [
+          118,
+          4991
+        ],
+        "cpuColorTotalMs": 1066.5,
+        "chunkMessages": 461,
+        "chunkBytes": 177695584,
+        "sampleCounterUpdates": 10,
+        "samplesPerSecond": 2922037,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "35e5644f2c7e530d637937edb71deba509acd605d37f7a2887ebc08ef0c37150"
+      }
+    ],
+    [
+      {
+        "stage": "before",
+        "finiteWallMs": null,
+        "frames": 231,
+        "frameTimesMs": [
+          120,
+          4994
+        ],
+        "cpuColorTotalMs": 1118.1,
+        "chunkMessages": 459,
+        "chunkBytes": 178558224,
+        "sampleCounterUpdates": 10,
+        "samplesPerSecond": 2942294,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "ea7a063861df783389eb636ce9bb849354b2cce24a9521c0d49e8f12ad48565f"
+      },
+      {
+        "stage": "after",
+        "finiteWallMs": null,
+        "frames": 4,
+        "frameTimesMs": [
+          1018,
+          2021,
+          3028,
+          4036
+        ],
+        "cpuColorTotalMs": 27.0,
+        "chunkMessages": 461,
+        "chunkBytes": 177367584,
+        "sampleCounterUpdates": 10,
+        "samplesPerSecond": 2911264,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "70ec8e76252628bfe60d9c52a378f00241f88168a8eeb88fe34fc6cedb5bfcad"
+      }
+    ]
+  ],
+  "shallowControls": {
+    "finite": [
+      {
+        "stage": "before",
+        "finiteWallMs": 40.7,
+        "frames": 1,
+        "frameTimesMs": [
+          39
+        ],
+        "cpuColorTotalMs": 11.7,
+        "chunkMessages": 0,
+        "chunkBytes": 0,
+        "sampleCounterUpdates": 0,
+        "samplesPerSecond": null,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "0608bd1da79647445223c52a66d664be6786f549dd0b97d5fce6a0b553ab7238"
+      },
+      {
+        "stage": "after",
+        "finiteWallMs": 41.7,
+        "frames": 1,
+        "frameTimesMs": [
+          38
+        ],
+        "cpuColorTotalMs": 7.3,
+        "chunkMessages": 0,
+        "chunkBytes": 0,
+        "sampleCounterUpdates": 0,
+        "samplesPerSecond": null,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "0608bd1da79647445223c52a66d664be6786f549dd0b97d5fce6a0b553ab7238"
+      }
+    ],
+    "continuous": [
+      {
+        "stage": "before",
+        "finiteWallMs": null,
+        "frames": 4,
+        "frameTimesMs": [
+          1017,
+          2024,
+          3025,
+          4027
+        ],
+        "cpuColorTotalMs": 22.6,
+        "chunkMessages": 0,
+        "chunkBytes": 0,
+        "sampleCounterUpdates": 10,
+        "samplesPerSecond": 578611537,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "f48037154299263f5f73bfa7c338fef3d94208078a26a7a0cf443930c0a0a99b"
+      },
+      {
+        "stage": "after",
+        "finiteWallMs": null,
+        "frames": 4,
+        "frameTimesMs": [
+          1030,
+          2018,
+          3019,
+          4035
+        ],
+        "cpuColorTotalMs": 29.4,
+        "chunkMessages": 0,
+        "chunkBytes": 0,
+        "sampleCounterUpdates": 10,
+        "samplesPerSecond": 584804585,
+        "gpuCertifiedSamples": null,
+        "rgbaSHA256": "10fb57c4849f9db1573c7109be3b63980e6bfe014616306d7735e7007b4a54cb"
+      }
+    ]
+  },
+  "rawDensityMaxAbsoluteRGB": [
+    1.52587890625e-05,
+    2.86102294921875e-06,
+    7.152557373046875e-07
+  ],
+  "baselineRepeatRawDensityMaxAbsoluteRGB": [
+    1.52587890625e-05,
+    2.86102294921875e-06,
+    7.152557373046875e-07
+  ],
+  "interactions": [
+    {
+      "which": "stop",
+      "exposureMs": null,
+      "steps": 0,
+      "stopPaintMs": 21.200000047683716,
+      "firstChunks": 38,
+      "actualBefore": 1303900,
+      "afterStop": 1315300,
+      "disagreements": 0
+    },
+    {
+      "which": "exposure",
+      "exposureMs": 22.200000047683716,
+      "steps": 3,
+      "stopPaintMs": 21.09999990463257,
+      "firstChunks": 62,
+      "actualBefore": 1348000,
+      "afterStop": 1450014,
+      "disagreements": 0
+    }
+  ],
+  "built-ui": [
+    {
+      "gpuVerified": 3000000,
+      "completeAttempts": 3000000,
+      "rgbaSHA256": "9a5f612fddaf968248d6dca8f7e68c35a5b9ef0481ab712923192e7e4c854fcf"
+    }
+  ],
+  "nav-continuous": [
+    {
+      "samplingJobs": 1,
+      "canvas": [
+        377,
+        440
+      ]
+    }
+  ],
+  "nav-julia": [
+    {
+      "samplingJobs": 1,
+      "canvas": [
+        377,
+        440
+      ]
+    }
+  ],
+  "verification": {
+    "node": 165,
+    "chrome": {
+      "buddhabrot-gpu-preview": "ok",
+      "buddhabrot-view&gpu=false": "ok",
+      "buddhabrot-view": "ok",
+      "gpu-rendering-diagnostics": "ok"
+    },
+    "publishingBuild": 2
+  },
+  "cli": [
+    {
+      "backend": "native",
+      "results": [
+        {
+          "name": "deep-buddha-quadratic-permalink",
+          "wall": {
+            "beforeMs": 16.799999952316284,
+            "afterMs": 13.099999904632568,
+            "changePercent": -1.1428560529436416
+          },
+          "samplesMs": [
+            [
+              9.7,
+              8.5
+            ],
+            [
+              10.1,
+              10.6
+            ],
+            [
+              17.1,
+              13.1
+            ],
+            [
+              17.5,
+              17.3
+            ],
+            [
+              16.8,
+              17
+            ]
+          ]
+        },
+        {
+          "name": "buddhabrot",
+          "wall": {
+            "beforeMs": 5.799999952316284,
+            "afterMs": 5.700000047683716,
+            "changePercent": 0
+          },
+          "samplesMs": [
+            [
+              6.1,
+              5.6
+            ],
+            [
+              5.8,
+              6
+            ],
+            [
+              5.7,
+              5.7
+            ],
+            [
+              5.9,
+              5.7
+            ],
+            [
+              5.8,
+              6
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

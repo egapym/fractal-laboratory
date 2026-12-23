@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { getBuddhabrotFrameTransform } from '../buddhabrotRealtime.mjs'
+import { BUDDHABROT_GPU_PREVIEW_INTERVAL_MS } from '../buddhabrotRenderConfig.mjs'
 
 // 縮小やピンチの中心移動も含め、再投影を数値で検証する。
 for (const [width, height] of [[1600, 900], [390, 844]]) {
@@ -69,6 +70,72 @@ for (const continuous of [false, true]) {
   assert.equal(starts.length, 2, 'A short gesture renders once at release')
 }
 console.log('PASS: Buddhabrot navigation avoids duplicate sampling and cancels stale timers')
+
+// 高精度 GPU だけを制限し、最後の途中差分は新しい通知がなくても一度反映する。
+function createPreviewTest({ preserveSourceRender = false, deepGpu = true } = {}) {
+  let now = 0, id = 0
+  const timers = new Map(), frames = new Map(), paints = []
+  const runner = { renderDelay: 0, running: true }
+  const context = {
+    buddhaRunner: runner, buddhaRunnerGeneration: 1, preserveSourceRender,
+    BUDDHABROT_GPU_PREVIEW_INTERVAL_MS, pal: {}, performance: { now: () => now }, console,
+    setTimeout: (fn, wait) => { timers.set(++id, { fn, at: now + wait }); return id },
+    clearTimeout: key => timers.delete(key),
+    requestAnimationFrame: fn => { frames.set(++id, fn); return id },
+    cancelAnimationFrame: key => frames.delete(key),
+    drawBuddhaDensityChannels: () => paints.push(now),
+  }
+  const start = appSource.indexOf('    let drawFrame = null', appSource.indexOf('async function startBuddhaRender('))
+  const end = appSource.indexOf('    try {\n      const runnerOptions', start)
+  const controls = runInNewContext(appSource.slice(start, end) +
+    `hasDeepGpu = ${deepGpu}; ({ scheduleDraw, cancelDraw })`, context)
+  const advance = to => {
+    now = to
+    for (const [key, task] of timers) {
+      if (task.at > now) continue
+      timers.delete(key); task.fn()
+    }
+    for (const fn of frames.values()) fn()
+    frames.clear()
+  }
+  return { ...controls, advance, paints, timers, runner, context }
+}
+
+const interval = BUDDHABROT_GPU_PREVIEW_INTERVAL_MS
+{
+  const p = createPreviewTest()
+  p.scheduleDraw()
+  p.advance(100)
+  p.scheduleDraw()
+  assert.equal(p.timers.size, 1)
+  p.advance(interval - 1)
+  assert.deepEqual(p.paints, [])
+  p.advance(interval)
+  assert.deepEqual(p.paints, [interval])
+  p.scheduleDraw()
+  p.runner.renderDelay = 24
+  p.scheduleDraw()
+  p.advance(interval + 20)
+  assert.deepEqual(p.paints, [interval, interval + 20], 'Stepped mode must not inherit the fast mode delay')
+  assert.equal(p.timers.size, 0)
+}
+
+for (const stop of ['finish', 'stopped runner', 'next generation']) {
+  const p = createPreviewTest()
+  p.scheduleDraw()
+  if (stop === 'finish') p.cancelDraw()
+  if (stop === 'stopped runner') p.runner.running = false
+  if (stop === 'next generation') p.context.buddhaRunnerGeneration++
+  p.advance(interval)
+  assert.deepEqual(p.paints, [], 'A pending preview may not overwrite ' + stop)
+}
+
+for (const options of [{ deepGpu: false }, { preserveSourceRender: true }]) {
+  const p = createPreviewTest(options)
+  p.scheduleDraw()
+  p.advance(16)
+  assert.deepEqual(p.paints, [16], 'CPU and interactive Julia retain their existing cadence')
+}
 
 // 同じ Julia の c でのメイン再描画も含め、設定変更は次の描画要求から適用する。実行中の密度計算は変更しない。
 let refreshFrame

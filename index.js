@@ -14,7 +14,7 @@ import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotCont
 import { FixedBuddhabrotSamples, fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { CpuDensityColorMap, mapBuddhabrotFrame } from './buddhabrotCpuColorMap.mjs'
-import { DEFAULT_RENDER_POINT_BATCH_SIZE, getBuddhabrotRenderDelay, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
+import { BUDDHABROT_GPU_PREVIEW_INTERVAL_MS, DEFAULT_RENDER_POINT_BATCH_SIZE, getBuddhabrotRenderDelay, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
@@ -4604,16 +4604,35 @@ async function startBuddhaRender({
   }
 
   if (!buddhaRunner) {
-    // 細かい chunk 更新は 1 フレーム 1 回にまとめ、メインスレッド負荷を下げる
-    let drawScheduled = false
+    // 密度差分は受信時に統合する。高精度 WebGPU の全速プレビューだけ、配色と表示をまとめる。
+    let drawFrame = null
+    let drawTimer = null
+    let lastDrawAt = performance.now()
+    let hasDeepGpu = false
     const runnerGeneration = ++buddhaRunnerGeneration
+    const cancelDraw = () => {
+      if (drawFrame != null) cancelAnimationFrame(drawFrame)
+      if (drawTimer != null) clearTimeout(drawTimer)
+      drawFrame = drawTimer = null
+    }
     const scheduleDraw = () => {
-      if (drawScheduled) return
-      drawScheduled = true
-      requestAnimationFrame(() => {
-        drawScheduled = false
+      if (drawFrame != null || buddhaRunnerGeneration !== runnerGeneration || (hasDeepGpu && !buddhaRunner?.running)) return
+      if (hasDeepGpu && !preserveSourceRender && buddhaRunner.renderDelay === 0) {
+        const wait = lastDrawAt + BUDDHABROT_GPU_PREVIEW_INTERVAL_MS - performance.now()
+        if (wait > 0) {
+          drawTimer ??= setTimeout(() => {
+            drawTimer = null
+            scheduleDraw()
+          }, wait)
+          return
+        }
+      }
+      cancelDraw()
+      drawFrame = requestAnimationFrame(() => {
+        drawFrame = null
         const runner = buddhaRunner
-        if (!runner || buddhaRunnerGeneration !== runnerGeneration) return
+        if (!runner || buddhaRunnerGeneration !== runnerGeneration || (hasDeepGpu && !runner.running)) return
+        lastDrawAt = performance.now()
         try {
           const palNow = runner.palette || pal
           drawBuddhaDensityChannels(
@@ -4648,7 +4667,10 @@ async function startBuddhaRender({
             if (buddhaRunnerGeneration !== runnerGeneration) return
             const progressMonitor = buddhaActive ? getBuddhabrotProgressMonitor() : null
             if (data?.cpuFallback) progressMonitor?.setBackend('CPU')
-            if (data?.deepGpu) progressMonitor?.setBackend('WebGPU + CPU')
+            if (data?.deepGpu) {
+              hasDeepGpu = true
+              progressMonitor?.setBackend('WebGPU + CPU')
+            }
             if (data?.continuous) {
               updateBuddhaContinuousSamples(data.total, data.force)
               return
@@ -4663,6 +4685,7 @@ async function startBuddhaRender({
           try {
             if (buddhaRunnerGeneration !== runnerGeneration) return
             if (chunk.presentationId !== undefined) {
+              if (hasDeepGpu) cancelDraw()
               // 1ステップ分を同期描画し、次のステップの待ち時間はこの描画完了後から数える。
               drawBuddhaDensityChannels(
                 buddhaRunner.densityR,
@@ -4686,6 +4709,8 @@ async function startBuddhaRender({
           }
         },
         onComplete: (result) => {
+          // 最後に受け取った密度は表示間隔を待たずに反映する。
+          if (hasDeepGpu) cancelDraw()
           // stop() は WebGPU の提出済みコマンドを取り消せないため、停止後にも
           // 部分密度の完了通知が届く。表示保持中はこれを描画し、完全消去または
           // 再実行で世代が変わった場合だけ無視する。
