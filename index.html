@@ -399,7 +399,11 @@
             <div id="fractal-type-zoom-help" class="form-text">
               Deep zoom is available for Mandelbrot, custom formulas, Julia, Orbit Trap, Orbit Period and Buddhabrot.
               <br />
-              High-precision rendering may use the CPU even when GPU rendering is enabled. Complex formulas can take longer.
+              CPU rendering has no fixed zoom limit for standard Mandelbrot (default starting value, Orbit Trap off), custom formulas, or Julia.
+              <br />
+              For these modes, the theoretical WebGPU zoom limit is about 10^5,050,440× at a canvas width of 1,920 px.
+              <br />
+              Actual limits depend on the formula, rendering mode, and available resources. Rendering may switch to the CPU for complex formulas or high-precision calculations.
             </div>
             <h2>Formula</h2>
             <div class="component-fields">
@@ -453,6 +457,9 @@
                 <div class="editor-actions">
                   <button type="button" id="rgb-random" class="btn btn-sm btn-outline-secondary">Random</button>
                 </div>
+              </div>
+              <div class="editor-actions">
+                <button type="button" id="palette-editor-reset" class="btn btn-sm btn-outline-secondary">Reset Palette Editor</button>
               </div>
             </details>
             <canvas id="palette-canvas" aria-label="Palette preview"></canvas>
@@ -1021,8 +1028,10 @@
         </div>
         <div id="ot-inside-color" class="palette-color-fields"></div>
       </div>
+      <div class="editor-actions">
+        <button type="button" id="trap-editor-reset" class="btn btn-sm btn-outline-secondary">Reset Palette Editor</button>
+      </div>
     </div>
-
   </details>
 </div>
 <!-- /orbit-trap-panel -->

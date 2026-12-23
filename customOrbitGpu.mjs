@@ -6,8 +6,8 @@ import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { bitmapTrapVisit, calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
-import { REPEATS, periodSharingRadius, renderOrbitPeriod } from './orbitPeriod.mjs'
-import { createOrbitTrapSupersampler, MAX_ORBIT_PERIOD } from './palette.js'
+import { orbitPeriodLimit, periodSharingRadius, renderOrbitPeriod, REPEATS, SHORT_ORBIT_PERIOD } from './orbitPeriod.mjs'
+import { createOrbitTrapSupersampler } from './palette.js'
 
 // 差分上限で一括判定できない標本は全反復を評価し、配色に必要な点だけを読み戻す。
 // 参照から離れた標本、脱出境界付近、差分が浮動小数点で扱えない標本は再計算する。
@@ -128,8 +128,10 @@ export async function createOrbitBatch(
     params.set(m, 34 + i * 8)
   })
   if (!params.every(Number.isFinite)) return null
-  // 周期は末尾の3周だけを比較する。脱出済みなら最後の点だけでよい。
-  const periodLength = REPEATS * MAX_ORBIT_PERIOD
+  // この末尾で短周期の3周を確かめられ、長周期でも対応する最終点の対を比較できる。
+  // 3周分が足りない候補だけを CPU で再計算する。脱出済みなら最後の点だけでよい。
+  const limit = orbitPeriodLimit(deep.task.periodStyle, deep.task.maxIter)
+  const periodLength = Math.max(1, Math.min(REPEATS * limit, Math.max(REPEATS * SHORT_ORBIT_PERIOD, limit + 1)))
   const first = fixed
     ? (fixed.period ? Math.max(0, deep.task.maxIter + 1 - periodLength) : 0)
     : period && !compact ? Math.max(0, orbit.length - (ref.result[0] === 2 ? periodLength : 1)) : 0
@@ -299,7 +301,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   // 深い画角でも固定の旧しきい値より、周期・配色が変わらないと確認した幅を優先する。
   // 実際の差分が旧しきい値をわずかに超えただけで、全画面の軌道を再送しない。
   const periodRadius = allowCompact && period && fullReference &&
-    !task.skipTopLeft && Number.isFinite(deep.bailout) ? Math.min(1e-8, periodSharingRadius(ref.orbit)) : 0
+    !task.skipTopLeft && Number.isFinite(deep.bailout) ? Math.min(1e-8, periodSharingRadius(ref.orbit, task.periodStyle)) : 0
   const sharePeriod = periodRadius > 0 && deep.bound * 32 < periodRadius
   // 閾値・画像セル・最終の量子化をまたがない軌道配色は、全点を転送せず参照の色を共有する。
   const samples = task.supersampling || 1
@@ -308,7 +310,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const trapRadius = allowCompact && !period &&
     (fullReference || (escapedReference && task.trapSpec?.mode !== TRAP_MODE.TIA)) && !task.skipTopLeft
     ? trapSharingRange(ref.orbit, ref.c, task.trapSpec, deep.bailout, deep.bound * 32, samples) : 0
-  const legacyCompact = allowCompact && fullReference && !sharePeriod && !trapRadius && deep.canReuseColor(task)
+  const legacyCompact = allowCompact && !period && fullReference && !trapRadius && deep.canReuseColor(task)
   const visit = allowCompact && !legacyCompact && !period && (fullReference || escapedReference) && !task.skipTopLeft &&
     task.maxIter >= 64 && !trapRadius ? bitmapTrapVisit(ref.orbit, task.trapSpec, deep.bailout, deep.bound * 2) : null
   const compact = legacyCompact || trapRadius > 0 || visit != null || sharePeriod
@@ -425,10 +427,19 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
         data.point ?? ((i, n) => [ref.orbit[n][0] + data.offset(i, n, 0), ref.orbit[n][1] + data.offset(i, n, 1)])
       const tile = { ...task, w: width, h: height, skipTopLeft: false }
       let cursor = 0
+      const periodSource = period ? {
+        direct: sample,
+        availableFrom: 0,
+        complete: (x, py, _unused, record) => deep.direct(x + left, py + y, null, record),
+      } : null
       function sample(x, py, _unused, callback) {
         const record = period ? callback : null
         const i = cursor++
-        if (!data.valid(i)) return deep.direct(x + left, py + y, null, record)
+        if (!data.valid(i)) {
+          if (periodSource) periodSource.availableFrom = 0
+          return deep.direct(x + left, py + y, null, record)
+        }
+        if (periodSource) periodSource.availableFrom = data.first ?? 0
         if (fixed) {
           const result = data.result(i)
           if (record && result[0] === 2) for (let n = data.first; n <= task.maxIter; n++) record(n, ...point(i, n))
@@ -440,7 +451,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
         return escapePoint(re, im)
       }
       if (period) {
-        const result = renderOrbitPeriod(tile, renderer.ctx, null, Infinity, { direct: sample })
+        const result = renderOrbitPeriod(tile, renderer.ctx, null, Infinity, periodSource)
         out.rgba.set(result.rgba, 4 * start)
         out.orbitPeriods?.set(result.orbitPeriods, start)
       } else {

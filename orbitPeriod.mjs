@@ -1,17 +1,26 @@
 import { coordinateMask } from './sharedCalculations.mjs'
 import { fromNumber, toNumber } from './fxp.mjs'
 import { isConvergenceIteration } from './customFunctionParser.mjs'
-import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
+import { DEFAULT_ORBIT_PERIOD, MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
 import { createFoldedOrbitPair, PAIR_TAIL_START } from './orbitPeriodSimd.mjs'
 
 export const TOLERANCE_SQUARED = 1e-16
+// 丸めの違いで候補を落とさないよう、候補抽出だけ比較幅を広げる。
+export const LONG_CANDIDATE_TOLERANCE_SQUARED = TOLERANCE_SQUARED * 1024
 export const REPEATS = 3
+export const SHORT_ORBIT_PERIOD = 64
 export const ORBIT_PERIOD_CPU_PIXEL = 254
 let cachedColorKey
 let cachedColors
 
-function detectPeriod(real, imag, length) {
-  const maxPeriod = Math.min(MAX_ORBIT_PERIOD, Math.floor(length / REPEATS))
+export function orbitPeriodLimit(style, maxIter = Infinity) {
+  const limit = style?.maxPeriod
+  const configured = Number.isInteger(limit) && limit >= 1 && limit <= MAX_ORBIT_PERIOD ? limit : DEFAULT_ORBIT_PERIOD
+  return Math.min(configured, Math.floor((maxIter + 1) / REPEATS))
+}
+
+function detectPeriod(real, imag, length, first = 0) {
+  const maxPeriod = Math.min(MAX_ORBIT_PERIOD, Math.floor((length - first) / REPEATS))
   // 末尾の3周を比較し、すべての点が一致する最短の周期を採用する。
   for (let period = 1; period <= maxPeriod; period++) {
     let j = length - 1
@@ -27,8 +36,8 @@ function detectPeriod(real, imag, length) {
 }
 
 // 比較の閾値から十分離れている場合に限り、座標差を含んでも同じ周期になる。
-export function periodSharingRadius(orbit) {
-  const length = Math.min(orbit.length, REPEATS * MAX_ORBIT_PERIOD)
+export function periodSharingRadius(orbit, style) {
+  const length = REPEATS * orbitPeriodLimit(style, orbit.length - 1)
   if (length < REPEATS) return 0
   const first = orbit.length - length
   const tolerance = Math.sqrt(TOLERANCE_SQUARED)
@@ -39,12 +48,16 @@ export function periodSharingRadius(orbit) {
   const roundoff = 32 * Number.EPSILON * largestCoordinate
   let rejectionMargin = Infinity
   for (let period = 1; period <= Math.floor(length / REPEATS); period++) {
+    // 不成立の余裕が既知の最小値を下回らない場合、この候補を最後まで比較しても証明は強くならない。
+    const rejectedAt = (tolerance + rejectionMargin) ** 2
     let largestDistance = 0
     const start = orbit.length - (REPEATS - 1) * period
     for (let n = orbit.length - 1; n >= start; n--) {
       const dr = orbit[n][0] - orbit[n - period][0]
       const di = orbit[n][1] - orbit[n - period][1]
       largestDistance = Math.max(largestDistance, dr * dr + di * di)
+      if (largestDistance > TOLERANCE_SQUARED && largestDistance >= rejectedAt &&
+          Math.sqrt(largestDistance) - tolerance >= rejectionMargin) break
     }
     const distance = Math.sqrt(largestDistance)
     if (largestDistance <= TOLERANCE_SQUARED) {
@@ -130,7 +143,8 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
   const bailout = (task.escapeRadius ?? 4) ** 2
   const last = real.length - 1
 
-  const pairKernel = task.w * (task.supersampling || 1) >= 2 && first >= 256 && task.maxIter < 0x7fffffff
+  // SIMD の採否は反復の長さで決める。長周期対応で末尾の履歴が伸びても、従来のしきい値（447反復）を保つ。
+  const pairKernel = task.w * (task.supersampling || 1) >= 2 && task.maxIter >= 447 && task.maxIter < 0x7fffffff
     ? getFoldedOrbitPair() : null
 
   function finish(cr, ci, zr, zi, n) {
@@ -162,7 +176,7 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
   }
   if (pairKernel) {
     const { scratch, advance } = pairKernel
-    const result = new Int8Array(2)
+    const result = new Int16Array(2)
     single.pair = (x, nextX, screenIm) => {
       const im = -screenIm
       const a = mask & 1 ? fixedRe : x, b = mask & 1 ? fixedRe : nextX
@@ -380,7 +394,7 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
   const positions = size => Array.from({ length: size * samples }, (_, i) => (i + (samples > 1 ? 0.5 : 0)) / samples)
   const xs = deep ? positions(w) : sampleAxis(task.frameTopLeft[0], task.frameBottomRight[0], task.xOffset, w, task.frameWidth, samples, fixed)
   const ys = deep ? positions(h) : sampleAxis(task.frameTopLeft[1], task.frameBottomRight[1], task.yOffset, h, task.frameHeight, samples, fixed)
-  const length = Math.min(maxIter + 1, REPEATS * MAX_ORBIT_PERIOD)
+  const length = Math.max(1, REPEATS * orbitPeriodLimit(task.periodStyle, maxIter))
   const first = maxIter + 1 - length
   const real = new Float64Array(length)
   const imag = new Float64Array(length)
@@ -391,7 +405,22 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
   }
   const trace = deep ? (x, y) => {
     const result = deep.direct(x, y, null, record)
-    return result[4] ? 0 : result[0] === 2 ? null : -1
+    if (result[4]) return 0
+    if (result[0] !== 2) return -1
+    const availableFrom = Math.max(0, (deep.availableFrom ?? 0) - first)
+    if (!availableFrom) return null
+    // GPU の短い末尾で周期が確定すれば、長い軌道を読み戻したり再計算したりしない。
+    const period = detectPeriod(real, imag, length, availableFrom)
+    if (period || !deep.complete) return period
+    const end = length - 1
+    for (let p = Math.floor((length - availableFrom) / REPEATS) + 1; p <= Math.floor(length / REPEATS); p++) {
+      const dr = real[end] - real[end - p]
+      const di = imag[end] - imag[end - p]
+      if (dr * dr + di * di > LONG_CANDIDATE_TOLERANCE_SQUARED) continue
+      const complete = deep.complete(x, y, null, record)
+      return complete[4] ? 0 : complete[0] === 2 ? null : -1
+    }
+    return 0
   } : fixed
     ? createFixedSampler(task, scale, (n, zr, zi) => {
       if (n < first) return

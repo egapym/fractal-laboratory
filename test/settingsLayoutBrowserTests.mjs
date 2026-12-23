@@ -328,6 +328,69 @@ async function checkSettings(width, height, url) {
     assert(!labels().checked, 'Ordinary preset changed')
     labels().click()
     assert(selected() === 'orbit_period_custom' && labels().checked, 'Toggle did not activate custom palette')
+    const paletteFields = get('palette-fields')
+    for (const key of ['saturation', 'lightness']) {
+      const range = get('palette-' + key + '-range')
+      const number = get('palette-' + key)
+      assert(range.type === 'range' && range.min === '0' && range.max === '1' && range.step === '0.01' &&
+        range.labels.length === 1 && number.getAttribute('aria-labelledby') === range.labels[0].id,
+      'Palette adjustments should use labeled sliders with precise numeric input')
+      edit(range, '0.62')
+      assert(number.value === '0.62', 'Slider did not update numeric input')
+      edit(number, '0.39')
+      assert(range.value === '0.39', 'Numeric input did not update slider')
+      assert(rect(range.id).left >= rect(paletteFields.id).left && rect(number.id).right <= rect(paletteFields.id).right,
+        'Palette adjustment overflowed')
+    }
+    const maximum = get('palette-maxPeriod')
+    const maximumRange = get('palette-maxPeriod-range')
+    const maximumError = get('palette-maxPeriod-error')
+    const japanese = doc.documentElement.lang === 'ja'
+    assert(maximumRange.type === 'range' && maximumRange.min === '1' && maximumRange.max === '253' &&
+      maximumRange.step === '1' && maximum.min === maximumRange.min && maximum.max === maximumRange.max &&
+      maximum.getAttribute('aria-labelledby') === maximumRange.labels[0].id &&
+      !get('palette-maxPeriod-bounds') && rect(maximumRange.id).left >= rect(paletteFields.id).left &&
+      rect(maximum.id).right <= rect(paletteFields.id).right, 'The period limit should use an aligned, labeled slider')
+    for (const value of ['1', '253']) {
+      edit(maximumRange, value)
+      assert(maximum.value === value, 'Slider did not update the period limit')
+    }
+    edit(maximum, '128')
+    assert(maximum.validity.valid && maximumRange.value === '128', 'Numeric input did not update the period slider')
+    for (const value of ['0', '254', '12.5']) {
+      edit(maximum, value)
+      assert(maximumRange.value === '128' && maximum.getAttribute('aria-invalid') === 'true' && maximumError.offsetHeight > 0 &&
+        maximum.getAttribute('aria-describedby') === maximumError.id &&
+        maximumError.textContent === (japanese
+          ? '1〜253の整数を入力してください。最後に有効だった値を使っています。'
+          : 'Enter a whole number from 1 to 253. The last valid value is still in use.'),
+      'Invalid period limit did not preserve the last value or show actionable feedback')
+    }
+    edit(maximum, '')
+    assert(maximumError.offsetHeight === 0 && !maximum.hasAttribute('aria-describedby'),
+      'Clearing during editing should not show an error')
+    maximum.dispatchEvent(new Event('blur'))
+    assert(maximumError.offsetHeight > 0, 'An empty limit should show an error when leaving the field')
+    edit(maximumRange, '128')
+    assert(maximum.value === '128' && maximumError.offsetHeight === 0 && !maximum.hasAttribute('aria-describedby'),
+      'Using the slider should clear the numeric error')
+    choose('orbit_period_labels')
+    assert(get('palette-maxPeriod').value === '64', 'Period preset changed')
+    choose('orbit_period_custom')
+    assert(get('palette-maxPeriod').value === '128', 'Custom period limit was not retained')
+    const beforeEditorReset = ['coordX', 'coordY', 'coordZoom', 'iterationFunction', 'max-iterations',
+      'palette-density', 'palette-rotate', 'buddha-brightness'].map((id) => get(id).value)
+    get('palette-editor-reset').click()
+    assert(selected() === 'orbit_period_custom' && get('palette-editor').open &&
+      get('palette-maxPeriod').value === '64' && get('palette-maxPeriod-range').value === '64' &&
+      get('palette-saturation').value === '0.78' && get('palette-lightness').value === '0.55' && !labels().checked,
+    'Palette editor should reset the custom period settings without changing the palette selection')
+    for (const [i, id] of ['coordX', 'coordY', 'coordZoom', 'iterationFunction', 'max-iterations',
+      'palette-density', 'palette-rotate', 'buddha-brightness'].entries()) {
+      assert(get(id).value === beforeEditorReset[i], 'Palette reset changed ' + id)
+    }
+    choose('rgb_waves')
+    assert(get('rgb-phase').value === '0', 'Palette reset did not restore the shared RGB waves')
     choose('mandelbrot')
     assert(get('rgb-phase').value === '0', 'Mandelbrot was edited')
     edit(get('rgb-phase'), '90')
@@ -346,6 +409,17 @@ async function checkSettings(width, height, url) {
     assertPair('ot-size', 'ot-angle')
     edit(get('ot-shape'), initialShape, 'change')
     get('trap-editor').open = true
+    const editableColor = get('ot-cosine-colors').querySelector('input')
+    const originalColor = editableColor.value
+    const cycles = get('ot-cosine-rgb-cycles')
+    const originalCycles = cycles.value
+    edit(editableColor, '#ffaa11', 'change')
+    edit(cycles, '5', 'change')
+    edit(get('ot-bitmap-bg-color'), '#332211')
+    get('trap-editor-reset').click()
+    assert(editableColor.value === originalColor && cycles.value === originalCycles &&
+      get('ot-bitmap-bg-color').value === '#002580' && get('ot-shape').value === initialShape &&
+      get('trap-enabled').checked && get('trap-editor').open, 'Trap palette-only reset affected unrelated settings')
     const trapEditor = rect('trap-editor')
     assert(trapEditor.height > 0 && get('trap-editor').scrollWidth === get('trap-editor').clientWidth,
       'Open trap editor overflowed')

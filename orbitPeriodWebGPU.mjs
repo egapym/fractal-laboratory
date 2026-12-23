@@ -2,6 +2,7 @@ import { coordinateMask } from './sharedCalculations.mjs'
 import { getPeriodFunction, getQuadraticOrbitVariant, usesIterationHistory } from './customFunctionParser.mjs'
 import {
   canMirrorPeriodRows, oppositePeriodRow, ORBIT_PERIOD_CPU_PIXEL, REPEATS, sampleAxis, TOLERANCE_SQUARED,
+  LONG_CANDIDATE_TOLERANCE_SQUARED, orbitPeriodLimit, renderOrbitPeriod, SHORT_ORBIT_PERIOD,
 } from './orbitPeriod.mjs'
 import {
   orbitHistoryShader,
@@ -16,7 +17,8 @@ import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
 
 const WORKGROUP_X = 8
 const WORKGROUP_Y = 8
-const TAIL_LENGTH = REPEATS * MAX_ORBIT_PERIOD
+// 短周期のシェーダーは従来の履歴量を維持する。長周期は必要な画素だけ CPU で照合する。
+const TAIL_LENGTH = REPEATS * SHORT_ORBIT_PERIOD
 export const ORBIT_PERIOD_GPU_FRACTION_BITS = 48
 export const ORBIT_PERIOD_GPU_MAX_ESCAPE_RADIUS = 64
 const pipelines = new WeakMap()
@@ -51,6 +53,7 @@ struct Params {
   z0: vec4u,
   radius: vec2u,
   bailout: vec2u,
+  maxPeriod: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -136,9 +139,11 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
   var zi = ${mask & 8 ? 'im' : 'params.z0.zw'};
   let cr = ${mask & 1 ? 'params.z0.xy' : 're'};
   let ci = ${mask & 2 ? 'params.z0.zw' : 'im'};
-  let length = min(params.maxIter + 1u, ${TAIL_LENGTH}u);
+  let length = min(${TAIL_LENGTH}u, max(1u, params.maxPeriod * ${REPEATS}u));
   let first = params.maxIter + 1u - length;
   var tail: array<vec4u, ${TAIL_LENGTH}>;
+  ${verifyBoundary ? '' : `var anchor: vec4u;
+  let anchorAt = params.maxIter - min(params.maxIter, ${MAX_ORBIT_PERIOD}u);`}
   ${certifyLateEscape ? 'var uncertainty = 8e-12; let radius = positiveFloat(params.radius);' : ''}
   for (var n = 0u; n <= params.maxIter; n++) {
     if (greater(magnitude(zr), params.radius) || greater(magnitude(zi), params.radius)) {
@@ -151,6 +156,7 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
       ${escaped}
     }
     if (n >= first) { tail[n - first] = vec4u(zr, zi); }
+    ${verifyBoundary ? '' : 'else if (n == anchorAt) { anchor = vec4u(zr, zi); }'}
     if (n == params.maxIter) { break; }
     ${certifyLateEscape ? `
     // 折り返し・共役は距離を拡大しない。二乗の誤差を桁丸めと一緒に伝播する。
@@ -182,7 +188,33 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
     }
     if (matched) { return period + 1u; }
   }
-  return ${verifyBoundary ? `${NEEDS_CPU}u` : '1u'};
+  ${verifyBoundary ? `return ${NEEDS_CPU}u;` : `
+  let maxLong = params.maxPeriod;
+  if (maxLong > ${SHORT_ORBIT_PERIOD}u) {
+    let end = tail[length - 1u];
+    // 同じ位相の1組が近くなければ3周は一致しない。下位候補は末尾の履歴だけで絞る。
+    for (var period = ${SHORT_ORBIT_PERIOD + 1}u; period <= min(maxLong, length - 1u); period++) {
+      let b = tail[length - 1u - period];
+      let dr = distance(end.xy, b.xy);
+      let di = distance(end.zw, b.zw);
+      if (dr * dr + di * di <= ${LONG_CANDIDATE_TOLERANCE_SQUARED}) {
+        let back = min(8u, length - 1u - period);
+        let a2 = tail[length - 1u - back];
+        let b2 = tail[length - 1u - back - period];
+        let dr2 = distance(a2.xy, b2.xy);
+        let di2 = distance(a2.zw, b2.zw);
+        if (dr2 * dr2 + di2 * di2 <= ${LONG_CANDIDATE_TOLERANCE_SQUARED}) { return ${LIMIT}u; }
+      }
+    }
+    // 末尾の履歴より長い周期は、一つだけ手前で保存した点と対応する位相を比較する。
+    for (var period = length; period <= maxLong; period++) {
+      let b = tail[length - 1u - (${MAX_ORBIT_PERIOD}u - period)];
+      let dr = distance(anchor.xy, b.xy);
+      let di = distance(anchor.zw, b.zw);
+      if (dr * dr + di * di <= ${LONG_CANDIDATE_TOLERANCE_SQUARED}) { return ${LIMIT}u; }
+    }
+  }
+  return 1u;`}
 }
 
 `
@@ -380,7 +412,7 @@ ${history ? '    orbitHistory[u32(iter)] = z;' : ''}
     }` : ''}
     ${exponential ? `
     // 複数ステップの周期でも一周分の微分を合成する。すべての位相が分離したときだけ最短周期を返す。
-    for (var period = 2u; period <= min(index + 1u, 8u); period++) {
+    for (var period = 2u; period <= min(params.maxPeriod, min(index + 1u, 8u)); period++) {
       let start = index + 1u - period;
       let gap = length(z_next - recent[start & 7u].xy);
       if (gap >= fixedRadius || params.maxIter <= index + 4u * period) { continue; }
@@ -410,7 +442,7 @@ ${history ? '    orbitHistory[u32(iter)] = z;' : ''}
       if (safe && certifyReturn(chain, variation, fixedRadius, gap + centerError,
           gap + uncertainty, f32(cycles))) { return period + 1u; }
     }` : ''}
-    for (var p = 1u; p <= min(index + 1u, 4u); p++) {
+    for (var p = 1u; p <= min(params.maxPeriod, min(index + 1u, 4u)); p++) {
       let start = index + 1u - p;
       let anchor = recent[start & ${exponential ? 7 : 3}u].xy;
       let gap = length(z_next - anchor);
@@ -573,7 +605,8 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     extraTail,
   )
   if (shouldStop()) return null
-  const colors = Uint32Array.from({ length: MAX_ORBIT_PERIOD + 2 }, (_, i) => {
+  const maxPeriod = orbitPeriodLimit(task.periodStyle, task.maxIter)
+  const colors = Uint32Array.from({ length: maxPeriod + 2 }, (_, i) => {
     const [r, g, b] = orbitPeriodRgb(i - 1, task.periodRotation, task.periodStyle)
     return r | (g << 8) | (b << 16)
   })
@@ -594,7 +627,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     1,
     Math.min(MAX_READBACK_TILES, Math.ceil(renderHeight / rows), Math.floor(READBACK_BATCH_BYTES / byteSize)),
   )
-  const uniform = new Uint32Array(16)
+  const uniform = new Uint32Array(20)
   uniform.set([
     w,
     rows,
@@ -615,6 +648,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
   writeAxis(numericUniform, 10, -axis * ((isJulia ? task.juliaIm : task.z0Imag) ?? 0))
   writeAxis(numericUniform, 12, radius)
   writeAxis(numericUniform, 14, radius ** 2)
+  uniform[16] = maxPeriod
 
   const buffers = []
   const allocate = (size, usage) => {
@@ -655,10 +689,19 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
       needsCpu += marked
     }
     correctionTotal += needsCpu
+    if (!needsCpu) return null
+    const tile = { ...task, h: end - start, yOffset: task.yOffset + start }
+    const pixels = rgba.subarray(start * w * 4, end * w * 4)
+    const labels = orbitPeriods?.subarray(start * w, end * w)
+    // ごく少ない二次式の補正は、同じ CPU 判定をその場で行う方が Worker 起動より軽い。
+    if (variant === 'mandelbrot' && needsCpu * samples ** 2 * task.maxIter <= 512 * 1024) {
+      renderOrbitPeriod({ ...tile, periodGpuRgba: pixels, periodGpuLabels: labels }, { shouldStop })
+      countCorrection?.(needsCpu)
+      return null
+    }
     // コールバックは Worker に転送する task に入れない。
-    return needsCpu ? refineOnCpu({ ...task, h: end - start, yOffset: task.yOffset + start },
-      rgba.subarray(start * w * 4, end * w * 4), orbitPeriods?.subarray(start * w, end * w),
-      marks, needsCpu, () => cancelRefinement || shouldStop(), borrowWorker, workers, countCorrection) : null
+    return refineOnCpu(tile, pixels, labels,
+      marks, needsCpu, () => cancelRefinement || shouldStop(), borrowWorker, workers, countCorrection)
   }
   device.pushErrorScope('out-of-memory')
   device.pushErrorScope('validation')
@@ -769,7 +812,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     }
   }
   const result = { rgba, orbitPeriods }
-  if (orbitPeriods || variant !== 'mandelbrot') {
+  if (orbitPeriods || variant !== 'mandelbrot' || maxPeriod > SHORT_ORBIT_PERIOD) {
     try {
       const tail = refine(refinedRows, h, early ? Math.max(1, (navigator.hardwareConcurrency || 4) - workerLimit) : undefined)
       correctionTotalKnown = true

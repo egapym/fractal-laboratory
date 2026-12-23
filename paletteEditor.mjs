@@ -1,5 +1,5 @@
 import {
-  CUSTOM_ORBIT_TRAP_PALETTE, defaultWaves, editableCopy, getPalette, initPallet, PALETTES, PRESETS,
+  CUSTOM_ORBIT_TRAP_PALETTE, defaultWaves, editableCopy, getPalette, initPallet, MAX_ORBIT_PERIOD, PALETTES, PRESETS,
   parseCondition, readWaves, RGB_WAVES, WavePalette, WAVE_FIELDS,
 } from './palette.js'
 import { translate as t } from './site-i18n.mjs'
@@ -49,14 +49,18 @@ function fieldsFor(item) {
   const color = (name, obj, key) => fields.push({ name, obj, key, type: 'color' })
   const number = (name, obj, key, min = 0, max = 1, step = 0.01) =>
     fields.push({ name, obj, key, type: 'number', min, max, step })
+  const adjustment = (name, obj, key, min = 0, max = 1, step = 0.01) =>
+    fields.push({ name, obj, key, type: 'number', min, max, step, adjustment: true })
   if (item.colorsOrbitPeriod) {
-    number('Saturation', item.periodStyle, 'saturation')
-    number('Lightness', item.periodStyle, 'lightness')
+    adjustment('Saturation', item.periodStyle, 'saturation')
+    adjustment('Lightness', item.periodStyle, 'lightness')
     fields.push({ name: 'Show labels', obj: item, key: 'showPeriodLabels', type: 'checkbox' })
+    // 旧リンクの彩度・明度・ラベルをそのまま読めるよう、末尾に追加する。
+    adjustment('Maximum period', item.periodStyle, 'maxPeriod', 1, MAX_ORBIT_PERIOD, 1)
     return fields
   }
   if (item.convergence) {
-    number('Saturation', item, 'saturation')
+    adjustment('Saturation', item, 'saturation')
     return fields
   }
   if (item.condition) {
@@ -188,11 +192,67 @@ export function restoreEdits(data) {
   return source
 }
 
+function showAdjustment(container, item, field, changed) {
+  const id = 'palette-' + field.key
+  const label = document.createElement('label')
+  label.id = id + '-label'
+  label.htmlFor = id + '-range'
+  label.textContent = t(field.name)
+  const number = document.createElement('input')
+  const bounds = { min: field.min, max: field.max, step: field.step, value: fieldValue(field) }
+  Object.assign(number, bounds, { id, type: 'number', className: 'form-control form-control-sm', required: true })
+  const range = document.createElement('input')
+  Object.assign(range, bounds, { id: label.htmlFor, type: 'range', className: 'form-range' })
+  number.setAttribute('aria-labelledby', label.id)
+  container.append(label, range)
+  const isPeriodLimit = field.key === 'maxPeriod'
+  const error = document.createElement('div')
+  error.id = id + '-error'
+  error.className = 'invalid-feedback'
+  error.textContent = isPeriodLimit
+    ? t('Enter a whole number from {min} to {max}. The last valid value is still in use.', bounds)
+    : t('Invalid value. The previous setting is still active.')
+  container.append(number, error)
+  const markInvalid = (invalid) => {
+    number.classList.toggle('is-invalid', invalid)
+    number.setAttribute('aria-invalid', String(invalid))
+    if (invalid) number.setAttribute('aria-describedby', error.id)
+    else number.removeAttribute('aria-describedby')
+  }
+  number.addEventListener('input', () => {
+    // 上限を打ち替える途中の空欄は、入力欄から離れるまでエラーにしない。
+    if (isPeriodLimit && number.value === '' && !number.validity.badInput) {
+      markInvalid(false)
+      return
+    }
+    const valid = number.validity.valid && writeField(item, field, number.valueAsNumber)
+    markInvalid(!valid)
+    if (!valid) return
+    range.value = number.value
+    changed()
+  })
+  if (isPeriodLimit) number.addEventListener('blur', () => {
+    if (number.validity.valueMissing) markInvalid(true)
+  })
+  range.addEventListener('input', () => {
+    if (!writeField(item, field, range.valueAsNumber)) return
+    number.value = range.value
+    markInvalid(false)
+    changed()
+  })
+}
+
 function showFields(item, changed) {
   const container = el('palette-fields')
+  const fields = fieldsFor(item)
   container.replaceChildren()
+  container.classList.toggle('color-adjustments', fields.some((field) => field.adjustment))
   el('wave-fields').hidden = !item.waves
-  for (const field of fieldsFor(item)) {
+  for (const field of fields) {
+    if (field.adjustment) {
+      showAdjustment(container, item, field, changed)
+      continue
+    }
     const label = document.createElement('label')
     label.textContent = t(field.name)
     const input = document.createElement('input')

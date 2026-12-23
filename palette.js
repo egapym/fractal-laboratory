@@ -1014,7 +1014,9 @@ class ConvergencePalette extends NormalPalette {
   }
 }
 
-export const MAX_ORBIT_PERIOD = 64
+// 周期値は WebGPU 結果の1バイトに収める。254 は CPU 補正マーカー、255 は不透明の値。
+export const MAX_ORBIT_PERIOD = 253
+export const DEFAULT_ORBIT_PERIOD = 64
 
 export function orbitPeriodRgb(period, rotate, style) {
   if (period < 0) return [255, 255, 255]
@@ -1032,7 +1034,7 @@ class OrbitPeriodPalette extends NormalPalette {
     this.requiresCpu = true
     this.supportsSmooth = false
     this.colorsOrbitPeriod = true
-    this.periodStyle = { saturation: 0.78, lightness: 0.55 }
+    this.periodStyle = { saturation: 0.78, lightness: 0.55, maxPeriod: DEFAULT_ORBIT_PERIOD }
     this.showPeriodLabels = showPeriodLabels
     this.inSetColor = orbitPeriodRgb(0, 0)
   }

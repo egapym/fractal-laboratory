@@ -3006,6 +3006,12 @@ class PaletteComponent {
     this.editor = initPaletteEditor(select)
     this.trap = palette.CUSTOM_ORBIT_TRAP_PALETTE
     this.normal = this.palette
+    document.getElementById('palette-editor-reset').addEventListener('click', () => {
+      invalidateAnimation()
+      // エディターの全カスタム枠を戻し、選択中の配色とエディター外の調整は保つ。
+      this.editor.restore()
+      select(this.normal)
+    })
     document.getElementById('trap-enabled').addEventListener('change', (event) => {
       // 上の通常配色欄の高さが変わってもスイッチを同じ位置に保つ。
       const scroll = document.querySelector('.settings-scroll')
@@ -3250,6 +3256,15 @@ class PaletteComponent {
     }
     bitmapBgColorInput?.addEventListener('input', () => {
       applyBitmapBackgroundColor(bitmapBgColorInput.value)
+    })
+    document.getElementById('trap-editor-reset').addEventListener('click', () => {
+      invalidateAnimation()
+      // 配色だけを戻す。形状・捕捉条件・アップロード画像は保持する。
+      customPalette.restorePatternSettings()
+      customPaletteEditors.orbitTrap.set()
+      this._syncOrbitTrapCycleInputs()
+      applyBitmapBackgroundColor(palette.DEFAULT_BITMAP_BACKGROUND_COLOR)
+      updateAnimationUi()
     })
 
     // --- Orbit trap パネルのリセットボタン ---

@@ -169,18 +169,19 @@
           <dt>Coloring, Palette density, and Palette rotation</dt>
           <dd>Choose the coloring, spacing of color bands, and starting point of the palette.
             Some palettes have their own coloring rules. <strong>Orbit Period</strong> estimates
-            repeating orbits, and <strong>Orbit Period (Labels)</strong> adds the estimated periods.</dd>
+            repeating orbits, testing periods up to 64 by default (adjustable to 253) with three matching cycles at the end of the computed orbit.
+            <strong>Orbit Period (Labels)</strong> shows the estimated period where the number fits inside its region.</dd>
           <dt>Palette editor</dt>
           <dd>Pick a swatch in <strong>Coloring</strong> and expand <strong>Palette editor</strong>.
             Editing a preset selects a copy under <strong>Custom</strong>. Mandelbrot through Pure W/B share
             one <strong>RGB waves</strong> slot, initially set to Mandelbrot. Editing another preset in this group
             replaces the previous RGB waves settings. For solid colors, increase amplitude to introduce waves.
-            Stripe and Grid share <strong>Two-Color Pattern</strong>. Editing either replaces the previous pattern. Convergence Basins has its own copy. Both Orbit Period presets share one custom palette. Use <strong>Show labels</strong> to toggle period numbers without changing the colors.
+            Stripe and Grid share <strong>Two-Color Pattern</strong>. Editing either replaces the previous pattern. Convergence Basins has its own copy. Both Orbit Period presets share one custom palette. <strong>Maximum period</strong> sets the highest period to look for (1–253, default 64). Bounded orbits with no match within that limit are left unclassified. Use <strong>Show labels</strong> to toggle period numbers without changing the colors. <strong>Reset Palette Editor</strong> restores all customizations in that editor without changing the current view.
             For Stripe and Grid, try
             <code>n % 6 &lt; 3 &amp;&amp; s == 1</code>. Here <code>n</code> is the iteration count and
             <code>s</code> is 1 for matching real and imaginary signs or 2 for opposite signs.
-            Press Enter or leave the field to apply. Orbit Period offers saturation and lightness,
-            Convergence Basins offers saturation, and RGB waves lets you adjust each channel.</dd>
+            Press Enter or leave the field to apply. Orbit Period offers sliders for saturation and lightness,
+            Convergence Basins offers a saturation slider, and RGB waves lets you adjust each channel.</dd>
           <dt>Smooth and Escape R</dt>
           <dd><strong>Smooth</strong> softens color bands. <strong>Escape R</strong> sets the escape
             threshold for escape-time formulas. Changing it turns smoothing off until you re-enable it.
