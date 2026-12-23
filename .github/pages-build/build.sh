@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 npm ci --ignore-scripts --include=dev --prefix .github/pages-build
 
+node --test .github/pages-build/protect-modules.test.cjs
+
 rm -rf dist
 mkdir -p dist
 
@@ -20,8 +22,6 @@ build_tools=.github/pages-build/node_modules/.bin
 
 node locales/site.cjs dist
 
-node .github/pages-build/bundle-assets.cjs
-
 find dist -type f \( -name '*.js' -o -name '*.mjs' \) ! -name '*.min.js' -print0 | while IFS= read -r -d '' file; do
   "$build_tools/terser" "$file" \
     --module \
@@ -30,6 +30,8 @@ find dist -type f \( -name '*.js' -o -name '*.mjs' \) ! -name '*.min.js' -print0
     --comments false \
     -o "$file"
 done
+
+node .github/pages-build/bundle-assets.cjs
 
 find dist -type f -name '*.css' ! -name '*.min.css' \
   -exec node .github/pages-build/minify-css.cjs {} +

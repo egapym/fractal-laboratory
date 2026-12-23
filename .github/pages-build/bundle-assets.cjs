@@ -1,6 +1,7 @@
 const { randomBytes } = require('node:crypto')
 const { readFileSync, readdirSync, renameSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
+const { protectModules, propertyOptions } = require('./protect-modules.cjs')
 const { build } = require('esbuild')
 
 const randomName = () => randomBytes(12).toString('hex')
@@ -14,7 +15,10 @@ for (const file of readdirSync('dist')) {
 
 async function bundleAssets() {
   const entryNames = Object.fromEntries(entries.map((file) => [file, randomName()]))
-  await build({
+  const result = await build({
+    write: false,
+    // Worker と本体で共通の内部プロパティだけを同時に短縮する。
+    ...propertyOptions(),
     entryPoints: entries.map((file) => ({ in: file, out: entryNames[file] })),
     outdir: 'dist',
     bundle: true,
@@ -29,6 +33,9 @@ async function bundleAssets() {
     minifyIdentifiers: true,
     sourcemap: false,
   })
+
+  const modules = await protectModules(result.outputFiles, result.mangleCache)
+  for (const { path, code } of modules) writeFileSync(path, code)
 
   for (const [source, name] of standalone) {
     const target = join('dist', name)

@@ -65,6 +65,15 @@ and minifies HTML, CSS, and JavaScript.
 Each build assigns new opaque names to JavaScript and CSS, including Worker
 entry points and dynamically loaded chunks. The build omits source maps and
 preserves the license notices in the vendored Bootstrap assets.
+
+The Pages build randomizes local identifiers, shortens internal properties, removes
+unused exports and packs WGSL fragments once per module. When changing dynamic
+imports, check `dynamicKeys` and `unusedExports` in
+`.github/pages-build/protect-modules.cjs`. Keep persisted keys and browser APIs
+out of the property list. These measures slow static inspection. Browsers still
+receive executable code and reconstruct the full shaders. Keep secrets off the
+client and provide corresponding source for distributed GPL builds.
+
 The `functions/` directory at the repository root applies the CSP to HTML responses
 with a fresh nonce for Cloudflare JavaScript Detections. The build generates
 `dist/_routes.json` so scripts, images, and other assets use static delivery.
