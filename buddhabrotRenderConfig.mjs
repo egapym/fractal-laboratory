@@ -15,3 +15,9 @@ export function normalizeRenderPointBatchSize(value, maximum = MAX_RENDER_POINT_
     ? Math.min(limit, Math.max(1, Math.floor(size)))
     : Math.min(limit, DEFAULT_RENDER_POINT_BATCH_SIZE)
 }
+
+// 遅延付き描画は軌道を1ステップずつ表示する。配色に数ミリ秒以上かかっても遅い側の設定で動きを追えるよう、単位のない速度調整値の二乗に比例して待つ。
+export function getBuddhabrotRenderDelay(value) {
+  const delay = Number(value)
+  return Number.isFinite(delay) && delay > 0 ? (delay * delay) / 10 : 0
+}

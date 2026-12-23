@@ -136,8 +136,29 @@ async function checkAppDisplay() {
       const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
       assert(pixels.some((v, i) => i % 4 !== 3 && v > 0), 'Completion/Stop left app canvas blank')
     }
+    const input = (id, value) => {
+      const control = doc.getElementById(id)
+      control.value = value
+      control.dispatchEvent(new frame.contentWindow.Event('input', { bubbles: true }))
+    }
+    input('buddha-iterations', '64')
+    input('buddha-point-batch-size', '8')
+    input('buddha-draw-speed', '25')
+    assert(toggle.checked, 'Changing playback controls switched GPU off')
+    draws = 0
+    renderButton.click()
+    await waitFor(() => draws >= 3, 'Canvas did not show several GPU trajectory steps')
+    assert(view.disabled && doc.getElementById('render-backend').textContent === 'WebGPU',
+      'Stepped UI completed without playback or used CPU')
+    renderButton.click()
+    await waitFor(() => view.checked && !view.disabled && renderButton.textContent === renderLabel,
+      'Stop did not restore controls after stepped playback')
+    doc.getElementById('reset-buddha-draw-speed').click()
+    doc.getElementById('reset-buddha-point-batch-size').click()
+    assert(toggle.checked && doc.getElementById('buddha-draw-speed').value === '0' &&
+      doc.getElementById('buddha-point-batch-size').value === '64', 'Playback reset switched backend or missed defaults')
   } finally { context.drawImage = draw }
-  return 'app canvas updates during finite GPU rendering; completion and Stop retain image and restore View'
+  return 'app canvas updates during finite GPU rendering and stepped playback; completion, Stop and Reset keep View/GPU settings'
 }
 
 // 通常の Worker から WebGPU に送られ、固定小数点の投影まで完了した標本だけを数える。
@@ -219,5 +240,76 @@ async function checkFusedTrajectories() {
   return 'fused trajectories match seeded unpartitioned GPU density for both modes, Julia, history and transcendental orbits'
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFusedTrajectories()}` }
+// 固定シードで通常GPUと減速GPUの密度・画像・完了標本数を比較する。減速設定は画質を変更しない。
+async function checkSteppedPlayback() {
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice()
+  let checked = 0
+  try {
+    for (const spec of [
+      { iterationFunction: 'z^2+c' },
+      { fractalType: 'custom', iterationFunction: 'z*z*z-0.36*z+c', palette: { ...params.palette, gradient: true } },
+      { fractalType: 'custom', iterationFunction: '0.72*z+0.1*zDelay(2)+c', mode: 'antibuddha' },
+      { fractalType: 'custom', iterationFunction: '0.72*sin(z)+0.1*exp(c)+c', buddhaBandMode: 'perPoint' },
+      { fractalType: 'julia-custom', juliaComponents: 'real', juliaRe: -0.58, iterationFunction: 'conj(z)^2+c' },
+      { mode: 'antibuddha', iterationFunction: 'z^2+i*c', buddhaBandMode: 'perPoint' },
+    ]) {
+      const scene = { ...params, width: 53, height: 37, samples: 149, maxIter: 48, ...spec }
+      const render = async ({ stepped, changes }) => {
+        let completed = 0, visible = 0, failed
+        const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) })
+        try {
+          runner.onProgress = data => {
+            completed += data.delta || 0
+            failed ||= data.cpuFallback
+          }
+          runner.onComplete = data => { failed ||= data.error }
+          runner.onChunk = chunk => {
+            if (chunk.presentationId === undefined) return
+            visible++
+            const limit = changes && visible > 2 ? 2 : 8
+            assert(chunk.x === 0 && chunk.y === 0 && chunk.indices.length <= limit,
+              'A step exceeded the number of active trajectories')
+            if (changes && visible === 2) runner.setRenderPointBatchSize(2)
+            if (changes && visible === 5) runner.setRenderSpeed(0)
+          }
+          await runner.start({ ...scene, renderDelay: stepped ? 1 : 0, renderPointBatchSize: 8 })
+          assert(!failed && completed === scene.samples, 'Stepped GPU used CPU or lost samples')
+          assert(visible >= (stepped ? 1 : 0) && (stepped || visible === 0), 'Incorrect stepped preview state')
+          const rgba = new Uint8ClampedArray(scene.width * scene.height * 4)
+          mapBuddhabrotFrame(...channels(runner), rgba, 1, 1.5)
+          return [...channels(runner), rgba]
+        } finally { runner.dispose() }
+      }
+      const expected = await render({ stepped: false })
+      for (const changes of [false, true]) {
+        const actual = await render({ stepped: true, changes })
+        assert(expected.every((buffer, channel) => buffer.every((value, index) => value === actual[channel][index])),
+          'Stepped WebGPU changed fixed-seed density or RGBA: ' + spec.iterationFunction)
+        checked++
+      }
+    }
+
+    const stopped = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) })
+    try {
+      let frames = 0, completed = 0, partial, abort
+      stopped.onProgress = data => { completed += data.delta || 0 }
+      stopped.onChunk = chunk => {
+        assert(chunk.presentationId !== undefined, 'Unexpected full-speed frame')
+        if (++frames === 3) {
+          partial = channels(stopped).map(values => values.slice())
+          stopped.stop()
+        }
+      }
+      stopped.onComplete = result => { abort = result.aborted }
+      await stopped.start({ ...params, width: 53, height: 37, maxIter: 48, samples: Infinity,
+        continuous: true, renderDelay: 24, renderPointBatchSize: 3 })
+      assert(abort && frames === 3 && completed > 0, 'Continuous Stop did not cancel pending presentation')
+      assert(partial.every((values, ch) => values.every((value, i) => channels(stopped)[ch][i] === value)),
+        'Continuous Stop altered the presented density')
+    } finally { stopped.dispose() }
+  } finally { device.destroy() }
+  return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
+}
+
+try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
 catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }

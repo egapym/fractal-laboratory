@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { runInNewContext } from 'node:vm'
-import { getRenderPointBatchLimit, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
+import { getBuddhabrotRenderDelay as getDelay, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
 
 for (const [samples, maximum] of [
   [100, 100], [101, 101], [3, 3], [0, 1], [3000000, 1024], [1600, 1024],
@@ -222,9 +220,6 @@ assert.equal(displayed.at(-1), 2, 'Zero Delay did not merge immediately')
 parallel.terminate()
 
 // 従来の上限5msより遅いキャンバス描画で UI の値の対応を検証する。ゼロ以外の設定では描画完了後にも待機すること。
-const uiSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
-const delayFunction = uiSource.match(/function getCpuBuddhabrotRenderDelay\(value\) \{[\s\S]*?\n\}/)[0]
-const getDelay = runInNewContext(`(${delayFunction})`)
 const originalSetTimeout = globalThis.setTimeout
 const originalClearTimeout = globalThis.clearTimeout
 const timers = new Map()

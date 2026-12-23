@@ -14,7 +14,7 @@ import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotCont
 import { FixedBuddhabrotSamples, fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { CpuDensityColorMap, mapBuddhabrotFrame } from './buddhabrotCpuColorMap.mjs'
-import { DEFAULT_RENDER_POINT_BATCH_SIZE, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
+import { DEFAULT_RENDER_POINT_BATCH_SIZE, getBuddhabrotRenderDelay, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
@@ -380,12 +380,6 @@ const UI_DEFAULTS = {
   buddhaGamma: BUDDHA_DEFAULT_GAMMA,
   buddhaRenderSpeed: 0,
   buddhaPointBatchSize: DEFAULT_RENDER_POINT_BATCH_SIZE,
-}
-
-// 遅延付き CPU 描画は軌道を1ステップずつ表示する。配色に数ミリ秒以上かかっても遅い側の設定で動きを追えるよう、単位のない速度調整値の二乗に比例して待つ。
-function getCpuBuddhabrotRenderDelay(value) {
-  const delay = Number(value)
-  return Number.isFinite(delay) && delay > 0 ? (delay * delay) / 10 : 0
 }
 
 const EMBEDDED_MODE = document.documentElement.classList.contains('embedded-mode')
@@ -3472,8 +3466,7 @@ let realtimeBuddhaDrag = null
 function syncBuddhaPointBatchSize(samplesOverride = null) {
   const slider = DOM.buddha.pointBatchSize
   if (!slider) return DEFAULT_RENDER_POINT_BATCH_SIZE
-  const runningCpu = (buddhaRunner instanceof BuddhabrotRunner ||
-    (buddhaRunner instanceof BuddhabrotContinuousRunner && !buddhaRunner.useGpu)) && buddhaRunner.running
+  const running = buddhaRunner?.running
   let samples = DOM.buddha.continuous?.checked ? CONTINUOUS_SAMPLES : samplesOverride
   if (samples === null) {
     samples = parseInt(DOM.buddha.iterations?.value, 10)
@@ -3481,7 +3474,7 @@ function syncBuddhaPointBatchSize(samplesOverride = null) {
     const ss = parseInt(DOM.supersamplingToggle?.value, 10) || 0
     if (ss > 1) samples = Math.floor(samples * ss * ss)
   }
-  const maximum = runningCpu && samplesOverride === null
+  const maximum = running && samplesOverride === null
     ? buddhaRunner.maxRenderPointBatchSize
     : getRenderPointBatchLimit(samples)
   const size = normalizeRenderPointBatchSize(slider.value, maximum)
@@ -3489,7 +3482,7 @@ function syncBuddhaPointBatchSize(samplesOverride = null) {
   slider.value = String(size)
   const valueDisplay = document.getElementById('buddha-point-batch-size-value')
   if (valueDisplay) valueDisplay.textContent = String(size)
-  if (runningCpu) buddhaRunner.setRenderPointBatchSize(size)
+  if (running) buddhaRunner.setRenderPointBatchSize?.(size)
   return size
 }
 
@@ -3702,20 +3695,6 @@ try {
 
 // Buddhabrot の GPU 利用設定トグルを接続する
 const buddhaGpuToggle = document.getElementById('buddha-gpu')
-function disableBuddhabrotGpuForCpuOnlySetting() {
-  if (buddhaGpuToggle) buddhaGpuToggle.checked = false
-  // GPU runner が動作中なら停止し、次回は CPU runner を作り直す。
-  const isGpuRunner =
-    buddhaRunner &&
-    ((buddhaRunner.constructor && buddhaRunner.constructor.name === 'BuddhabrotWebGPU') ||
-      typeof buddhaRunner.devicePromise !== 'undefined')
-  if (isGpuRunner) {
-    if (buddhaRunner instanceof BuddhabrotContinuousRunner && buddhaRunner.running) {
-      startBuddhaRender().catch((error) => console.warn('Could not switch continuous rendering to CPU:', error))
-    } else buddhaRunner.terminate?.()
-  }
-}
-
 if (buddhaGpuToggle) {
   buddhaGpuToggle.addEventListener('change', (_e) => {
     try {
@@ -4024,7 +4003,7 @@ function requestRealtimeBuddhaFrame(drag) {
     supersampling,
     // Julia 側に前回の値が残る場合があるため、メイン表示と共有する最大反復回数の最新値を読む。
     maxIter: fractal.max_iter,
-    renderDelay: getCpuBuddhabrotRenderDelay(DOM.buddha.renderSpeed.value),
+    renderDelay: getBuddhabrotRenderDelay(DOM.buddha.renderSpeed.value),
     renderPointBatchSize: syncBuddhaPointBatchSize(),
     center: { x: renderer.center[0].toNumber(), y: renderer.center[1].toNumber() },
     zoom: renderer.zoom.toNumber(),
@@ -4514,7 +4493,7 @@ async function startBuddhaRender({
   const brightness = parseFloat(document.getElementById('buddha-brightness')?.value) || BUDDHA_DEFAULT_BRIGHTNESS
   const gamma = parseFloat(document.getElementById('buddha-gamma')?.value) || BUDDHA_DEFAULT_GAMMA
   const _rawRenderDelay = parseFloat(document.getElementById('buddha-draw-speed')?.value) || 0
-  const renderDelay = getCpuBuddhabrotRenderDelay(_rawRenderDelay)
+  const renderDelay = getBuddhabrotRenderDelay(_rawRenderDelay)
   const renderPointBatchSize = syncBuddhaPointBatchSize(samples)
 
   BuddhabrotState.targetKind = target.kind
@@ -4652,6 +4631,9 @@ async function startBuddhaRender({
           try {
             // 完全消去または再実行で無効化済みになったジョブの通知は反映しない。
             if (buddhaRunnerGeneration !== runnerGeneration) return
+            if (data?.cpuFallback && buddhaActive && ProgressMonitor.statusOwner === getBuddhabrotProgressMonitor()) {
+              document.getElementById('render-backend').textContent = 'CPU'
+            }
             if (data?.deepGpu && buddhaActive && ProgressMonitor.statusOwner === getBuddhabrotProgressMonitor()) {
               document.getElementById('render-backend').textContent = 'WebGPU + CPU'
             }
@@ -4673,7 +4655,7 @@ async function startBuddhaRender({
           try {
             if (buddhaRunnerGeneration !== runnerGeneration) return
             if (chunk.presentationId !== undefined) {
-              // CPU はフレームごとに遅延バッチを一つ予約済み。Worker に応答する前に同期描画する。
+              // 1ステップ分を同期描画し、次のステップの待ち時間はこの描画完了後から数える。
               drawBuddhaDensityChannels(
                 buddhaRunner.densityR,
                 buddhaRunner.densityG,
@@ -10154,22 +10136,18 @@ function initListeners() {
     console.warn('Error wiring buddha-gamma input handler:', e)
   }
 
-  // 同時に描画する座標数を、実行中の CPU worker にも反映する。
+  // 同時に描画する座標数を、実行中の CPU / GPU の描画にも反映する。
   try {
     const pointBatchSizeEl = DOM.buddha.pointBatchSize
     const syncPointBatchSize = () => syncBuddhaPointBatchSize()
-    const updatePointBatchSize = () => {
-      disableBuddhabrotGpuForCpuOnlySetting()
-      syncPointBatchSize()
-    }
     if (pointBatchSizeEl) {
-      pointBatchSizeEl.addEventListener('input', updatePointBatchSize)
+      pointBatchSizeEl.addEventListener('input', syncPointBatchSize)
       DOM.buddha.iterations?.addEventListener('input', syncPointBatchSize)
       DOM.buddha.iterations?.addEventListener('change', syncPointBatchSize)
       DOM.supersamplingToggle?.addEventListener('change', syncPointBatchSize)
       document.getElementById('reset-buddha-point-batch-size')?.addEventListener('click', () => {
         applyDefaultAndRefresh('buddha-point-batch-size', UI_DEFAULTS.buddhaPointBatchSize, {
-          onApply: updatePointBatchSize,
+          onApply: syncPointBatchSize,
         })
       })
       syncPointBatchSize()
@@ -10183,7 +10161,6 @@ function initListeners() {
     const resetBuddhaDrawSpeed = document.getElementById('reset-buddha-draw-speed')
     if (resetBuddhaDrawSpeed) {
       resetBuddhaDrawSpeed.addEventListener('click', () => {
-        disableBuddhabrotGpuForCpuOnlySetting()
         applyDefaultAndRefresh('buddha-draw-speed', UI_DEFAULTS.buddhaRenderSpeed, {
           onApply: (val) => {
             try {
@@ -10194,7 +10171,7 @@ function initListeners() {
               }
 
               if (buddhaRunner && typeof buddhaRunner.setRenderSpeed === 'function') {
-                buddhaRunner.setRenderSpeed(getCpuBuddhabrotRenderDelay(val))
+                buddhaRunner.setRenderSpeed(getBuddhabrotRenderDelay(val))
               }
             } catch (e) {
               console.warn('Error setting buddha render speed in onApply:', e)
@@ -10222,10 +10199,9 @@ function initListeners() {
       buddhaDrawSpeedEl.addEventListener('input', () => {
         try {
           const val = parseFloat(buddhaDrawSpeedEl.value)
-          disableBuddhabrotGpuForCpuOnlySetting()
           updateValueDisplay()
           if (buddhaRunner && typeof buddhaRunner.setRenderSpeed === 'function') {
-            buddhaRunner.setRenderSpeed(getCpuBuddhabrotRenderDelay(val))
+            buddhaRunner.setRenderSpeed(getBuddhabrotRenderDelay(val))
           }
         } catch (e) {
           console.warn('Error handling buddha-draw-speed input:', e)

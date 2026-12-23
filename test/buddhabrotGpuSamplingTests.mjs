@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createGpuSamplingPipelines, planBuddhabrotGpuBatches } from '../buddhabrotGpuSampling.mjs'
+import { advanceRecordedTrajectories } from '../buddhabrotGpuPlayback.mjs'
 globalThis.GPUBufferUsage = { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 }
 function device(failAt = Infinity) {
   const buffers = [], entries = []
@@ -79,4 +80,22 @@ console.log('PASS: generic GPU queue binding, bounded capacity, cleanup on Stop/
     { maxGroups: 4000 }, { maxBindingBytes: 1_000_000 }, { pixels: 1920 * 1080 }, { samples: 125_000 }]) {
     assert.equal(planBuddhabrotGpuBatches({ ...standard, ...constraint }).capacity, constraint.pixels ?? standard.pixels)
   }
+}
+
+
+// 縮小した枠の軌道は次のステップを失わない。黒や画面外の点も1ステップだが、描画には渡さない。
+{
+  const track = visits => ({ words: Uint32Array.from(visits.flat()), next: 0 })
+  const active = [
+    track([[1, 1, 0, 0], [0xffffffff, 0, 0, 0], [2, 0, 0, 0], [3, 0, 0, 1]]),
+    track([[4, 0, 1, 0], [5, 5, 0, 0]]),
+  ]
+  const visible = []
+  const visit = (...v) => visible.push(v)
+  assert.equal(advanceRecordedTrajectories(active, 2, visit), 0)
+  assert.equal(advanceRecordedTrajectories(active, 1, visit), 0)
+  assert.equal(advanceRecordedTrajectories(active, 1, visit), 0)
+  assert.equal(advanceRecordedTrajectories(active, 2, visit), 2)
+  assert.equal(active.length, 0)
+  assert.deepEqual(visible, [[1, 1, 0, 0], [4, 0, 1, 0], [3, 0, 0, 1], [5, 5, 0, 0]])
 }

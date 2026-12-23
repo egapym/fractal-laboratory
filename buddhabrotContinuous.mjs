@@ -59,6 +59,7 @@ export class BuddhabrotContinuousRunner {
         }
         this.runner = cpu
         this.useGpu = false
+        this.onProgress({ delta: 0, total: this.totalSamples, continuous: true, cpuFallback: true })
       }
       if (!this.running || generation !== this.generation) return
       const current = () => generation === this.generation && !this.finished
@@ -66,7 +67,7 @@ export class BuddhabrotContinuousRunner {
       this.runner.onProgress = data => {
         if (!current()) return
         this._syncDensity()
-        if (data?.deepGpu) this.onProgress({ ...data, total: this.totalSamples, continuous: true })
+        if (data?.deepGpu || data?.cpuFallback) this.onProgress({ ...data, total: this.totalSamples, continuous: true })
         else this._report(Number(data?.delta) || 0)
       }
       this.runner.onChunk = (chunk, presented) => {

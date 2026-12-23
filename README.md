@@ -185,11 +185,12 @@ Costs vary with formula complexity, zoom, orbit length and the amount of CPU ref
 - Buddhabrot mode selector (Buddhabrot / Anti-Buddhabrot)
 - Buddhabrot view toggle
 - Always-on Realtime Navigation: drag, wheel/trackpad zoom, or two-finger pinch on a rendered main or Julia Buddhabrot
-- Continuous toggle: accumulate samples until Stop (CPU updates live; GPU display updates every second)
+- Continuous toggle: accumulate samples until Stop (at full speed, GPU display updates about once per second)
 - Fixed Samples toggle: lock the previous render’s sample sequence and sampling range across pan/zoom (separate main/Julia sequences); Render Buddhabrot reuses the seed; Regenerate seed chooses a new one
 - Sample count input (computed sample total in Continuous mode)
 - Sampling range selector: Current View (default) or Initial View; Initial View samples uniformly inside a disk derived from the formula and initial z0. For a proven affine parameter term with first iterate `z1 = a*c + b`, its center is `-b/a` and its radius is `Escape Radius / |a|`. If this cannot be determined safely, it falls back to center (0, 0), radius 4. Julia samples initial z0 inside the origin-centered Escape Radius disk. The sampling disk is independent of display position, zoom and aspect ratio; Fixed Samples locks the chosen disk and seed. Orbit hits map to the current view on both CPU and GPU.
 - Buddhabrot GPU toggle
+- Render Slowdown and Points per Batch: animate one step per active trajectory on either backend; a slowdown of zero ignores the batch size and keeps full-speed rendering.
 - Buddhabrot palette selector
 - Band mode selector for both Buddhabrot and Anti-Buddhabrot (per-trajectory / per-point; defaults to per-trajectory)
 - Automatic exposure meters occupied pixels to keep brightness stable across sample counts and density ranges, with the same mapping on CPU, GPU, and stopped frames. Black background is excluded; Default exposure keeps background noise dark and bright orbits visible. Brightness adjusts exposure (0.05–6, default 1.0); Gamma adjusts midtones and contrast (0.1–20, default 1.5) independently of automatic metering.
@@ -289,8 +290,10 @@ When Buddhabrot is displayed, preparation renders Buddhabrot frames using the
 current formula, Max iterations, Samples, Supersampling, palette, mode, band mode,
 sampling range, Fixed Samples, brightness/gamma and Buddhabrot GPU selection.
 Each frame uses a finite sample budget; with Continuous ON this is the Samples
-value saved before enabling Continuous. Render Slowdown affects live drawing,
-so prepared frames compute at full speed. Automatic iteration/density adjustment
+value saved before enabling Continuous. In live CPU and WebGPU rendering,
+**Render Slowdown** displays a trajectory one step at a time and **Points per
+Batch** sets how many trajectories can advance together. A slowdown of zero
+keeps the full-speed renderer. Prepared animations always run at full speed. Automatic iteration/density adjustment
 is available for ordinary fractal animation. Playback retains Buddhabrot View;
 after completion or Stop, the View toggle is enabled and canvas pan/zoom resumes
 from the displayed frame with the prepared Buddhabrot settings. The normal

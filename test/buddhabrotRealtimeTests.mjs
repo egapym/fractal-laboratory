@@ -124,7 +124,7 @@ for (const gpu of [true, false]) {
           fractalTypeSelect: { value: 'preset:0' } },
         functionPresets: [{ coordX: -0.5, coordY: 0 }],
         getInitialFractalZoom: () => ({ toNumber: () => 1 }),
-        getCpuBuddhabrotRenderDelay: () => 0,
+        getBuddhabrotRenderDelay: () => 0,
         syncBuddhaPointBatchSize: () => 64,
         updateCoordinateInputs() {}, showZoomFactor() {}, refreshCoordinateGrid() {},
         drag: {

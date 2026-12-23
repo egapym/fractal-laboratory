@@ -1,19 +1,5 @@
 /** Fractal Laboratory プロジェクトの一部。ライセンスは GPL-3.0。 */
-// 2ワードの整数ヒストグラムを GPU で変換し、表示に使う Float32 の3チャンネルだけを読み戻す。
-export function createGpuDensityReadback(device, lowBuffers, highBuffers, size, scale) {
-  if (
-    size * 3 > (device.limits?.maxStorageBufferBindingSize || 134217728) ||
-    Math.ceil(size / 4 / 256) > (device.limits?.maxComputeWorkgroupsPerDimension || 65535)
-  )
-    return null
-  const output = device.createBuffer({ size: size * 3, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
-  try {
-    const module = device.createShaderModule({
-      code: `
-${[...lowBuffers, ...highBuffers]
-  .map((_, i) => `@group(0) @binding(${i}) var<storage, read> counts${i}: array<u32>;`)
-  .join('\n')}
-@group(0) @binding(6) var<storage, read_write> density: array<f32>;
+export const BUDDHA_WIDE_DENSITY_WGSL = `
 // 整数は一度だけ丸める。ワードごとに変換してから足すと、桁上がり後に Float32 の丸め境界で下位ワードを二重に丸めることがある。
 fn wideToFloat(low: u32, high: u32) -> f32 {
   if (high == 0u) { return f32(low); }
@@ -38,6 +24,24 @@ fn wideToFloat(low: u32, high: u32) -> f32 {
   if (roundUp) { top = top + 1u; }
   return f32(top) * exp2(f32(shift));
 }
+`
+
+// 2ワードの整数ヒストグラムを GPU で変換し、表示に使う Float32 の3チャンネルだけを読み戻す。
+export function createGpuDensityReadback(device, lowBuffers, highBuffers, size, scale) {
+  if (
+    size * 3 > (device.limits?.maxStorageBufferBindingSize || 134217728) ||
+    Math.ceil(size / 4 / 256) > (device.limits?.maxComputeWorkgroupsPerDimension || 65535)
+  )
+    return null
+  const output = device.createBuffer({ size: size * 3, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
+  try {
+    const module = device.createShaderModule({
+      code: `
+${[...lowBuffers, ...highBuffers]
+  .map((_, i) => `@group(0) @binding(${i}) var<storage, read> counts${i}: array<u32>;`)
+  .join('\n')}
+@group(0) @binding(6) var<storage, read_write> density: array<f32>;
+${BUDDHA_WIDE_DENSITY_WGSL}
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
