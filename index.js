@@ -6970,7 +6970,9 @@ function startGpuInteractiveRedrawNow(options = {}) {
   fractal.interactiveGpuRedraw = !finalRedraw
   gpuInteractiveNeedsFinalRedraw = !finalRedraw
   cancelActiveMainRender()
-  redraw(false, 0, { startedAt: gpuInteractiveRequestedAt, canvasInteractionAt: gpuInteractiveRequestedAt })
+  // Mandelbrot の最終描画は render 開始時から計測し、操作時刻は表示の制御に使う。
+  const startedAt = options.final && fractal.fractalType === 'mandelbrot' ? undefined : gpuInteractiveRequestedAt
+  redraw(false, 0, { startedAt, canvasInteractionAt: gpuInteractiveRequestedAt })
 }
 
 function scheduleGpuInteractiveRedraw() {
