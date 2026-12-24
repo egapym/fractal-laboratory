@@ -16,16 +16,19 @@ export function perturbationProgram(formula) {
 
 // 対数・偏角・一般のべきや収束式も含む演算列。共通の深いズーム用カーネルと倍精度の差分計算で使う。
 // 収束式では step に加え、初回の seed と収束判定の residual を別の演算列で持つ。
+// terms はゼータ関数を展開する項数。虚部が大きい点ほど多く要る。
 let lastRichFormula
-let lastRichProgram
-export function deltaProgram(formula) {
+const richPrograms = new Map()
+export function deltaProgram(formula, terms = ZETA_TERMS) {
   const basic = perturbationProgram(formula)
   if (basic) return basic
-  if (formula !== lastRichFormula) {
+  if (formula !== lastRichFormula) richPrograms.clear()
+  lastRichFormula = formula
+  if (!richPrograms.has(terms)) {
     const { seed, step, residual, tolerance, binding } = getParsedIteration(formula)
     const plainDivision = seed !== undefined && binding !== undefined
     const parse = (code) => parseExprFromString(code)
-    const rich = (code, bound) => lower(parse(code), { plainDivision: plainDivision || /\bform/.test(code), bound })
+    const rich = (code, bound) => lower(parse(code), { plainDivision: plainDivision || /\bform/.test(code), bound, terms })
     let program = null
     if (seed === undefined) program = rich(step)
     else {
@@ -35,10 +38,9 @@ export function deltaProgram(formula) {
       if (!parts?.every((part) => part && !part.history && !part.ops.some(({ kind }) => kind === 'index'))) program = null
       else program.converge = { seed: parts[0], residual: parts[1], tolerance: limit }
     }
-    lastRichFormula = formula
-    lastRichProgram = program
+    richPrograms.set(terms, program)
   }
-  return lastRichProgram
+  return richPrograms.get(terms)
 }
 
 // 収束の許容値が定数の場合だけ、参照側の余裕を反復前に求められる。
@@ -192,6 +194,8 @@ export function boundedInputLimit(deep, ref, radius) {
 
 // rich を渡すと、対数・偏角・べきと、回数が定数の級数も実数の演算へ展開する。
 const RICH_LIMIT = 2048
+// 項数を増やしたゼータ関数は同じ形の繰り返しなので、シェーダーではループに戻る。その分だけ長い演算列を許す。
+export const richLimit = (terms = 0) => RICH_LIMIT * Math.max(1, terms / ZETA_TERMS)
 // ゼータ関数の和の項数。虚部がこの倍程度までなら、差分の係数に f32 の桁が残る。
 const ZETA_TERMS = 24
 // GSL specfunc/gamma.c の Lanczos 係数（g = 7）と、DLMF 25.2.9 のベルヌーイ補正 B₂ₖ/(2k)!。
@@ -203,6 +207,8 @@ const BERNOULLI = [1 / 12, -1 / 720, 1 / 30240, -1 / 1209600, 1 / 47900160, -691
 function lower(tree, rich = null) {
   const ops = []
   const locals = new Map()
+  // 反復番号だけで決まる履歴の添字。演算の read から引く。
+  const reads = []
   let comparisons = 0
   // 定数だけで決まる中間値。0 の判定に使う。
   const known = []
@@ -262,6 +268,11 @@ function lower(tree, rich = null) {
     const denominator = square([x, y])
     return product(a, [x, sub(zero, y)]).map((i) => op('/', i, denominator))
   }
+  // ゼータ関数の値は左半平面で 1e154 を越え、二乗が倍精度の範囲に収まらない。長さで割ってから商を求める。
+  function scaledDivide(a, b) {
+    const size = op('hypot', ...b), [x, y] = b.map((i) => op('/', i, size))
+    return product(a.map((i) => op('/', i, size)), [x, sub(zero, y)])
+  }
   function power(base, n) {
     if (!Number.isSafeInteger(n) || Math.abs(n) > 256) return null
     if (n < 0) return divide([one, zero], power(base, -n))
@@ -300,41 +311,55 @@ function lower(tree, rich = null) {
   const merge = (test, yes, no) => yes.map((v, i) => op('merge', test, [v, no[i]]))
   // 参照軌道の値は固定小数点の評価器が求める。ここでの近似は差分の係数だけに使われる。
   // z! は Lanczos 近似。左半平面では z! = πz / (sin(πz)·(-z)!) を使う。
-  let special = false
+  let special = false, terms = 0
   function factorial(z) {
     special = true
     const left = plus(z[0], constant(0.5))
-    const w = merge(left, z.map((v) => sub(zero, v)), z)
+    const [exponent, sum] = lanczos(merge(left, z.map((v) => sub(zero, v)), z))
+    const value = product(complexExp(exponent), sum)
+    const turn = scaled(Math.PI, z)
+    return merge(left, plainDivide(turn, product(complexSine(turn), value)), value)
+  }
+  // 実部が -1/2 以上の w! を、対数の部分と残りの積に分けて返す。
+  function lanczos(w) {
     let sum = [constant(LANCZOS[0]), zero]
     for (let k = 1; k < LANCZOS.length; k++) {
       sum = plainDivide([constant(LANCZOS[k]), zero], [plus(w[0], constant(k)), w[1]]).map((v, i) => plus(sum[i], v))
     }
     const t = [plus(w[0], constant(7.5)), w[1]]
     const exponent = product([plus(w[0], constant(0.5)), w[1]], logarithm(t)).map((v, i) => sub(v, t[i]))
-    const value = scaled(Math.sqrt(2 * Math.PI), product(complexExp(exponent), sum))
-    const turn = scaled(Math.PI, z)
-    return merge(left, plainDivide(turn, product(complexSine(turn), value)), value)
+    return [exponent, scaled(Math.sqrt(2 * Math.PI), sum)]
   }
   // 右半平面は Euler–Maclaurin 展開、左半平面は反射公式。
   function zeta(s) {
     special = true
+    terms = rich.terms
     const left = s[0], reflected = [sub(one, s[0]), sub(zero, s[1])]
     const w = merge(left, reflected, s)
     const term = (k) => complexExp(scaled(-Math.log(k), w))
     let sum = [one, zero]
-    for (let k = 2; k < ZETA_TERMS; k++) sum = term(k).map((v, i) => plus(sum[i], v))
-    const n = constant(1 / ZETA_TERMS)
+    for (let k = 2; k < terms; k++) sum = term(k).map((v, i) => plus(sum[i], v))
+    const n = constant(1 / terms)
     let rising = [mul(w[0], n), mul(w[1], n)], correction = [zero, zero]
     BERNOULLI.forEach((coefficient, k) => {
       correction = scaled(coefficient, rising).map((v, i) => plus(correction[i], v))
       const step = (j) => [mul(plus(w[0], constant(2 * k + j)), n), mul(w[1], n)]
       if (k + 1 < BERNOULLI.length) rising = product(product(rising, step(1)), step(2))
     })
-    const tail = plainDivide([constant(ZETA_TERMS), zero], [sub(w[0], one), w[1]])
+    const tail = plainDivide([constant(terms), zero], [sub(w[0], one), w[1]])
     const factor = [plus(plus(constant(0.5), tail[0]), correction[0]), plus(tail[1], correction[1])]
-    const value = product(term(ZETA_TERMS), factor).map((v, i) => plus(sum[i], v))
-    const phase = product(complexExp(scaled(Math.log(2 * Math.PI), s)), complexSine(scaled(Math.PI / 2, s)))
-    const mirror = scaled(1 / Math.PI, product(product(phase, factorial(s.map((v) => sub(zero, v)))), value))
+    const value = product(term(terms), factor).map((v, i) => plus(sum[i], v))
+    // 2sin(πs/2) = ±i·exp(∓iπs/2)·(1-exp(±iπs))。虚部が大きいと正弦とガンマ関数の一方が極端に大きく他方が小さいので、
+    // 対数のまま打ち消してから戻す。
+    const flip = (v) => op('merge', s[1], [sub(zero, v), v])
+    const turned = [flip(scaled(Math.PI, s)[1]), flip(scaled(Math.PI, s)[0])]
+    // 使わない側の点でも、分母が 0 に近づかない引数を渡す。
+    const [exponent, rest] = lanczos(merge(left, s.map((v) => sub(zero, v)), s))
+    const scale = scaled(Math.log(2 * Math.PI), reflected)
+    const phase = [mul(turned[0], constant(0.5)), sub(flip(constant(Math.PI / 2)), mul(turned[1], constant(0.5)))]
+    const wave = complexExp([sub(zero, turned[0]), turned[1]])
+    const outer = complexExp(exponent.map((v, i) => plus(sub(v, scale[i]), phase[i])))
+    const mirror = product(product(product(outer, rest), [sub(one, wave[0]), sub(zero, wave[1])]), value)
     return merge(left, mirror, value)
   }
   const integerValue = (t) => {
@@ -421,11 +446,17 @@ function lower(tree, rich = null) {
         const index = visit(t.args[0])
         if (!Array.isArray(index)) return null
         let step = index[0]
-        if (spatialHistoryIndex(t.args[0])) {
+        const spatial = spatialHistoryIndex(t.args[0])
+        if (spatial) {
           const distance = op('test', step, comparisons++)
           step = op('historyIndex', step, distance)
         }
-        return [0, 1].map((axis) => op(kind === 'at' ? 'lookup' : 'lag', step, axis))
+        const pair = [0, 1].map((axis) => op(kind === 'at' ? 'lookup' : 'lag', step, axis))
+        if (!spatial && !/"formlocal/.test(JSON.stringify(t.args[0]))) {
+          for (const i of pair) ops[i - 4].read = reads.length
+          reads.push({ node: t.args[0], lag: kind === 'delay' })
+        }
+        return pair
       }
       return [op(kind, n, 0), op(kind, n, 1)]
     }
@@ -518,9 +549,9 @@ function lower(tree, rich = null) {
       case 'complexMultiply':
         return product(a, b)
       case 'complexDivide':
-        return rich?.plainDivision ? plainDivide(a, b) : divide(a, b)
+        return rich?.plainDivision ? (terms ? scaledDivide : plainDivide)(a, b) : divide(a, b)
       case 'convergenceDivide':
-        return rich ? plainDivide(a, b) : null
+        return rich ? (terms ? scaledDivide : plainDivide)(a, b) : null
       case 'complexMod':
         return rich ? a.map((v, i) => (isZero(b[i]) ? zero : mul(b[i], op('fract', op('/', v, b[i]))))) : null
       case 'complexBoxFold': {
@@ -537,7 +568,7 @@ function lower(tree, rich = null) {
     locals.set(rich.bound[0], value)
   }
   let output = visit(tree)
-  if (!Array.isArray(output) || ops.length > (rich ? RICH_LIMIT : 512)) return null
+  if (!Array.isArray(output) || ops.length > (rich ? richLimit(terms) : 512)) return null
   if (rich) {
     output = compact(ops, output)
     // 展開した比較は固定小数点の評価器と番号が対応しないので、演算列の順に振り直す。
@@ -583,20 +614,20 @@ function lower(tree, rich = null) {
   // 分母、折り返し、履歴や座標に依存する添字は従来の標本別判定に任せる。
   const branchBound = !rich && !history && comparisons > 0 && ops.length <= 128 &&
     ops.every(({ kind }) => ['const', 'index', '+', '-', '*', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'test', 'choose'].includes(kind))
-  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk, branchBound, ...(rich ? { rich: true, special } : {}) }
+  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk, branchBound, reads, ...(rich ? { rich: true, special, terms } : {}) }
 }
 
 // 展開で生じた定数だけの演算と重複、使われない演算を除く。
 function compact(ops, output) {
   const kept = [], renamed = [0, 1, 2, 3], known = new Map()
   const fold = { '+': (x, y) => x + y, '-': (x, y) => x - y, '*': (x, y) => x * y }
-  for (const { kind, a, b } of ops) {
+  for (const { kind, a, b, read } of ops) {
     const add = (op) => {
       const key = JSON.stringify([op.kind, Object.is(op.a, -0) ? '-0' : op.a, op.b])
       if (!known.has(key)) known.set(key, kept.push(op) + 3)
       return known.get(key)
     }
-    if (['const', 'index', 'at', 'delay'].includes(kind)) {
+    if (['const', 'index', 'at', 'delay', 'read'].includes(kind)) {
       renamed.push(add({ kind, a, b }))
       continue
     }
@@ -618,12 +649,12 @@ function compact(ops, output) {
     }
     if (same === null && (kind === '+' || kind === '-') && value(q) === 0) same = x
     if (same === null && kind === '+' && value(p) === 0) same = y
-    renamed.push(same ?? add({ kind, a: x, b: y }))
+    renamed.push(same ?? add({ kind, a: x, b: y, ...(read !== undefined && { read }) }))
   }
   // 出力から逆にたどり、必要な演算だけに番号を付け直す。
   const used = new Set(output.map((i) => renamed[i]).filter((i) => i > 3))
   const inputs = ({ kind, a, b }) => {
-    if (kind === 'const' || kind === 'index' || kind === 'at' || kind === 'delay') return []
+    if (['const', 'index', 'at', 'delay', 'read'].includes(kind)) return []
     if (kind === 'choose' || kind === 'merge') return [a, ...b]
     // べきの底が 0 かどうかは、対数の入力から調べる。
     return ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr', 'historyIndex'].includes(kind) ? [a, b] : [a]
@@ -651,22 +682,49 @@ function compact(ops, output) {
   return mapped
 }
 
+// 参照と同じ反復番号で進めるカーネルでは、番号だけで決まる添字の点を全画素が同時に読む。
+// 添字の計算を演算列から外し、何番目の読み出しかだけを残す。長い定数の遅延も同じ形にそろえる。
+export const MAX_FIXED_DELAY = 64
+const kernels = new WeakMap()
+export function kernelProgram(program) {
+  if (!program?.history || program.converge) return program
+  let kernel = kernels.get(program)
+  if (!kernel) {
+    const reads = [...program.reads]
+    const ops = program.ops.map(({ kind, a, b, read }) => {
+      if (read !== undefined) return { kind: 'read', a: read, b }
+      if (kind !== 'delay' || a < MAX_FIXED_DELAY) return { kind, a, b }
+      let i = reads.findIndex(({ steps }) => steps === a)
+      if (i < 0) i = reads.push({ steps: a, lag: true }) - 1
+      return { kind: 'read', a: i, b }
+    })
+    // 添字が座標に依存する読み出しが残る式は、共通カーネルでは描けない。
+    if (!reads.length || ops.some(({ kind }) => kind === 'lookup' || kind === 'lag')) kernel = program
+    else {
+      const output = compact(ops, program.output)
+      kernel = { ...program, ops, output, reads, dynamic: false }
+    }
+    kernels.set(program, kernel)
+  }
+  return kernel
+}
+
 // 参照値と有限差分を同じ演算列で伝播。積の差分には二次項も残す。
 export function makeDelta({ ops, output, history }) {
   const v = new Float64Array(4 + ops.length)
   const d = new Float64Array(v.length)
   const past = history ? [] : null
-  return (z, c, dz, dc, index, orbit) => {
-    if (past) past[index] = dz
-    v[0] = z[0]
-    v[1] = z[1]
-    v[2] = c[0]
-    v[3] = c[1]
-    d[0] = dz[0]
-    d[1] = dz[1]
-    d[2] = dc[0]
-    d[3] = dc[1]
-    for (let k = 0; k < ops.length; k++) {
+  // 定数と c だけで決まる演算は、c とその差分が変わったときだけ求め直す。
+  const still = [false, false, true, true], once = [], each = []
+  ops.forEach(({ kind, a, b }, k) => {
+    const inputs = kind === 'const' ? [] : Array.isArray(b) ? [a, ...b] : b === undefined ? [a] : [a, b]
+    still.push(!['index', 'at', 'delay', 'test'].includes(kind) && inputs.every((i) => still[i]))
+    ;(still[k + 4] ? once : each).push(k)
+  })
+  let ready = false
+  const run = (list, index, orbit) => {
+    for (let n = 0; n < list.length; n++) {
+      const k = list[n]
       const { kind, a, b } = ops[k]
       const i = k + 4
       switch (kind) {
@@ -755,12 +813,10 @@ export function makeDelta({ ops, output, history }) {
           break
         case 'hypot': {
           // |z + dz| - |z| の分子を有理化する。原点では差分の長さを直接使う。
-          const r = Math.hypot(v[a], v[b])
+          // 値の二乗が倍精度の範囲を越えないよう、長さの和で先に割る。
+          const r = Math.hypot(v[a], v[b]), sum = r + Math.hypot(v[a] + d[a], v[b] + d[b])
           v[i] = r
-          d[i] =
-            r === 0
-              ? Math.hypot(d[a], d[b])
-              : ((2 * v[a] + d[a]) * d[a] + (2 * v[b] + d[b]) * d[b]) / (r + Math.hypot(v[a] + d[a], v[b] + d[b]))
+          d[i] = r === 0 ? Math.hypot(d[a], d[b]) : ((2 * v[a] + d[a]) / sum) * d[a] + ((2 * v[b] + d[b]) / sum) * d[b]
           break
         }
         case 'fract': {
@@ -799,7 +855,214 @@ export function makeDelta({ ops, output, history }) {
         }
       }
     }
+  }
+  const delta = (z, c, dz, dc, index, orbit) => {
+    if (past) past[index] = dz
+    v[0] = z[0]
+    v[1] = z[1]
+    d[0] = dz[0]
+    d[1] = dz[1]
+    if (!ready || v[2] !== c[0] || v[3] !== c[1] || d[2] !== dc[0] || d[3] !== dc[1]) {
+      ready = true
+      v[2] = c[0]
+      v[3] = c[1]
+      d[2] = dc[0]
+      d[3] = dc[1]
+      run(once, index, orbit)
+    }
+    run(each, index, orbit)
     return [d[output[0]], d[output[1]]]
+  }
+  // 直前に渡した点での、式そのものの値。
+  delta.value = () => [v[output[0]], v[output[1]]]
+  return delta
+}
+
+// makeDelta と同じ計算を、同じ参照点から始まる複数の点についてまとめて行う。dz・dc と戻り値は、成分ごとの配列。
+// 参照値は一度だけ求め、演算の種類による分岐も点の数だけ繰り返さない。一点だけなら makeDelta の方が速い。
+export function makeDeltas({ ops, output, history }, lanes) {
+  const v = new Float64Array(4 + ops.length)
+  const d = new Float64Array(v.length * lanes)
+  const past = history ? [] : null
+  // 式ごとに形の違う演算を直接読むと、多くの式を描いた後に遅くなる。項目ごとの配列に分けておく。
+  const kinds = ops.map(({ kind }) => kind), left = ops.map(({ a }) => a), right = ops.map(({ b }) => b)
+  // 定数と c だけで決まる演算は、c とその差分が変わったときだけ求め直す。
+  const still = [false, false, true, true], once = [], each = []
+  ops.forEach(({ kind, a, b }, k) => {
+    const inputs = kind === 'const' ? [] : Array.isArray(b) ? [a, ...b] : b === undefined ? [a] : [a, b]
+    still.push(!['index', 'at', 'delay', 'test'].includes(kind) && inputs.every((i) => still[i]))
+    ;(still[k + 4] ? once : each).push(k)
+  })
+  let shift = null
+  // 履歴に残した差分。まだない点は 0 とみなす。
+  const recall = (i, n, index, part) => {
+    const from = n >= 0 && n <= index ? past[n]?.[part] : undefined
+    if (from) d.set(from, i)
+    else d.fill(0, i, i + lanes)
+  }
+  const run = (list, index, orbit) => {
+    for (let n = 0; n < list.length; n++) {
+      const k = list[n], kind = kinds[k], a = left[k], b = right[k], o = k + 4
+      // 差分は演算ごとに lanes 個並ぶ。p と q は入力、i は結果の先頭。
+      const i = o * lanes, p = a * lanes, q = b * lanes, end = i + lanes
+      switch (kind) {
+        case 'test':
+          v[o] = orbit?.tests?.[index]?.[b] ?? v[a]
+          for (let j = 0; j < lanes; j++) d[i + j] = d[p + j]
+          break
+        case 'choose': {
+          const base = v[a] < 0 ? b[0] : b[1]
+          v[o] = v[base]
+          for (let j = 0; j < lanes; j++) {
+            const next = (v[a] === 0 ? d[p + j] : v[a] + d[p + j]) < 0 ? b[0] : b[1]
+            d[i + j] = base === next ? d[base * lanes + j] : v[next] - v[base] + d[next * lanes + j]
+          }
+          break
+        }
+        case 'merge': {
+          const from = v[a] < 0 ? b[0] : b[1]
+          v[o] = v[from]
+          for (let j = 0; j < lanes; j++) d[i + j] = d[from * lanes + j]
+          break
+        }
+        case 'historyIndex': {
+          const nearest = Math.round(v[a])
+          if (nearest > 0 && Math.abs(v[a] - nearest) < 0.25) {
+            const below = v[b] < 0
+            v[o] = nearest - Number(below)
+            // 別の履歴を読むと元の差分式が使えないため、この標本だけ再計算する。
+            for (let j = 0; j < lanes; j++) d[i + j] = Math.abs(d[p + j]) < 0.25 && below === v[b] + d[q + j] < 0 ? 0 : NaN
+          } else {
+            v[o] = v[a]
+            for (let j = 0; j < lanes; j++) d[i + j] = d[p + j]
+          }
+          break
+        }
+        case 'lookup':
+        case 'lag': {
+          const step = Math.max(0, Math.trunc(v[a]))
+          const n = kind === 'lookup' ? step : index - step
+          v[o] = n >= 0 && n <= index ? (orbit?.[n]?.[b] ?? 0) : 0
+          recall(i, n, index, b)
+          for (let j = 0; j < lanes; j++) if (step !== Math.max(0, Math.trunc(v[a] + d[p + j]))) d[i + j] = NaN
+          break
+        }
+        case 'at':
+        case 'delay': {
+          const n = kind === 'at' ? a : index - a
+          v[o] = n >= 0 && n <= index ? (orbit?.[n]?.[b] ?? 0) : 0
+          recall(i, n, index, b)
+          break
+        }
+        case 'index':
+          v[o] = index
+          d.fill(0, i, end)
+          break
+        case 'sin':
+        case 'cos':
+        case 'sinh':
+        case 'cosh':
+          // 和積公式で近接した二つの関数値の引き算を避ける。
+          v[o] = Math[kind](v[a])
+          for (let j = 0; j < lanes; j++) {
+            const half = d[p + j] * 0.5
+            const mid = v[a] + half
+            if (kind === 'sin') d[i + j] = 2 * Math.sin(half) * Math.cos(mid)
+            if (kind === 'cos') d[i + j] = -2 * Math.sin(half) * Math.sin(mid)
+            if (kind === 'sinh') d[i + j] = 2 * Math.sinh(half) * Math.cosh(mid)
+            if (kind === 'cosh') d[i + j] = 2 * Math.sinh(half) * Math.sinh(mid)
+          }
+          break
+        case 'exp':
+          v[o] = Math.exp(v[a])
+          for (let j = 0; j < lanes; j++) d[i + j] = v[o] * Math.expm1(d[p + j])
+          break
+        case 'const':
+          v[o] = a
+          d.fill(0, i, end)
+          break
+        case '+':
+          v[o] = v[a] + v[b]
+          for (let j = 0; j < lanes; j++) d[i + j] = d[p + j] + d[q + j]
+          break
+        case '-':
+          v[o] = v[a] - v[b]
+          for (let j = 0; j < lanes; j++) d[i + j] = d[p + j] - d[q + j]
+          break
+        case '*':
+          v[o] = v[a] * v[b]
+          for (let j = 0; j < lanes; j++) d[i + j] = v[a] * d[q + j] + (v[b] + d[q + j]) * d[p + j]
+          break
+        case 'hypot': {
+          // |z + dz| - |z| の分子を有理化する。原点では差分の長さを直接使う。
+          // 値の二乗が倍精度の範囲を越えないよう、長さの和で先に割る。
+          const r = Math.hypot(v[a], v[b])
+          v[o] = r
+          for (let j = 0; j < lanes; j++) {
+            const x = d[p + j], y = d[q + j], sum = r + Math.hypot(v[a] + x, v[b] + y)
+            d[i + j] = r === 0 ? Math.hypot(x, y) : ((2 * v[a] + x) / sum) * x + ((2 * v[b] + y) / sum) * y
+          }
+          break
+        }
+        case 'fract': {
+          const f = v[a] - Math.floor(v[a])
+          v[o] = f
+          for (let j = 0; j < lanes; j++) {
+            const x = d[p + j], next = f + x
+            const close = Math.min(f, 1 - f, Math.abs(next - Math.round(next))) <= 1e-14
+            d[i + j] = x && close ? NaN : x - Math.floor(next)
+          }
+          break
+        }
+        case 'abs':
+          v[o] = Math.abs(v[a])
+          for (let j = 0; j < lanes; j++) d[i + j] = diffAbs(v[a], d[p + j])
+          break
+        case 'max':
+          v[o] = Math.max(v[a], v[b])
+          for (let j = 0; j < lanes; j++) d[i + j] = (d[p + j] + diffAbs(v[a] - v[b], d[p + j])) / 2
+          break
+        case '/':
+          v[o] = v[a] / v[b]
+          for (let j = 0; j < lanes; j++) d[i + j] = (d[p + j] - v[o] * d[q + j]) / (v[b] + d[q + j])
+          break
+        case 'logr':
+          for (let j = 0; j < lanes; j++) [v[o], d[i + j]] = logDelta(v[a], v[b], d[p + j], d[q + j])
+          break
+        case 'angle':
+          for (let j = 0; j < lanes; j++) [v[o], d[i + j]] = angleDelta(v[a], v[b], d[p + j], d[q + j])
+          break
+        case 'powr': {
+          const x = left[a - 4], y = right[a - 4]
+          const base = v[x] || v[y]
+          v[o] = base ? Math.exp(v[b] * v[a]) : Number(v[b] === 0)
+          for (let j = 0; j < lanes; j++) {
+            const next = v[x] + d[x * lanes + j] || v[y] + d[y * lanes + j]
+            const change = (v[b] + d[q + j]) * d[p + j] + d[q + j] * v[a]
+            d[i + j] = !next ? Number(v[b] + d[q + j] === 0) - v[o] : base ? v[o] * Math.expm1(change) : Math.exp(change) - v[o]
+          }
+          break
+        }
+      }
+    }
+  }
+  // dc は、同じ配列を渡す間は変わらないものとする。
+  return (z, c, dz, dc, index, orbit) => {
+    if (past) past[index] = dz
+    v[0] = z[0]
+    v[1] = z[1]
+    d.set(dz[0], 0)
+    d.set(dz[1], lanes)
+    if (shift !== dc || v[2] !== c[0] || v[3] !== c[1]) {
+      shift = dc
+      v[2] = c[0]
+      v[3] = c[1]
+      d.set(dc[0], 2 * lanes)
+      d.set(dc[1], 3 * lanes)
+      run(once, index, orbit)
+    }
+    run(each, index, orbit)
+    return output.map((part) => d.slice(part * lanes, (part + 1) * lanes))
   }
 }
 

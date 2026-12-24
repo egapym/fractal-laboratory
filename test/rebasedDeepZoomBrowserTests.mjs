@@ -22,6 +22,9 @@ const views = [
   ['lambda-15', 'c*(z+1/z)', 1, 165, '-25947367442423957972589790362735526674668918801060', '25784552380809572959696039217351567589791255085624', 31.64, 86],
   ['quartic-50', 'z^4 + 0.3*z^2 + c', 0, 401, '3349289679430743124263211546560030876730334149955576093606310096618021444696948310285694526282088887825148795414530090854', '-3960624379287653356036488638085378212972553818892796261748945711372037295791595010704497944324842517579289086723200628689', 102.95, 264],
   ['rational-15', 'z*z + 0.5/c', 0, 164, '28121364343137580604798344364488085892406232612314', '-7987980837303923725435940103696735730122381189441', 31.48, 93],
+  // 中心の参照は脱出し、画面の一部は小さい相似形の内側にある。0 の近くで参照の先頭へ戻らないと、内側まで脱出する。
+  ['sinh2-rim', 'sinh(z*z) + c', 0, 197, '-211225073347962656440577988069750358088893995586207887308856', '251168794103891613985945673537719229033353813003397312556391', 40.53, 94],
+  ['cosine-rim', 'cos(z) + c', 0, 162, '4001647549270626015275007259383044493855457310517', '-7778994631687158054398921111102421264987754983009', 29.88, 84],
   ['damping-15', 'z*z + c/(1+abs2(z))', 0, 165, '-5054037580255512210044811167909915814346971334767', '39342930069293261702024106927487304104127696786306', 31.76, 101],
 ]
 const w = 32, h = 20
@@ -87,7 +90,11 @@ async function checkColors(device, view, options) {
     const moved = shifted(task, shift), deep = new CustomDeepZoom(moved, stopped)
     return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
   }
-  return compare(name, direct(0), direct(5), actual, colorDiffers)
+  const expected = direct(0), jitter = direct(5), row = compare(name, expected, jitter, actual, colorDiffers)
+  // 画面をずらしても内側のままの画素は、差分の桁が残っていれば脱出しない。
+  const lost = expected.values.filter((value, i) => value === 2 && jitter.values[i] === 2 && actual.values[i] !== 2).length
+  assert(lost <= 1, `${name}: ${lost} inside pixels escaped`)
+  return { ...row, lost }
 }
 
 async function checkOrbits(device, view, mode) {
@@ -157,6 +164,18 @@ try {
     ['mandel-15', { mode: 'tia' }],
   ]) await check('trap ' + name, () => checkOrbits(device, find(name), { trapSpec }))
   for (const name of ['mandel-15', 'mandel-50']) await check('renderer ' + name, () => checkMandelbrot(device, find(name)))
+  // 全体が内側の画角は、最後の反復まで飛ばしても脱出と誤らず、一回の投入で終わる。
+  await check('inside', async () => {
+    const row = { name: 'inside' }
+    for (const formula of ['0.3*zeta(z+2)+c', 'z*z*z + 0.2*c', 'z*z + c - 0.15*zAt(20)', 'z*z + c + 0.2*zDelay(5)']) {
+      const task = frame(['', formula, 0, 160, String(-3n * (1n << 160n) / 100n), String((1n << 160n) / 100n), 21, 50])
+      const [actual, submissions] = await counted(device, () => renderCustomDeepGpu(device, task, stopped))
+      assert(actual?.values.every((value) => value === 2), 'inside: escaped pixels in ' + formula)
+      assert(submissions === 1, `inside: ${submissions} submissions for ${formula}`)
+      row[formula] = submissions
+    }
+    return row
+  })
   // 参照を替えても進まない画角で、再投入を続けない。
   await check('retries', async () => {
     const task = frame(find('cubic-6'), { z0: [4, 0], z0Real: 4 })

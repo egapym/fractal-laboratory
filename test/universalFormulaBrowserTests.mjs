@@ -4,7 +4,7 @@ import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { deltaProgram } from '../customPerturbation.mjs'
 import { FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
-import { pairedFloatFunctions, pairedStep, splitPair } from '../pairedFloatWgsl.mjs'
+import { pairedFloatFunctions, pairedStep, splitPair, widePairedStep, widePairFunctions } from '../pairedFloatWgsl.mjs'
 import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
 
@@ -88,14 +88,17 @@ async function checkOrbits(device, view, mode) {
 async function checkPairs(device) {
   const formulas = ['z*z + c/(1+abs2(z))', 'sin(z) + c', 'cosh(z*z) + c', 'exp((z^2 + z) / atanSqrt(c^3))', 'z^c + c', 'fract(z) + mod(c, 0.3)', '0.5*(z+0.5)! + c', 'zeta(z)+c']
   const points = Array.from({ length: 64 }, (_, k) => [0.618034, 0.754877, 0.5698, 0.381966].map((r, i) => ((((k + 0.37) * r) % 1) - 0.5) * (i < 2 ? 4 : 3)))
+  // 途中の値だけが f32 の範囲を越える式は、指数を分けた演算で計算する。
+  const large = ['(exp(90*z)+c)/(exp(90*z)-2*c)', 'tanh(80*z)+c*sinh(90*z)/cosh(90*z)', '((z+3)^60+c)/((z+3)^60+1)']
   const worst = {}
-  for (const formula of formulas) {
+  for (const [formula, wide] of [...formulas.flatMap((f) => [[f, false], [f, true]]), ...large.map((f) => [f, true])]) {
     const module = device.createShaderModule({ code: `
 @group(0) @binding(0) var<storage,read> source:array<vec4f>;
 @group(0) @binding(1) var<storage,read_write> output:array<vec4f>;
-${pairedFloatFunctions}${pairedStep(deltaProgram(formula), 'step')}
+${pairedFloatFunctions}${wide ? widePairFunctions + widePairedStep(deltaProgram(formula), 'step') : pairedStep(deltaProgram(formula), 'step')}
 @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id:vec3u){
   pairGuard=bitcast<u32>(source[${2 * points.length}].x);
+  ${wide ? '' : 'stepHold(source[2u*id.x+1u]);'}
   output[id.x]=step(source[2u*id.x],source[2u*id.x+1u],1.0);
 }` })
     const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
@@ -124,7 +127,7 @@ ${pairedFloatFunctions}${pairedStep(deltaProgram(formula), 'step')}
     })
     for (const b of [source, output, read]) b.destroy()
     assert(error < 1e-10, `Paired floats lost precision for ${formula}: ${error}`)
-    worst[formula] = Number(error.toExponential(1))
+    worst[formula + (wide ? ' (wide)' : '')] = Number(error.toExponential(1))
   }
   return { name: 'paired floats', worst }
 }

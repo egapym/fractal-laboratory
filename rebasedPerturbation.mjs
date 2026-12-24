@@ -2,10 +2,15 @@
 // 画素の軌道が参照の始点に近づいたら参照の先頭へ戻す（再基準化）ため、参照の追加や画素別の補正を減らせる。
 // 式の名前や形には依存せず、検証済みの実数演算列から微分・有効半径・高精度の中間値を求める。
 import { fixedMath } from './customFixedMath.mjs'
+import { referenceValues } from './customDeltaShader.mjs'
 import { isAutonomousIteration, isAutonomousStep } from './customFunctionParser.mjs'
+import { kernelProgram, makeDeltas, richLimit } from './customPerturbation.mjs'
 import { CUBIC_STRIDE, CUBIC_VALUES, cubicStep, describeMap, makeJets, mergeCubic, usesCubic, writeCubic } from './rebasedCubic.mjs'
+import { toNumber } from './fxp.mjs'
+import { planHistory } from './rebasedHistory.mjs'
 import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
+import { coordinateMask } from './sharedCalculations.mjs'
 
 // f32 の仮数より 2 ビット粗い相対誤差まで、二次以上の項を省略する。
 const TOLERANCE = 2 ** -22
@@ -17,12 +22,21 @@ const TINY_DERIVATIVE = 2 ** -50
 const PLAIN_EXPONENT = 96
 // 丸め誤差がこの倍率を超えて残る反復は、高精度の中間値か展開係数を使う。
 const CANCELLATION = 256
+// 丸め誤差がこの画素数を越える参照では、先頭の差分を固定小数点から求める。通常の軌道は 1/50 画素前後に収まる。
+const MAX_NOISE = 1 / 4
+// 先頭の差分を表す二次式の、検査点での相対誤差の上限と、差分の大きさの上限。
+const PREFIX_TOLERANCE = 2 ** -17
+const PREFIX_LIMIT = 2 ** -6
 // 中間値の表が大きくなり過ぎる参照は従来の経路に任せる。
 const MAX_TABLE_VALUES = 2 ** 22
+// 参照側の中間値を渡すのは、全反復ぶんがこの組数（vec4f）に収まる場合だけにする。
+const MAX_REFERENCE_VALUES = 2 ** 19
 // 4 反復より短い区間は、通常の差分計算と比べて得にならない。
 export const FIRST_LEVEL = 2
 // 0 の指数。f32 と i32 のどちらでも整数で表せる。
 export const NEVER = -(2 ** 22)
+// 高精度の記録が必要だが省いた反復の印。
+export const UNRECORDED = 2 ** 100
 
 const supported = new Set([
   'const', '+', '-', '*', '/', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'abs', 'max', 'hypot', 'fract', 'test', 'choose',
@@ -30,11 +44,10 @@ const supported = new Set([
 ])
 // 特殊関数の展開で長くなった演算列は、シェーダーの大きさで制限する。
 const MAX_OPERATIONS = 160
-const MAX_RICH_OPERATIONS = 2048
 const eligible = new WeakMap()
 
 export function canRebase(program, formula) {
-  if (!program?.ops || program.history || program.ops.length > (program.rich ? MAX_RICH_OPERATIONS : MAX_OPERATIONS)) return false
+  if (!program?.ops || program.history || program.ops.length > (program.rich ? richLimit(program.terms) : MAX_OPERATIONS)) return false
   let result = eligible.get(program)
   if (result === undefined) {
     // max は分母の下限にだけ使う。右辺が定数でない形は差分式が異なる。
@@ -45,17 +58,16 @@ export function canRebase(program, formula) {
   return result
 }
 
-// 反復番号や定数の遅延を読む式は、参照と同じ反復番号のまま進めれば同じカーネルで描ける。
-const historyKinds = new Set(['index', 'at', 'delay'])
-const MAX_HISTORY = 64
+// 反復番号や、番号だけで決まる添字の履歴を読む式は、参照と同じ反復番号のまま進めれば同じカーネルで描ける。
+const historyKinds = new Set(['index', 'at', 'delay', 'read'])
 export const isLocked = (program) => program.ops.some(({ kind }) => historyKinds.has(kind))
 function canLock(program) {
   return !!program?.ops && !program.dynamic && !program.converge && isLocked(program) &&
-    program.ops.length <= (program.rich ? MAX_RICH_OPERATIONS : MAX_OPERATIONS) &&
-    program.ops.every(({ kind, a, b }) => (historyKinds.has(kind) ? kind !== 'delay' || a < MAX_HISTORY
-      : supported.has(kind) && (kind !== 'max' || program.ops[b - 4]?.kind === 'const')))
+    program.ops.length <= (program.rich ? richLimit(program.terms) : MAX_OPERATIONS) &&
+    program.ops.every(({ kind, b }) => historyKinds.has(kind) ||
+      (supported.has(kind) && (kind !== 'max' || program.ops[b - 4]?.kind === 'const')))
 }
-export const canShareKernel = (program, formula) => canRebase(program, formula) || canLock(program)
+export const canShareKernel = (program, formula) => canRebase(program, formula) || canLock(kernelProgram(program))
 
 const clampLog = (value) => (value > 0 ? Math.max(NEVER, Math.log2(value)) : NEVER)
 
@@ -80,7 +92,9 @@ function parameterOperations(ops) {
 }
 
 // 前進モードの自動微分。二次の剰余、折り返しまでの距離、f32 での桁落ちも同じ順序で伝播する。
-function makeLinearizer({ ops, output }) {
+// stored があれば、差分の式が読む値を f64 で求めて渡す。GPU で求め直す場合より、値の丸めを大きく許せる。
+function makeLinearizer({ ops, output }, stored = null, plan = null) {
+  const slack = stored ? 2 ** -27 : 2 ** -12, cancellation = stored ? 2 ** 27 : CANCELLATION
   const size = ops.length + 4
   const v = new Float64Array(size), h = new Float64Array(size), norm = new Float64Array(size)
   // 値の丸め、微分の丸め（値を正確とした場合とそうでない場合）。単位は f32 の相対誤差。
@@ -89,15 +103,15 @@ function makeLinearizer({ ops, output }) {
   for (let i = 0; i < 4; i++) g[i * 5] = 1
   norm[0] = norm[1] = added[0] = added[1] = lost[0] = lost[1] = 1
   const rounding = ops.map(({ kind, a }) => (kind === 'const' && Math.fround(a) !== a ? Math.abs(a) : 0))
-  const out = { a: new Float64Array(4), b: new Float64Array(4), large: 0, bend: 0, limit: 0, radius: 0, mode: 0, re: 0, im: 0 }
+  const out = { a: new Float64Array(4), b: new Float64Array(4), large: 0, bend: 0, limit: 0, radius: 0, mode: 0, re: 0, im: 0, value: 0, slope: 0, lost: false }
   let limit, folded
   // 折り返し・分岐の境界までの余裕を、z の差分だけで使える幅に直す。
-  const guard = (i, distance, dc) => {
+  const guard = (i, distance, dc, share = 2 ** -12) => {
     const drift = Math.hypot(g[i * 4 + 2], g[i * 4 + 3]) * dc
     if (norm[i] === 0 && drift === 0) return
     limit = Math.min(limit, norm[i] ? Math.max(0, distance - 2 * drift) / norm[i] / 2 : distance > 2 * drift ? Infinity : 0)
     // 引き算で桁が落ちた境界は、f32 に丸めた参照値では左右を決められない。
-    if (distance < error[i] * 2 ** -12 && error[i] > 8 * distance) folded = true
+    if (distance < error[i] * share && error[i] > 8 * distance) folded = true
   }
   // c だけで決まる演算は、同じ参照の間は値も微分も変わらない。最初の一回だけ計算する。
   const constant = [], variable = []
@@ -128,7 +142,7 @@ function makeLinearizer({ ops, output }) {
       const i = j + 4
       // 履歴の点の差分は別に運ぶので、ここでは z と c に対する係数だけを求める。
       if (historyKinds.has(kind)) {
-        const n = kind === 'at' ? a : index - a
+        const n = kind === 'read' ? plan.points[a][index] : kind === 'at' ? a : index - a
         v[i] = kind === 'index' ? index : n >= 0 && n <= index ? past(n)[b] : 0
         error[i] = kind === 'index' ? 0 : Math.abs(v[i])
         continue
@@ -161,13 +175,13 @@ function makeLinearizer({ ops, output }) {
           value = v[a] / v[b]
           dx = 1 / v[b]
           dy = -value * dx
-          bend = (norm[a] + Math.abs(value) * norm[b]) * norm[b] * dx * dx
+          bend = (norm[a] + Math.abs(value) * norm[b]) * dx * (norm[b] * dx)
           growY = spread(a) * dx * dx
-          slip = ((error[a] + Math.abs(value) * error[b]) * norm[b] * Math.abs(dx) + error[b] * norm[a] * Math.abs(dx)) * Math.abs(dx)
+          slip = (error[a] + Math.abs(value) * error[b]) * Math.abs(dx) * (norm[b] * Math.abs(dx)) + error[b] * Math.abs(dx) * (norm[a] * Math.abs(dx))
           if (norm[b]) limit = Math.min(limit, Math.abs(v[b]) / norm[b] / 4)
           break
         case 'abs':
-          guard(a, Math.abs(v[a]), dc)
+          guard(a, Math.abs(v[a]), dc, slack)
           value = Math.abs(v[a])
           dx = v[a] >= 0 ? 1 : -1
           break
@@ -177,7 +191,7 @@ function makeLinearizer({ ops, output }) {
           dx = v[a] >= v[b] ? 1 : 0
           break
         case 'test':
-          guard(a, Math.abs(v[a]), dc)
+          guard(a, Math.abs(v[a]), dc, slack)
           value = v[a]
           break
         case 'choose':
@@ -200,7 +214,7 @@ function makeLinearizer({ ops, output }) {
           } else {
             dx = v[a] / value
             dy = v[b] / value
-            bend = (norm[a] * norm[a] + norm[b] * norm[b]) / (2 * value)
+            bend = (norm[a] * (norm[a] / value) + norm[b] * (norm[b] / value)) / 2
             slip = (error[a] + error[b]) / value * (norm[a] + norm[b])
             limit = Math.min(limit, value / (4 * Math.hypot(norm[a], norm[b]) + 1e-300))
           }
@@ -227,7 +241,7 @@ function makeLinearizer({ ops, output }) {
             dx = -y
             dy = x
             // 負の実軸をまたぐと 2π 跳ぶ。
-            if (v[a] < 0) guard(b, Math.abs(v[b]), dc)
+            if (v[a] < 0) guard(b, Math.abs(v[b]), dc, slack)
           }
           bend = (norm[a] * norm[a] + norm[b] * norm[b]) / (2 * size)
           growX = growY = Math.hypot(spread(a), spread(b)) / size
@@ -275,7 +289,7 @@ function makeLinearizer({ ops, output }) {
       lost[i] = px * lost[a] + (two ? py * lost[b] : 0) + slip
     }
   }
-  return (zx, zy, cx, cy, dc, n = 0, point = null) => {
+  const linearize = (zx, zy, cx, cy, dc, n = 0, point = null) => {
     index = n
     past = point
     let bend = pass(zx, zy, cx, cy, dc, 0)
@@ -301,11 +315,24 @@ function makeLinearizer({ ops, output }) {
     out.re = v[re]
     out.im = v[im]
     // 0: f32 で足りる。1: 中間値の指数と桁を保つ。2: 微分どうしが打ち消し合う。
-    out.mode = sum > CANCELLATION * large ? 2 : folded || extra > CANCELLATION * large ? 1 : 0
+    out.mode = sum > CANCELLATION * large ? 2 : folded || extra > cancellation * large ? 1 : 0
+    // この反復で値と差分に加わる丸め。中間値を渡す反復では、参照値の丸めは差分に入らない。
+    out.value = Math.hypot(error[re], error[im])
+    out.slope = out.mode === 1 ? sum : Math.max(sum, extra)
     // f64 でも微分の相対精度が残らない点は、一次式で飛ばさない。
-    if (Math.max(extra, sum) > 2 ** 27 * large) out.radius = 0
+    out.lost = Math.max(extra, sum) > 2 ** 27 * large
+    if (out.lost) out.radius = 0
     return out
   }
+  // 直前に調べた点の値を、GPU が読む順に書き出す。
+  const partner = { sin: Math.cos, cos: Math.sin, sinh: Math.cosh, cosh: Math.sinh }
+  linearize.write = (list, target, at) => {
+    for (let k = 0; k < list.length; k++) {
+      const [i, pair] = list[k], { kind, a } = ops[i - 4]
+      target[at + k] = pair ? partner[kind](v[a]) : v[i]
+    }
+  }
+  return linearize
 }
 
 // 一次の係数が最も縮む方向でも、省いた項が許容誤差に収まるように測る。階数の落ちた写像では大きい方向も考慮する。
@@ -388,7 +415,7 @@ export function extended(value, precision) {
 }
 
 // 臨界点・折り返しの近くだけ、全演算の値を固定小数点で求めて仮数と指数に分ける。
-function makeRecorder({ ops }, precision) {
+function makeRecorder({ ops }, precision, plan) {
   const m = fixedMath(precision), f = m.functions
   const constants = ops.map(({ kind, a }) => (kind === 'const' ? m.literal(a) : 0n))
   const zero = [0, NEVER]
@@ -406,9 +433,10 @@ function makeRecorder({ ops }, precision) {
         case 'index':
           value = m.integer(n)
           break
+        case 'read':
         case 'at':
         case 'delay': {
-          const k = kind === 'at' ? a : n - a
+          const k = kind === 'read' ? plan.points[a][n] : kind === 'at' ? a : n - a
           value = k >= 0 && k <= n ? past[k][b] : 0n
           break
         }
@@ -558,27 +586,212 @@ function makeGrowth(parameterFixed) {
   }
 }
 
+// 反復番号で変わる写像では、不安定になっていく点を軌道がなぞり、画素間の差は小さいまま丸め誤差だけが育つことがある。
+// 各反復で加わる誤差の共分散を参照の微分で進め、画素間の差に対する比を求める。通常の混沌とした軌道では差も同じだけ育つ。
+const varies = (program) => program.ops.some(({ kind }) => kind === 'index')
+function makeNoise(parameterFixed) {
+  let g = parameterFixed ? [1, 0, 0, 1] : [0, 0, 0, 0], p = [0, 0, 0], unit = 1
+  return ([a, b, c, d], [q, r, s, t], relative, absolute) => {
+    const k = parameterFixed ? 0 : unit
+    const own = (relative * Math.hypot(...g)) ** 2 + (absolute * unit) ** 2
+    g = [a * g[0] + b * g[2] + k * q, a * g[1] + b * g[3] + k * r, c * g[0] + d * g[2] + k * s, c * g[1] + d * g[3] + k * t]
+    p = [
+      a * a * p[0] + 2 * a * b * p[1] + b * b * p[2] + own,
+      a * c * p[0] + (a * d + b * c) * p[1] + b * d * p[2],
+      c * c * p[0] + 2 * c * d * p[1] + d * d * p[2] + own,
+    ]
+    const size = Math.hypot(...g)
+    if (size > 2 ** 64 || (size && size < 2 ** -64)) {
+      g = g.map((v) => v / size)
+      p = p.map((v) => v / size / size)
+      unit /= size
+      return Math.sqrt(p[0] + p[2])
+    }
+    return size ? Math.sqrt(p[0] + p[2]) / size : 0
+  }
+}
+
+// 参照を使わない組の精度の直接計算でも、上と同じ理由で画素の区別が失われるかどうか。
+export function directLosesPixels(task, program) {
+  if (!varies(program)) return false
+  const mask = coordinateMask(task.fractalType === 'julia' || task.fractalType === 'julia-custom', task)
+  const center = task.frameTopLeft.map((v, i) => (i ? -1 : 1) * (v.toNumber() + task.frameBottomRight[i].toNumber()) / 2)
+  const pixel = Math.abs(task.frameBottomRight[0].subtract(task.frameTopLeft[0]).toNumber()) / task.frameWidth
+  const c = [mask & 1 ? task.juliaRe ?? 0 : center[0], mask & 2 ? task.juliaIm ?? 0 : center[1]]
+  const z = [mask & 4 ? center[0] : task.z0Real ?? task.z0?.[0] ?? 0, mask & 8 ? center[1] : task.z0Imag ?? task.z0?.[1] ?? 0]
+  const linearize = makeLinearizer(program), noise = makeNoise((mask & 3) === 3), orbit = [z]
+  for (let n = 0; n < task.maxIter && Math.hypot(...orbit[n]) <= (task.escapeRadius ?? 4); n++) {
+    const step = linearize(...orbit[n], ...c, 0, n, (k) => orbit[k])
+    if (noise(step.a, step.b, 0, step.value) * 2 ** -48 > MAX_NOISE * pixel) return true
+    orbit.push([step.re, step.im])
+  }
+  return false
+}
+
+// 先頭の各反復で、画面全体の差分を画素の位置の多項式で表す。微分を一反復ずつ掛けても上の誤差が同じだけ育つため、
+// 固定小数点で求めた近くの軌道との差から係数を決め、別の点で確かめられた範囲だけを使う。
+export const prefixPowers = (degree) => Array.from({ length: degree }, (_, k) => Array.from({ length: k + 2 }, (_, j) => [k + 1 - j, j])).flat()
+// 画面の端までの距離の半分を単位とする、係数を決める点。次数が低いときは先頭だけを使う。
+const PREFIX_NODES = [[2, 0], [0, 2], [-2, 0], [2, 2], [0, -2], [1, 0], [-2, 2], [2, -2], [0, 1]]
+const PREFIX_CHECKS = [[-2, -2], [1, -1]]
+const monomials = (powers, [u, v]) => powers.map(([i, j]) => (u / 2) ** i * (v / 2) ** j)
+// 各点の値から係数への行列を掃き出し法で求める。
+function invert(matrix) {
+  const size = matrix.length
+  const rows = matrix.map((row, i) => [...row, ...row.map((_, j) => Number(i === j))])
+  for (let i = 0; i < size; i++) {
+    let pivot = i
+    for (let j = i + 1; j < size; j++) if (Math.abs(rows[j][i]) > Math.abs(rows[pivot][i])) pivot = j
+    ;[rows[i], rows[pivot]] = [rows[pivot], rows[i]]
+    rows[i] = rows[i].map((v) => v / rows[i][i])
+    rows.forEach((row, j) => { if (j !== i) rows[j] = row.map((v, k) => v - row[i] * rows[i][k]) })
+  }
+  return rows.map((row) => row.slice(size))
+}
+const fits = new Map()
+function prefixFit(degree) {
+  let fit = fits.get(degree)
+  if (fit) return fit
+  const powers = prefixPowers(degree), size = powers.length
+  fit = {
+    size, matrix: invert(PREFIX_NODES.slice(0, size).map((node) => monomials(powers, node))),
+    checks: PREFIX_CHECKS.map((node) => monomials(powers, node)),
+  }
+  fits.set(degree, fit)
+  return fit
+}
+export const prefixStride = (degree) => Math.ceil((2 * prefixPowers(degree).length + 1) / 4)
+function makePrefix(deep, { x, y, orbit }, last, exponent, escape) {
+  const { task, precision } = deep, { fixed } = orbit
+  // 画面が狭いほど、差分は低い次数で表せる。
+  const degree = exponent < 20 ? 3 : 2
+  const { size, matrix, checks } = prefixFit(degree), stride = 4 * prefixStride(degree)
+  const reach = [Math.max(x, task.w - x), Math.max(y, task.h - y)].map((v) => Math.ceil(v / 2))
+  const frames = [...PREFIX_NODES.slice(0, size), ...PREFIX_CHECKS].map(([u, v]) => deep.frame(x + u * reach[0], y + v * reach[1]))
+  const values = [2 * reach[0], 2 * reach[1], 0, 0]
+  for (let n = 0; n < last; n++) {
+    if (!(n & 15) && deep.stopped()) return null
+    const d = frames.map(({ z }) => z.map((v, i) => toNumber(v - fixed[n][i], precision - exponent)))
+    const largest = Math.max(...d.map((v) => Math.hypot(...v))), distance = largest * 2 ** -exponent
+    if (!(distance < PREFIX_LIMIT && Math.hypot(...orbit[n]) + distance < escape)) break
+    const at = (weights, points) => [0, 1].map((i) => weights.reduce((sum, w, j) => sum + w * points[j][i], 0))
+    const terms = matrix.map((weights) => at(weights, d))
+    if (!checks.every((weights, k) => {
+      const [re, im] = at(weights, terms), actual = d[size + k]
+      return Math.hypot(re - actual[0], im - actual[1]) <= PREFIX_TOLERANCE * largest
+    })) break
+    const shift = largest ? Math.floor(Math.log2(largest)) : 0
+    const entry = values.length
+    values.push(...terms.flat().map((v) => (Math.abs(v) > largest * 2 ** -44 ? v * 2 ** -shift : 0)), exponent - shift)
+    while (values.length < entry + stride) values.push(0)
+    values[2] = values[3] = n
+    for (const frame of frames) {
+      const next = deep.evaluate(frame)
+      if (!next) return { values, degree }
+      frame.z = next
+      frame.n++
+    }
+  }
+  return { values, degree }
+}
+
+// 軌道の途中の点を使わない描画では、画面全体の差分が一つの多項式で表せる最後の反復から、全画素を始める。
+// 区間の表が使えるのは差分がごく小さい間だけなので、その後、画素ごとの軌道がばらばらになるまでの反復を省ける。
+// 式の微分は使わず、画面上の点の差分を倍精度で進めて多項式を決めるため、演算列で表せる式ならどれにも使える。
+const LEAD_DEGREE = 5
+const LEAD_TOLERANCE = 2 ** -20
+// 差分を進める演算の総量。長い参照や大きい式で、前計算が描画より長くならないようにする。
+// 特殊関数は一反復ごとの高精度の記録がさらに重いので、多めに使う。
+const LEAD_WORK = 2 ** 23, SPECIAL_LEAD_WORK = 2 ** 26
+// 飛ばす反復の高精度の記録がこの演算数を越える場合は、作らずに済ませる。
+const SPARE_RECORDS = 2 ** 17
+const LEAD_CHECKS = [[0.5, 0.3], [-0.7, 0.6], [0.2, -0.85], [-0.35, -0.45], [0.95, 0.1], [0, 0]]
+let leadFit
+function makeLead(deep, { x, y, orbit, c }, allowed, last, exponent, escape) {
+  const { task, step, mask, program } = deep, { converge } = program, home = converge ? 1 : 0
+  if (!leadFit) {
+    // Padua 点は、この次数の多項式をちょうど決め、点の間でも誤差が大きくならない。四隅の一部を含む。
+    const nodes = []
+    for (let j = 0; j <= LEAD_DEGREE; j++)
+      for (let k = j % 2; k <= LEAD_DEGREE + 1; k += 2) nodes.push([Math.cos((j * Math.PI) / LEAD_DEGREE), Math.cos((k * Math.PI) / (LEAD_DEGREE + 1))])
+    const terms = ([u, v]) => [[0, 0], ...prefixPowers(LEAD_DEGREE)].map(([i, j]) => u ** i * v ** j)
+    leadFit = { nodes, matrix: invert(nodes.map(terms)).slice(1), checks: LEAD_CHECKS.map((node) => terms(node).slice(1)) }
+  }
+  const { nodes, matrix, checks } = leadFit, all = [...nodes, ...LEAD_CHECKS]
+  const reach = [Math.max(x, task.w - x), Math.max(y, task.h - y)]
+  // シェーダーは始めた点から必ず一反復進むので、参照の最後の点からは始めない。
+  let end = Math.min(allowed.length, last - 1, home + Math.floor((program.special ? SPECIAL_LEAD_WORK : LEAD_WORK) / (all.length * program.ops.length)))
+  if (end < home) return null
+  // 全部の点の差分をまとめて進める。reach の単位の位置から、成分ごとの配列にする。
+  const lanes = all.length, zero = new Float64Array(lanes)
+  const place = (axis) => Float64Array.from(all, (node) => node[axis] * reach[axis] * step[axis])
+  const dc = [0, 1].map((axis) => (mask & (1 << axis) ? zero : place(axis)))
+  const delta = makeDeltas(program, lanes)
+  let d = [0, 1].map((axis) => (mask & (4 << axis) ? place(axis) : zero))
+  if (converge) d = makeDeltas(converge.seed, lanes)(orbit[0], c, d, dc, 0, orbit)
+  // 四隅の間で差分が少し大きくなる分の余裕を見込む。
+  const size = ([re, im]) => 1.5 * re.reduce((most, v, k) => Math.max(most, Math.hypot(v, im[k])), 0)
+  const path = [d]
+  for (let n = home; n < end && size(d) <= allowed[n]; n++) {
+    if (n % 256 === 0 && deep.stopped()) return null
+    d = delta(orbit[n], c, d, dc, n, orbit)
+    if (!(Math.hypot(...orbit[n + 1]) + size(d) < escape)) break
+    path.push(d)
+  }
+  end = home + path.length - 1
+  const at = (weights, points) => weights.reduce((sum, w, j) => sum + w * points[j], 0)
+  const fit = (n) => {
+    const d = path[n - home], largest = size(d) / 1.5
+    const terms = matrix.map((weights) => d.map((part) => at(weights, part)))
+    const parts = [0, 1].map((i) => terms.map((term) => term[i]))
+    const holds = checks.every((weights, k) => {
+      const [re, im] = parts.map((part, i) => at(weights, part) - d[i][nodes.length + k])
+      return Math.hypot(re, im) <= LEAD_TOLERANCE * largest
+    })
+    return holds && { terms, largest }
+  }
+  // 多項式からのずれは反復とともに増えるので、使える最後の反復を二分探索で求める。
+  let known = home, found = fit(home)
+  if (!found) return null
+  for (let high = end + 1; high - known > 1;) {
+    const n = (known + high) >> 1, next = fit(n)
+    if (next) [known, found] = [n, next]
+    else high = n
+  }
+  // 係数を求める計算の丸めは落とす。実軸や対称軸の上の画素では、差分の片方の成分がちょうど 0 のまま進む。
+  const shift = found.largest ? Math.floor(Math.log2(found.largest)) : -exponent
+  const values = [...reach, known, 0, ...found.terms.flat().map((v) => (Math.abs(v) > found.largest * 2 ** -44 ? v * 2 ** -shift : 0)), -shift]
+  while (values.length % 4) values.push(0)
+  return { values, degree: LEAD_DEGREE }
+}
+
 // 同じ画角の再描画では、軌道と一緒に残した表をそのまま使う。
 const prepared = new WeakMap()
-export function prepareRebase(deep, reference, trap = null) {
+// tail は周期表示が末尾で比べる点の数。その手前までの反復は、通常の配色と同じようにまとめて飛ばせる。
+export function prepareRebase(deep, reference, trap = null, tail = 0) {
   const { task, span, size, mask, bailout } = deep
   const key = JSON.stringify([task.iterationFunction, task.maxIter, ...span.map(String), size, mask, bailout, reference.c, trap,
-    task.supersampling || 0])
+    task.supersampling || 0, tail])
   const last = prepared.get(reference.orbit)
   if (last?.key === key && !deep.stopped()) return last.data
-  const data = buildRebase(deep, reference, trap)
+  const data = buildRebase(deep, reference, trap, tail)
   if (data && !trap?.bitmapData) prepared.set(reference.orbit, { key, data })
   return data
 }
 
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
-function buildRebase(deep, reference, trap) {
+function buildRebase(deep, reference, trap, tail) {
   const { orbit, c } = reference
   const { fixed, fixedC } = orbit
   if (orbit.length < 2 || !(fixed?.length >= orbit.length)) return null
-  const { program, mask, precision, task } = deep
+  const { mask, precision, task } = deep
+  const program = kernelProgram(deep.program)
   const { converge } = program
+  const plan = program.reads?.length ? planHistory(program, task.maxIter, deep.historyIndex) : null
+  if (program.reads?.length && !plan) return null
+  // 通常の配色では、長い履歴を共有バッファに置く従来の経路の方が速い。軌道の配色と周期、対数などを含む式はこの経路だけで描ける。
+  if (plan && deep.bufferedHistory && !program.rich && !trap && !task.recordOrbit) return null
   // 収束式では初回の seed を通した点が、同じ写像を繰り返す区間の先頭になる。
   const home = converge ? 1 : 0
   if (home && !(fixed.length > 1)) return null
@@ -588,8 +801,13 @@ function buildRebase(deep, reference, trap) {
   const parameterFixed = (mask & 3) === 3
   const logDc = parameterFixed ? NEVER : 1 - exponent
   const dc = logDc < -1000 ? 0 : 2 ** logDc
-  const linearize = makeLinearizer(program), grow = makeGrowth(parameterFixed)
+  const listed = referenceValues(program)
+  const stored = listed && listed.head + listed.stride * task.maxIter <= MAX_REFERENCE_VALUES ? listed : null
+  const linearize = makeLinearizer(program, stored, plan), values = []
+  const grow = makeGrowth(parameterFixed)
   const measure = converge && makeLinearizer(converge.residual), residuals = []
+  const noise = varies(program) ? makeNoise(parameterFixed) : null, reach = Math.hypot(...deep.size) / 2
+  let worst = 0
   let seed, wideSeed = false
   if (converge) {
     // 初回の式は、画面全体で一次式とみなせる場合だけ係数で表す。広い画面では GPU で直接求める。
@@ -603,10 +821,12 @@ function buildRebase(deep, reference, trap) {
   const escape = Math.sqrt(bailout) * (1 - 2 ** -14)
   // 画像のトラップは画素の境目で値が跳ぶので、差分がごく小さい範囲だけを飛ばす。
   const curve = !(trap && isBitmapTrap(trap)) && usesCubic(program, orbit.length, exponent) ? makeJets(program, parameterOperations(program.ops)) : null
-  const near = [], points = [], extra = [], steps = { m: [], e: [], cubic: curve && [], series: null }
+  const near = [], points = [], steps = { m: [], e: [], cubic: curve && [], series: null }
   const series = curve && trap ? makeSeries(trap.mode, trapMeasure(trap, c)) : null, traced = []
   const local = new Float64Array(SERIES_VALUES), carried = new Float64Array(SERIES_VALUES)
-  let recorder, expansion, records = 0, last = orbit.length - 1, spread = Infinity
+  // 軌道の途中の点を使わない描画では、先頭の反復をまとめて飛ばせる。画面全体の差分がこの幅に収まる間だけ使う。
+  const lead = !trap && !program.history && exponent < 900 && (tail ? tail < task.maxIter : !task.recordOrbit) ? [] : null
+  let last = orbit.length - 1, spread = Infinity, startSlope = 0
   const point = (n) => orbit[n] ?? orbit.tail[n - orbit.length]
   const pending = []
   for (let n = 0; ; n++) {
@@ -630,18 +850,28 @@ function buildRebase(deep, reference, trap) {
       quiet = n && room > 0 ? Math.min(limit, room / (2 * large + 1e-300), bend > 0 ? Math.sqrt(room / (4 * bend)) : Infinity) : 0
       if (!n) {
         grow(seed.slice(0, 4), seed.slice(4))
+        lead?.push(0)
         continue
       }
       if (n >= last) break
     }
     const step = linearize(x, y, c[0], c[1], dc, n, point)
+    if (stored) {
+      const at = 4 * (stored.head + n * stored.stride)
+      while (values.length < at + 4 * stored.stride) values.push(0)
+      linearize.write(stored.once, values, 0)
+      linearize.write(stored.row, values, at)
+    }
     // 展開した特殊関数は項数を固定している。有効範囲の外に出た参照では、差分の係数も使えない。
     if (program.special && n < last) {
       const next = point(n + 1), size = Math.hypot(...next)
       if (size < 1e6 && !(Math.hypot(step.re - next[0], step.im - next[1]) < 1e-5 * (1 + size + Math.hypot(x, y)))) return null
     }
+    if (n === home) startSlope = clampLog(step.large)
+    if (n < orbit.length - 1) lead?.push(step.lost ? 0 : Math.min(quiet, step.limit))
     const growth = grow(step.a, step.b)
     spread = growth.peak - exponent
+    if (noise && spread < 0) worst = Math.max(worst, noise(step.a, step.b, step.slope, Math.hypot(...step.b)))
     if (n >= last) {
       if (growth.mean > separated || !(n + 1 < fixed.length || deep.extendReference(orbit))) break
       last++
@@ -654,27 +884,7 @@ function buildRebase(deep, reference, trap) {
       const reach = n ? Math.min(0, top + 2) : 0
       if (Math.max(clampLog(step.large) + reach, clampLog(step.bend) + 2 * reach) > logDc - 26) mode = 1
     }
-    if (mode) {
-      let record
-      if (mode === 2) {
-        expansion ??= makeExpansion(deep.evaluate, precision, mask)
-        try {
-          record = expansion(fixed[n], fixedC, step.limit, n)
-        } catch (error) {
-          if (!(error instanceof RangeError)) throw error
-        }
-      }
-      if (!record) {
-        mode = 1
-        recorder ??= makeRecorder(program, precision)
-        record = recorder(fixed[n], fixedC, n, fixed)
-      }
-      // 記録の位置は軌道の長さが決まってから確定する。
-      pending.push([n, mode, extra.length / 4])
-      for (const value of record) extra.push(value)
-      if (extra.length > MAX_TABLE_VALUES) return null
-      records++
-    }
+    if (mode) pending.push([n, mode, step.limit])
     if (n > 0 && !program.history) {
       const k = steps.e.length / 3
       // 次の点が脱出円に触れない幅も必要。
@@ -686,12 +896,18 @@ function buildRebase(deep, reference, trap) {
         normalize(steps.m, k * 8 + 4, 0),
         room > 0 ? clampLog(Math.min(step.radius, quiet, room / (step.large + 1e-300))) : NEVER,
       )
-      if (curve)
+      if (curve) {
+        // 微分が 0 の始点のすぐ近くを通る反復は、参照の先頭からの差分に直さないと δc の桁が残らない。
+        // 差分がその距離に届く画素だけは飛ばさず、一反復ずつ進めて乗り換えさせる。
+        const away = top + clampLog(Math.hypot(near[2 * n], near[2 * n + 1]))
+        const moved = Math.max(clampLog(step.large) + away, clampLog(step.bend) + 2 * away)
+        const turn = moved > Math.max(clampLog(singularValues(step.b)[1]) + logDc + 4, startSlope + away + 2) ? 2 ** (away - 1) : Infinity
         cubicStep(curve(x, y, c[0], c[1], n), {
           reach: reachOf(step.a, 0),
-          limit: step.radius > 0 && room > 0 ? Math.min(step.limit, quiet) : 0,
+          limit: step.radius > 0 && room > 0 ? Math.min(step.limit, quiet, turn) : 0,
           room, large: step.large, exponent, parameterFixed,
         }, steps.e[k * 3], steps.cubic)
+      }
       if (series) {
         const map = describeMap(steps.cubic, k * CUBIC_VALUES, { m: steps.m, x: k * 8, ka: steps.e[k * 3], kb: steps.e[k * 3 + 1], exponent, still: parameterFixed })
         carried.fill(0)
@@ -703,8 +919,42 @@ function buildRebase(deep, reference, trap) {
       }
     }
   }
-  const extraBase = Math.ceil(near.length / 4)
-  for (const [n, mode, at] of pending) points[4 * n + 3] = (mode === 2 ? -1 : 1) * (extraBase + at)
+  const noisy = worst * reach * 2 ** -24 > MAX_NOISE
+  if (tail) lead?.splice(task.maxIter - tail)
+  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : lead && makeLead(deep, reference, lead, last, exponent, escape)
+  // 丸めを避ける場合は末尾まで多項式を使うので、周期の判定では一反復ずつ進める。
+  const leap = !!lead && !(noisy && tail)
+  if (deep.stopped()) return null
+  const extraBase = Math.ceil(near.length / 4), extra = []
+  const known = prefix && leap ? prefix.values[2] : 0
+  const spare = pending.filter(([n]) => n < known).length * program.ops.length > SPARE_RECORDS
+  let recorder, expansion, records = 0
+  for (let [n, mode, limit] of pending) {
+    // 全画素が飛ばす反復の記録を省いた印。参照の先頭へ戻った画素だけが読む。
+    if (spare && n < known) {
+      points[4 * n + 3] = UNRECORDED
+      continue
+    }
+    if (deep.stopped()) return null
+    let record
+    if (mode === 2) {
+      expansion ??= makeExpansion(deep.evaluate, precision, mask)
+      try {
+        record = expansion(fixed[n], fixedC, limit, n)
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error
+      }
+    }
+    if (!record) {
+      mode = 1
+      recorder ??= makeRecorder(program, precision, plan)
+      record = recorder(fixed[n], fixedC, n, fixed)
+    }
+    points[4 * n + 3] = (mode === 2 ? -1 : 1) * (extraBase + extra.length / 4)
+    for (const value of record) extra.push(value)
+    if (extra.length > MAX_TABLE_VALUES) return null
+    records++
+  }
   steps.series = traced
   const levels = program.history ? [] : buildTable(steps, last - 1, logDc, series)
   const summaries = trap && !series && levels.length ? summarizeTrap(trap, last - 1, (k) => point(k + 2), c, levels.length) : null
@@ -712,7 +962,10 @@ function buildRebase(deep, reference, trap) {
   const stride = summaries ? 4 : curve ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : 3
   const low = extraBase + extra.length / 4
   const residualBase = low + extraBase
-  let size = residualBase + Math.ceil(residuals.length / 4)
+  const planBase = residualBase + Math.ceil(residuals.length / 4)
+  const valueBase = planBase + (plan ? plan.table.length / 4 : 0)
+  const prefixBase = valueBase + values.length / 4
+  let size = prefixBase + (prefix?.values.length ?? 0) / 4
   const bases = levels.map(({ length }) => {
     const at = size
     size += length * stride
@@ -723,6 +976,9 @@ function buildRebase(deep, reference, trap) {
   table.set(near)
   table.set(extra, extraBase * 4)
   table.set(residuals, residualBase * 4)
+  if (plan) table.set(plan.table, planBase * 4)
+  table.set(values, valueBase * 4)
+  if (prefix) table.set(prefix.values, prefixBase * 4)
   // f32 の軌道に足すと f64 相当になる下位の桁。周期の判定にだけ使う。
   for (let n = 0; n <= last; n++) {
     const [x, y] = point(n)
@@ -745,5 +1001,5 @@ function buildRebase(deep, reference, trap) {
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases, low, stride, cubic: !!curve, exponent, last, records, ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points), table, bases, low, stride, cubic: !!curve, valued: stored ? valueBase : 0, exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

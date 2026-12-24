@@ -60,8 +60,15 @@ export function canPerturbOnGpu(view) {
 let cachedFormula
 // Worker ごとに保持する参照準備の上限。分岐情報や局所行列も件数に数える。
 const preparationLimit = 32768
+// 画面の中で別の枝に分かれる演算。除算で 0 を避けるための、ごく小さい定数との max は枝とみなさない。
+const branches = ({ kind, b }, k, ops) =>
+  ['abs', 'fract', 'test', 'choose', 'merge'].includes(kind) || (kind === 'max' && !(Math.abs(ops[b - 4]?.a) < 1e-9 && ops[b - 4].kind === 'const'))
 const equalPreparation = (a, b) => a.every((v, i) => Object.is(v, b[i]))
 const zero = [0, 0]
+// ゼータ関数を展開する項数の上限。虚部がおよそ 1000 の点まで足りる。
+const MAX_ZETA_TERMS = 768
+// 級数が有効範囲に収まると確かめた軌道と、その項数。タイルごとに同じ軌道を調べ直さない。
+const expansions = new WeakMap()
 const inside = [2, 0, 0, 0]
 const overflow = (iteration) => [iteration + 4, 1e30, 1e20, 0]
 const limit = 1e20
@@ -100,10 +107,11 @@ export class CustomDeepZoom {
         preparations: [],
       }
     }
-    const { math, evaluate, convergence } = cachedFormula
+    const { math, evaluate, convergence, historyIndex } = cachedFormula
     this.autonomous = isAutonomousIteration(task.iterationFunction)
     this.quadratic = getQuadraticOrbitVariant(task.iterationFunction)
     this.evaluate = evaluate
+    this.historyIndex = historyIndex
     this.bailout = convergence ? Infinity : (task.escapeRadius ?? 4) ** 2
     const fixedRadius = convergence ? null : math.abs(math.literal(task.escapeRadius ?? 4))
     this.fixedRadius = fixedRadius
@@ -147,14 +155,31 @@ export class CustomDeepZoom {
       task.maxIter <= 100000
         ? this.selectProgram(gpu)
         : null
-    if (this.program) {
+    // 特殊関数の級数は、参照の各点で固定小数点の軌道と合うまで項数を増やす。
+    for (let terms; this.program; terms = 2 * this.program.terms) {
+      if (terms) {
+        this.program = terms <= MAX_ZETA_TERMS ? this.selectProgram(gpu, terms) : null
+        if (!this.program) break
+      }
       // 長い履歴はシェーダーの private 配列から共有バッファへ切り替える。
       this.bufferedHistory = gpu && this.program.dynamic && task.maxIter > MAX_DYNAMIC_HISTORY
       this.historySize = this.program.dynamic && !this.bufferedHistory ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
       this.delta = makeDelta(this.program)
       this.rebasable = gpu && canShareKernel(this.program, task.iterationFunction)
-      this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
-    } else if (
+      if (!terms) this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
+      if (this.program.special && !this.expansionHolds()) continue
+      // 項数を変える前の係数で作った区間は使えない。
+      if (terms) for (const ref of this.references) ref.bla &&= buildBla(this.program, ref.orbit, ref.c, this.blaBound(), this.bailout)
+      break
+    }
+    if (!this.program) {
+      // 有効範囲の外に出た級数では、差分の係数も使えない。級数を使わない局所モデルか、画素ごとの計算に任せる。
+      this.delta = null
+      this.rebasable = false
+      this.references = []
+    }
+    if (
+      !this.program &&
       !task.trapSpec &&
       task.periodRotation == null &&
       task.requiredPrecision <= MAX_DELTA_BITS &&
@@ -176,10 +201,24 @@ export class CustomDeepZoom {
     }
   }
 
+  // 特殊関数の級数は項数を固定しているので、参照の各点で固定小数点の軌道と同じ値になるかを確かめる。
+  expansionHolds() {
+    const { orbit, c } = this.insideReference ?? this.references[0] ?? {}
+    if (!orbit || expansions.get(orbit) === this.program.terms) return true
+    // 収束式の最初の一回は別の式で求める。
+    for (let n = this.program.converge ? 1 : 0; n + 1 < orbit.length; n++) {
+      this.delta(orbit[n], c, zero, zero, n, orbit)
+      const [re, im] = this.delta.value(), next = orbit[n + 1], size = Math.hypot(...next)
+      if (size < 1e6 && !(Math.hypot(re - next[0], im - next[1]) < 1e-5 * (1 + size + Math.hypot(...orbit[n])))) return false
+    }
+    expansions.set(orbit, this.program.terms)
+    return true
+  }
+
   // 対数・べき・収束式の演算列は、参照の先頭へ戻せる場合だけ使う。それ以外は局所モデルに任せる。
-  selectProgram(gpu) {
+  selectProgram(gpu, terms) {
     const formula = this.task.iterationFunction
-    const program = deltaProgram(formula)
+    const program = deltaProgram(formula, terms)
     if (!program?.rich) return program
     if (this.task.localOnly || (program.converge && !gpu)) return null
     return canShareKernel(program, formula) ? program : null
@@ -467,12 +506,41 @@ export class CustomDeepZoom {
     return result
   }
 
+  // どの画素の軌道も、有限回で同じ周期にちょうど乗る式を調べる（z0=1 の z²、c → 1 → c を繰り返す c/z^(c/z) など）。
+  // 周期が反発的なら、参照との差分でも直接計算でも丸め誤差だけが育ち、脱出しないはずの画素が脱出する。
+  // 画面の四隅と内部のすべてで、固定小数点の丸めの範囲まで一致して戻る場合だけ、座標によらない等式とみなす。
+  staysOnCycle() {
+    if (this.onCycle !== undefined) return this.onCycle
+    this.onCycle = false
+    const orbit = (this.insideReference ?? this.references[0])?.orbit
+    if (!orbit || !this.autonomous || this.bailout === Infinity) return false
+    // 折り返しや分岐のある式では、調べた点の間に別の枝が隠れていることがある。
+    if (!this.program?.ops || this.program.ops.some(branches)) return false
+    const gap = (n, k) => Math.hypot(orbit[n][0] - orbit[k][0], orbit[n][1] - orbit[k][1])
+    let start = -1, end = 0
+    while (start < 0 && ++end < Math.min(orbit.length, 16)) start = orbit.findIndex((_, k) => k < end && gap(end, k) < 2 ** -40)
+    // 直前の点どうしも近ければ、周期へ引き込まれる途中の軌道であり、ちょうど乗ったとは言えない。
+    if (start < 0 || (start > 0 && gap(end - 1, start - 1) < 2 ** -20)) return false
+    const { w, h } = this.task, near = 1n << 24n, abs = (v) => (v < 0n ? -v : v)
+    this.onCycle = [[0, 0], [w - 1, h - 1], [w - 1, 0], [0, h - 1], [w >> 1, h >> 1], [w / 3 | 0, h / 5 | 0]].every(([x, y]) => {
+      const frame = this.frame(x, y), points = [frame.z]
+      for (; frame.n < end; frame.n++) {
+        const next = this.evaluate(frame)
+        if (!next || Math.hypot(...next.map((v) => this.number(v))) > 0.999 * Math.sqrt(this.bailout)) return false
+        points.push((frame.z = next))
+      }
+      return points[end].every((v, i) => abs(v - points[start][i]) <= near)
+    })
+    return this.onCycle
+  }
+
   // 先頭 BLA または変位の上限が全反復を覆えば、タイル内で他の画素の差分を展開する必要がない。
   allInside() {
     const ref = this.references[0]
     return (
       (ref?.bla?.length === this.task.maxIter && Math.hypot(...ref.orbit[0]) + 2 * this.bound < Math.sqrt(this.bailout)) ||
-      (!!ref && !this.task.recordOrbit && !this.task.readEscapeZ && orbitStaysInside(this, ref))
+      (!!ref && !this.task.recordOrbit && !this.task.readEscapeZ && orbitStaysInside(this, ref)) ||
+      this.staysOnCycle()
     )
   }
 

@@ -1,7 +1,10 @@
 // 単精度 2 個の組（上位・下位）で約 48 bit の仮数を持つ WGSL 演算。
 // WGSL は加算の並べ替えを許すため、誤差を取り出す計算は最適化で消えることがある（Metal では NaN になった）。
 // 各演算の結果を、実行時まで 0 と分からない値との XOR に通し、並べ替えの単位をそこで区切る。
+import { parameterOnly } from './customDeltaShader.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
+import { historyReads } from './rebasedHistory.mjs'
+import { emitRepeats, findRepeats } from './repeatedOps.mjs'
 
 // 数値を f32 の上位と、残りの下位に分ける。
 export function splitPair(value) {
@@ -30,6 +33,8 @@ const evenSeries = (first, count) => series(first, count).map(Math.abs)
 // 呼び出し側は、実行の先頭で pairGuard に 0 を入れる。
 export const pairedFloatFunctions = `
 var<private> pairGuard:u32;
+// 途中の値が f32 の範囲を越えたか、桁を失うほど極端な値で割った印。以後の反復は、指数を分けた演算で進める。
+var<private> pairWide:bool;
 fn kept(v:f32)->f32{return bitcast<f32>(bitcast<u32>(v)^pairGuard);}
 fn pQuick(a:f32,b:f32)->vec2f{let s=kept(a+b);return vec2f(s,b-kept(s-a));}
 fn pSum(a:f32,b:f32)->vec2f{let s=kept(a+b);let t=kept(s-a);return vec2f(s,kept(a-kept(s-t))+kept(b-t));}
@@ -39,6 +44,8 @@ fn pSub(a:vec2f,b:vec2f)->vec2f{return pAdd(a,-b);}
 fn pMul(a:vec2f,b:vec2f)->vec2f{let p=pProduct(a.x,b.x);return pQuick(p.x,fma(a.x,b.y,fma(a.y,b.x,p.y)));}
 fn pScale(a:vec2f,k:f32)->vec2f{let p=pProduct(a.x,k);return pQuick(p.x,fma(a.y,k,p.y));}
 fn pDiv(a:vec2f,b:vec2f)->vec2f{
+  // 無限大で割ると 0 になり、範囲を越えたことが結果に残らない。
+  if(!(abs(b.x)<1e30 && abs(b.x)>1e-30)){pairWide=true;}
   let q=a.x/b.x;
   let r=pSub(a,pScale(b,q));
   let s=r.x/b.x;
@@ -63,13 +70,18 @@ fn pSqrt(a:vec2f)->vec2f{
   return pQuick(s,r.x/(2.0*s));
 }
 fn pPower(k:i32)->f32{return bitcast<f32>(u32(clamp(k,-126,127)+127)<<23u);}
+fn pExpRest(a:vec2f,k:f32)->vec2f{
+  let r=pAdd(pAdd(a,-pProduct(k,${Math.fround(Math.LN2).toExponential()})),vec2f(-k*${Math.fround(Math.LN2 - Math.fround(Math.LN2)).toExponential()},0.0));
+  return ${horner('r', inverseFactorials.slice(0, 13), 7)};
+}
 fn pExp(a:vec2f)->vec2f{
-  if(a.x>88.0){return vec2f(1e38,0.0);}
+  // 範囲を越えた値は無限大にし、呼び出し側が指数を分けた計算へ移れるようにする。
+  if(a.x>88.0){return vec2f(1e38*a.x,0.0);}
   if(a.x< -87.0){return vec2f(0.0);}
   let k=round(a.x*1.4426950408889634);
-  let r=pAdd(pAdd(a,-pProduct(k,${Math.fround(Math.LN2).toExponential()})),vec2f(-k*${Math.fround(Math.LN2 - Math.fround(Math.LN2)).toExponential()},0.0));
-  return ${horner('r', inverseFactorials.slice(0, 13), 7)}*pPower(i32(k));
+  return pExpRest(a,k)*pPower(i32(k));
 }
+fn pOverflowed(v:vec4f)->bool{return any((bitcast<vec4u>(v)&vec4u(0x7f800000u))==vec4u(0x7f800000u));}
 fn pSinCos(a:vec2f)->vec4f{
   let k=round(a.x*0.6366197723675814);
   let r=pAdd(pAdd(a,-pProduct(k,${Math.fround(Math.PI / 2).toExponential()})),vec2f(-k*${Math.fround(Math.PI / 2 - Math.fround(Math.PI / 2)).toExponential()},0.0));
@@ -132,6 +144,60 @@ fn pRaise(x:vec2f,y:vec2f,size:vec2f,e:vec2f)->vec2f{
 }
 `
 
+// 途中の値が f32 の範囲を越える反復のための演算。(上位, 下位, 指数) で (上位+下位)*2^指数 を表し、組の桁数を保つ。
+// 名前は組の演算の先頭の p を q に替えたもの。上位は 0 か、絶対値が [1,2) になる。
+const WIDE_ZERO = '-1048576.0'
+export const widePairFunctions = `
+fn qFit(v:vec3f)->vec3f{
+  let k=i32((bitcast<u32>(v.x)>>23u)&255u)-127;
+  if(k== -127){return vec3f(0.0,0.0,${WIDE_ZERO});}
+  return vec3f(v.xy*pPower(-k),v.z+f32(k));
+}
+fn qPlain(a:vec3f)->vec2f{return select(a.xy*pPower(i32(a.z)),vec2f(0.0),a.z< -126.0);}
+fn qNegative(a:vec3f)->bool{return pNegative(a.xy);}
+fn qAbs(a:vec3f)->vec3f{return vec3f(pAbs(a.xy),a.z);}
+fn qAdd(a:vec3f,b:vec3f)->vec3f{
+  let top=max(a.z,b.z);
+  return qFit(vec3f(pAdd(a.xy*pPower(i32(a.z-top)),b.xy*pPower(i32(b.z-top))),top));
+}
+fn qSub(a:vec3f,b:vec3f)->vec3f{return qAdd(a,vec3f(-b.xy,b.z));}
+fn qMul(a:vec3f,b:vec3f)->vec3f{return qFit(vec3f(pMul(a.xy,b.xy),a.z+b.z));}
+fn qDiv(a:vec3f,b:vec3f)->vec3f{return qFit(vec3f(pDiv(a.xy,b.xy),a.z-b.z));}
+fn qMax(a:vec3f,b:vec3f)->vec3f{return select(a,b,qNegative(qSub(a,b)));}
+fn qFract(a:vec3f)->vec3f{return qFit(vec3f(pFract(qPlain(a)),0.0));}
+fn qExp(a:vec3f)->vec3f{
+  // 固定小数点でも扱えない大きさは、極と同じく無限大にする。
+  if(a.z>=20.0){return select(vec3f(1e38*exp2(a.z),0.0,0.0),vec3f(0.0,0.0,${WIDE_ZERO}),qNegative(a));}
+  let x=qPlain(a);
+  let k=round(x.x*1.4426950408889634);
+  return qFit(vec3f(pExpRest(x,k),k));
+}
+fn qSinCos(a:vec3f)->mat2x3f{let w=pSinCos(qPlain(a));return mat2x3f(qFit(vec3f(w.xy,0.0)),qFit(vec3f(w.zw,0.0)));}
+fn qSinhCosh(a:vec3f)->mat2x3f{
+  if(a.z<4.0){let w=pSinhCosh(qPlain(a));return mat2x3f(qFit(vec3f(w.xy,0.0)),qFit(vec3f(w.zw,0.0)));}
+  let e=qExp(qAbs(a))-vec3f(0.0,0.0,1.0);
+  return mat2x3f(select(e,vec3f(-e.xy,e.z),qNegative(a)),e);
+}
+fn qLogSize(x:vec3f,y:vec3f)->vec3f{
+  let top=max(x.z,y.z);
+  if(top==${WIDE_ZERO}){return vec3f(0.0,0.0,${WIDE_ZERO});}
+  let size=pLogSize(x.xy*pPower(i32(x.z-top)),y.xy*pPower(i32(y.z-top)));
+  return qFit(vec3f(pAdd(size,pAdd(pProduct(top,${Math.fround(Math.LN2).toExponential()}),vec2f(top*${Math.fround(Math.LN2 - Math.fround(Math.LN2)).toExponential()},0.0))),0.0));
+}
+fn qAngle(y:vec3f,x:vec3f)->vec3f{
+  let top=max(x.z,y.z);
+  return qFit(vec3f(pAngle(y.xy*pPower(i32(y.z-top)),x.xy*pPower(i32(x.z-top))),0.0));
+}
+fn qLength(x:vec3f,y:vec3f)->vec3f{
+  let top=max(x.z,y.z);
+  return qFit(vec3f(pLength(x.xy*pPower(i32(x.z-top)),y.xy*pPower(i32(y.z-top))),top));
+}
+fn qRaise(x:vec3f,y:vec3f,size:vec3f,e:vec3f)->vec3f{
+  if(x.x==0.0 && y.x==0.0){return qFit(vec3f(select(0.0,1.0,e.x==0.0),0.0,0.0));}
+  return qExp(qMul(e,size));
+}
+`
+
 // 定数の遅延は直近の点だけ、固定した番号の参照はその点だけを標本ごとに残す。
 export const historyLength = ({ ops }) => 1 + Math.max(-1, ...ops.filter(({ kind }) => kind === 'delay').map(({ a }) => a))
 export const historyPoints = ({ ops }) => [...new Set(ops.filter(({ kind }) => kind === 'at').map(({ a }) => a))]
@@ -143,6 +209,7 @@ ${points.map((n) => `var<private> pairPoint${n}:vec4f;`).join('\n')}
 fn pairKeep(n:u32,z:vec4f){
   ${points.map((n) => `if(n==${n}u){pairPoint${n}=z;}`).join('\n  ')}
   ${length ? `pairPast[n%${length}u]=z;` : ''}
+  ${program.reads?.length ? 'savedPoints[u32(planAt(n,0u).x)]=z;' : ''}
 }
 fn pairPastAt(known:bool,index:f32,axis:u32)->vec2f{
   if(!known){return vec2f(0.0);}
@@ -154,15 +221,78 @@ fn pairPastAt(known:bool,index:f32,axis:u32)->vec2f{
 
 // 演算列を組の精度で一回評価する関数。z と c は (実部上位, 実部下位, 虚部上位, 虚部下位)。
 // 履歴を読む式は pairedHistory と組み合わせ、反復の前に pairKeep でその点を残す。
-export function pairedStep({ ops, output }, name) {
-  const lines = ops.map(({ kind, a, b }, k) => {
+// c だけで決まる部分は、name に Hold を付けた関数で画素ごとに一度だけ求める。
+export function pairedStep({ ops, output, reads }, name) {
+  const { fixed, needed } = parameterOnly({ ops, output }) ?? {}
+  const body = pairedBody(ops, output, fixed && ((k) => !fixed[k + 4]))
+  return `
+${needed ? `var<private> ${name}Held:array<vec2f,${needed.length}>;` : ''}
+fn ${name}Hold(c:vec4f){
+  ${needed ? `let v2=c.xy;let v3=c.zw;
+  ${pairedBody(ops, needed, (k) => fixed[k + 4])}
+  ${needed.map((i, k) => `${name}Held[${k}]=v${i};`).join('')}` : ''}
+}
+fn ${name}(z:vec4f,c:vec4f,n:f32)->vec4f{
+  let v0=z.xy;let v1=z.zw;let v2=c.xy;let v3=c.zw;
+  ${historyReads({ ops, reads }, 'u32(n)', (r, k, slot) => `let read${r}=recallPair(${k},${slot});`)}
+  ${needed?.map((i, k) => `let v${i}=${name}Held[${k}];`).join('') ?? ''}
+  ${body}
+  return vec4f(v${output[0]},v${output[1]});
+}`
+}
+
+// 同じ演算列を、途中の値の指数を分けて計算する関数。f32 の範囲を越えた反復だけで使う。
+export function widePairedStep({ ops, output, reads }, name) {
+  return `
+fn ${name}(z:vec4f,c:vec4f,n:f32)->vec4f{
+  let v0=qFit(vec3f(z.xy,0.0));let v1=qFit(vec3f(z.zw,0.0));let v2=qFit(vec3f(c.xy,0.0));let v3=qFit(vec3f(c.zw,0.0));
+  ${historyReads({ ops, reads }, 'u32(n)', (r, k, slot) => `let read${r}=recallPair(${k},${slot});`)}
+  ${pairedBody(ops, output, undefined, true)}
+  let point=vec4f(qPlain(v${output[0]}),qPlain(v${output[1]}));
+  // ここで値が決まらないのは 0 による除算だけなので、固定小数点の計算と同じ極の値にする。
+  return select(point,vec4f(1e20,0.0,0.0,0.0),pOverflowed(point));
+}`
+}
+const wideLiteral = (value) => {
+  const k = value ? Math.floor(Math.log2(Math.abs(value))) : 0
+  const [high, low] = splitPair(value * 2 ** -k)
+  return value ? `vec3f(${high.toExponential()},${low.toExponential()},${k.toFixed(1)})` : `vec3f(0.0,0.0,${WIDE_ZERO})`
+}
+
+// 演算列のうち subset に当たる部分を並べる。定数は使う側ごとに置く。wide は指数を分けた演算で書く。
+function pairedBody(ops, output, subset, wide = false) {
+  const parts = findRepeats({ ops, output }, subset, output)
+  // 正弦と余弦、双曲線関数の組は、同じ引数なら一度だけ計算する。ループの中と外では共有しない。
+  const calls = { sin: 'pSinCos', cos: 'pSinCos', sinh: 'pSinhCosh', cosh: 'pSinhCosh' }
+  const scopes = new Map((parts ?? []).flatMap(({ length, at }, p) => Array.from({ length: length ?? 0 }, (_, j) => [at(0, j).k, p])))
+  const groups = new Map(), groupOf = ({ kind, a }, k) => `${calls[kind]} ${a} ${scopes.get(k)}`
+  const inLoop = new Set((parts ?? []).flatMap(({ length, count, at }) => Array.from({ length: length ? length * (count - 1) : 0 }, (_, j) => at(1, j).k)))
+  ops.forEach((op, k) => {
+    if (!calls[op.kind] || inLoop.has(k) || (subset && !subset(k))) return
+    const key = groupOf(op, k)
+    groups.set(key, [...(groups.get(key) ?? []), k])
+  })
+  const constant = wide ? wideLiteral : literal, type = wide ? 'vec3f' : 'vec2f'
+  const loose = new Set(['index', 'at', 'delay', 'read'])
+  const line = (op, k) => {
+    const text = pairedLine(op, k)
+    if (!wide) return text
+    return loose.has(op.kind) ? text.replace(/=(.*);$/, '=qFit(vec3f($1,0.0));') : text.replace(/\bp(?=[A-Z])/g, 'q')
+  }
+  const pairedLine = ({ kind, a, b }, k) => {
     const i = k + 4, V = (j) => `v${j}`
+    if (calls[kind]) {
+      const part = wide ? (kind.startsWith('sin') ? '[0]' : '[1]') : kind.startsWith('sin') ? '.xy' : '.zw', group = groups.get(groupOf(ops[k], k))
+      if (group.length < 2) return `let v${i}=${calls[kind]}(${V(a)})${part};`
+      const holder = `w${group[0] + 4}`
+      return `${group[0] === k ? `let ${holder}=${calls[kind]}(${V(a)});` : ''}let v${i}=${holder}${part};`
+    }
     const value = {
-      const: () => literal(a),
+      const: () => constant(a),
       index: () => 'vec2f(n,0.0)',
       '+': () => `pAdd(${V(a)},${V(b)})`,
       '-': () => `pSub(${V(a)},${V(b)})`,
-      '*': () => (a === b ? `pMul(${V(a)},${V(a)})` : `pMul(${V(a)},${V(b)})`),
+      '*': () => `pMul(${V(a)},${V(b)})`,
       '/': () => `pDiv(${V(a)},${V(b)})`,
       abs: () => `pAbs(${V(a)})`,
       max: () => `pMax(${V(a)},${V(b)})`,
@@ -172,45 +302,23 @@ export function pairedStep({ ops, output }, name) {
       hypot: () => `pLength(${V(a)},${V(b)})`,
       fract: () => `pFract(${V(a)})`,
       exp: () => `pExp(${V(a)})`,
-      sin: () => `pSinCos(${V(a)}).xy`,
-      cos: () => `pSinCos(${V(a)}).zw`,
-      sinh: () => `pSinhCosh(${V(a)}).xy`,
-      cosh: () => `pSinhCosh(${V(a)}).zw`,
       logr: () => `pLogSize(${V(a)},${V(b)})`,
       angle: () => `pAngle(${V(b)},${V(a)})`,
       powr: () => `pRaise(${V(ops[a - 4]?.a)},${V(ops[a - 4]?.b)},${V(a)},${V(b)})`,
       at: () => `pairPastAt(n-${a}.0>=0.0,${a}.0,${b}u)`,
       delay: () => `pairPastAt(n-${a}.0>=0.0,n-${a}.0,${b}u)`,
+      read: () => `read${a}.${b ? 'zw' : 'xy'}`,
     }[kind]?.()
     if (value === undefined) throw new Error('Unsupported paired operation: ' + kind)
     return `let v${i}=${value};`
-  })
-  // 正弦と余弦、双曲線関数の組は、同じ引数なら一度だけ計算する。
-  const shared = new Map()
-  const body = lines.map((line) => line.replace(/(pSinCos|pSinhCosh)\((v\d+)\)\.(xy|zw)/, (_, call, input, part) => {
-    const key = `${call}${input}`
-    return shared.has(key) ? `${shared.get(key)}.${part}` : `${call}(${input}).${part}`
-  }))
-  const firstUse = new Map()
-  ops.forEach(({ kind, a }, k) => {
-    const call = { sin: 'pSinCos', cos: 'pSinCos', sinh: 'pSinhCosh', cosh: 'pSinhCosh' }[kind]
-    if (!call) return
-    const key = call + 'v' + a
-    if (firstUse.has(key)) {
-      const { at, holder } = firstUse.get(key)
-      if (!shared.has(key)) {
-        shared.set(key, holder)
-        body[at] = `let ${holder}=${call}(v${a});${lines[at].replace(/=.*/, `=${holder}.${/^sin/.test(ops[at].kind) ? 'xy' : 'zw'};`)}`
-      }
-      body[k] = `let v${k + 4}=${shared.get(key)}.${/^sin/.test(kind) ? 'xy' : 'zw'};`
-    } else firstUse.set(key, { at: k, holder: `w${k + 4}` })
-  })
-  return `
-fn ${name}(z:vec4f,c:vec4f,n:f32)->vec4f{
-  let v0=z.xy;let v1=z.zw;let v2=c.xy;let v3=c.zw;
-  ${body.join('\n  ')}
-  return vec4f(v${output[0]},v${output[1]});
-}`
+  }
+  return parts ? emitRepeats({ ops }, parts, {
+    line,
+    types: [['v', type]],
+    constant: (id, values, table) => (wide
+      ? `let v${id}=${table(values.map((v) => wideLiteral(v).replace('vec3f', 'vec4f').replace(')', ',0.0)')), 'vec4f')}.xyz;`
+      : `let v${id}=${table(values.map(literal), type)};`),
+  }) : ops.map((op, k) => (op.kind === 'const' || !subset || subset(k) ? line(op, k) : '')).filter(Boolean).join('\n  ')
 }
 
 const pairedKinds = new Set([

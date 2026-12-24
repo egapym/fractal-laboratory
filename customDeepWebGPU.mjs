@@ -5,8 +5,8 @@ import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
-import { canRebase, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchSamples, MAX_DISPATCH_SAMPLES, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { canRebase, directLosesPixels, prepareRebase } from './rebasedPerturbation.mjs'
+import { dispatchSamples, escapeLog, MAX_DISPATCH_SAMPLES, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -135,6 +135,7 @@ const entryPoint = (packed, buffered, parallelSamples = false, tiledHistory = fa
 @group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
 @group(0) @binding(2) var<storage,read> params:array<f32>;
 @group(0) @binding(3) var<storage,read> retry:array<u32>;
+${packed ? escapeLog : ''}
 ${parallelSamples ? 'var<workgroup> subgroupHits:array<vec4f,64>;' : ''}
 fn pixel(thread:u32, firstLane:u32){
   let count=u32(params[1])*u32(params[1]);
@@ -152,7 +153,7 @@ fn pixel(thread:u32, firstLane:u32){
     var iter=u32(hit.x);
     if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
     if(params[32]>0.0 && iter>=4u && hit.w>1.0){
-      let nu=log2(log2(hit.w))-1.0;
+      let nu=log2(escapeLog(hit))-1.0;
       iter=u32(max(4.0,f32(iter)+1.0-ceil(nu)));
       light+=1.0-fract(nu);
     }
@@ -214,7 +215,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, 'rebased', packed, !!rebased.bases.length, rebased.cubic, exact] : fixed
+    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap] : fixed
       ? [fixed, packed, parallelSamples]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory],
   )
@@ -226,10 +227,10 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, exact }) : fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
-      entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory),
+      entryPoint(packed, deep.bufferedHistory && !rebased, parallelSamples, tiledHistory),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   if (cache.size >= 6 && !cache.has(key)) cache.delete(cache.keys().next().value)
@@ -240,7 +241,8 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
 export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   // 参照の先頭へ戻れない式は、組の精度に収まる倍率なら参照なしで直接描く。
   const paired = !task.readEscapeZ && canRenderPaired(task)
-  if (paired && !canRebase(paired, task.iterationFunction)) return renderPairedDirect(device, task, paired, stopped, onProgress)
+  const direct = paired && !canRebase(paired, task.iterationFunction)
+  if (direct && !directLosesPixels(task, paired)) return renderPairedDirect(device, task, paired, stopped, onProgress)
   const deep = new CustomDeepZoom(task, stopped, true, undefined, true)
   const reference = deep.insideReference ?? deep.references[0]
   if (stopped()) return null
@@ -249,6 +251,10 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
     throw new Error('Custom deep zoom requires CPU precision')
   }
   const { w, h } = task
+  if (!task.convergenceSupersampling && deep.staysOnCycle()) {
+    const { values, smooth, signs } = new MandelbrotCustom().insideTile(task)
+    return { values, smooth, signs, zreal: null, zimag: null }
+  }
   const samples = task.supersampling || 1
   const packed = deep.bailout !== Infinity && !task.convergenceSupersampling && !task.readEscapeZ
   const stride = packed ? 1 : samples * samples
@@ -261,15 +267,6 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       )
     : Infinity
   if (!available) throw new RangeError('Orbit history exceeds GPU buffer limit')
-  const longest = deep.rebasable ? Math.max(rowSize, dispatchSamples(deep) * stride / samples ** 2) : Infinity
-  const rows = Math.min(
-    h,
-    Math.floor(
-      Math.min(deep.rebasable ? MAX_DISPATCH_SAMPLES : 524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, Math.max(rowSize, available * 16), longest) /
-        rowSize,
-    ),
-  )
-  if (!rows) throw new Error('Too many samples in a row')
   const bytes = packed ? 4 : 16
   const info = device.adapterInfo
   const hardware = !info?.isFallbackAdapter && !/swiftshader/i.test(info?.architecture ?? '')
@@ -305,8 +302,18 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
     ? prepareRebase(deep, reference)
     : null
   if (stopped()) return null
+  if (direct && !rebased?.prefix) return renderPairedDirect(device, task, paired, stopped, onProgress)
   // 収束式の演算列は共通カーネルだけで使う。前計算できない画角は局所モデルで描く。
   if (deep.program?.converge && !rebased) return renderCustomDeepGpu(device, { ...task, localOnly: true }, stopped, onProgress)
+  const longest = deep.rebasable ? Math.max(rowSize, dispatchSamples(deep) * stride / samples ** 2) : Infinity
+  const rows = Math.min(
+    h,
+    Math.floor(
+      Math.min(deep.rebasable ? MAX_DISPATCH_SAMPLES : 524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, rebased ? Infinity : Math.max(rowSize, available * 16), longest) /
+        rowSize,
+    ),
+  )
+  if (!rows) throw new Error('Too many samples in a row')
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
   const selectPrimary = () => selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
   const rebasePipeline = rebased && await pipelineFor(device, deep, packed, null, null, false, rebased)
@@ -386,8 +393,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
       const parallel = activeFixed && fixed.multiple !== 1 && packed && samples === 2 ? 4 : 1
-      const tiled = !indices && parallel === 1 && !deep.bufferedHistory && (packed || samples === 1)
-      pass.dispatchWorkgroups(tiled ? tiledGroups(w, count) : Math.ceil(Math.min(count, lanes) * parallel / 64))
+      const tiled = !indices && parallel === 1 && (rebasing || !deep.bufferedHistory) && (packed || samples === 1)
+      pass.dispatchWorkgroups(tiled ? tiledGroups(w, count) : Math.ceil(Math.min(count, rebasing ? count : lanes) * parallel / 64))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
       device.queue.submit([encoder.finish()])
@@ -428,7 +435,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
             const point = reference.orbit[iter - 4]
             return [iter, 0, point[0] + re, -(point[1] + im), true]
           }
-          return [iter, result[i + 3], re, -im]
+          return [iter, result[i + 3] < 3e38 ? result[i + 3] : re * re + im * im, re, -im]
         })
         read.unmap()
         if (rgba) rgba.set(tile.rgba, 4 * w * y)
@@ -513,6 +520,11 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
           }
           rebasing = 0
           if (missing * samples * samples < 4096) break
+          // 長い履歴を共有バッファに置く経路は、全画面を一度に投入できない。
+          if (deep.bufferedHistory) {
+            if (missing > (height * w) / 4 && !task.finalOnly) return { customCpuFallback: true }
+            break
+          }
           pipeline = primary ??= await selectPrimary()
           if (stopped()) return null
           settings = null
@@ -668,7 +680,10 @@ function parameters(deep, reference) {
   )
   // 履歴式・分岐式と局所モデルに先頭 BLA はない。行列の先頭に許容できる入力差分を置く。
   if ((deep.program.disk || deep.program.branchBound || steps) && !bla) params[16] = boundedInputLimit(deep, reference, 0.001)
-  if (reference === deep.insideReference || (
+  // 内側だと証明できた入力差分の範囲に画面全体が入れば、どの画素も反復しなくてよい。
+  const covered = !bla && params[16] > 0 && [task.w, task.h].every((size, i) =>
+    Math.max(params[4 + i], size - params[4 + i]) * Math.abs(params[6 + i]) <= params[16])
+  if (reference === deep.insideReference || covered || (
     reference === deep.references[0] && !task.readEscapeZ && !task.convergenceSupersampling && !task.recordOrbit &&
     bla?.length !== task.maxIter && orbitStaysInside(deep, reference)
   )) params[13] = task.maxIter

@@ -4,7 +4,9 @@ import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { deltaProgram, makeDelta } from '../customPerturbation.mjs'
 import { FxP } from '../fxp.mjs'
 import { CUBIC_STRIDE, usesCubic } from '../rebasedCubic.mjs'
-import { FIRST_LEVEL, isLocked, canShareKernel, NEVER, prepareRebase } from '../rebasedPerturbation.mjs'
+import { FIRST_LEVEL, isLocked, canShareKernel, NEVER, prefixPowers, prepareRebase } from '../rebasedPerturbation.mjs'
+import { rebasedShader } from '../rebasedPerturbationGpu.mjs'
+import { emitRepeats, findRepeats } from '../repeatedOps.mjs'
 import { trapMeasure } from '../rebasedTrap.mjs'
 import { SERIES_STRIDE } from '../rebasedTrapSeries.mjs'
 
@@ -43,7 +45,7 @@ function eachBlock({ deep, reference, data }, visit) {
           moved = Array.from(step(reference.orbit[m], reference.c, moved, dc, m, reference.orbit))
           points.push(reference.orbit[m + 1].map((v, i) => v + moved[i]))
         }
-        visit({ at, d, dc, moved, points, length, exponent })
+        visit({ at, first: 1 + k * length, d, dc, moved, points, length, exponent })
         tested++
       }
     }
@@ -144,6 +146,93 @@ test('反復番号と定数の遅延を読む式は、参照と同じ番号の�
     if (program.history) assert.deepEqual([data.bases.length, data.cubic], [0, false], formula)
     else assert.ok(data.cubic, formula)
   }
-  for (const formula of ['z*z + c + 0.1*zDelay(n/2)', 'z*z + c + 0.1*zDelay(100)'])
-    assert.ok(!canShareKernel(deltaProgram(formula), formula), formula)
+  // 番号だけで決まる添字と長い遅延は、読む点の置き場所を表で渡す。座標で決まる添字は対象外。
+  for (const formula of ['z*z + c + 0.1*zDelay(n/2)', 'z*z + c + 0.1*zAt(n/2)', 'z*z + c + 0.1*zDelay(100)'])
+    assert.ok(canShareKernel(deltaProgram(formula), formula), formula)
+  const spatial = 'z*z + c + 0.1*zDelay(Re(z))'
+  assert.ok(!canShareKernel(deltaProgram(spatial), spatial), spatial)
+})
+
+test('周期の外挿は、参照の点以外でも正しい微分を使う', () => {
+  // 差分の式が読む中間値は参照の点だけで表に置く。任意の点の微分に使うと、偽の周期が現れる。
+  const code = rebasedShader(deltaProgram('z^2.5 + c'), { hasTable: false, valued: true, period: 256 })
+  const body = (name) => code.split(`fn ${name}(`)[1].split('\n    }')[0]
+  assert.match(body('delta'), /table\[row/)
+  assert.doesNotMatch(body('deltaSlope'), /table\[/)
+  const slopes = code.split('fn slopes(')[1].split('\n}')[0]
+  assert.match(slopes, /deltaSlope\(/)
+  assert.doesNotMatch(slopes, /=delta\(/)
+})
+
+test('同じ形の演算の繰り返しは、値を変えずにループへまとめる', () => {
+  // 三角級数の部分和。項ごとに定数だけが違い、前の項の和を引き継ぐ。
+  const ops = [], push = (kind, a, b) => ops.push({ kind, a, b }) + 3
+  let sum = push('*', 0, 0)
+  for (let k = 1; k <= 8; k++) sum = push('+', sum, push('*', push('const', 1 / k), push('sin', push('*', push('const', k), 1))))
+  const program = { ops, output: [sum, sum] }
+  const parts = findRepeats(program), loop = parts.find(({ count }) => count)
+  assert.ok(loop.count >= 7 && loop.length === 4)
+  const run = (code) => new Function('v0', 'v1', `${code};return v${sum}`)(0.3, 0.7)
+  const line = ({ kind, a, b }, k) => `let v${k + 4}=${kind === 'const' ? a : kind === 'sin' ? `Math.sin(v${a})` : `v${a}${kind}v${b}`};`
+  const looped = emitRepeats(program, parts, {
+    line, types: [['v', 'f32']], constant: (id, values, table) => `let v${id}=${table(values, 'f32')};`,
+  }).replace(/const (\w+)=array<f32,\d+>\(([^)]*)\)/g, 'const $1=[$2]').replace(/(\d+)u\b/g, '$1').replace(/:f32/g, '')
+  assert.equal(run(looped), run(ops.map(line).join('')))
+  // 途中の和をループの外で使う場合は、その項の手前で区切る。
+  assert.ok((findRepeats({ ops, output: [sum, sum - 4 * 5] })?.find(({ count }) => count)?.count ?? 0) < loop.count)
+})
+
+test('先頭の多項式は、画面のどの画素でも固定小数点の軌道と一致する', () => {
+  const cases = [
+    ['z*z + c', -0.743643887, 0.131825904], ['z*z + c', -1.7687, 0], ['sin(z) + c', 1.21, 0], ['(|Re(z)| - i*|Im(z)|)^2 + c', -1.7548, 0.0281], ['tan(z)^2 + c', 0.21, 0.43],
+    ['z^2.5 + c', 0.31, 0.52], ['zeta(z)*0.5 + c', 0.2, 0.3], ['converge(z+c,z*z*z-1,z-(z*z*z-1)/(3*z*z),1e-6)', 0.31, 0.74],
+  ]
+  for (const [formula, x, y] of cases) {
+    for (const bits of [22, 60]) {
+      const { deep, reference, data } = prepare(formula, x, y, { exponent: bits, maxIter: 300 })
+      assert.equal(data.degree, 5, formula)
+      const at = 4 * data.prefix, [sx, sy, known] = data.table.slice(at, at + 4), powers = prefixPowers(data.degree)
+      const terms = data.table.slice(at + 4, at + 4 + 2 * powers.length), exponent = data.table[at + 4 + 2 * powers.length]
+      let worst = 0, largest = 0
+      for (const [px, py] of [[0, 0], [deep.task.w - 1, 0], [3, deep.task.h - 2], [deep.task.w - 4, deep.task.h - 1], [7, 5]]) {
+        const u = (px - reference.x) / sx, v = (py - reference.y) / sy
+        const actual = [0, 1].map((i) => powers.reduce((sum, [a, b], k) => sum + terms[2 * k + i] * u ** a * v ** b, 0) * 2 ** -exponent)
+        const frame = deep.frame(px, py)
+        for (; frame.n < known; frame.n++) frame.z = deep.evaluate(frame)
+        const exact = frame.z.map((value, i) => deep.number(value - reference.orbit.fixed[known][i]))
+        worst = Math.max(worst, Math.hypot(actual[0] - exact[0], actual[1] - exact[1]))
+        largest = Math.max(largest, Math.hypot(...exact))
+      }
+      // 実軸に対称な式では、実軸上の画素の虚部に丸めを残さない。
+      if (!y) assert.ok(powers.every(([, b], k) => b || terms[2 * k + 1] === 0), formula)
+      assert.ok(worst <= 2 ** -19 * largest, `${formula} ${bits}: ${known} ${worst / largest}`)
+    }
+  }
+})
+
+test('始点のすぐ近くを通る反復では、始点に届く差分を区間にまとめない', () => {
+  // 0 が周期軌道に乗る c から少しずれた参照は、0 のごく近くへ何度も戻る。差分が 0 までの距離に届く画素は、参照の先頭へ乗り換えないと δc の桁を失う。
+  for (const [formula, center] of [['z*z + c', -1.7548776], ['sinh(z*z) + c', -0.8989264]]) {
+    const prepared = prepare(formula, center, 1e-6, { exponent: 60, maxIter: 600 })
+    const { orbit } = prepared.reference
+    let passed = 0
+    const tested = eachBlock(prepared, ({ first, points }) => points.forEach((point, i) => {
+      const at = orbit[first + i + 1], distance = Math.hypot(...at)
+      // 区間の最後の点は、カーネルが乗り換えを調べる。
+      if (i === points.length - 1 || !(distance < 2 ** -10)) return
+      passed++
+      assert.ok(Math.hypot(point[0] - at[0], point[1] - at[1]) <= distance, `${formula} ${first + i + 1}`)
+    }))
+    assert.ok(tested && passed, `${formula}: 0 の近くを通る区間がない`)
+  }
+})
+
+test('全反復を多項式で表せる画角でも、最後の一反復はシェーダーに残す', () => {
+  // 参照の最後の点から始めると、存在しない次の点を読んで脱出とみなしてしまう。
+  for (const [formula, x, y] of [['0.3*zeta(z+2)+c', -0.3, 0.1], ['z*z + c', -0.1, 0.05]]) {
+    const { data, deep } = prepare(formula, x, y, { exponent: 60, maxIter: 300 })
+    const known = data.table[4 * data.prefix + 2]
+    assert.equal(data.last, deep.task.maxIter, formula)
+    assert.equal(known, deep.task.maxIter - 1, formula)
+  }
 })

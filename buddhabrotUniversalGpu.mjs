@@ -210,11 +210,20 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     return {zero,one,half,copy,save,add,sub,mul,div,int:n=>literal(math.integer(n))}
   }
   function gamma(source){
-    const t=tables(false),{zero,one,half,copy,save,add,sub,mul,div,int}=specialArithmetic()
-    const z=save(source),reflect=save(zero),sine=save(zero),scale=save(one)
+    const {zero,one,copy,save,sub,mul,div}=specialArithmetic()
+    const z=save(source),reflect=save(zero),sine=save(zero)
     // 反射時は先にsinを評価し、正実部のGammaへ進む。
     const positive=instruction('JLE',0,zero,z)
     copy(reflect,one);copy(sine,emit('SIN',mul(z,emit('CONST',1))));copy(z,sub(one,z));patch(positive,pc())
+    const result=save(emit('EXP',logGamma(z)))
+    const noReflect=instruction('JEQ',0,reflect,zero)
+    copy(result,div(emit('CONST',1),mul(sine,result)));patch(noReflect,pc())
+    return result
+  }
+  // 実部が 0 以上の点で使う。
+  function logGamma(source){
+    const t=tables(false),{zero,one,half,copy,save,add,sub,mul,div,int}=specialArithmetic()
+    const z=save(source),scale=save(one)
     const order=int(t.order),loop=pc(),exit=instruction('JLE',0,order,z)
     copy(scale,mul(scale,z));copy(z,add(z,one));instruction('JMP',0,0,0,loop);patch(exit,pc())
     const value=add(sub(mul(sub(z,half),emit('LOG',z)),z),literal(t.logTwoPi/2n))
@@ -222,10 +231,7 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     const end=instruction('JLT',0,k,zero)
     copy(correction,add(emit('TABLE',k,t.gamma,4*t.order),div(correction,square)))
     copy(k,sub(k,one));instruction('JMP',0,0,0,negative);patch(end,pc())
-    const result=save(emit('EXP',sub(add(value,div(correction,z)),emit('LOG',scale))))
-    const noReflect=instruction('JEQ',0,reflect,zero)
-    copy(result,div(emit('CONST',1),mul(sine,result)));patch(noReflect,pc())
-    return result
+    return sub(add(value,div(correction,z)),emit('LOG',scale))
   }
   function zeta(source){
     const t=tables(true),{zero,one,half,copy,save,add,sub,mul,div,int}=specialArithmetic()
@@ -235,9 +241,17 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     const offAxis=instruction('JLT',0,zero,emit('ABS',emit('IMAG',s)))
     const mod=emit('MOD',emit('REAL',s),int(2)),trivial=instruction('JEQ',0,mod,zero)
     patch(offAxis,pc())
+    // 虚部が大きい点では、CPUと同じく正弦とガンマ関数の大きさを対数のまま打ち消す。
+    const mirrored=save(zero),near=instruction('JLE',0,emit('ABS',emit('IMAG',s)),int(4))
+    const quarter=save(literal(math.pi()/2n)),upper=instruction('JLT',0,zero,emit('IMAG',s))
+    copy(quarter,emit('NEG',quarter));patch(upper,pc())
+    const turn=mul(quarter,s),wave=mul(add(quarter,quarter),s),mirror=save(sub(one,s))
+    copy(factor,emit('EXP',add(add(mul(mirror,literal(-t.logTwoPi)),logGamma(mirror)),emit('TUPLE',emit('IMAG',turn),sub(quarter,emit('REAL',turn))))))
+    copy(factor,mul(factor,sub(one,emit('EXP',emit('TUPLE',emit('NEG',emit('IMAG',wave)),emit('REAL',wave))))))
+    copy(mirrored,one);copy(s,mirror);const ready=instruction('JMP',0,0,0);patch(near,pc())
     copy(reflect,one);copy(factor,emit('EXP',mul(s,literal(t.logTwoPi))))
     copy(sine,emit('SIN',mul(s,literal(math.pi()/2n))))
-    copy(s,sub(one,s));copy(gammaValue,gamma(s));patch(positive,pc())
+    copy(s,sub(one,s));copy(gammaValue,gamma(s));patch(positive,pc());patch(ready,pc())
     const count=save(add(int(t.order),emit('FLOORABS',emit('IMAG',s)))),cap=int(2048)
     const within=instruction('JLE',0,count,cap);copy(count,cap);patch(within,pc())
     const squared=mul(count,count),sum=parallelZeta?emit('ZSUM',s,count,4*t.logs):save(zero),k=save(one)
@@ -260,7 +274,9 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     copy(result,add(sum,mul(term(count),tail)))
     const noReflect=instruction('JEQ',0,reflect,zero)
     copy(result,div(mul(mul(factor,sine),mul(gammaValue,result)),emit('CONST',1)))
-    const done=pc();patch(noReflect,done);patch(trivial,done)
+    patch(noReflect,pc());const plain=instruction('JEQ',0,mirrored,zero)
+    copy(result,mul(factor,result))
+    const done=pc();patch(plain,done);patch(trivial,done)
     return result
   }
   // cとリテラルだけに依存する高価な純粋部分式を、各標本で最初に実行された時だけ評価する。

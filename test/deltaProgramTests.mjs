@@ -3,7 +3,7 @@ import test from 'node:test'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { parameterOnly } from '../customDeltaShader.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
-import { deltaProgram, makeDelta, perturbationProgram } from '../customPerturbation.mjs'
+import { deltaProgram, makeDelta, makeDeltas, perturbationProgram } from '../customPerturbation.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { FxP } from '../fxp.mjs'
 import { canRenderPaired } from '../pairedDirectGpu.mjs'
@@ -56,6 +56,32 @@ test('従来の演算列を使う式は変わらず、特殊関数だけを新�
   assert.ok(!ops.some(({ kind, a }) => kind === 'const' && a === 0.1 + 0.2))
 })
 
+test('複数の点をまとめて進めた差分は、一点ずつ進めた差分とビット単位で一致する', () => {
+  const formulas = [
+    ...functionPresets.map(({ expr }) => expr), 'z^2.5 + c', '3*mod(c*c, 1+i) + 0.4*z', 'iflt(Re(z),0,z*z+c,z*z-c) + 0.1*|Re(z)|',
+    '0.5*z + c + 0.2*zDelay(2)', '0.5*z + c + 0.1*zDelay(n/2) + 0.1*zAt(1)', 'z*z + c + 0.01*sin(n*z)',
+  ]
+  const points = [[1e-9, -3e-9], [-0.4, 0.3], [0.31, -0.02], [2e-3, 5e-4], [0, 0]]
+  const c = [-0.4, 0.35], shift = points.map(([x, y]) => [y / 2, x])
+  const columns = (list) => [0, 1].map((i) => Float64Array.from(list, (v) => v[i]))
+  let checked = 0
+  for (const formula of formulas) {
+    const program = deltaProgram(formula)
+    if (!program) continue
+    const orbit = [[0.31, 0.22]], single = points.map(() => makeDelta(program)), many = makeDeltas(program, points.length)
+    let each = points, all = columns(points)
+    const dc = columns(shift)
+    for (let n = 0; n < 8; n++) {
+      each = each.map((d, k) => single[k](orbit[n], c, d, shift[k], n, orbit))
+      all = many(orbit[n], c, all, dc, n, orbit)
+      orbit.push(single[0].value())
+      assert.deepEqual(each, points.map((_, k) => all.map((part) => part[k])), `${formula} ${n}`)
+    }
+    checked++
+  }
+  assert.ok(checked > 40, String(checked))
+})
+
 test('0 のべきは評価器と同じ値にする', () => {
   const step = makeDelta(deltaProgram('z^2.5 + c'))
   const [x, y] = step([0, 0], [0.5, 0.25], [2 ** -20, 0], [0, 0], 0, [[0, 0]])
@@ -95,9 +121,17 @@ test('収束式は初回の式を通した点を先頭とし、残差の余裕�
 test('項数を固定した特殊関数は、近似の範囲を外れた参照では使わない', () => {
   const inside = new CustomDeepZoom(scene('zeta(z)+c', 0.2, 0.3), stopped, true)
   assert.ok(prepareRebase(inside, inside.references[0]))
-  // 虚部が大きいと固定した項数では収束しない。
-  const outside = new CustomDeepZoom(scene('zeta(z+200*i)+c', 0.2, 0.3), stopped, true)
-  assert.equal(prepareRebase(outside, outside.references[0]), null)
+  for (const gpu of [true, false]) {
+    // 虚部が大きいと標準の項数では収束しないので、固定小数点の軌道と合うまで項数を増やす。
+    const grown = new CustomDeepZoom(scene('zeta(z+200*i)+c', 0.2, 0.3), stopped, gpu)
+    assert.ok(grown.program.terms > inside.program.terms)
+    if (gpu) assert.ok(prepareRebase(grown, grown.references[0]))
+    // 上限の項数でも合わない級数は使わず、局所モデルか画素ごとの計算へ進む。
+    const outside = new CustomDeepZoom(scene('zeta(z+5000*i)+c', 0.2, 0.3), stopped, gpu)
+    assert.ok(!outside.program?.special && !outside.rebasable)
+    for (const deep of [grown, outside])
+      for (const [x, y] of [[0, 0], [5, 9]]) assert.deepEqual(deep.sample(x, y)[0], deep.direct(x, y)[0])
+  }
 })
 
 test('c だけで決まる部分式を反復の外へ出し、分岐と折り返しは残す', () => {
@@ -117,6 +151,7 @@ test('参照なしの直接計算は、組の精度に収まる倍率と短い�
   assert.equal(canRenderPaired(task('z*z + c + 0.2*zDelay(100)', 40)), null)
   assert.equal(canRenderPaired(task('z*z + c + 0.1*zDelay(n/2)', 40)), null)
   assert.equal(canRenderPaired(task(newton, 40)), null)
+  assert.equal(canRenderPaired(task('zeta(z) + c/(n+1)', 40)), null)
   for (const value of [0.1, -Math.PI, 1e-30, 12345.6789]) {
     const [high, low] = splitPair(value)
     assert.equal(Math.fround(high), high)

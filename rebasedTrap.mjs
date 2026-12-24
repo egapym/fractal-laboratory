@@ -174,9 +174,9 @@ export const trapShaderKey = (trap) => `${trap.mode}|${trap.mode === TRAP_MODE.T
 
 const DISTANCE_WGSL = {
   [TRAP_SHAPE.CROSS]: 'min(abs(p.x),abs(p.y))/select(size,1.0,size==0.0)',
-  [TRAP_SHAPE.RING]: 'abs(length(p)-size)',
-  [TRAP_SHAPE.CIRCLE]: 'abs(length(p)-size)',
-  [TRAP_SHAPE.LINE]: 'length(vec2f(r.x-select(clamp(r.x,-abs(size),abs(size)),0.0,size==0.0),r.y))',
+  [TRAP_SHAPE.RING]: 'abs(reach(p)-size)',
+  [TRAP_SHAPE.CIRCLE]: 'abs(reach(p)-size)',
+  [TRAP_SHAPE.LINE]: 'reach(vec2f(r.x-select(clamp(r.x,-abs(size),abs(size)),0.0,size==0.0),r.y))',
   [TRAP_SHAPE.PARABOLA]: 'abs(r.y-r.x*r.x/select(size,1.0,size==0.0))',
   [TRAP_SHAPE.TRIANGLE]: 'triangle(p,r,size)',
   [TRAP_SHAPE.SQUARE]: 'square(abs(r)-size)',
@@ -262,7 +262,7 @@ fn trapEscape(start:vec2f,c:vec2f,first:u32,limit:u32){
   let d=1.0-f32(alpha)/255.0;
   let mark=select(0.0,encodeUv(uv),inside);
   let visible=alpha>=10u;` : `
-  let d=${DISTANCE_WGSL[trap.shape] ?? 'length(p)'};
+  let d=${DISTANCE_WGSL[trap.shape] ?? 'reach(p)'};
   let mark=0.0;`
   const step = {
     [TRAP_MODE.DISTANCE_CLOSEST]: 'if(d<trap.x){trap.x=d;trap.y=mark;}',
@@ -317,16 +317,21 @@ fn encodeUv(uv:vec2f)->f32{
   let cell=clamp(floor(uv*4095.0+0.5),vec2f(0.0),vec2f(4095.0));
   return -(cell.x*4096.0+cell.y+1.0);
 }
+// 脱出した点は、二乗が f32 の範囲を越えることがある。
+fn reach(v:vec2f)->f32{
+  let scale=select(1.0,0x1p-32,max(abs(v.x),abs(v.y))>1e18);
+  return length(v*scale)/scale;
+}
 fn triangle(p:vec2f,r:vec2f,size:f32)->f32{
-  if(size==0.0){return length(p);}
+  if(size==0.0){return reach(p);}
   let k=1.7320508075688772;
   var q=vec2f(abs(r.x/size)-1.0,r.y/size+1.0/k);
   // q.x+k*q.y と等しいが、1 どうしの引き算を除いて桁落ちを防ぐ。倍精度で 0 になる幅は同じ側に含める。
   if(abs(r.x)+k*sign(size)*r.y>1.2e-16*abs(size)){q=0.5*vec2f(q.x-k*q.y,k*q.x-q.y);}
   q.x-=clamp(q.x,-2.0,0.0);
-  return select(abs(length(q)*size),0.0,q.y==0.0);
+  return select(abs(reach(q)*size),0.0,q.y==0.0);
 }
-fn square(q:vec2f)->f32{return abs(length(max(q,vec2f(0.0)))+min(max(q.x,q.y),0.0));}
+fn square(q:vec2f)->f32{return abs(reach(max(q,vec2f(0.0)))+min(max(q.x,q.y),0.0));}
 fn visit(z:vec2f,c:vec2f,n:u32){
   let p=z-vec2f(${P(0)},${P(1)});
   let size=${P(2)};

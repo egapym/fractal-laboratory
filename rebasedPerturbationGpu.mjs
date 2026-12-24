@@ -1,17 +1,31 @@
-import { deltaShader, isRichKind, parameterOnly, richFunctions } from './customDeltaShader.mjs'
-import { TRAP_MODE } from './orbitTrap.mjs'
+import { deltaShader, isRichKind, parameterOnly, referenceValues, richFunctions, stillInput } from './customDeltaShader.mjs'
+import { kernelProgram } from './customPerturbation.mjs'
+import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
-import { FIRST_LEVEL, isLocked, NEVER } from './rebasedPerturbation.mjs'
+import { FIRST_LEVEL, isLocked, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
+import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { periodShader } from './rebasedPeriod.mjs'
 import { trapParameters, trapShader } from './rebasedTrap.mjs'
 import { SERIES_STRIDE, seriesShader } from './rebasedTrapSeries.mjs'
-import { historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep } from './pairedFloatWgsl.mjs'
+import { historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
+import { emitRepeats, findRepeats } from './repeatedOps.mjs'
+
+// 定数を [1,2] の仮数と指数に分ける。f32 で表せない大きさでも桁を保つ。
+function extendedLiteral(value) {
+  if (!value) return 'vec2f(0.0,NEVER)'
+  let exponent = Math.floor(Math.log2(Math.abs(value)))
+  let part = value / 2 ** exponent
+  if (Math.abs(part) >= 2) { part /= 2; exponent++ }
+  if (Math.abs(part) < 1) { part *= 2; exponent-- }
+  return `vec2f(${Math.fround(part).toExponential()},${exponent}.0)`
+}
 
 // 仮数と指数を分けた差分演算。参照側の中間値は CPU の固定小数点から渡すため、
 // 0 や折り返しに極端に近い点でも、相対的な桁と左右の判定を保つ。
-function extendedDelta({ ops, output }) {
-  const lines = ops.map(({ kind, a, b }, k) => {
+function extendedDelta({ ops, output, reads }) {
+  const still = stillInput(ops)
+  const line = ({ kind, a, b }, k, slot = `${k}u`) => {
     const i = k + 4
     const V = (j) => `x${j}`, D = (j) => `y${j}`
     let delta
@@ -20,16 +34,18 @@ function extendedDelta({ ops, output }) {
         delta = 'vec2f(0.0,NEVER)'
         break
       case '+':
-        delta = `plus(${D(a)},${D(b)})`
+        delta = still(a) ? D(b) : still(b) ? D(a) : `plus(${D(a)},${D(b)})`
         break
       case '-':
-        delta = `plus(${D(a)},minus(${D(b)}))`
+        delta = still(a) ? `minus(${D(b)})` : still(b) ? D(a) : `plus(${D(a)},minus(${D(b)}))`
         break
       case '*':
-        delta = `plus(times(${V(a)},${D(b)}),times(plus(${V(b)},${D(b)}),${D(a)}))`
+        delta = still(a) ? `times(${V(a)},${D(b)})` : still(b) ? `times(${V(b)},${D(a)})` :
+          `blend(${V(a)},${D(b)},plus(${V(b)},${D(b)}),${D(a)})`
         break
       case '/':
-        delta = `over(plus(${D(a)},minus(times(${V(i)},${D(b)}))),plus(${V(b)},${D(b)}))`
+        delta = still(b) ? `over(${D(a)},${V(b)})` :
+          `over(${still(a) ? `minus(times(${V(i)},${D(b)}))` : `plus(${D(a)},minus(times(${V(i)},${D(b)})))`},plus(${V(b)},${D(b)}))`
         break
       case 'abs':
         delta = `foldDelta(${V(a)},${D(a)})`
@@ -42,10 +58,10 @@ function extendedDelta({ ops, output }) {
         break
       case 'choose': {
         const [yes, no] = b
-        return `let x${i}=table[at+${k + 2}u].xy;
+        return `let x${i}=table[at+2u+${slot}].xy;
           let from${i}=x${a}.x<0.0;
           let take${i}=plus(x${a},y${a}).x<0.0;
-          let gap${i}=table[at+${k + 2}u].zw;
+          let gap${i}=table[at+2u+${slot}].zw;
           var y${i}=y${no};
           if(take${i}){y${i}=y${yes};}
           if(from${i}!=take${i} && gap${i}.y>f32(10-e)){uncertain=true;}
@@ -53,6 +69,9 @@ function extendedDelta({ ops, output }) {
       }
       case 'index':
         delta = 'vec2f(0.0,NEVER)'
+        break
+      case 'read':
+        delta = `saved${a}[${b}]`
         break
       case 'at':
         delta = `savedDelta(at${a},m>=${a}u)[${b}]`
@@ -89,11 +108,17 @@ function extendedDelta({ ops, output }) {
         delta = `waveDelta(${V(i)},o${i},${D(a)},${hyperbolic},${kind.startsWith('sin')})`
       }
     }
-    const other = ['max', 'fract', 'sin', 'cos', 'sinh', 'cosh'].includes(kind) ? `let o${i}=table[at+${k + 2}u].zw;` : ''
-    return `let x${i}=table[at+${k + 2}u].xy;${other}let y${i}=${delta};`
-  })
+    const other = ['max', 'fract', 'sin', 'cos', 'sinh', 'cosh'].includes(kind) ? `let o${i}=table[at+2u+${slot}].zw;` : ''
+    return `let x${i}=table[at+2u+${slot}].xy;${other}let y${i}=${delta};`
+  }
+  const parts = findRepeats({ ops, output })
+  const body = parts ? emitRepeats({ ops }, parts, {
+    line,
+    types: [['x', 'vec2f'], ['y', 'vec2f']],
+    constant: (id, values, table) => `let x${id}=${table(values.map(extendedLiteral), 'vec2f')};let y${id}=vec2f(0.0,NEVER);`,
+  }) : ops.map((op, k) => line(op, k)).join('\n  ')
   return `
-${ops.some(({ kind }) => kind === 'at' || kind === 'delay') ? `fn savedDelta(saved:vec3f,known:bool)->mat2x2f{
+${ops.some(({ kind }) => ['at', 'delay', 'read'].includes(kind)) ? `fn savedDelta(saved:vec3f,known:bool)->mat2x2f{
   let k=-saved.z;
   return mat2x2f(select(vec2f(0.0,NEVER),fit(vec2f(saved.x,k)),known),select(vec2f(0.0,NEVER),fit(vec2f(saved.y,k)),known));
 }` : ''}
@@ -102,14 +127,15 @@ fn preciseDelta(at:u32,d:vec2f,dc:vec2f,e:i32,ec:i32,m:u32)->vec4f{
   let x2=table[at+1u].xy;let x3=table[at+1u].zw;
   let y0=fit(vec2f(d.x,f32(-e)));let y1=fit(vec2f(d.y,f32(-e)));
   let y2=fit(vec2f(dc.x,f32(-ec)));let y3=fit(vec2f(dc.y,f32(-ec)));
-  ${lines.join('\n  ')}
+  ${historyReads({ ops, reads }, 'm', (r, k, slot) => `let saved${r}=savedDelta(recallDelta(${k},${slot}),${k}>=0.0);`)}
+  ${body}
   return vec4f(y${output[0]},y${output[1]});
 }`
 }
 
 // 次の点を、仮数と指数を分けた二つの組で求める。
-function extendedAdvance({ ops, output }) {
-  const lines = ops.map(({ kind, a, b }, k) => {
+function extendedAdvance({ ops, output, reads }) {
+  const line = ({ kind, a, b }, k) => {
     const i = k + 4, V = (j) => `x${j}`
     const wave = (even) => `wide(${V(a)},${kind.endsWith('h')},${even})`
     const value = {
@@ -124,6 +150,7 @@ function extendedAdvance({ ops, output }) {
       index: () => 'fit(vec2f(f32(escapeAt-1u),0.0))',
       at: () => `fit(vec2f(pairPastAt(escapeAt>${a}u,${a}.0,${b}u).x,0.0))`,
       delay: () => `fit(vec2f(pairPastAt(escapeAt>${a}u,f32(escapeAt)-${a + 1}.0,${b}u).x,0.0))`,
+      read: () => `fit(vec2f(read${a}.${b ? 'z' : 'x'},0.0))`,
       merge: () => `select(${V(b[1])},${V(b[0])},${V(a)}.x<0.0)`,
       choose: () => `select(${V(b[1])},${V(b[0])},${V(a)}.x<0.0)`,
       hypot: () => `rootDelta(vec2f(0.0,NEVER),vec2f(0.0,NEVER),${V(a)},${V(b)},vec2f(0.0,NEVER))`,
@@ -141,7 +168,13 @@ function extendedAdvance({ ops, output }) {
       cosh: () => wave(true),
     }[kind]()
     return `let x${i}=${value};`
-  })
+  }
+  const parts = findRepeats({ ops, output })
+  const body = parts ? emitRepeats({ ops }, parts, {
+    line,
+    types: [['x', 'vec2f']],
+    constant: (id, values, table) => `let x${id}=${table(values.map(extendedLiteral), 'vec2f')};`,
+  }) : ops.map(line).join('\n  ')
   return `
 fn wide(v:vec2f,hyperbolic:bool,even:bool)->vec2f{
   let x=plain(v);
@@ -153,7 +186,8 @@ fn wide(v:vec2f,hyperbolic:bool,even:bool)->vec2f{
 fn advanceWide(z:vec2f,c:vec2f)->vec4f{
   let x0=fit(vec2f(z.x,0.0));let x1=fit(vec2f(z.y,0.0));
   let x2=fit(vec2f(c.x,0.0));let x3=fit(vec2f(c.y,0.0));
-  ${lines.join('\n  ')}
+  ${historyReads({ ops, reads }, 'escapeAt-1u', (r, k, slot) => `let read${r}=recallPair(${k},${slot});`)}
+  ${body}
   return vec4f(x${output[0]},x${output[1]});
 }`
 }
@@ -191,6 +225,26 @@ fn fine_sinh(x:f32)->f32{
   return sign(x)*(0.5*e-0.5/e);
 }
 fn fine_cosh(x:f32)->f32{let e=fine_exp(abs(x));return 0.5*e+0.5/e;}
+fn fine_expm1(x:f32)->f32{
+  let p=fma(fma(fma(fma(fma(1.9875691500e-4,x,1.3981999507e-3),x,8.3334519073e-3),x,4.1665795894e-2),x,1.6666665459e-1),x,5.0000001201e-1);
+  return select(fine_exp(x)-1.0,fma(p*x,x,x),abs(x)<0.35);
+}
+// 差分の半分の角度から、正弦の 2 倍・余弦・正弦を求める。参照側の値との積で、加法定理の差を表す。
+fn waveShift(d:f32,scale:f32,inv:f32,hyperbolic:bool)->vec3f{
+  let h=0.5*d*inv;
+  var s:f32;
+  var c:f32;
+  if(hyperbolic){
+    s=fine_sinh(h);
+    c=fine_cosh(h);
+  }else{
+    let t=fine_turn(h);
+    let quarter=bitcast<u32>(i32(t.y))&3u;
+    s=fine_wave(t.x,quarter);
+    c=fine_wave(t.x,(quarter+1u)&3u);
+  }
+  return vec3f(select(2.0*scale*s,d,abs(h)<0.0001),c,s);
+}
 `
 
 // 演算の数だけ展開されるので、分岐を置かない。分岐があると、重い式のコンパイルが数秒延びる。
@@ -207,6 +261,11 @@ fn plus(a:vec2f,b:vec2f)->vec2f{
   return fit(vec2f(a.x*power(i32(max(a.y-top,-127.0)))+b.x*power(i32(max(b.y-top,-127.0))),top));
 }
 fn times(a:vec2f,b:vec2f)->vec2f{return fit(vec2f(a.x*b.x,a.y+b.y));}
+// a*b+c*d。積の仮数は 4 未満なので、和を取った後に一度だけ正規化すればよい。
+fn blend(a:vec2f,b:vec2f,c:vec2f,d:vec2f)->vec2f{
+  let j=a.y+b.y;let k=c.y+d.y;let top=max(j,k);
+  return fit(vec2f(a.x*b.x*power(i32(max(j-top,-127.0)))+c.x*d.x*power(i32(max(k-top,-127.0))),top));
+}
 fn over(a:vec2f,b:vec2f)->vec2f{return fit(vec2f(a.x/b.x,a.y-b.y));}
 fn plain(v:vec2f)->f32{return v.x*power(i32(clamp(v.y,-127.0,127.0)));}
 fn foldDelta(x:vec2f,d:vec2f)->vec2f{
@@ -354,6 +413,12 @@ fn tiledPixel(id:u32,width:u32)->u32{
   let y=8u*((id/64u)/columns)+((id>>3u)&7u);
   return select(y*width+x,0xffffffffu,x>=width);
 }`
+// 長さの二乗だけが f32 の範囲を越える点は 3e38 で返す。その点の対数は、座標を縮めて求める。
+export const escapeLog = `
+fn escapeLog(hit:vec4f)->f32{
+  let near=hit.yz*0x1p-32;
+  return select(log2(hit.w),64.0+log2(dot(near,near)),hit.w>=3e38);
+}`
 export const tiledGroups = (width, count) => Math.ceil(width / 8) * Math.ceil(count / width / 8)
 // 固定小数点で一標本を求める時間の見積もり（ms）。超越関数は四則より一桁以上重い。
 export function repairCost({ task, program }) {
@@ -367,15 +432,19 @@ export function repairCost({ task, program }) {
 function pairedAdvance(program, converge, locked) {
   const length = historyLength(program), points = historyPoints(program)
   return `
-${pairedFloatFunctions}
+${pairedFloatFunctions}${widePairFunctions}
 ${program.history ? pairedHistory(program) : ''}
-${pairedStep(program, 'pairAdvance')}
+${pairedStep(program, 'pairAdvance')}${widePairedStep(program, 'pairAdvanceWide')}
 ${converge ? pairedStep(converge.seed, 'pairSeed') + pairedStep(converge.residual, 'pairResidual') : ''}
 var<private> zLow:vec2f;
 var<private> parameterPair:vec4f;
+var<private> parameterHeld:bool;
 fn widened(high:vec2f,low:vec2f)->vec4f{return vec4f(pSum(high.x,low.x),pSum(high.y,low.y));}
 // 参照の m 番目の点から離れる。履歴式では、直前までの差分も絶対座標に直す。
 fn separate(m:u32,d:vec2f,e:i32)->vec2f{
+  // c だけで決まる値は、参照を離れる画素だけが使う。
+  if(!parameterHeld){parameterHeld=true;pairAdvanceHold(parameterPair);}
+  ${program.reads?.length ? '// 差分のまま残した点は、読むときに絶対座標へ直す。\n  separatedAt=m;' : ''}
   ${program.history ? `
   for(var k=1u;k<${length}u && k<=m;k++){
     let i=m-k;
@@ -399,16 +468,31 @@ fn advance(z:vec2f,c:vec2f)->vec2f{
 }` : ''}`
 }
 
+// 先頭の反復の差分を、画素の位置の多項式から求める。係数の実部と虚部を次の点として並べ、最後に指数を置く。
+function prefixShader(degree) {
+  const powers = prefixPowers(degree)
+  const term = (k) => `t[${k >> 1}].${k & 1 ? 'zw' : 'xy'}`
+  return `
+fn prefixDelta(n:u32,at:vec2f)->vec3f{
+  let k=u32(params[27])+1u+${prefixStride(degree)}u*n;
+  let t=array(${Array.from({ length: prefixStride(degree) }, (_, i) => `table[k+${i}u]`).join(',')});
+  return vec3f(${powers.map(([i, j], k) => `${term(k)}*(${[...Array(i).fill('at.x'), ...Array(j).fill('at.y')].join('*')})`).join('+')},t[${powers.length >> 1}].${powers.length & 1 ? 'z' : 'x'});
+}`
+}
+
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
-export function rebasedShader(program, { hasTable, cubic = false, trap = null, period = 0, exact = false }) {
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, exact = false, slots = 0, prefix = 0, leap = false }) {
+  const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
   const { converge } = program
   // 収束式は初回だけ別の式を使う。参照の先頭は、その式を通した 1 点目になる。
   const home = converge ? 1 : 0
   const tia = trap?.mode === TRAP_MODE.TIA
+  // 脱出後も長く続く集計は、ループを出てから行う。途中で呼ぶと、同時に進む画素が別の反復で脱出するたびに順番待ちになる。
+  const deferred = tia && !converge
   // 配色の設定、収束式の初回の係数、区間の位置の順に並ぶ。
   const seedBase = COLOR_PARAMETERS + (trap ? trapParameters(trap).length : 0)
   const levels = seedBase + (converge ? 8 : 0)
@@ -442,22 +526,31 @@ export function rebasedShader(program, { hasTable, cubic = false, trap = null, p
           if(all(state==saved)){break;}
           visits++;
           if((visits&(visits-1u))==0u){saved=state;}`)
+  // 座標が有限なら、二乗が f32 の範囲を越えても脱出は確定している。放物線の距離は座標の二乗を使う。
+  // 収束式は 1e20 に届くまで脱出とみなさず、離れた点もそのまま続ける。
+  const far = (z) => (converge || (trap && !tia && trap.shape === TRAP_SHAPE.PARABOLA) ? 'if(!(q<3e38)){return failed;}' : `if(!(q<3e38)){
+        if(overflowed(${z})){return failed;}
+        return vec4f(f32(n+3u),${z},3e38);
+      }`)
+  // 途中の点を使わない描画では、多項式で表せる最後の反復から始める（leap）。それ以外は、その範囲の差分だけを多項式から求める。
   const finish = period ? 'return vec4f(2.0,f32(tailPeriod()),0.0,0.0);' : 'return vec4f(2,0,0,0);'
   return `
-${deltaShader(program, 0, false, false, 0, true)}
+${deltaShader(program, 0, false, false, 0, true, '', valued ? referenceValues(program) : null)}
 ${rich && !program.ops.some(({ kind }) => isRichKind(kind)) ? richFunctions : ''}
 ${converge ? deltaShader(converge.residual, 0, false, false, 0, true, 'Residual') : ''}
+${settles && valued ? deltaShader(program, 0, false, false, 0, true, 'Slope') : ''}
 ${direct ?? ''}
 @group(0) @binding(0) var<storage,read> orbit:array<vec4f>;
 @group(0) @binding(4) var<storage,read> table:array<vec4f>;
 var<private> uncertain:bool;
 fn power(k:i32)->f32{return bitcast<f32>(u32(clamp(k,-127,127)+127)<<23u);}
+${historyShader(program, slots)}
 ${fineFunctions}
 ${extendedHelpers}
-${rich ? richExtended : tia || direct ? wideExponential : ''}
+${rich ? richExtended : tia ? wideExponential : ''}
 ${extendedDelta(program)}
-${tia || direct ? extendedAdvance(program) : ''}
-${trap ? trapShader(trap, COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles }) : ''}
+${tia ? extendedAdvance(program) : ''}
+${trap ? trapShader(trap, COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
 ${cubic ? cubicShader : ''}
 ${series ? seriesShader(trap.mode) : ''}
 ${period || tia || direct ? `fn lowDigits(m:u32)->vec2f{
@@ -471,6 +564,7 @@ fn overflowed(d:vec2f)->bool{
 fn peakExponent(d:vec2f)->i32{
   return i32((bitcast<u32>(max(abs(d.x),abs(d.y)))>>23u)&255u)-127;
 }
+${prefix ? prefixShader(prefix) : ''}
 fn trace(index:u32,subIndex:u32)->vec4f{
   let samples=u32(params[1]);
   let width=u32(params[2]);
@@ -497,7 +591,9 @@ fn trace(index:u32,subIndex:u32)->vec4f{
   let parameter=c+dc*power(-ec);
   ${held ? 'holdParameter(c,parameter,dc,power(min(ec,100)),select(power(-ec),0.0,ec>126));' : ''}
   ${direct ? `pairGuard=bitcast<u32>(params[22]);
-  parameterPair=widened(c,vec2f(params[18],params[19])+dc*power(-ec));` : ''}
+  parameterPair=widened(c,vec2f(params[18],params[19])+dc*power(-ec));
+  parameterHeld=false;
+  pairWide=false;` : ''}
   ${converge ? `if(params[21]>0.0){
     // 画面が広く初回の式を一次式とみなせない場合は、組の精度で求めた点と参照の差を取る。
     let begin=pairSeed(widened(orbit[0].xy,lowDigits(0u)+d*power(-e)),parameterPair,0.0);
@@ -508,35 +604,44 @@ fn trace(index:u32,subIndex:u32)->vec4f{
 d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase + 1}],params[${seedBase + 3}])*d.y
     +vec2f(params[${seedBase + 4}],params[${seedBase + 6}])*dc.x+vec2f(params[${seedBase + 5}],params[${seedBase + 7}])*dc.y;
   }` : ''}
+  ${prefix ? `let ahead=table[u32(params[27])];
+  let place=(xy-vec2f(params[4],params[5])+offset)/ahead.xy;
+  let known=u32(ahead.z);${leap ? `
+  let begin=prefixDelta(u32(ahead.w),place);
+  d=begin.xy;
+  e=i32(begin.z);
+  m=known;
+  n=known;` : ''}` : ''}
   var apart=false;
   var z=vec2f(0.0);
+  ${deferred ? 'var escaped=false;' : ''}
   ${trap || period ? '' : 'var saved=vec3f(-1e30);var visits=0u;'}
-  ${trap ? 'trapStart();' : period ? 'periodStart(first);' : ''}
+  ${trap ? 'trapStart();' : period ? `periodStart(${leap ? 'orbit[m].xy+d*power(-e)' : 'first'},n);` : ''}
   ${converge && (trap || period) ? `// 初回の式を通した点も、軌道の最初の点として数える。
   {let point=orbit[m].xy+d*power(-e);${trap ? 'visit(point,parameter,n);' : 'let begun=follow(point,orbit[m].xy,lowDigits(m)+d*power(-e),false,parameter,n,limit);'}}` : ''}
   loop{
     if(apart){${converge ? '\n      let point=z;' : ''}${settled(direct ? 'pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz' : 'advanceResidual(z,parameter)')}
       ${tia ? 'before=z;' : ''}
       ${program.history ? 'pairKeep(n,vec4f(z.x,zLow.x,z.y,zLow.y));' : ''}
-      ${direct ? `let origin=z;
-      let wide=pairAdvance(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,f32(n));
-      z=wide.xz;
-      zLow=wide.yw;` : 'z=advance(z,parameter);'}
-      ${direct ? `if(overflowed(z) || overflowed(zLow)){
-        // 途中の値だけが f32 の範囲を越えた反復は、指数を分けて求め直す。結果も範囲外なら脱出になる。
-        ${locked ? 'escapeAt=n+1u;' : ''}
-        let again=advanceWide(origin,parameter);
-        z=vec2f(plain(again.xy),plain(again.zw));
-        zLow=vec2f(0.0);
-      }` : 'if(overflowed(z)){return failed;}'}
+      ${direct ? `let origin=vec4f(z.x,zLow.x,z.y,zLow.y);
+      var moved:vec4f;
+      if(!pairWide){
+        moved=pairAdvance(origin,parameterPair,f32(n));
+        // 途中の値が f32 の範囲を越えた画素は、その反復から指数を分けて進める。結果も範囲外なら脱出になる。
+        pairWide=pairWide || pOverflowed(moved);
+      }
+      if(pairWide){moved=pairAdvanceWide(origin,parameterPair,f32(n));}
+      z=moved.xz;
+      zLow=moved.yw;` : `z=advance(z,parameter);
+      if(overflowed(z)){return failed;}`}
       n++;
       ${tia ? 'fromC=z-parameter;' : ''}
       let q=dot(z,z);
       ${locked ? 'escapeAt=n;' : ''}
-      ${trap ? `if(!(q<=bailout)){${converge ? '' : 'trapEscape(z,parameter,n,limit);'}}else{visit(z,parameter,n);}` : ''}
+      ${trap ? `if(!(q<=bailout)){${converge ? '' : deferred ? 'escaped=true;break;' : 'trapEscape(z,parameter,n,limit);'}}else{visit(z,parameter,n);}` : ''}
       if(max(abs(z.x),abs(z.y))>=1e20){return vec4f(f32(n+3u),1e20,0.0,1e30);}
-      if(!(q<3e38)){return failed;}
-      if(q>bailout){return vec4f(f32(n+3u),z,q);}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
+      ${converge ? '' : `${far('z')}
+      if(q>bailout){return vec4f(f32(n+3u),z,q);}`}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
       if(n>=limit){break;}
       ${locked ? 'continue;' : ''}
       d=z-orbit[${home}].xy${direct ? `+(zLow-lowDigits(${home}u))` : ''};
@@ -617,7 +722,13 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       ${program.history ? 'keepDelta(d,f32(e),m);' : ''}
       ${tia ? 'before=here.xy+d*power(-e);' : ''}
       let at=u32(abs(here.w));
-      if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
+      ${prefix && !leap ? `if(m<known){
+        let next=prefixDelta(m+1u,place);
+        d=next.xy;
+        e=i32(next.z);
+      }else ` : ''}${leap ? `if(here.w==${UNRECORDED.toExponential()}){
+        uncertain=true;
+      }else ` : ''}if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
         ${held ? 'heldShift=power(e-ec);' : ''}
         d=delta(here.xy,c,d,dc*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,f32(e));
       }else{
@@ -651,14 +762,14 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       ${tia ? 'fromC=(reach-c)+((lowDigits(m)-vec2f(params[18],params[19]))+(d*power(-e)-dc*power(-ec)));' : ''}
       ${locked && trap ? 'if(!(q<=bailout)){let restored=separate(m,d,e);escapeAt=n;}' : ''}
       ${locked ? '// 参照より極端に 0 へ近い点では、差分の桁が残らない。\n      if(q<1e-6*dot(reach,reach)){return failed;}' : ''}
-      ${trap ? `if(!(q<=bailout)){${converge ? '' : 'trapEscape(point,parameter,n,limit);'}}else{visit(point,parameter,n);}` : ''}
+      ${trap ? `if(!(q<=bailout)){${converge ? '' : deferred ? 'escaped=true;z=point;break;' : 'trapEscape(point,parameter,n,limit);'}}else{visit(point,parameter,n);}` : ''}
       // 発散が f32 の範囲を越えた点は、固定小数点での打ち切りと同じ値にする。
       if(max(abs(point.x),abs(point.y))>=1e20){return vec4f(f32(n+3u),1e20,0.0,1e30);}
-      if(!(q<3e38)){return failed;}
-      if(q>bailout){
+      ${far('point')}
+      ${converge ? '' : `if(q>bailout){
         // 差分の実数値が f32 の範囲を下回っても、参照が軸上なら仮数で象限を決められる。
         return vec4f(f32(n+3u),select(point,sign(d)*1e-30,point==vec2f(0.0)),q);
-      }${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
+      }`}${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
       if(peakExponent(d)-e>=${FREE_EXPONENT}){
         apart=true;
         z=${direct ? 'separate(m,d,e)' : 'select(point,sign(d)*1e-30,point==vec2f(0.0))'};
@@ -684,6 +795,13 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       }else if(ended)${rescue}
     }`}
   }
+  ${deferred ? `if(escaped){
+    trapEscape(z,parameter,n,limit);
+    if(max(abs(z.x),abs(z.y))>=1e20){return vec4f(f32(n+3u),1e20,0.0,1e30);}
+    let q=dot(z,z);
+    ${far('z')}
+    return vec4f(f32(n+3u),select(z,sign(d)*1e-30,(z==vec2f(0.0)) & vec2<bool>(!apart)),q);
+  }` : ''}
   ${finish}
 }
 `
@@ -728,8 +846,11 @@ function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
   )
   params.set(colors, COLOR_PARAMETERS)
   params.set(data.bases, levels)
+  params[20] = data.valued || 0
+  params[27] = data.prefix ?? 0
   params[21] = Number(!!data.wideSeed)
   params[23] = data.residuals ?? 0
+  params[26] = data.plan
   return params
 }
 

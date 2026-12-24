@@ -59,6 +59,8 @@ const cases=[
   makeCase('vm gamma reflection','0.01*(z+c-2.2)!+c',21,{center:[0.12,-0.09],maxIter:2,count:1,mode:'antibuddha'}),
   makeCase('vm zeta positive','0.1*zeta(z+c+2)+c',21,{center:[0.12,-0.09],maxIter:2,count:2,mode:'antibuddha'}),
   makeCase('vm zeta reflection','0.1*zeta(z+c-1.5)+c',21,{center:[0.12,-0.09],maxIter:2,count:1,mode:'antibuddha'}),
+  makeCase('vm zeta high reflection','0.1*zeta(z+c-1.5+24*i)+c',21,{center:[0.12,-0.09],maxIter:2,count:1,mode:'antibuddha'}),
+  makeCase('vm zeta low reflection','0.1*zeta(z+c-1.5-24*i)+c',21,{center:[0.12,-0.09],maxIter:2,count:1,mode:'antibuddha'}),
   makeCase('vm zeta special zero','zeta(-2)+c',100,{maxIter:2,count:1,mode:'antibuddha'}),
   makeCase('vm zeta pole','zeta(1)+c',21,{maxIter:1,count:1}),
   makeCase('vm gamma pole','(-1)!+c',21,{maxIter:1,count:1}),

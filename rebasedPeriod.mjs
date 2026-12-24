@@ -13,7 +13,8 @@ const POINT_NOISE = 2 ** -20
 
 // 返り値は 0 が脱出、1 が周期なし、p+1 が周期 p。色の表の添字と一致する。
 // settles を外すと、縮小写像としての外挿をせず、最大反復まで進めて末尾の点だけで決める。
-export const periodShader = (limit, { held = false, settles = true } = {}) => `
+// slope は任意の点で差分を求める関数。参照の点に限って中間値を表から読む delta は使えない。
+export const periodShader = (limit, { held = false, settles = true, slope = 'delta' } = {}) => `
 const PERIODS=${limit}u;
 const TAIL=${REPEATS * limit}u;
 // 参照の座標、参照の下位の桁と差分の和。二つの和は f64 に近い桁を持つ。
@@ -24,11 +25,11 @@ var<private> anchorAt:u32;
 var<private> nextTest:u32;
 var<private> testWait:u32;
 
-fn periodStart(z:vec2f){
+fn periodStart(z:vec2f,n:u32){
   tailNoise=0.0;
   anchor=z;
-  anchorAt=0u;
-  nextTest=0u;
+  anchorAt=n;
+  nextTest=n;
   testWait=PERIODS;
   if(TAIL>u32(params[12])){tail[0]=vec4f(z,0.0,0.0);tailNoise=${POINT_NOISE};}
 }
@@ -36,8 +37,8 @@ ${settles ? `fn slopes(z:vec2f,c:vec2f)->mat2x2f{
   // 差分を極端に小さくすると、二次以上の項は丸めより小さくなる。
   let none=vec2f(0.0);
   ${held ? 'heldShift=0.0;' : ''}
-  let x=delta(z,c,vec2f(1.0,0.0),none,0x1p60,0x1p-60,0u,0.0);
-  let y=delta(z,c,vec2f(0.0,1.0),none,0x1p60,0x1p-60,0u,0.0);
+  let x=${slope}(z,c,vec2f(1.0,0.0),none,0x1p60,0x1p-60,0u,0.0);
+  let y=${slope}(z,c,vec2f(0.0,1.0),none,0x1p60,0x1p-60,0u,0.0);
   return mat2x2f(x,y);
 }
 fn matrixSize(m:mat2x2f)->f32{return sqrt(dot(m[0],m[0])+dot(m[1],m[1]));}

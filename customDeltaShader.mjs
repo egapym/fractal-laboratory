@@ -1,4 +1,6 @@
 import { perturbationProgram } from './customPerturbation.mjs'
+import { historyReads } from './rebasedHistory.mjs'
+import { emitRepeats, findRepeats } from './repeatedOps.mjs'
 
 // 対数・偏角・べきの単精度版。組み込み関数は 1 や軸の近くで相対的な桁が落ちるため、級数を直接使う。
 // 係数は Cephes の単精度版。
@@ -56,7 +58,7 @@ fn richLogDelta(z:vec2f,d:vec2f,scale:f32,inv:f32)->f32{
   if(t>-0.29 && t<0.41){return 0.5*rich_log1p(t)*scale;}
   return 0.5*rich_log(dot(next,next)/size)*scale;
 }
-fn richAngleDelta(z:vec2f,d:vec2f,scale:f32,inv:f32)->f32{
+fn richAngleDelta(z:vec2f,d:vec2f,value:f32,scale:f32,inv:f32)->f32{
   let next=z+d*inv;
   if(all(z==vec2f(0.0))){return rich_atan2(next.y,next.x)*scale;}
   let side=z.x*d.y-z.y*d.x;
@@ -65,7 +67,7 @@ fn richAngleDelta(z:vec2f,d:vec2f,scale:f32,inv:f32)->f32{
   var turn=0.0;
   if(along>0.0 && abs(t)<0.0002*along){turn=side/along;}
   else{turn=rich_atan2(t,along)*scale;}
-  let sum=rich_atan2(z.y,z.x)+turn*inv;
+  let sum=value+turn*inv;
   if(abs(sum)>2.0 && (sum<0.0)!=(next.y<0.0)){
     // 負の実軸をまたいだ点は、参照との差が 2π だけ跳ぶ。
     if(scale>1024.0){uncertain=true;}
@@ -90,13 +92,14 @@ fn richPowerDelta(base:vec2f,dBase:vec2f,value:f32,size:f32,dSize:f32,e:f32,de:f
 `
 // c だけで決まる演算のうち、z に依存する演算か出力から読まれるもの。標本ごとに一度だけ計算して使い回す。
 const EXPENSIVE = new Set(['/', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'hypot', 'logr', 'angle', 'powr'])
+const WAVES = new Set(['sin', 'cos', 'sinh', 'cosh'])
+const inputs = ({ kind, a, b }) => {
+  if (['const', 'index', 'at', 'delay', 'read'].includes(kind)) return []
+  if (kind === 'choose' || kind === 'merge') return [a, ...b]
+  return ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr'].includes(kind) ? [a, b] : [a]
+}
 export function parameterOnly({ ops, output }) {
   const fixed = [false, false, true, true]
-  const inputs = ({ kind, a, b }) => {
-    if (['const', 'index', 'at', 'delay'].includes(kind)) return []
-    if (kind === 'choose' || kind === 'merge') return [a, ...b]
-    return ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr'].includes(kind) ? [a, b] : [a]
-  }
   // 比較・折り返し・分岐は、参照ごとの判定や再投入の対象なので移動しない。
   const movable = new Set(['const', '+', '-', '*', '/', 'max', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'hypot', 'logr', 'angle', 'powr', 'merge'])
   for (const op of ops) fixed.push(movable.has(op.kind) && inputs(op).every((i) => fixed[i]))
@@ -113,11 +116,48 @@ export function parameterOnly({ ops, output }) {
   })
   return { fixed, needed: [...needed] }
 }
+// 差分の式が読む、参照側の中間値の並び。GPU で求め直さず、CPU の倍精度の値を f32 に丸めて渡す。
+// 臨界点や周期関数の零点の近くでも相対的な桁が残り、三角関数・対数などの計算も省ける。
+// c だけで決まる値は参照ごとに一度、残りは反復ごとに置く。並びは [演算, 対になる値か] の組で、
+// 同じ計算をする演算は same で最初の一つにまとめる。
+export function referenceValues(program) {
+  const { ops } = program, fixed = [false, false, true, true], read = new Set(parameterOnly(program)?.needed)
+  const still = stillInput(ops)
+  for (const op of ops) {
+    const { kind, a, b } = op, i = fixed.length
+    fixed.push(!['index', 'at', 'delay', 'read'].includes(kind) && inputs(op).every((j) => fixed[j]))
+    // 積は両方の入力、超越関数は入力でなく結果だけを読む。定数との積や商は、定数の側だけを読む。
+    const used = {
+      '*': still(a) ? [a] : still(b) ? [b] : [a, b], '/': still(b) ? [b] : [i, b], exp: [i], fract: [i], sin: [i], cos: [i], sinh: [i], cosh: [i],
+      abs: [a], max: [a], test: [a], merge: [a], logr: [a, b], angle: [a, b, i], hypot: [a, b, i], choose: kind === 'choose' && b,
+      powr: kind === 'powr' && [a, b, i, ops[a - 4].a, ops[a - 4].b],
+    }[kind]
+    for (const j of used || []) read.add(j)
+  }
+  const once = [], row = [], known = new Map(), same = [0, 1, 2, 3]
+  ops.forEach((op, k) => {
+    const key = JSON.stringify([op.kind, ...(op.kind === 'const' || !inputs(op).length ? [op.a, op.b] : [same[op.a], same[op.b] ?? op.b])])
+    if (!known.has(key)) known.set(key, k + 4)
+    same.push(known.get(key))
+  })
+  const first = new Set([...read].map((i) => same[i]))
+  ops.forEach(({ kind }, k) => {
+    const i = k + 4, list = fixed[i] ? once : row
+    if (!first.has(i) || ['const', 'index', 'at', 'delay', 'read', 'test', 'choose'].includes(kind)) return
+    list.push([i, false])
+    if (WAVES.has(kind)) list.push([i, true])
+  })
+  return row.length ? { once, row, same, head: Math.ceil(once.length / 4), stride: Math.ceil(row.length / 4) } : null
+}
+// 差分が常に 0 の入力。掛け算や足し算の片方がこれなら、残りの項だけを計算する。
+// 比較の丸めを避ける演算は、0 との積でも最適化で消えない。ループ内の定数は c で始まる名前を持つ。
+export const stillInput = (ops) => (id) =>
+  typeof id === 'string' ? id.startsWith('c') : ['const', 'index'].includes(ops[id - 4]?.kind)
 export const isRichKind = (kind) => kind === 'logr' || kind === 'angle' || kind === 'powr'
 
 // 入力差分の指数を移動し、積の二次項だけ逆倍率を掛ける。係数は CPU の参照軌道から渡す。
 export function deltaShader(
-  { ops, output, local, dynamic, comparisons },
+  { ops, output, local, dynamic, comparisons, reads },
   historySize,
   extended = false,
   resume = false,
@@ -125,6 +165,8 @@ export function deltaShader(
   rebased = false,
   // 収束判定用の演算列は、共通の補助関数を使い回して名前だけを変える。
   suffix = '',
+  // 中間値を表から読む場合の並び。
+  reference = null,
 ) {
   if (local)
     return `
@@ -152,6 +194,7 @@ export function deltaShader(
     storage.push(`var<private> past:array<${type},${length}>;`)
     save.push(`past[n%${length}u]=${stored};`)
   }
+  if (rebased && reads?.length) save.push(`savedPoints[u32(planAt(n,0u).x)]=vec4f(${stored},0.0);`)
   // 同じ反復番号の履歴を隣接させ、隣り合うスレッドの書き込みを連続させる。
   const pastIndex = (n) => (historySize ? n : tiledHistory ? `historyBase+${n}*historyPitch` : `lane+${n}*lanes`)
   if (dynamic) {
@@ -167,7 +210,14 @@ export function deltaShader(
   }
   // 再開後は同じ履歴領域に絶対座標を格納する。それ以前の点だけ保存時の指数で復元する。
   const direct = []
-  const lines = ops.map(({ kind, a, b }, k) => {
+  const places = new Map()
+  reference?.once.forEach(([i, pair], k) => places.set(`${i}${pair}`, `table[u32(params[20])+${k >> 2}u].${'xyzw'[k & 3]}`))
+  reference?.row.forEach(([i, pair], k) => places.set(`${i}${pair}`, `table[row+${k >> 2}u].${'xyzw'[k & 3]}`))
+  const place = (i, pair) => places.get(`${reference.same[i]}${pair}`)
+  const load = (i) => (place(i, false) ? `let v${i}=${place(i, false)};` : '')
+  const waves = new Set()
+  const still = stillInput(ops)
+  const emit = ({ kind, a, b }, k) => {
     const i = k + 4
     let value, delta, actual
     switch (kind) {
@@ -193,7 +243,7 @@ export function deltaShader(
       case 'merge': {
         const [yes, no] = b
         direct.push(`let v${i}=select(v${no},v${yes},v${a}<0.0);`)
-        return `let v${i}=select(v${no},v${yes},v${a}<0.0);let d${i}=select(d${no},d${yes},v${a}<0.0);`
+        return `${reference ? load(i) : `let v${i}=select(v${no},v${yes},v${a}<0.0);`}let d${i}=select(d${no},d${yes},v${a}<0.0);`
       }
       case 'historyIndex':
         direct.push(`let v${i}=v${a};`)
@@ -214,6 +264,8 @@ export function deltaShader(
           let k${i}=${kind === 'lookup' ? '' : 'n-'}u32(min(f32(n),step${i}));
           let v${i}=select(0.0,orbit[k${i}][${b}],step${i}<=f32(n));
           let d${i}=select(0.0,${read(`dynamicPast[${pastIndex(`k${i}`)}]`, b)},step${i}<=f32(n));`
+      case 'read':
+        return `let v${i}=read${a}[${b}];let d${i}=saved${a}[${b}]*power(i32(exponent-saved${a}.z));`
       case 'at':
         actual = `select(0.0,restorePoint(at${a},${a}u,first,inv)[${b}],n>=${a}u)`
         value = `select(0.0,orbit[min(n,${a}u)][${b}],n>=${a}u)`
@@ -238,11 +290,20 @@ export function deltaShader(
         const half = `(0.5*d${a}*inv)`
         value = `${prefix}${kind}(v${a})`
         delta = `select(2.0*scale*${prefix}${sine}(${half}),d${a},abs(${half})<0.0001)*${sign}${prefix}${derivative}(v${a}+${half})`
+        if (reference) {
+          // 同じ入力の正弦と余弦は、差分の半分の正弦と余弦を共有する。
+          const hyperbolic = kind.endsWith('h'), part = `${hyperbolic ? 'h' : 't'}${a}`
+          const first = waves.has(part) ? '' : `let ${part}=waveShift(d${a},scale,inv,${hyperbolic});`
+          waves.add(part)
+          direct.push(`let v${i}:f32=${value};`)
+          const plus = hyperbolic || kind === 'cos' ? '+' : '-'
+          return `${load(i)}${first}let d${i}=${sign}${part}.x*(${place(i, true)}*${part}.y${plus}v${i}*${part}.z);`
+        }
         break
       }
       case 'exp':
         value = `${prefix}exp(v${a})`
-        delta = `v${i}*select((${prefix}exp(d${a}*inv)-1.0)*scale,d${a}*(1.0+0.5*d${a}*inv),abs(d${a}*inv)<0.0005)`
+        delta = `v${i}*select(${reference ? `fine_expm1(d${a}*inv)` : `(${prefix}exp(d${a}*inv)-1.0)`}*scale,d${a}*(1.0+0.5*d${a}*inv),abs(d${a}*inv)<0.0005)`
         break
       case 'const':
         value = a.toExponential()
@@ -254,7 +315,7 @@ export function deltaShader(
         break
       case 'angle':
         value = `rich_atan2(v${b},v${a})`
-        delta = `richAngleDelta(vec2f(v${a},v${b}),vec2f(d${a},d${b}),scale,inv)`
+        delta = `richAngleDelta(vec2f(v${a},v${b}),vec2f(d${a},d${b}),v${i},scale,inv)`
         break
       case 'powr': {
         const { a: p, b: q } = ops[a - 4]
@@ -280,15 +341,34 @@ export function deltaShader(
         break
       default:
         value = `v${a} ${kind} v${b}`
-        if (kind === '*') delta = `v${a} * d${b} + (v${b} + d${b} * inv) * d${a}`
+        if (rebased && (still(a) || still(b))) {
+          if (kind === '*') delta = still(a) ? `v${a} * d${b}` : `v${b} * d${a}`
+          else if (kind === '/') delta = still(b) ? `d${a} / v${b}` : `-(v${i} * d${b}) / (v${b} + d${b} * inv)`
+          else delta = still(b) ? `d${a}` : `${kind === '-' ? '-' : ''}d${b}`
+        } else if (kind === '*') delta = `v${a} * d${b} + (v${b} + d${b} * inv) * d${a}`
         else if (kind === '/') delta = `(d${a} - v${i} * d${b}) / (v${b} + d${b} * inv)`
         else delta = `d${a} ${kind} d${b}`
     }
     direct.push(`let v${i}:f32=${actual ?? value};`)
+    if (reference && !['const', 'index', 'at', 'delay'].includes(kind)) return `${load(i)}let d${i}:f32=${delta};`
     return `let v${i}: f32 = ${value}; let d${i}: f32 = ${delta};`
-  })
+  }
+  const lines = ops.map(emit)
   // 差分は scale に比例するため、保存時からの指数の変化だけを掛けて使う。
   const hoisted = rebased && !suffix && !dynamic ? parameterOnly({ ops, output }) : null
+  // 同じ形の項の繰り返しはループにまとめる。画素の開始時に一度だけ求める部分とは別々に調べる。
+  const fold = (subset, keep, both) => {
+    // 参照側の値を表から読む差分の式は、値の置き場所が並びに沿わず、計算も少ないのでそのまま展開する。
+    const parts = rebased && !dynamic && !(both && reference) ? findRepeats({ ops, output }, subset, keep) : null
+    return parts && emitRepeats({ ops }, parts, {
+      types: both ? [['v', 'f32'], ['d', 'f32']] : [['v', 'f32']],
+      constant: (id, values, table) => `let v${id}=${table(values.map((v) => v.toExponential()), 'f32')};${both ? `let d${id}=0.0;` : ''}`,
+      line: (op, k) => {
+        const text = emit(op, k), actual = direct.pop()
+        return both ? text : actual
+      },
+    })
+  }
   if (hoisted) {
     const { fixed, needed } = hoisted
     const slot = new Map(needed.map((i, k) => [i, k]))
@@ -306,28 +386,39 @@ export function deltaShader(
     var<private> heldShift:f32;
     fn holdParameter(c:vec2f,actual:vec2f,dc:vec2f,scale:f32,inv:f32){
       {let v2=c.x;let v3=c.y;let d2=dc.x;let d3=dc.y;
-      ${pick(lines).join('\n')}
+      ${fold((k) => fixed[k + 4], needed, true) ?? pick(lines).join('\n')}
       ${needed.map((i, k) => `heldValue[${k}]=v${i};heldDelta[${k}]=d${i};`).join('')}}
       {let v2=actual.x;let v3=actual.y;
-      ${pick(direct).join('\n')}
+      ${fold((k) => fixed[k + 4], needed, false) ?? pick(direct).join('\n')}
       ${needed.map((i, k) => `heldActual[${k}]=v${i};`).join('')}}
     }`
-    lines.splice(0, lines.length, ...rest(lines, (i, k) => `let v${i}=heldValue[${k}];let d${i}=heldDelta[${k}]*heldShift;`))
-    direct.splice(0, direct.length, ...rest(direct, (i, k) => `let v${i}=heldActual[${k}];`))
+    const load = (i, k) => `let v${i}=heldValue[${k}];let d${i}=heldDelta[${k}]*heldShift;`
+    const loadActual = (i, k) => `let v${i}=heldActual[${k}];`
+    const folded = [true, false].map((both) => {
+      const body = fold((k) => !fixed[k + 4], output, both)
+      return body && [needed.map(both ? load : loadActual).join(''), body]
+    })
+    lines.splice(0, lines.length, ...(folded[0] ?? rest(lines, load)))
+    direct.splice(0, direct.length, ...(folded[1] ?? rest(direct, loadActual)))
     storage.push(once)
+  } else {
+    const folded = [true, false].map((both) => fold(null, output, both))
+    if (folded[0]) lines.splice(0, lines.length, folded[0])
+    if (folded[1]) direct.splice(0, direct.length, folded[1])
   }
   const step = `
     fn delta${suffix}(z:vec2f,c:vec2f,d:vec2f,dc:vec2f,scale:f32,inv:f32,n:u32,exponent:f32)->vec2f{
       let v0=z.x; let v1=z.y; let v2=c.x; let v3=c.y;
       let d0=d.x; let d1=d.y; let d2=dc.x; let d3=dc.y;
-      ${rebased ? '' : save.join('\n')}
+      ${rebased ? historyReads({ ops, reads }, 'n', (r, k, slot) => `let read${r}=recallPoint(${k});let saved${r}=recallDelta(${k},${slot});`) : save.join('\n')}
+      ${reference ? `let row=u32(params[20])+${reference.head}u+n*${reference.stride}u;` : ''}
       ${lines.join('\n')}
       return vec2f(d${output[0]},d${output[1]});
     }`
   // 高精度の中間値を使う反復でも残せるよう、共通カーネルでは保存を分ける。
   const keep = rebased && save.length ? `
     fn keepDelta(d:vec2f,exponent:f32,n:u32){${save.join('\n')}}` : ''
-  const fromPoint = ops.some(({ kind }) => ['index', 'at', 'delay'].includes(kind))
+  const fromPoint = ops.some(({ kind }) => ['index', 'at', 'delay', 'read'].includes(kind))
   const advance = `
     fn advance${suffix}(z:vec2f,c:vec2f)->vec2f{
       let v0=z.x;let v1=z.y;let v2=c.x;let v3=c.y;

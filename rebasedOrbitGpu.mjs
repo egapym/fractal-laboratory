@@ -5,12 +5,12 @@ import { CustomDeepZoom, MAX_DELTA_BITS, needsCustomDeepZoom } from './customDee
 import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
-import { ORBIT_PERIOD_CPU_PIXEL, orbitPeriodLimit } from './orbitPeriod.mjs'
+import { ORBIT_PERIOD_CPU_PIXEL, orbitPeriodLimit, REPEATS } from './orbitPeriod.mjs'
 import { canRenderOrbitPeriodWebGPU, refineOnCpu } from './orbitPeriodWebGPU.mjs'
 import { hexColorToRgb, orbitPeriodRgb } from './palette.js'
 import { UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchSamples, MAX_DISPATCH_SAMPLES, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchSamples, escapeLog, MAX_DISPATCH_SAMPLES, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
 // 残った標本を CPU の固定小数点で補う上限。反復数との積で決める。
@@ -19,7 +19,7 @@ const MAX_REFERENCES = 32
 // 組の精度で求め直す画素の上限。演算数の見積もりで、通常の投入の約 1/8 に抑える。
 const EXACT_OPERATIONS = 4e11
 
-const trapPixel = (image) => `
+const trapPixel = (image) => `${escapeLog}
 ${image ? `
 // 画像の色は標本ごとに背景へ重ねてから平均する。
 fn imageColor(value:f32)->vec3f{
@@ -47,7 +47,7 @@ fn pixel(thread:u32,index:u32,count:u32){
     var iter=u32(hit.x);
     if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
     if(params[32]>0.0 && iter>=4u && hit.w>1.0){
-      let nu=log2(log2(hit.w))-1.0;
+      let nu=log2(escapeLog(hit))-1.0;
       iter=u32(max(4.0,f32(iter)+1.0-ceil(nu)));
       light+=1.0-fract(nu);
     }
@@ -102,14 +102,14 @@ fn main(@builtin(global_invocation_id) id:vec3u){
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, { bases, cubic }, trap, period, image, exact) {
+async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap }, trap, period, image, exact) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
-  const key = JSON.stringify([deep.task.iterationFunction, !!bases.length, cubic, trap ? trapShaderKey(trap) : period, image, exact])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, image, exact, degree, leap])
   let pipeline = cache.get(key)
   cache.delete(key)
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, trap, period, exact }) +
+    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, exact, slots, prefix: degree, leap }) +
       (trap ? trapPixel(image) : periodPixel) + entryPoint
     pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
@@ -163,7 +163,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   const { allocate, finish } = borrowDeepGpuScratch(device)
   let completed = false
   const prepare = async (reference, exact = false) => {
-    const data = prepareRebase(deep, reference, trap)
+    const data = prepareRebase(deep, reference, trap, REPEATS * period)
     if (!data || stopped()) return null
     const pipeline = await pipelineFor(device, deep, data, trap, period, image, exact)
     if (stopped()) return null

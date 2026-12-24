@@ -58,6 +58,10 @@ function specialFunctions(m) {
       const angle = product(z, [pi(), 0n])
       return divide([pi(), 0n], product(f.complexSin(angle), gamma(sub(one, z))))
     }
+    return f.complexExp(logGamma(z))
+  }
+  // 実部が 0 以上の点で使う。
+  function logGamma(z) {
     let scale = one
     while (z[0] < integer(order)) {
       scale = product(scale, z)
@@ -71,7 +75,7 @@ function specialFunctions(m) {
       correction = add([coefficients[i].gamma, 0n], divide(correction, square))
     }
     // 大きな中間値で指数が飽和しないよう、対数のまま補正する。
-    return f.complexExp(sub(add(value, divide(correction, z)), f.complexLog(scale)))
+    return sub(add(value, divide(correction, z)), f.complexLog(scale))
   }
   // 中心差分の実軸・虚軸の探査で片方の座標だけが変わる。
   // k^(-s) の絶対値と角度を別々に、固定小数点の座標が一致する間だけ再利用する。
@@ -89,9 +93,20 @@ function specialFunctions(m) {
   }
   const magnitudes = termCache(m.exp)
   const angles = termCache(m.sincos)
+  // 虚部が大きいと、正弦は指数関数的に大きく、ガンマ関数は同じ割合で小さくなり、別々に求めると桁が残らない。
+  // 2sin(πs/2) = ±i·exp(∓iπs/2)·(1-exp(±iπs)) と分け、大きさを対数のまま打ち消してから戻す。
+  function mirroredZeta(s) {
+    const side = s[1] > 0n ? 1n : -1n, w = sub(one, s), half = side * pi() / 2n
+    const phase = [m.mul(half, s[1]), half - m.mul(half, s[0])]
+    const size = product(w, [-(logTwoPi ??= log(2n * pi())), 0n])
+    const factor = f.complexExp(add(add(size, logGamma(w)), phase))
+    const wave = f.complexExp([-m.mul(2n * half, s[1]), m.mul(2n * half, s[0])])
+    return product(product(factor, sub(one, wave)), zeta(w))
+  }
   function zeta(s) {
     if (s[0] < 0n) {
       if (!s[1] && s[0] % (2n * unit) === 0n) return m.zero
+      if (abs(s[1]) > 4n * unit) return mirroredZeta(s)
       const factor = f.complexExp(product(s, [logTwoPi ??= log(2n * pi()), 0n]))
       const sine = f.complexSin(product(s, [pi() / 2n, 0n]))
       return divide(product(product(factor, sine), product(gamma(sub(one, s)), zeta(sub(one, s)))), [pi(), 0n])
@@ -361,5 +376,10 @@ export function fixedFormula(formula, precision) {
       throw error
     }
   }
-  return { evaluate, math: m, convergence: !!seed }
+  // 反復番号だけで決まる履歴の添字を、evaluate と同じ丸めで求める。
+  function historyIndex(node) {
+    const value = compile(node)
+    return (n) => Math.max(0, Number(value({ z: zero, c: zero, n, history: [] })[0] / unit))
+  }
+  return { evaluate, math: m, convergence: !!seed, historyIndex }
 }

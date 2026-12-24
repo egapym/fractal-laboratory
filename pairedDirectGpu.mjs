@@ -2,7 +2,7 @@
 // 反復番号や履歴で写像が変わる式は、参照の先頭へ戻して続けることができない。
 // 必要精度が組の仮数に収まる倍率なら、参照の追加や CPU 補正なしに全画素を GPU だけで求められる。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { canPair, historyLength, pairedFloatFunctions, pairedHistory, pairedStep, splitPair } from './pairedFloatWgsl.mjs'
+import { canPair, historyLength, pairedFloatFunctions, pairedHistory, pairedStep, splitPair, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // 画素間隔に対する丸めの比を約 1/2000 以下に保てる精度。
@@ -14,17 +14,18 @@ const DISPATCH_OPERATIONS = 3e12
 export function canRenderPaired(task) {
   if (!(task.requiredPrecision <= MAX_PAIRED_BITS) || task.trapSpec || task.periodRotation != null || task.convergenceSupersampling) return null
   const program = canPair(task.iterationFunction)
-  if (!program || program.converge || program.dynamic) return null
+  // ゼータ関数の級数が有効範囲に収まるかは、参照軌道がないと確かめられない。
+  if (!program || program.converge || program.dynamic || program.terms) return null
   return historyLength(program) <= MAX_HISTORY ? program : null
 }
 
 function shader(program) {
   return `
-${pairedFloatFunctions}
+${pairedFloatFunctions}${widePairFunctions}
 @group(0) @binding(0) var<storage,read_write> results:array<u32>;
 @group(0) @binding(1) var<storage,read> params:array<f32>;
 ${pairedHistory(program)}
-${pairedStep(program, 'advance')}
+${pairedStep(program, 'advance')}${widePairedStep(program, 'advanceWide')}
 fn axisAt(first:u32,position:f32)->vec2f{
   return pAdd(vec2f(params[first],params[first+1u]),pScale(vec2f(params[first+2u],params[first+3u]),position));
 }
@@ -32,12 +33,19 @@ fn trace(point:vec4f)->vec4f{
   let mask=u32(params[12]);
   let c=vec4f(select(point.xy,vec2f(params[13],params[14]),(mask&1u)!=0u),select(point.zw,vec2f(params[15],params[16]),(mask&2u)!=0u));
   var z=vec4f(select(vec2f(params[17],params[18]),point.xy,(mask&4u)!=0u),select(vec2f(params[19],params[20]),point.zw,(mask&8u)!=0u));
+  pairWide=false;
+  advanceHold(c);
   let bailout=params[21];
   let limit=u32(params[22]);
   if(dot(z.xz,z.xz)>bailout){return vec4f(3.0,z.xz,dot(z.xz,z.xz));}
   for(var n=0u;n<limit;n++){
     ${program.history ? 'pairKeep(n,z);' : ''}
-    z=advance(z,c,f32(n));
+    let origin=z;
+    if(!pairWide){
+      z=advance(origin,c,f32(n));
+      pairWide=pairWide || pOverflowed(z);
+    }
+    if(pairWide){z=advanceWide(origin,c,f32(n));}
     let q=dot(z.xz,z.xz);
     if(max(abs(z.x),abs(z.z))>=1e20 || !(q<3e38)){return vec4f(f32(n+4u),1e20,0.0,1e30);}
     if(q>bailout){return vec4f(f32(n+4u),z.xz,q);}
