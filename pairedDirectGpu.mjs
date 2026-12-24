@@ -2,7 +2,7 @@
 // 反復番号や履歴で写像が変わる式は、参照の先頭へ戻して続けることができない。
 // 必要精度が組の仮数に収まる倍率なら、参照の追加や CPU 補正なしに全画素を GPU だけで求められる。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { canPair, pairedFloatFunctions, pairedStep, splitPair } from './pairedFloatWgsl.mjs'
+import { canPair, historyLength, pairedFloatFunctions, pairedHistory, pairedStep, splitPair } from './pairedFloatWgsl.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // 画素間隔に対する丸めの比を約 1/2000 以下に保てる精度。
@@ -18,24 +18,12 @@ export function canRenderPaired(task) {
   return historyLength(program) <= MAX_HISTORY ? program : null
 }
 
-// 遅延は直近の点だけ、固定した番号の参照はその点だけを残す。
-const historyLength = ({ ops }) => 1 + Math.max(-1, ...ops.filter(({ kind }) => kind === 'delay').map(({ a }) => a))
-
 function shader(program) {
-  const length = historyLength(program)
-  const points = [...new Set(program.ops.filter(({ kind }) => kind === 'at').map(({ a }) => a))]
   return `
 ${pairedFloatFunctions}
 @group(0) @binding(0) var<storage,read_write> results:array<u32>;
 @group(0) @binding(1) var<storage,read> params:array<f32>;
-${length ? `var<private> past:array<vec4f,${length}>;` : ''}
-${points.map((n) => `var<private> point${n}:vec4f;`).join('\n')}
-fn pairPastAt(known:bool,index:f32,axis:u32)->vec2f{
-  if(!known){return vec2f(0.0);}
-  let n=u32(index);
-  ${points.map((n) => `if(n==${n}u){return select(point${n}.xy,point${n}.zw,axis==1u);}`).join('\n  ')}
-  ${length ? `let saved=past[n%${length}u];return select(saved.xy,saved.zw,axis==1u);` : 'return vec2f(0.0);'}
-}
+${pairedHistory(program)}
 ${pairedStep(program, 'advance')}
 fn axisAt(first:u32,position:f32)->vec2f{
   return pAdd(vec2f(params[first],params[first+1u]),pScale(vec2f(params[first+2u],params[first+3u]),position));
@@ -48,8 +36,7 @@ fn trace(point:vec4f)->vec4f{
   let limit=u32(params[22]);
   if(dot(z.xz,z.xz)>bailout){return vec4f(3.0,z.xz,dot(z.xz,z.xz));}
   for(var n=0u;n<limit;n++){
-    ${points.map((k) => `if(n==${k}u){point${k}=z;}`).join('\n    ')}
-    ${length ? `past[n%${length}u]=z;` : ''}
+    ${program.history ? 'pairKeep(n,z);' : ''}
     z=advance(z,c,f32(n));
     let q=dot(z.xz,z.xz);
     if(max(abs(z.x),abs(z.z))>=1e20 || !(q<3e38)){return vec4f(f32(n+4u),1e20,0.0,1e30);}

@@ -62,6 +62,22 @@ function tiaTerm(x, y, [re, im]) {
   return width > 1e-10 ? (Math.hypot(x, y) - low) / width : 0
 }
 
+// 一点での値。集計の対象にならない点では null を返す。
+export function trapMeasure(trap, c) {
+  if (trap.mode === TRAP_MODE.TIA) return (x, y) => tiaTerm(x, y, c)
+  const measure = makeDistance(trap), threshold = trap.threshold ?? Infinity
+  if (trap.mode === TRAP_MODE.DISTANCE_CLOSEST) return (x, y) => measure(x, y).d
+  if (trap.mode === TRAP_MODE.CAPTURE_FIRST)
+    return (x, y) => {
+      const { d } = measure(x, y)
+      return d <= threshold ? Math.min(1 - d / threshold, 0.9999) : null
+    }
+  return (x, y) => {
+    const { d } = measure(x, y)
+    return d < threshold ? d : null
+  }
+}
+
 // 反復ごとの値と、連続する二区間の合成を同じ五つの数で表す。
 //   closest: [距離, UV]  farthest: [距離, 可視点の距離, UV]  average: [和, 個数, u の和, v の和, 画像内の個数]
 //   first: [区間内の順番, 強さ, UV]  tia: [和, 最後の項]

@@ -4,7 +4,7 @@ import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } 
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
 import { buildBla, canShareTrajectory, deltaProgram, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
 import { FxP, toNumber } from './fxp.mjs'
-import { canRebase } from './rebasedPerturbation.mjs'
+import { canShareKernel } from './rebasedPerturbation.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // 差分と画素間隔を CPU の倍精度で表現できる範囲。GPU は指数を別に保持する。
@@ -36,7 +36,7 @@ export function canUseDeepOrbits(view) {
   // TIA は共通カーネルが軌道を最後まで集計するので、倍率の下限を設けない。使えない式は厳密計算の経路に任せる。
   if (!period && trap.mode === 'tia') {
     const program = deltaProgram(view.iterationFunction)
-    return !!program && !program.converge && canRebase(program, view.iterationFunction) &&
+    return !!program && canShareKernel(program, view.iterationFunction) &&
       view.requiredPrecision <= MAX_DELTA_BITS && (view.max_iter ?? view.maxIter) <= 100000 && Number.isFinite(view.escapeRadius ?? 4)
   }
   if (!(view.requiredPrecision > (period ? 48 : 27))) return false
@@ -152,7 +152,7 @@ export class CustomDeepZoom {
       this.bufferedHistory = gpu && this.program.dynamic && task.maxIter > MAX_DYNAMIC_HISTORY
       this.historySize = this.program.dynamic && !this.bufferedHistory ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
       this.delta = makeDelta(this.program)
-      this.rebasable = gpu && canRebase(this.program, task.iterationFunction)
+      this.rebasable = gpu && canShareKernel(this.program, task.iterationFunction)
       this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
     } else if (
       !task.trapSpec &&
@@ -181,8 +181,8 @@ export class CustomDeepZoom {
     const formula = this.task.iterationFunction
     const program = deltaProgram(formula)
     if (!program?.rich) return program
-    if (this.task.localOnly || (program.converge && (!gpu || this.task.recordOrbit))) return null
-    return canRebase(program, formula) ? program : null
+    if (this.task.localOnly || (program.converge && !gpu)) return null
+    return canShareKernel(program, formula) ? program : null
   }
 
   preparationKey(x, y, kind) {
@@ -432,7 +432,7 @@ export class CustomDeepZoom {
   extendReference(orbit) {
     const { fixed, fixedC } = orbit
     if (fixed.length > this.task.maxIter) return false
-    const next = this.evaluate({ z: fixed.at(-1), c: fixedC, n: fixed.length - 1, history: [] })
+    const next = this.evaluate({ z: fixed.at(-1), c: fixedC, n: fixed.length - 1, history: fixed })
     const pair = next?.map((v) => this.number(v))
     if (!pair || !(Math.hypot(...pair) < limit)) return false
     orbit.tail ??= []

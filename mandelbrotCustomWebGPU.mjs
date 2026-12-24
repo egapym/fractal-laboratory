@@ -14,7 +14,7 @@ import { renderDeepOrbits } from './customOrbitGpu.mjs'
 import { canUseDeepOrbits, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
-import { canClassifyPeriod, renderConvergedPeriod, renderRebasedPeriod } from './rebasedOrbitGpu.mjs'
+import { canClassifyPeriod, renderRebasedPeriod } from './rebasedOrbitGpu.mjs'
 
 // ============================================================================
 // 定数
@@ -211,9 +211,7 @@ export class MandelbrotCustomWebGPU {
       try {
         const stopped = () => this.shouldStop()
         const device = await this.devicePromise
-        const result = isConvergenceIteration(task.iterationFunction)
-          ? await renderConvergedPeriod(device, task, stopped, () => this.borrowWorker(), onProgress)
-          : await renderRebasedPeriod(device, task, stopped, () => this.borrowWorker(), onProgress)
+        const result = await renderRebasedPeriod(device, task, stopped, () => this.borrowWorker(), onProgress)
         if (stopped()) return null
         if (result) {
           this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })

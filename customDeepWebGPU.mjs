@@ -6,7 +6,7 @@ import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, qu
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { canRebase, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchSamples, rebasedShader, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchSamples, MAX_DISPATCH_SAMPLES, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -164,6 +164,7 @@ fn pixel(thread:u32, firstLane:u32){
   results[thread]=trace(thread/count,thread%count);`
   }
 }
+${buffered || parallelSamples ? '' : tiledPixel}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index) laneIndex:u32){
   ${parallelSamples ? `
@@ -179,10 +180,10 @@ fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index
   workgroupBarrier();
   if(sub!=0u || thread>=u32(params[0])){return;}
   pixel(thread,laneIndex);` : `
-  if(id.x>=u32(params[0])){return;}
   ${
     buffered
       ? `
+    if(id.x>=u32(params[0])){return;}
     lanes=arrayLength(&dynamicPast)/u32(params[12]);
     lane=id.x;
     if(lane>=lanes){return;}
@@ -195,12 +196,15 @@ fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index
       uncertain=false;
       pixel(index,0u);
     }`
-      : 'pixel(id.x,0u);'
+      : `let tiled=params[31]==0.0${packed ? '' : ' && params[1]==1.0'};
+  let thread=select(id.x,tiledPixel(id.x,u32(params[2])),tiled);
+  if(thread>=u32(params[0])){return;}
+  pixel(thread,0u);`
   }`}
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = false, rebased = null) {
+async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = false, rebased = null, exact = false) {
   const { program, historySize, task } = deep
   const extended = task.requiredPrecision > 200
   let cache = pipelines.get(device)
@@ -210,7 +214,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, 'rebased', packed, !!rebased.bases.length] : fixed
+    rebased ? [task.iterationFunction, 'rebased', packed, !!rebased.bases.length, rebased.cubic, exact] : fixed
       ? [fixed, packed, parallelSamples]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory],
   )
@@ -222,13 +226,13 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, extra: rebased.seed?.length }) : fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, exact }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
       entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
-  if (cache.size >= 4 && !cache.has(key)) cache.delete(cache.keys().next().value)
+  if (cache.size >= 6 && !cache.has(key)) cache.delete(cache.keys().next().value)
   cache.set(key, pipeline)
   return pipeline
 }
@@ -261,7 +265,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   const rows = Math.min(
     h,
     Math.floor(
-      Math.min(524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, Math.max(rowSize, available * 16), longest) /
+      Math.min(deep.rebasable ? MAX_DISPATCH_SAMPLES : 524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, Math.max(rowSize, available * 16), longest) /
         rowSize,
     ),
   )
@@ -382,7 +386,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
       const parallel = activeFixed && fixed.multiple !== 1 && packed && samples === 2 ? 4 : 1
-      pass.dispatchWorkgroups(Math.ceil(Math.min(count, lanes) * parallel / 64))
+      const tiled = !indices && parallel === 1 && !deep.bufferedHistory && (packed || samples === 1)
+      pass.dispatchWorkgroups(tiled ? tiledGroups(w, count) : Math.ceil(Math.min(count, lanes) * parallel / 64))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
       device.queue.submit([encoder.finish()])
@@ -482,8 +487,16 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
           indices = indices.subarray(0, missing)
           count = missing
           attempt--
+          // 桁が足りなかった画素は、同じ参照のまま組の精度で求め直す。
+          if (rebasing === 1 && missing * samples * samples * repairCost(deep) > 2) {
+            rebasing++
+            pipeline = await pipelineFor(device, deep, packed, null, null, false, rebased, true)
+            if (stopped()) return null
+            group = bindRebased(reference, rebased)
+            continue
+          }
           // 不連続な枝へ移る領域は、その領域の軌道を参照にすると同じカーネルで続けられる。
-          if (rebasing < 12 && missing * samples * samples >= 64 && (rebasing === 1 || missing < previous)) {
+          if (rebasing < 12 && missing * samples * samples * repairCost(deep) > 8 && (rebasing === 2 || missing < previous)) {
             rebasing++
             const pixel = indices[Math.floor(missing / 2)]
             const x = pixel % w, py = y + Math.floor(pixel / w)
@@ -492,7 +505,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
             const data = stopped() ? null : prepareRebase(deep, other)
             if (stopped()) return null
             if (data) {
-              pipeline = await pipelineFor(device, deep, packed, null, null, false, data)
+              pipeline = await pipelineFor(device, deep, packed, null, null, false, data, true)
               if (stopped()) return null
               group = bindRebased(other, data)
               continue

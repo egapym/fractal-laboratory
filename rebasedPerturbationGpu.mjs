@@ -1,10 +1,12 @@
 import { deltaShader, isRichKind, parameterOnly, richFunctions } from './customDeltaShader.mjs'
 import { TRAP_MODE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
-import { FIRST_LEVEL, NEVER } from './rebasedPerturbation.mjs'
+import { FIRST_LEVEL, isLocked, NEVER } from './rebasedPerturbation.mjs'
+import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { periodShader } from './rebasedPeriod.mjs'
-import { trapShader } from './rebasedTrap.mjs'
-import { pairedFloatFunctions, pairedStep } from './pairedFloatWgsl.mjs'
+import { trapParameters, trapShader } from './rebasedTrap.mjs'
+import { SERIES_STRIDE, seriesShader } from './rebasedTrapSeries.mjs'
+import { historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep } from './pairedFloatWgsl.mjs'
 
 // 仮数と指数を分けた差分演算。参照側の中間値は CPU の固定小数点から渡すため、
 // 0 や折り返しに極端に近い点でも、相対的な桁と左右の判定を保つ。
@@ -49,6 +51,15 @@ function extendedDelta({ ops, output }) {
           if(from${i}!=take${i} && gap${i}.y>f32(10-e)){uncertain=true;}
           if(from${i}!=take${i}){y${i}=plus(y${i},select(minus(gap${i}),gap${i},from${i}));}`
       }
+      case 'index':
+        delta = 'vec2f(0.0,NEVER)'
+        break
+      case 'at':
+        delta = `savedDelta(at${a},m>=${a}u)[${b}]`
+        break
+      case 'delay':
+        delta = `savedDelta(past[(m-${a}u)%${historyLength({ ops })}u],m>=${a}u)[${b}]`
+        break
       case 'merge':
         delta = `select(${D(b[1])},${D(b[0])},${V(a)}.x<0.0)`
         break
@@ -82,7 +93,11 @@ function extendedDelta({ ops, output }) {
     return `let x${i}=table[at+${k + 2}u].xy;${other}let y${i}=${delta};`
   })
   return `
-fn preciseDelta(at:u32,d:vec2f,dc:vec2f,e:i32,ec:i32)->vec4f{
+${ops.some(({ kind }) => kind === 'at' || kind === 'delay') ? `fn savedDelta(saved:vec3f,known:bool)->mat2x2f{
+  let k=-saved.z;
+  return mat2x2f(select(vec2f(0.0,NEVER),fit(vec2f(saved.x,k)),known),select(vec2f(0.0,NEVER),fit(vec2f(saved.y,k)),known));
+}` : ''}
+fn preciseDelta(at:u32,d:vec2f,dc:vec2f,e:i32,ec:i32,m:u32)->vec4f{
   let x0=table[at].xy;let x1=table[at].zw;
   let x2=table[at+1u].xy;let x3=table[at+1u].zw;
   let y0=fit(vec2f(d.x,f32(-e)));let y1=fit(vec2f(d.y,f32(-e)));
@@ -106,6 +121,9 @@ function extendedAdvance({ ops, output }) {
       abs: () => `vec2f(abs(${V(a)}.x),${V(a)}.y)`,
       max: () => `select(${V(b)},${V(a)},plus(${V(a)},minus(${V(b)})).x>0.0)`,
       test: () => V(a),
+      index: () => 'fit(vec2f(f32(escapeAt-1u),0.0))',
+      at: () => `fit(vec2f(pairPastAt(escapeAt>${a}u,${a}.0,${b}u).x,0.0))`,
+      delay: () => `fit(vec2f(pairPastAt(escapeAt>${a}u,f32(escapeAt)-${a + 1}.0,${b}u).x,0.0))`,
       merge: () => `select(${V(b[1])},${V(b[0])},${V(a)}.x<0.0)`,
       choose: () => `select(${V(b[1])},${V(b[0])},${V(a)}.x<0.0)`,
       hypot: () => `rootDelta(vec2f(0.0,NEVER),vec2f(0.0,NEVER),${V(a)},${V(b)},vec2f(0.0,NEVER))`,
@@ -175,19 +193,18 @@ fn fine_sinh(x:f32)->f32{
 fn fine_cosh(x:f32)->f32{let e=fine_exp(abs(x));return 0.5*e+0.5/e;}
 `
 
+// 演算の数だけ展開されるので、分岐を置かない。分岐があると、重い式のコンパイルが数秒延びる。
 const extendedHelpers = `
 const NEVER=${NEVER}.0;
 fn fit(v:vec2f)->vec2f{
   let bits=bitcast<u32>(v.x);
   let k=i32((bits>>23u)&255u)-127;
-  if(k==-127){return vec2f(0.0,NEVER);}
-  return vec2f(bitcast<f32>((bits&0x807fffffu)|0x3f800000u),v.y+f32(k));
+  return select(vec2f(bitcast<f32>((bits&0x807fffffu)|0x3f800000u),v.y+f32(k)),vec2f(0.0,NEVER),k==-127);
 }
 fn minus(v:vec2f)->vec2f{return vec2f(-v.x,v.y);}
 fn plus(a:vec2f,b:vec2f)->vec2f{
-  let gap=i32(clamp(a.y-b.y,-120.0,120.0));
-  if(gap>=0){return fit(vec2f(a.x+b.x*power(-gap),a.y));}
-  return fit(vec2f(b.x+a.x*power(gap),b.y));
+  let top=max(a.y,b.y);
+  return fit(vec2f(a.x*power(i32(max(a.y-top,-127.0)))+b.x*power(i32(max(b.y-top,-127.0))),top));
 }
 fn times(a:vec2f,b:vec2f)->vec2f{return fit(vec2f(a.x*b.x,a.y+b.y));}
 fn over(a:vec2f,b:vec2f)->vec2f{return fit(vec2f(a.x/b.x,a.y-b.y));}
@@ -321,49 +338,106 @@ fn raise(v:vec2f)->vec2f{
 const FREE_EXPONENT = -4
 // 描画条件の後に配色の設定、区間の位置を続ける。
 const COLOR_PARAMETERS = 34
+// 組の精度で画素の間隔を表せる、差分の指数の上限。
+const PAIRED_EXPONENT = 28
 
 // 一回の投入で進める標本の上限。長い軌道の重い式で GPU を占有し続けないようにする。
 // 投入ごとに最も長い軌道の完了を待つため、通常の画面では分けない。
 const DISPATCH_OPERATIONS = 3e12
 export const dispatchSamples = ({ task, program }) => DISPATCH_OPERATIONS / (task.maxIter * program.ops.length)
+export const MAX_DISPATCH_SAMPLES = 2 ** 20
+// GPU は連続する番号を同時に進め、一番遅い画素を待つ。反復数の近い画素がまとまるよう、番号を 8×8 の正方形に割り当てる。
+export const tiledPixel = `
+fn tiledPixel(id:u32,width:u32)->u32{
+  let columns=(width+7u)/8u;
+  let x=8u*((id/64u)%columns)+(id&7u);
+  let y=8u*((id/64u)/columns)+((id>>3u)&7u);
+  return select(y*width+x,0xffffffffu,x>=width);
+}`
+export const tiledGroups = (width, count) => Math.ceil(width / 8) * Math.ceil(count / width / 8)
+// 固定小数点で一標本を求める時間の見積もり（ms）。超越関数は四則より一桁以上重い。
+export function repairCost({ task, program }) {
+  const step = program.ops.reduce((sum, { kind }) =>
+    sum + (['sin', 'cos', 'sinh', 'cosh', 'exp', 'logr', 'angle', 'powr', 'hypot'].includes(kind) ? 8e-3 : 3e-4), 0)
+  return task.maxIter * step / 2
+}
 
-// 参照から離れた後の計算。桁落ちの大きい級数を含む式は、単精度 2 個の組で倍精度相当の桁を保つ。
-const pairedAdvance = (program, converge) => `
+// 参照から離れた後の計算。桁落ちの大きい級数、履歴式、単精度で決まらなかった画素は、
+// 単精度 2 個の組で倍精度相当の桁を保つ。絶対座標でも画素の間隔が残るため、参照を替えずに続けられる。
+function pairedAdvance(program, converge, locked) {
+  const length = historyLength(program), points = historyPoints(program)
+  return `
 ${pairedFloatFunctions}
+${program.history ? pairedHistory(program) : ''}
 ${pairedStep(program, 'pairAdvance')}
-${converge ? pairedStep(converge.residual, 'pairResidual') : ''}
+${converge ? pairedStep(converge.seed, 'pairSeed') + pairedStep(converge.residual, 'pairResidual') : ''}
 var<private> zLow:vec2f;
 var<private> parameterPair:vec4f;
 fn widened(high:vec2f,low:vec2f)->vec4f{return vec4f(pSum(high.x,low.x),pSum(high.y,low.y));}
-fn separate(high:vec2f,low:vec2f)->vec2f{
-  let pair=widened(high,low);
+// 参照の m 番目の点から離れる。履歴式では、直前までの差分も絶対座標に直す。
+fn separate(m:u32,d:vec2f,e:i32)->vec2f{
+  ${program.history ? `
+  for(var k=1u;k<${length}u && k<=m;k++){
+    let i=m-k;
+    ${length ? `let saved=past[i%${length}u];
+    pairPast[i%${length}u]=widened(orbit[i].xy,lowDigits(i)+saved.xy*power(-i32(saved.z)));` : 'break;'}
+  }
+  ${points.map((n) => `if(m>${n}u){pairPoint${n}=widened(orbit[${n}].xy,lowDigits(${n}u)+at${n}.xy*power(-i32(at${n}.z)));}`).join('\n  ')}` : ''}
+  let pair=widened(orbit[m].xy,lowDigits(m)+d*power(-e));
   zLow=pair.yw;
   return pair.xz;
-}`
+}
+${locked ? `
+// 脱出後の続きも、同じ反復番号と履歴で進める。
+var<private> escapeAt:u32;
+fn advance(z:vec2f,c:vec2f)->vec2f{
+  let wide=vec4f(z.x,0.0,z.y,0.0);
+  ${program.history ? 'pairKeep(escapeAt,wide);' : ''}
+  let next=pairAdvance(wide,parameterPair,f32(escapeAt));
+  escapeAt++;
+  return next.xz;
+}` : ''}`
+}
 
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
-export function rebasedShader(program, { hasTable, trap = null, period = 0, extra = 0 }) {
-  const stride = trap ? 4 : 3
+// exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
+export function rebasedShader(program, { hasTable, cubic = false, trap = null, period = 0, exact = false }) {
+  const series = cubic && !!trap
+  const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
   const { converge } = program
   // 収束式は初回だけ別の式を使う。参照の先頭は、その式を通した 1 点目になる。
   const home = converge ? 1 : 0
   const tia = trap?.mode === TRAP_MODE.TIA
-  const levels = COLOR_PARAMETERS + extra
+  // 配色の設定、収束式の初回の係数、区間の位置の順に並ぶ。
+  const seedBase = COLOR_PARAMETERS + (trap ? trapParameters(trap).length : 0)
+  const levels = seedBase + (converge ? 8 : 0)
   const rich = [program, converge?.residual].some((part) => part?.ops.some(({ kind }) => isRichKind(kind)))
-  const direct = program.special ? pairedAdvance(program, converge) : null
+  // 反復番号や履歴に依存する写像は、参照と同じ番号のまま進める。
+  const locked = isLocked(program)
+  // 収束式は許容値の近くまで残差の桁が要り、根の近くでは単精度の座標の丸めが収束回数に現れる。
+  const direct = program.special || locked || converge || exact ? pairedAdvance(program, converge, locked) : null
+  // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
+  const settles = period > 0 && !locked && !converge && !exact
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
   const held = parameterOnly(program)
   // 残差は参照の値に差分を足して求め、許容値の近くでも画素間の桁を保つ。
   const settled = (value) => (converge ? `
       {let rest=${value};
-      if(dot(rest,rest)<=${(converge.tolerance ** 2).toExponential()}){return vec4f(f32(n+4u),point,-2.0);}}` : '')
+      if(dot(rest,rest)<=${(converge.tolerance ** 2).toExponential()}){return ${period ? 'vec4f(2.0,1.0,0.0,0.0)' : 'vec4f(f32(n+4u),point,-2.0)'};}}` : '')
+  // 単精度で続けられない点を、画素の間隔が残る範囲で組の精度に移す。
+  const rescue = direct ? `{
+          if(e>${PAIRED_EXPONENT}){return failed;}
+          apart=true;
+          z=separate(m,d,e);
+          continue;
+        }` : '{return failed;}'
   // 確定した周期は、脱出や最大反復の結果と区別できる組にして返す。
   const follow = (z, high, low, plain) => (period ? `
       let found=follow(${z},${high},${low},${plain},parameter,n,limit);
       if(found!=0u){return vec4f(2.0,f32(found),0.0,0.0);}` : '')
   // 計算の状態が以前と完全に一致した軌道は、同じ値を繰り返すので脱出しない。比べる状態は間隔を倍にしながら選び直す。
-  const cycle = (state) => (trap || period ? '' : `
+  const cycle = (state) => (trap || period || locked ? '' : `
           let state=${state};
           if(all(state==saved)){break;}
           visits++;
@@ -380,14 +454,20 @@ var<private> uncertain:bool;
 fn power(k:i32)->f32{return bitcast<f32>(u32(clamp(k,-127,127)+127)<<23u);}
 ${fineFunctions}
 ${extendedHelpers}
-${rich ? richExtended : tia ? wideExponential : ''}
+${rich ? richExtended : tia || direct ? wideExponential : ''}
 ${extendedDelta(program)}
-${tia ? extendedAdvance(program) : ''}
-${trap ? trapShader(trap, COLOR_PARAMETERS) : period ? periodShader(period, !!held) : ''}
+${tia || direct ? extendedAdvance(program) : ''}
+${trap ? trapShader(trap, COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles }) : ''}
+${cubic ? cubicShader : ''}
+${series ? seriesShader(trap.mode) : ''}
 ${period || tia || direct ? `fn lowDigits(m:u32)->vec2f{
   let pair=table[u32(params[17])+(m>>1u)];
   return select(pair.xy,pair.zw,(m&1u)==1u);
 }` : ''}
+fn overflowed(d:vec2f)->bool{
+  let bits=bitcast<vec2u>(d)&vec2u(0x7f800000u);
+  return bits.x==0x7f800000u || bits.y==0x7f800000u;
+}
 fn peakExponent(d:vec2f)->i32{
   return i32((bitcast<u32>(max(abs(d.x),abs(d.y)))>>23u)&255u)-127;
 }
@@ -413,31 +493,52 @@ fn trace(index:u32,subIndex:u32)->vec4f{
   if(dot(first,first)>=bailout*0.99999){return failed;}
   var m=${home}u;
   var n=${home}u;
-  ${converge ? `d=vec2f(params[${COLOR_PARAMETERS}],params[${COLOR_PARAMETERS + 2}])*d.x+vec2f(params[${COLOR_PARAMETERS + 1}],params[${COLOR_PARAMETERS + 3}])*d.y
-    +vec2f(params[${COLOR_PARAMETERS + 4}],params[${COLOR_PARAMETERS + 6}])*dc.x+vec2f(params[${COLOR_PARAMETERS + 5}],params[${COLOR_PARAMETERS + 7}])*dc.y;` : ''}
   // 参照から離れた後は、差分の桁を保つ利点がない。絶対座標で進め、始点に近づいたときだけ差分へ戻す。
   let parameter=c+dc*power(-ec);
   ${held ? 'holdParameter(c,parameter,dc,power(min(ec,100)),select(power(-ec),0.0,ec>126));' : ''}
   ${direct ? `pairGuard=bitcast<u32>(params[22]);
   parameterPair=widened(c,vec2f(params[18],params[19])+dc*power(-ec));` : ''}
+  ${converge ? `if(params[21]>0.0){
+    // 画面が広く初回の式を一次式とみなせない場合は、組の精度で求めた点と参照の差を取る。
+    let begin=pairSeed(widened(orbit[0].xy,lowDigits(0u)+d*power(-e)),parameterPair,0.0);
+    let home=widened(orbit[1].xy,lowDigits(1u));
+    d=vec2f(pSub(begin.xy,home.xy).x,pSub(begin.zw,home.zw).x);
+    e=0;
+  }else{
+d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase + 1}],params[${seedBase + 3}])*d.y
+    +vec2f(params[${seedBase + 4}],params[${seedBase + 6}])*dc.x+vec2f(params[${seedBase + 5}],params[${seedBase + 7}])*dc.y;
+  }` : ''}
   var apart=false;
   var z=vec2f(0.0);
   ${trap || period ? '' : 'var saved=vec3f(-1e30);var visits=0u;'}
   ${trap ? 'trapStart();' : period ? 'periodStart(first);' : ''}
+  ${converge && (trap || period) ? `// 初回の式を通した点も、軌道の最初の点として数える。
+  {let point=orbit[m].xy+d*power(-e);${trap ? 'visit(point,parameter,n);' : 'let begun=follow(point,orbit[m].xy,lowDigits(m)+d*power(-e),false,parameter,n,limit);'}}` : ''}
   loop{
     if(apart){${converge ? '\n      let point=z;' : ''}${settled(direct ? 'pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz' : 'advanceResidual(z,parameter)')}
       ${tia ? 'before=z;' : ''}
-      ${direct ? `let wide=pairAdvance(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,f32(n));
+      ${program.history ? 'pairKeep(n,vec4f(z.x,zLow.x,z.y,zLow.y));' : ''}
+      ${direct ? `let origin=z;
+      let wide=pairAdvance(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,f32(n));
       z=wide.xz;
       zLow=wide.yw;` : 'z=advance(z,parameter);'}
+      ${direct ? `if(overflowed(z) || overflowed(zLow)){
+        // 途中の値だけが f32 の範囲を越えた反復は、指数を分けて求め直す。結果も範囲外なら脱出になる。
+        ${locked ? 'escapeAt=n+1u;' : ''}
+        let again=advanceWide(origin,parameter);
+        z=vec2f(plain(again.xy),plain(again.zw));
+        zLow=vec2f(0.0);
+      }` : 'if(overflowed(z)){return failed;}'}
       n++;
       ${tia ? 'fromC=z-parameter;' : ''}
       let q=dot(z,z);
-      ${trap ? 'if(!(q<=bailout)){trapEscape(z,parameter,n,limit);}else{visit(z,parameter,n);}' : ''}
+      ${locked ? 'escapeAt=n;' : ''}
+      ${trap ? `if(!(q<=bailout)){${converge ? '' : 'trapEscape(z,parameter,n,limit);'}}else{visit(z,parameter,n);}` : ''}
       if(max(abs(z.x),abs(z.y))>=1e20){return vec4f(f32(n+3u),1e20,0.0,1e30);}
       if(!(q<3e38)){return failed;}
-      if(q>bailout){return vec4f(f32(n+3u),z,q);}${follow('z', 'z', 'vec2f(0.0)', 'true')}
+      if(q>bailout){return vec4f(f32(n+3u),z,q);}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
       if(n>=limit){break;}
+      ${locked ? 'continue;' : ''}
       d=z-orbit[${home}].xy${direct ? `+(zLow-lowDigits(${home}u))` : ''};
       if(max(abs(d.x),abs(d.y))<0.015625){
         apart=false;
@@ -464,16 +565,17 @@ fn trace(index:u32,subIndex:u32)->vec4f{
       // 参照が先に収束した点では、続きを絶対座標で求める。
       if(m>=last){
         apart=true;
-        z=${direct ? 'separate(orbit[m].xy,lowDigits(m)+d*power(-e))' : 'point'};
+        z=${direct ? 'separate(m,d,e)' : 'point'};
         continue;
       }
-    }` : ''}
+    }` : ''}${locked ? `
+    if(m>=last)${rescue}` : ''}
     ${hasTable ? `
     if(m>0u && ((m-1u)&${(1 << FIRST_LEVEL) - 1}u)==0u){
       let size=select(log2(max(abs(d.x),abs(d.y)))+0.5-f32(e),NEVER,shift== -127);
       var length=0u;
       var at=0u;
-      var scales=vec4f(0.0);
+      var scales=vec4f(0.0);${cubic ? '\n      var curved=false;' : ''}
       for(var l=0u;l<u32(params[16]);l++){
         let bits=l+${FIRST_LEVEL}u;
         let k=(m-1u)>>bits;
@@ -482,7 +584,13 @@ fn trace(index:u32,subIndex:u32)->vec4f{
         ${trap ? 'if(!blockAllowed(n,step)){break;}' : ''}
         let base=u32(params[${levels}u+l])+${stride}u*k;
         let info=table[base+2u];
-        if(!(info.z>size)){break;}
+        ${cubic ? `// 差分が一次式の範囲より大きければ、三次式の範囲と比べる。
+        let within=info.z>size;
+        if(!within){
+          let range=table[base+8u];
+          if(!(range.z>size && range.w<size)){break;}
+        }
+        curved=!within;` : 'if(!(info.z>size)){break;}'}
         length=step;
         at=base;
         scales=info;
@@ -492,9 +600,12 @@ fn trace(index:u32,subIndex:u32)->vec4f{
         let ka=select(scales.x-f32(e),NEVER,shift== -127);
         let kb=select(scales.y-f32(ec),NEVER,still);
         let top=max(ka,kb);
-        d=weigh(vec2f(dot(a.xy,d),dot(a.zw,d)),ka,top)+weigh(vec2f(dot(b.xy,dc),dot(b.zw,dc)),kb,top);
+        ${series ? `visitSeries(at+${3 + CUBIC_STRIDE}u,d*power(-e-i32(scales.w)),n,length);` : ''}
+        ${cubic ? `var moved=vec2f(dot(a.xy,d),dot(a.zw,d));
+        if(curved){moved=cubicMap(a,at+3u,d,dc,power(-e-i32(scales.w)));}` : 'let moved=vec2f(dot(a.xy,d),dot(a.zw,d));'}
+        d=weigh(moved,ka,top)+weigh(vec2f(dot(b.xy,dc),dot(b.zw,dc)),kb,top);
         e=select(-i32(top),ec,top<=NEVER);
-        ${trap ? 'visitBlock(at+3u,scales.w,n,length);' : ''}
+        ${trap && !series ? 'visitBlock(at+3u,scales.w,n,length);' : ''}
         m+=length;
         n+=length;
         skipped=true;
@@ -502,14 +613,16 @@ fn trace(index:u32,subIndex:u32)->vec4f{
     }` : ''}
     if(!skipped){
       let here=orbit[m];
+      ${direct ? 'let previous=d;let shiftBefore=e;' : ''}
+      ${program.history ? 'keepDelta(d,f32(e),m);' : ''}
       ${tia ? 'before=here.xy+d*power(-e);' : ''}
       let at=u32(abs(here.w));
       if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
         ${held ? 'heldShift=power(e-ec);' : ''}
-        d=delta(here.xy,c,d,dc*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,0.0);
+        d=delta(here.xy,c,d,dc*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,f32(e));
       }else{
         var pair:vec4f;
-        if(here.w>0.0){pair=preciseDelta(at,d,dc,e,ec);}
+        if(here.w>0.0){pair=preciseDelta(at,d,dc,e,ec,m);}
         else{pair=expandedDelta(at,d,dc,e,ec);}
         let top=max(pair.y,pair.w);
         if(top<=NEVER){
@@ -520,15 +633,25 @@ fn trace(index:u32,subIndex:u32)->vec4f{
           e=-i32(top);
         }
       }
+      // 式の並べ替えで途中の積が f32 の範囲を越えることがある。最適化で消えないよう、ビット列で調べる。
+      if(overflowed(d)){uncertain=true;}
       // 不連続な枝へ移った差分には、画素の間隔を表す桁が残らない。
-      if(uncertain){return failed;}
+      if(uncertain)${direct ? `{
+        // その反復を絶対座標で行えば、画素ごとに正しい枝を選べる。
+        uncertain=false;
+        d=previous;
+        e=shiftBefore;
+        ${rescue}
+      }` : '{return failed;}'}
       m++;
       n++;
       let reach=orbit[m].xy;
       let point=reach+d*power(-e);
       let q=dot(point,point);
       ${tia ? 'fromC=(reach-c)+((lowDigits(m)-vec2f(params[18],params[19]))+(d*power(-e)-dc*power(-ec)));' : ''}
-      ${trap ? 'if(!(q<=bailout)){trapEscape(point,parameter,n,limit);}else{visit(point,parameter,n);}' : ''}
+      ${locked && trap ? 'if(!(q<=bailout)){let restored=separate(m,d,e);escapeAt=n;}' : ''}
+      ${locked ? '// 参照より極端に 0 へ近い点では、差分の桁が残らない。\n      if(q<1e-6*dot(reach,reach)){return failed;}' : ''}
+      ${trap ? `if(!(q<=bailout)){${converge ? '' : 'trapEscape(point,parameter,n,limit);'}}else{visit(point,parameter,n);}` : ''}
       // 発散が f32 の範囲を越えた点は、固定小数点での打ち切りと同じ値にする。
       if(max(abs(point.x),abs(point.y))>=1e20){return vec4f(f32(n+3u),1e20,0.0,1e30);}
       if(!(q<3e38)){return failed;}
@@ -538,13 +661,13 @@ fn trace(index:u32,subIndex:u32)->vec4f{
       }${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
       if(peakExponent(d)-e>=${FREE_EXPONENT}){
         apart=true;
-        z=${direct ? 'separate(reach,lowDigits(m)+d*power(-e))' : 'select(point,sign(d)*1e-30,point==vec2f(0.0))'};
+        z=${direct ? 'separate(m,d,e)' : 'select(point,sign(d)*1e-30,point==vec2f(0.0))'};
         if(n>=limit){break;}
         continue;
       }
     }
     if(n>=limit){break;}
-    // 始点からの距離が参照との差より短くなったら、参照の先頭からの差分に置き換える。
+    ${locked ? '' : `// 始点からの距離が参照との差より短くなったら、参照の先頭からの差分に置き換える。
     let gap=i32(orbit[m].z)+e;
     let ended=${converge ? 'false' : 'm>=last'};
     if(gap<3+peakExponent(d) || ended){
@@ -554,12 +677,12 @@ fn trace(index:u32,subIndex:u32)->vec4f{
         let moved=d+near*power(gap);
         if(ended || dot(moved,moved)<dot(d,d)){
           // 参照が尽きた時点で差分がまだ小さいと、始点からの距離に足した桁が残らない。
-          if(gap>8+peakExponent(d)){return failed;}
+          if(gap>8+peakExponent(d))${rescue}
           d=moved;
           m=${home}u;${cycle('vec3f(d,f32(e))')}
         }
-      }else if(ended){return failed;}
-    }
+      }else if(ended)${rescue}
+    }`}
   }
   ${finish}
 }
@@ -605,14 +728,15 @@ function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
   )
   params.set(colors, COLOR_PARAMETERS)
   params.set(data.bases, levels)
+  params[21] = Number(!!data.wideSeed)
   params[23] = data.residuals ?? 0
   return params
 }
 
 // 参照軌道、設定、区間の表を送る。結果と再投入の一覧は呼び出し側が用意する。
-export function uploadRebased(device, allocate, deep, reference, data, colors = data.seed) {
+export function uploadRebased(device, allocate, deep, reference, data, colors = []) {
   const step = deep.span.map((v, i) => toNumber(v, deep.precision - data.exponent) / deep.size[i])
-  const params = rebasedParameters(deep, reference, data, step, colors)
+  const params = rebasedParameters(deep, reference, data, step, [...colors, ...(data.seed ?? [])])
   const [points, settings, table] = [data.points, params, data.table].map((values) => {
     const buffer = allocate(values.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
     device.queue.writeBuffer(buffer, 0, values)

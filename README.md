@@ -624,7 +624,7 @@ and browser information. Use `--list` to find the opt-in `formula-*` cases for
 the special-function presets.
 
 CPU rendering regressions: `node --test test/cpuRenderingTests.mjs test/customDeepZoomTests.mjs`.
-Rebased deep zoom tables and trap summaries: `node --test test/rebasedPerturbationTests.mjs`.
+Rebased deep zoom tables and trap summaries: `node --test test/rebasedPerturbationTests.mjs test/rebasedCubicTests.mjs`.
 Expanded operations, convergence formulas and paired-precision eligibility: `node --test test/deltaProgramTests.mjs`.
 Open `test/test.html?suite=universal-formulas` to compare them, along with Orbit Period and TIA at ordinary zoom, with high-precision or CPU results.
 Open `test/test.html?suite=rebased-deep-zoom` to compare the shared WebGPU kernel with fixed-point evaluation

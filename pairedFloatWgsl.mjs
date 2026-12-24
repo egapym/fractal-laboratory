@@ -132,8 +132,28 @@ fn pRaise(x:vec2f,y:vec2f,size:vec2f,e:vec2f)->vec2f{
 }
 `
 
+// 定数の遅延は直近の点だけ、固定した番号の参照はその点だけを標本ごとに残す。
+export const historyLength = ({ ops }) => 1 + Math.max(-1, ...ops.filter(({ kind }) => kind === 'delay').map(({ a }) => a))
+export const historyPoints = ({ ops }) => [...new Set(ops.filter(({ kind }) => kind === 'at').map(({ a }) => a))]
+export function pairedHistory(program) {
+  const length = historyLength(program), points = historyPoints(program)
+  return `
+${length ? `var<private> pairPast:array<vec4f,${length}>;` : ''}
+${points.map((n) => `var<private> pairPoint${n}:vec4f;`).join('\n')}
+fn pairKeep(n:u32,z:vec4f){
+  ${points.map((n) => `if(n==${n}u){pairPoint${n}=z;}`).join('\n  ')}
+  ${length ? `pairPast[n%${length}u]=z;` : ''}
+}
+fn pairPastAt(known:bool,index:f32,axis:u32)->vec2f{
+  if(!known){return vec2f(0.0);}
+  let n=u32(index);
+  ${points.map((n) => `if(n==${n}u){return select(pairPoint${n}.xy,pairPoint${n}.zw,axis==1u);}`).join('\n  ')}
+  ${length ? `let saved=pairPast[n%${length}u];return select(saved.xy,saved.zw,axis==1u);` : 'return vec2f(0.0);'}
+}`
+}
+
 // 演算列を組の精度で一回評価する関数。z と c は (実部上位, 実部下位, 虚部上位, 虚部下位)。
-// 履歴は呼び出し側の pairPast（反復番号ごとの点）を読む。
+// 履歴を読む式は pairedHistory と組み合わせ、反復の前に pairKeep でその点を残す。
 export function pairedStep({ ops, output }, name) {
   const lines = ops.map(({ kind, a, b }, k) => {
     const i = k + 4, V = (j) => `v${j}`

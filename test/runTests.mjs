@@ -24,6 +24,7 @@ const suites = [
   'gpuReadbackSchedulingTests.mjs',
   'paletteEditorTests.mjs',
   'randomIterationFunctionGeneratorTests.mjs',
+  'rebasedCubicTests.mjs',
   'rebasedPerturbationTests.mjs',
   'renderPerformanceBestTests.mjs',
   'settingsStateTests.mjs',

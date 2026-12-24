@@ -1,0 +1,4993 @@
+{
+ "date": "2026-12-24",
+ "baseline": "1568c10",
+ "environment": "Apple M5 / macOS / Chrome 159.0.8154.113 (Metal) / Node.js 26.15.1",
+ "notes": [
+  "ui は実アプリ（Canvas 754×880）の描画完了までの時間（ms）。before / after は中心を 1/32 画素ずつずらした再描画の中央値、cold は最初の描画。null は時間切れ（2.5〜3 秒）。",
+  "後半の 5 組の before は、第 41 追試の直後に同じ条件で測った値。",
+  "compile は OS のシェーダーキャッシュに当たらないようにした、パイプライン作成の時間（ms）。",
+  "cli は公式ベンチ。output は出力の完全一致。境界画角では浮動小数点の差が画素に現れるため mismatch になる。画質は docs/RENDERING_HANDOFF_JA.md の第 42 追試を参照。"
+ ],
+ "ui": {
+  "履歴・反復番号式": [
+   {
+    "mode": "normal",
+    "formula": "iteration ripple",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 76.0,
+    "coldAfter": 86.0,
+    "before": 30.0,
+    "after": 31.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zAt feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 45.0,
+    "coldAfter": 137.0,
+    "before": 23.0,
+    "after": 23.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zAt feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 82.0,
+    "coldAfter": 190.0,
+    "before": 56.0,
+    "after": 39.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zAt feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 142.0,
+    "coldAfter": 115.0,
+    "before": 70.0,
+    "after": 65.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zDelay feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 79.0,
+    "coldAfter": 119.0,
+    "before": 55.0,
+    "after": 55.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zDelay feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 108.0,
+    "coldAfter": 210.0,
+    "before": 76.0,
+    "after": 73.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zDelay feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 170.0,
+    "coldAfter": 161.0,
+    "before": 145.0,
+    "after": 133.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Nebula Dragon(Buddhabrot)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 91.0,
+    "coldAfter": 95.0,
+    "before": 69.0,
+    "after": 68.0
+   },
+   {
+    "mode": "period",
+    "formula": "iteration ripple",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 479.0,
+    "coldAfter": 353.0,
+    "before": 365.0,
+    "after": 24.0
+   },
+   {
+    "mode": "period",
+    "formula": "zAt feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 470.0,
+    "coldAfter": 163.0,
+    "before": 314.0,
+    "after": 21.0
+   },
+   {
+    "mode": "period",
+    "formula": "zAt feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 90.0,
+    "before": null,
+    "after": 45.0
+   },
+   {
+    "mode": "period",
+    "formula": "zAt feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 91.0,
+    "before": null,
+    "after": 62.0
+   },
+   {
+    "mode": "period",
+    "formula": "zDelay feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1701.0,
+    "coldAfter": 195.0,
+    "before": 1653.0,
+    "after": 55.0
+   },
+   {
+    "mode": "period",
+    "formula": "zDelay feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 101.0,
+    "before": null,
+    "after": 86.0
+   },
+   {
+    "mode": "period",
+    "formula": "zDelay feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 165.0,
+    "before": null,
+    "after": 140.0
+   },
+   {
+    "mode": "period",
+    "formula": "Nebula Dragon(Buddhabrot)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 877.0,
+    "coldAfter": 428.0,
+    "before": 745.0,
+    "after": 85.0
+   },
+   {
+    "mode": "tia",
+    "formula": "iteration ripple",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 2349.0,
+    "coldAfter": 393.0,
+    "before": 929.0,
+    "after": 48.0
+   },
+   {
+    "mode": "tia",
+    "formula": "zAt feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1669.0,
+    "coldAfter": 255.0,
+    "before": 773.0,
+    "after": 47.0
+   },
+   {
+    "mode": "tia",
+    "formula": "zAt feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 145.0,
+    "before": null,
+    "after": 70.0
+   },
+   {
+    "mode": "tia",
+    "formula": "zAt feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 124.0,
+    "before": null,
+    "after": 98.0
+   },
+   {
+    "mode": "tia",
+    "formula": "zDelay feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 3623.0,
+    "coldAfter": 280.0,
+    "before": null,
+    "after": 75.0
+   },
+   {
+    "mode": "tia",
+    "formula": "zDelay feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 128.0,
+    "before": null,
+    "after": 104.0
+   },
+   {
+    "mode": "tia",
+    "formula": "zDelay feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 205.0,
+    "before": null,
+    "after": 181.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Nebula Dragon(Buddhabrot)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": null,
+    "coldAfter": 394.0,
+    "before": null,
+    "after": 354.0
+   },
+   {
+    "mode": "trap",
+    "formula": "iteration ripple",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1147.0,
+    "coldAfter": 325.0,
+    "before": 923.0,
+    "after": 47.0
+   },
+   {
+    "mode": "trap",
+    "formula": "zAt feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1479.0,
+    "coldAfter": 197.0,
+    "before": 1253.0,
+    "after": 46.0
+   },
+   {
+    "mode": "trap",
+    "formula": "zAt feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 126.0,
+    "before": null,
+    "after": 93.0
+   },
+   {
+    "mode": "trap",
+    "formula": "zAt feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 126.0,
+    "before": null,
+    "after": 94.0
+   },
+   {
+    "mode": "trap",
+    "formula": "zDelay feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": null,
+    "coldAfter": 223.0,
+    "before": null,
+    "after": 72.0
+   },
+   {
+    "mode": "trap",
+    "formula": "zDelay feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 136.0,
+    "before": null,
+    "after": 96.0
+   },
+   {
+    "mode": "trap",
+    "formula": "zDelay feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 198.0,
+    "before": null,
+    "after": 175.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Nebula Dragon(Buddhabrot)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 5061.0,
+    "coldAfter": 416.0,
+    "before": null,
+    "after": 113.0
+   }
+  ],
+  "分岐式・Tangent・tanh・z^2.5": [
+   {
+    "mode": "period",
+    "formula": "Tangent",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 379.0,
+    "coldAfter": 281.0,
+    "before": 269.0,
+    "after": 195.0
+   },
+   {
+    "mode": "period",
+    "formula": "Tangent",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 435.0,
+    "before": null,
+    "after": 164.0
+   },
+   {
+    "mode": "period",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 269.0,
+    "coldAfter": 221.0,
+    "before": 117.0,
+    "after": 17.0
+   },
+   {
+    "mode": "period",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 1556.0,
+    "coldAfter": 248.0,
+    "before": 1401.0,
+    "after": 27.0
+   },
+   {
+    "mode": "period",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 1920.0,
+    "coldAfter": 72.0,
+    "before": 1572.0,
+    "after": 34.0
+   },
+   {
+    "mode": "period",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 68.0,
+    "coldAfter": 316.0,
+    "before": 15.0,
+    "after": 12.0
+   },
+   {
+    "mode": "period",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 43.0,
+    "coldAfter": 303.0,
+    "before": 25.0,
+    "after": 15.0
+   },
+   {
+    "mode": "period",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 82.0,
+    "coldAfter": 43.0,
+    "before": 18.0,
+    "after": 18.0
+   },
+   {
+    "mode": "period",
+    "formula": "tanh square",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 206.0,
+    "coldAfter": 251.0,
+    "before": 98.0,
+    "after": 84.0
+   },
+   {
+    "mode": "period",
+    "formula": "tanh square",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 253.0,
+    "coldAfter": 284.0,
+    "before": 193.0,
+    "after": 111.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^2.5 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 160.0,
+    "coldAfter": 501.0,
+    "before": 119.0,
+    "after": 115.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 277.0,
+    "coldAfter": 764.0,
+    "before": 222.0,
+    "after": 167.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Tangent",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 300.0,
+    "coldAfter": 447.0,
+    "before": 233.0,
+    "after": 195.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Tangent",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 358.0,
+    "coldAfter": 219.0,
+    "before": 301.0,
+    "after": 153.0
+   },
+   {
+    "mode": "tia",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 291.0,
+    "coldAfter": 373.0,
+    "before": 38.0,
+    "after": 33.0
+   },
+   {
+    "mode": "tia",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 285.0,
+    "coldAfter": 226.0,
+    "before": 35.0,
+    "after": 38.0
+   },
+   {
+    "mode": "tia",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 88.0,
+    "coldAfter": 89.0,
+    "before": 64.0,
+    "after": 41.0
+   },
+   {
+    "mode": "tia",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 470.0,
+    "coldAfter": 482.0,
+    "before": 224.0,
+    "after": 266.0
+   },
+   {
+    "mode": "tia",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 598.0,
+    "coldAfter": 633.0,
+    "before": 343.0,
+    "after": 418.0
+   },
+   {
+    "mode": "tia",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 675.0,
+    "coldAfter": 798.0,
+    "before": 650.0,
+    "after": 774.0
+   },
+   {
+    "mode": "tia",
+    "formula": "tanh square",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 195.0,
+    "coldAfter": 368.0,
+    "before": 134.0,
+    "after": 116.0
+   },
+   {
+    "mode": "tia",
+    "formula": "tanh square",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 522.0,
+    "coldAfter": 521.0,
+    "before": 462.0,
+    "after": 373.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^2.5 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 161.0,
+    "coldAfter": 383.0,
+    "before": 124.0,
+    "after": 123.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 416.0,
+    "coldAfter": 500.0,
+    "before": 285.0,
+    "after": 172.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Tangent",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 427.0,
+    "coldAfter": 374.0,
+    "before": 199.0,
+    "after": 173.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Tangent",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 505.0,
+    "coldAfter": 271.0,
+    "before": 267.0,
+    "after": 128.0
+   },
+   {
+    "mode": "trap",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 223.0,
+    "coldAfter": 352.0,
+    "before": 52.0,
+    "after": 45.0
+   },
+   {
+    "mode": "trap",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 229.0,
+    "coldAfter": 216.0,
+    "before": 40.0,
+    "after": 37.0
+   },
+   {
+    "mode": "trap",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 106.0,
+    "coldAfter": 99.0,
+    "before": 77.0,
+    "after": 70.0
+   },
+   {
+    "mode": "trap",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 228.0,
+    "coldAfter": 208.0,
+    "before": 43.0,
+    "after": 39.0
+   },
+   {
+    "mode": "trap",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 229.0,
+    "coldAfter": 231.0,
+    "before": 46.0,
+    "after": 44.0
+   },
+   {
+    "mode": "trap",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 106.0,
+    "coldAfter": 98.0,
+    "before": 42.0,
+    "after": 48.0
+   },
+   {
+    "mode": "trap",
+    "formula": "tanh square",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 336.0,
+    "coldAfter": 294.0,
+    "before": 107.0,
+    "after": 97.0
+   },
+   {
+    "mode": "trap",
+    "formula": "tanh square",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 422.0,
+    "coldAfter": 336.0,
+    "before": 177.0,
+    "after": 111.0
+   },
+   {
+    "mode": "trap",
+    "formula": "z^2.5 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 357.0,
+    "coldAfter": 346.0,
+    "before": 116.0,
+    "after": 116.0
+   },
+   {
+    "mode": "trap",
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 508.0,
+    "coldAfter": 616.0,
+    "before": 254.0,
+    "after": 163.0
+   }
+  ],
+  "収束式のTIA・トラップ": [
+   {
+    "mode": "tia",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 704.0,
+    "coldAfter": 298.0,
+    "before": 521.0,
+    "after": 32.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 3191.0,
+    "coldAfter": 67.0,
+    "before": null,
+    "after": 29.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 264.0,
+    "before": null,
+    "after": 30.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 66.0,
+    "before": null,
+    "after": 31.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 400.0,
+    "coldAfter": 193.0,
+    "before": 232.0,
+    "after": 27.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1273.0,
+    "coldAfter": 60.0,
+    "before": 1002.0,
+    "after": 30.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 207.0,
+    "before": null,
+    "after": 29.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 70.0,
+    "before": null,
+    "after": 30.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 576.0,
+    "coldAfter": 308.0,
+    "before": 352.0,
+    "after": 33.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1764.0,
+    "coldAfter": 79.0,
+    "before": 1612.0,
+    "after": 46.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 308.0,
+    "before": null,
+    "after": 31.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 69.0,
+    "before": null,
+    "after": 32.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 1140.0,
+    "coldAfter": 2402.0,
+    "before": 867.0,
+    "after": 77.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": null,
+    "coldAfter": 2066.0,
+    "before": null,
+    "after": 119.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 2175.0,
+    "before": null,
+    "after": 254.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 282.0,
+    "coldAfter": 125.0,
+    "before": 6.0,
+    "after": 2.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 3265.0,
+    "coldAfter": 183.0,
+    "before": null,
+    "after": 35.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 191.0,
+    "before": null,
+    "after": 34.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 82.0,
+    "before": null,
+    "after": 38.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 49.0,
+    "coldAfter": 51.0,
+    "before": 6.0,
+    "after": 6.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1205.0,
+    "coldAfter": 173.0,
+    "before": 1069.0,
+    "after": 36.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 178.0,
+    "before": null,
+    "after": 35.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 92.0,
+    "before": null,
+    "after": 39.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 329.0,
+    "coldAfter": 145.0,
+    "before": 4.0,
+    "after": 5.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 2081.0,
+    "coldAfter": 315.0,
+    "before": 2072.0,
+    "after": 37.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 330.0,
+    "before": null,
+    "after": 35.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 93.0,
+    "before": null,
+    "after": 38.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 418.0,
+    "coldAfter": 201.0,
+    "before": 15.0,
+    "after": 15.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": null,
+    "coldAfter": 793.0,
+    "before": null,
+    "after": 132.0
+   },
+   {
+    "mode": "trap",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 897.0,
+    "before": null,
+    "after": 252.0
+   }
+  ],
+  "重い式の通常配色": [
+   {
+    "mode": "normal",
+    "formula": "Factorial",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 268.0,
+    "coldAfter": 235.0,
+    "before": 170.0,
+    "after": 146.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Factorial",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 166.0,
+    "coldAfter": 124.0,
+    "before": 113.0,
+    "after": 71.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Factorial",
+    "zoom": "1e20",
+    "maxIter": 1560,
+    "coldBefore": 188.0,
+    "coldAfter": 131.0,
+    "before": 151.0,
+    "after": 104.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 725.0,
+    "coldAfter": 770.0,
+    "before": 460.0,
+    "after": 137.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 1070.0,
+    "coldAfter": 436.0,
+    "before": 954.0,
+    "after": 270.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e20",
+    "maxIter": 1560,
+    "coldBefore": 1340.0,
+    "coldAfter": 308.0,
+    "before": 1309.0,
+    "after": 264.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Zeta Zeros",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 315.0,
+    "coldAfter": 1127.0,
+    "before": 56.0,
+    "after": 50.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^(z/c) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 259.0,
+    "coldAfter": 376.0,
+    "before": 188.0,
+    "after": 167.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^(z/c) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 264.0,
+    "coldAfter": 379.0,
+    "before": 193.0,
+    "after": 159.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^(z/c) + c",
+    "zoom": "1e20",
+    "maxIter": 1560,
+    "coldBefore": 238.0,
+    "coldAfter": 198.0,
+    "before": 159.0,
+    "after": 133.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c/z^(c/z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 459.0,
+    "coldAfter": 777.0,
+    "before": 408.0,
+    "after": 345.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2.5 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 138.0,
+    "coldAfter": 129.0,
+    "before": 100.0,
+    "after": 97.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 236.0,
+    "coldAfter": 179.0,
+    "before": 187.0,
+    "after": 138.0
+   },
+   {
+    "mode": "normal",
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 129.0,
+    "coldAfter": 437.0,
+    "before": 91.0,
+    "after": 79.0
+   },
+   {
+    "mode": "normal",
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 96.0,
+    "coldAfter": 111.0,
+    "before": 58.0,
+    "after": 53.0
+   },
+   {
+    "mode": "normal",
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e20",
+    "maxIter": 1560,
+    "coldBefore": 266.0,
+    "coldAfter": 234.0,
+    "before": 214.0,
+    "after": 163.0
+   }
+  ],
+  "通常配色 1e7": [
+   {
+    "mode": "normal",
+    "formula": "Mandelbrot",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 95.0,
+    "coldAfter": 104.0,
+    "before": 23.0,
+    "after": 24.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Burning Ship",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 229.0,
+    "coldAfter": 134.0,
+    "before": 77.0,
+    "after": 81.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Tricorn",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 157.0,
+    "coldAfter": 200.0,
+    "before": 21.0,
+    "after": 22.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Sine",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 171.0,
+    "coldAfter": 193.0,
+    "before": 27.0,
+    "after": 29.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Cosine",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 200.0,
+    "coldAfter": 228.0,
+    "before": 49.0,
+    "after": 53.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Tangent",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 377.0,
+    "coldAfter": 215.0,
+    "before": 179.0,
+    "after": 162.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Exponential",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 220.0,
+    "coldAfter": 177.0,
+    "before": 39.0,
+    "after": 39.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Factorial",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 233.0,
+    "coldAfter": 214.0,
+    "before": 168.0,
+    "after": 147.0
+   },
+   {
+    "mode": "normal",
+    "formula": "sinh stretch",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 157.0,
+    "coldAfter": 186.0,
+    "before": 9.0,
+    "after": 11.0
+   },
+   {
+    "mode": "normal",
+    "formula": "cosh arch",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 172.0,
+    "coldAfter": 219.0,
+    "before": 19.0,
+    "after": 24.0
+   },
+   {
+    "mode": "normal",
+    "formula": "tanh square",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 273.0,
+    "coldAfter": 314.0,
+    "before": 86.0,
+    "after": 79.0
+   },
+   {
+    "mode": "normal",
+    "formula": "argument drift",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 189.0,
+    "coldAfter": 197.0,
+    "before": 35.0,
+    "after": 36.0
+   },
+   {
+    "mode": "normal",
+    "formula": "abs2 damping",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 181.0,
+    "coldAfter": 66.0,
+    "before": 26.0,
+    "after": 30.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2 rotated 90°",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 228.0,
+    "coldAfter": 249.0,
+    "before": 36.0,
+    "after": 41.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Quartic Fold Mirror",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 185.0,
+    "coldAfter": 76.0,
+    "before": 29.0,
+    "after": 37.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Quartic Box Fold",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 180.0,
+    "coldAfter": 188.0,
+    "before": 15.0,
+    "after": 17.0
+   },
+   {
+    "mode": "normal",
+    "formula": "mod lattice",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 39.0,
+    "coldAfter": 107.0,
+    "before": 11.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "iteration ripple",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 65.0,
+    "coldAfter": 74.0,
+    "before": 30.0,
+    "after": 31.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zAt feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 49.0,
+    "coldAfter": 47.0,
+    "before": 23.0,
+    "after": 25.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zDelay feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 106.0,
+    "coldAfter": 98.0,
+    "before": 56.0,
+    "after": 55.0
+   },
+   {
+    "mode": "normal",
+    "formula": "atan half-angle root",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 80.0,
+    "coldAfter": 179.0,
+    "before": 41.0,
+    "after": 35.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 61.0,
+    "coldAfter": 168.0,
+    "before": 27.0,
+    "after": 31.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 59.0,
+    "coldAfter": 165.0,
+    "before": 31.0,
+    "after": 31.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 67.0,
+    "coldAfter": 188.0,
+    "before": 31.0,
+    "after": 32.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 635.0,
+    "coldAfter": 341.0,
+    "before": 423.0,
+    "after": 144.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Zeta Zeros",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 290.0,
+    "coldAfter": 404.0,
+    "before": 52.0,
+    "after": 63.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 72.0,
+    "coldAfter": 127.0,
+    "before": 41.0,
+    "after": 56.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(|Re(z)| - i*|Im(z)|) * conj(c) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 167.0,
+    "coldAfter": 112.0,
+    "before": 10.0,
+    "after": 12.0
+   },
+   {
+    "mode": "normal",
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 175.0,
+    "coldAfter": 116.0,
+    "before": 12.0,
+    "after": 16.0
+   },
+   {
+    "mode": "normal",
+    "formula": "sin(z) * (1 + |z|) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 189.0,
+    "coldAfter": 121.0,
+    "before": 13.0,
+    "after": 18.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^(z/c) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 432.0,
+    "coldAfter": 298.0,
+    "before": 178.0,
+    "after": 186.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*(z+1/z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 176.0,
+    "coldAfter": 144.0,
+    "before": 13.0,
+    "after": 14.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z / c*c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 207.0,
+    "coldAfter": 180.0,
+    "before": 23.0,
+    "after": 27.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 51.0,
+    "coldAfter": 155.0,
+    "before": 26.0,
+    "after": 16.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + z/c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 204.0,
+    "coldAfter": 184.0,
+    "before": 47.0,
+    "after": 52.0
+   },
+   {
+    "mode": "normal",
+    "formula": "((z + (c^2)-1) / c^2)^2",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 78.0,
+    "coldAfter": 193.0,
+    "before": 41.0,
+    "after": 43.0
+   },
+   {
+    "mode": "normal",
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 127.0,
+    "coldAfter": 127.0,
+    "before": 89.0,
+    "after": 74.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c/z^(c/z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 687.0,
+    "coldAfter": 416.0,
+    "before": 406.0,
+    "after": 351.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 220.0,
+    "coldAfter": 176.0,
+    "before": 12.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 114.0,
+    "coldAfter": 232.0,
+    "before": 52.0,
+    "after": 44.0
+   },
+   {
+    "mode": "normal",
+    "formula": "conj(c/z)^2 + z",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 181.0,
+    "coldAfter": 178.0,
+    "before": 20.0,
+    "after": 23.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 42.0,
+    "coldAfter": 180.0,
+    "before": 13.0,
+    "after": 14.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Nebula Dragon(Buddhabrot)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 103.0,
+    "coldAfter": 107.0,
+    "before": 69.0,
+    "after": 69.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^3 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 145.0,
+    "coldAfter": 128.0,
+    "before": 9.0,
+    "after": 11.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 170.0,
+    "coldAfter": 145.0,
+    "before": 12.0,
+    "after": 11.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2.5 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 316.0,
+    "coldAfter": 144.0,
+    "before": 96.0,
+    "after": 102.0
+   },
+   {
+    "mode": "normal",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 53.0,
+    "coldAfter": 210.0,
+    "before": 16.0,
+    "after": 14.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + c + 0.3*conj(z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 169.0,
+    "coldAfter": 199.0,
+    "before": 24.0,
+    "after": 28.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 178.0,
+    "coldAfter": 185.0,
+    "before": 12.0,
+    "after": 11.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*sin(z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 62.0,
+    "coldAfter": 204.0,
+    "before": 19.0,
+    "after": 18.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*exp(z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 177.0,
+    "coldAfter": 192.0,
+    "before": 16.0,
+    "after": 16.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*cos(z) + 0.1*z^2",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 208.0,
+    "coldAfter": 207.0,
+    "before": 14.0,
+    "after": 15.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 178.0,
+    "coldAfter": 210.0,
+    "before": 13.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 267.0,
+    "coldAfter": 288.0,
+    "before": 31.0,
+    "after": 32.0
+   },
+   {
+    "mode": "normal",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 223.0,
+    "coldAfter": 253.0,
+    "before": 21.0,
+    "after": 24.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(z^2+c)/(1+0.1*z^2)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 230.0,
+    "coldAfter": 241.0,
+    "before": 38.0,
+    "after": 43.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 184.0,
+    "coldAfter": 210.0,
+    "before": 9.0,
+    "after": 11.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(z^2 + c)^2 + 0.5*c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 188.0,
+    "coldAfter": 206.0,
+    "before": 21.0,
+    "after": 23.0
+   },
+   {
+    "mode": "normal",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 196.0,
+    "coldAfter": 199.0,
+    "before": 17.0,
+    "after": 19.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^c + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 269.0,
+    "coldAfter": 273.0,
+    "before": 28.0,
+    "after": 29.0
+   }
+  ],
+  "通常配色 1e13": [
+   {
+    "mode": "normal",
+    "formula": "Mandelbrot",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 97.0,
+    "coldAfter": 79.0,
+    "before": 26.0,
+    "after": 22.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Burning Ship",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 70.0,
+    "coldAfter": 120.0,
+    "before": 41.0,
+    "after": 48.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Tricorn",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 85.0,
+    "coldAfter": 70.0,
+    "before": 48.0,
+    "after": 34.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Sine",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 100.0,
+    "coldAfter": 234.0,
+    "before": 58.0,
+    "after": 31.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Cosine",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 82.0,
+    "coldAfter": 64.0,
+    "before": 46.0,
+    "after": 27.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Tangent",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 286.0,
+    "coldAfter": 172.0,
+    "before": 242.0,
+    "after": 112.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Exponential",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 267.0,
+    "coldAfter": 74.0,
+    "before": 53.0,
+    "after": 44.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Factorial",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 162.0,
+    "coldAfter": 127.0,
+    "before": 110.0,
+    "after": 71.0
+   },
+   {
+    "mode": "normal",
+    "formula": "sinh stretch",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 48.0,
+    "coldAfter": 48.0,
+    "before": 11.0,
+    "after": 10.0
+   },
+   {
+    "mode": "normal",
+    "formula": "cosh arch",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 64.0,
+    "coldAfter": 209.0,
+    "before": 29.0,
+    "after": 27.0
+   },
+   {
+    "mode": "normal",
+    "formula": "tanh square",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 229.0,
+    "coldAfter": 219.0,
+    "before": 161.0,
+    "after": 90.0
+   },
+   {
+    "mode": "normal",
+    "formula": "argument drift",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 84.0,
+    "coldAfter": 211.0,
+    "before": 43.0,
+    "after": 40.0
+   },
+   {
+    "mode": "normal",
+    "formula": "abs2 damping",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 220.0,
+    "coldAfter": 82.0,
+    "before": 39.0,
+    "after": 38.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2 rotated 90°",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 249.0,
+    "coldAfter": 234.0,
+    "before": 42.0,
+    "after": 30.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Quartic Fold Mirror",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 94.0,
+    "coldAfter": 114.0,
+    "before": 47.0,
+    "after": 51.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Quartic Box Fold",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 203.0,
+    "coldAfter": 194.0,
+    "before": 18.0,
+    "after": 18.0
+   },
+   {
+    "mode": "normal",
+    "formula": "mod lattice",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 46.0,
+    "coldAfter": 119.0,
+    "before": 13.0,
+    "after": 15.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zAt feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 131.0,
+    "coldAfter": 89.0,
+    "before": 51.0,
+    "after": 41.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zDelay feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 130.0,
+    "coldAfter": 118.0,
+    "before": 76.0,
+    "after": 78.0
+   },
+   {
+    "mode": "normal",
+    "formula": "atan half-angle root",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 136.0,
+    "coldAfter": 172.0,
+    "before": 97.0,
+    "after": 29.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 71.0,
+    "coldAfter": 165.0,
+    "before": 27.0,
+    "after": 30.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 57.0,
+    "coldAfter": 70.0,
+    "before": 28.0,
+    "after": 31.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 70.0,
+    "coldAfter": 182.0,
+    "before": 36.0,
+    "after": 32.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Bessel Zeros",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 1087.0,
+    "coldAfter": 456.0,
+    "before": 908.0,
+    "after": 282.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 60.0,
+    "coldAfter": 57.0,
+    "before": 24.0,
+    "after": 20.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(|Re(z)| - i*|Im(z)|) * conj(c) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 44.0,
+    "coldAfter": 115.0,
+    "before": 13.0,
+    "after": 11.0
+   },
+   {
+    "mode": "normal",
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 187.0,
+    "coldAfter": 123.0,
+    "before": 11.0,
+    "after": 19.0
+   },
+   {
+    "mode": "normal",
+    "formula": "sin(z) * (1 + |z|) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 203.0,
+    "coldAfter": 129.0,
+    "before": 13.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^(z/c) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 473.0,
+    "coldAfter": 273.0,
+    "before": 175.0,
+    "after": 177.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*(z+1/z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 69.0,
+    "coldAfter": 162.0,
+    "before": 33.0,
+    "after": 14.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z / c*c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 106.0,
+    "coldAfter": 193.0,
+    "before": 41.0,
+    "after": 35.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 44.0,
+    "coldAfter": 156.0,
+    "before": 14.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + z/c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 216.0,
+    "coldAfter": 185.0,
+    "before": 29.0,
+    "after": 30.0
+   },
+   {
+    "mode": "normal",
+    "formula": "((z + (c^2)-1) / c^2)^2",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 94.0,
+    "coldAfter": 179.0,
+    "before": 47.0,
+    "after": 30.0
+   },
+   {
+    "mode": "normal",
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 104.0,
+    "coldAfter": 139.0,
+    "before": 59.0,
+    "after": 49.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 253.0,
+    "coldAfter": 201.0,
+    "before": 23.0,
+    "after": 20.0
+   },
+   {
+    "mode": "normal",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 124.0,
+    "coldAfter": 210.0,
+    "before": 82.0,
+    "after": 29.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 46.0,
+    "coldAfter": 177.0,
+    "before": 10.0,
+    "after": 11.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^3 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 45.0,
+    "coldAfter": 54.0,
+    "before": 13.0,
+    "after": 22.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 56.0,
+    "coldAfter": 157.0,
+    "before": 14.0,
+    "after": 12.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 292.0,
+    "coldAfter": 198.0,
+    "before": 181.0,
+    "after": 140.0
+   },
+   {
+    "mode": "normal",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 174.0,
+    "coldAfter": 218.0,
+    "before": 16.0,
+    "after": 14.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + c + 0.3*conj(z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 200.0,
+    "coldAfter": 195.0,
+    "before": 26.0,
+    "after": 20.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 209.0,
+    "coldAfter": 201.0,
+    "before": 13.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*sin(z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 80.0,
+    "coldAfter": 202.0,
+    "before": 42.0,
+    "after": 19.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*exp(z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 205.0,
+    "coldAfter": 211.0,
+    "before": 23.0,
+    "after": 22.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*cos(z) + 0.1*z^2",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 217.0,
+    "coldAfter": 220.0,
+    "before": 13.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 192.0,
+    "coldAfter": 200.0,
+    "before": 13.0,
+    "after": 11.0
+   },
+   {
+    "mode": "normal",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 280.0,
+    "coldAfter": 277.0,
+    "before": 28.0,
+    "after": 26.0
+   },
+   {
+    "mode": "normal",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 238.0,
+    "coldAfter": 77.0,
+    "before": 30.0,
+    "after": 38.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(z^2+c)/(1+0.1*z^2)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 85.0,
+    "coldAfter": 217.0,
+    "before": 40.0,
+    "after": 26.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 203.0,
+    "coldAfter": 202.0,
+    "before": 11.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(z^2 + c)^2 + 0.5*c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 238.0,
+    "coldAfter": 223.0,
+    "before": 53.0,
+    "after": 33.0
+   },
+   {
+    "mode": "normal",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 52.0,
+    "coldAfter": 201.0,
+    "before": 16.0,
+    "after": 19.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^c + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 295.0,
+    "coldAfter": 285.0,
+    "before": 43.0,
+    "after": 24.0
+   }
+  ],
+  "通常配色 1e30": [
+   {
+    "mode": "normal",
+    "formula": "Mandelbrot",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 107.0,
+    "coldAfter": 104.0,
+    "before": 38.0,
+    "after": 34.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Burning Ship",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 86.0,
+    "coldAfter": 112.0,
+    "before": 45.0,
+    "after": 56.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Tricorn",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 80.0,
+    "coldAfter": 78.0,
+    "before": 45.0,
+    "after": 35.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Exponential",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 113.0,
+    "coldAfter": 103.0,
+    "before": 67.0,
+    "after": 64.0
+   },
+   {
+    "mode": "normal",
+    "formula": "sinh stretch",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 47.0,
+    "coldAfter": 47.0,
+    "before": 14.0,
+    "after": 15.0
+   },
+   {
+    "mode": "normal",
+    "formula": "cosh arch",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 126.0,
+    "coldAfter": 120.0,
+    "before": 68.0,
+    "after": 58.0
+   },
+   {
+    "mode": "normal",
+    "formula": "abs2 damping",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 70.0,
+    "coldAfter": 78.0,
+    "before": 35.0,
+    "after": 36.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2 rotated 90°",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 100.0,
+    "coldAfter": 130.0,
+    "before": 48.0,
+    "after": 55.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Quartic Fold Mirror",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 99.0,
+    "coldAfter": 97.0,
+    "before": 65.0,
+    "after": 63.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Quartic Box Fold",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 56.0,
+    "coldAfter": 63.0,
+    "before": 19.0,
+    "after": 18.0
+   },
+   {
+    "mode": "normal",
+    "formula": "mod lattice",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 45.0,
+    "coldAfter": 52.0,
+    "before": 16.0,
+    "after": 14.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zAt feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 119.0,
+    "coldAfter": 116.0,
+    "before": 70.0,
+    "after": 67.0
+   },
+   {
+    "mode": "normal",
+    "formula": "zDelay feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 180.0,
+    "coldAfter": 169.0,
+    "before": 144.0,
+    "after": 132.0
+   },
+   {
+    "mode": "normal",
+    "formula": "atan half-angle root",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 118.0,
+    "coldAfter": 86.0,
+    "before": 77.0,
+    "after": 40.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 64.0,
+    "coldAfter": 71.0,
+    "before": 29.0,
+    "after": 35.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 59.0,
+    "coldAfter": 79.0,
+    "before": 30.0,
+    "after": 33.0
+   },
+   {
+    "mode": "normal",
+    "formula": "Newton · Square Weave",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 71.0,
+    "coldAfter": 81.0,
+    "before": 38.0,
+    "after": 40.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 74.0,
+    "coldAfter": 75.0,
+    "before": 26.0,
+    "after": 24.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(|Re(z)| - i*|Im(z)|) * conj(c) + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 44.0,
+    "coldAfter": 49.0,
+    "before": 12.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 54.0,
+    "coldAfter": 55.0,
+    "before": 18.0,
+    "after": 16.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^(z/c) + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 840.0,
+    "coldAfter": 889.0,
+    "before": 741.0,
+    "after": 762.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*(z+1/z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 58.0,
+    "coldAfter": 63.0,
+    "before": 16.0,
+    "after": 16.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z / c*c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 117.0,
+    "coldAfter": 147.0,
+    "before": 64.0,
+    "after": 72.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 53.0,
+    "coldAfter": 52.0,
+    "before": 15.0,
+    "after": 13.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + z/c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 92.0,
+    "coldAfter": 104.0,
+    "before": 45.0,
+    "after": 50.0
+   },
+   {
+    "mode": "normal",
+    "formula": "((z + (c^2)-1) / c^2)^2",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 83.0,
+    "coldAfter": 84.0,
+    "before": 35.0,
+    "after": 31.0
+   },
+   {
+    "mode": "normal",
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 1182.0,
+    "coldAfter": 1202.0,
+    "before": 1213.0,
+    "after": 1291.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 84.0,
+    "coldAfter": 81.0,
+    "before": 27.0,
+    "after": 25.0
+   },
+   {
+    "mode": "normal",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 125.0,
+    "coldAfter": 107.0,
+    "before": 73.0,
+    "after": 38.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 47.0,
+    "coldAfter": 53.0,
+    "before": 12.0,
+    "after": 16.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^3 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 51.0,
+    "coldAfter": 63.0,
+    "before": 19.0,
+    "after": 16.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 64.0,
+    "coldAfter": 65.0,
+    "before": 16.0,
+    "after": 21.0
+   },
+   {
+    "mode": "normal",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 66.0,
+    "coldAfter": 83.0,
+    "before": 32.0,
+    "after": 33.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + c + 0.3*conj(z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 107.0,
+    "coldAfter": 81.0,
+    "before": 51.0,
+    "after": 29.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 49.0,
+    "coldAfter": 50.0,
+    "before": 13.0,
+    "after": 14.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*sin(z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 91.0,
+    "coldAfter": 72.0,
+    "before": 44.0,
+    "after": 24.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*exp(z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 88.0,
+    "coldAfter": 72.0,
+    "before": 41.0,
+    "after": 32.0
+   },
+   {
+    "mode": "normal",
+    "formula": "c*cos(z) + 0.1*z^2",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 52.0,
+    "coldAfter": 57.0,
+    "before": 21.0,
+    "after": 16.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 59.0,
+    "coldAfter": 60.0,
+    "before": 17.0,
+    "after": 17.0
+   },
+   {
+    "mode": "normal",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 114.0,
+    "coldAfter": 86.0,
+    "before": 46.0,
+    "after": 33.0
+   },
+   {
+    "mode": "normal",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 101.0,
+    "coldAfter": 113.0,
+    "before": 61.0,
+    "after": 66.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(z^2+c)/(1+0.1*z^2)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 84.0,
+    "coldAfter": 99.0,
+    "before": 45.0,
+    "after": 43.0
+   },
+   {
+    "mode": "normal",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 53.0,
+    "coldAfter": 51.0,
+    "before": 16.0,
+    "after": 17.0
+   },
+   {
+    "mode": "normal",
+    "formula": "(z^2 + c)^2 + 0.5*c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 97.0,
+    "coldAfter": 85.0,
+    "before": 50.0,
+    "after": 28.0
+   },
+   {
+    "mode": "normal",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 55.0,
+    "coldAfter": 61.0,
+    "before": 19.0,
+    "after": 28.0
+   }
+  ],
+  "Orbit Period": [
+   {
+    "mode": "period",
+    "formula": "Mandelbrot",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 152.0,
+    "coldAfter": 106.0,
+    "before": 27.0,
+    "after": 38.0
+   },
+   {
+    "mode": "period",
+    "formula": "Mandelbrot",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 80.0,
+    "coldAfter": 102.0,
+    "before": 42.0,
+    "after": 54.0
+   },
+   {
+    "mode": "period",
+    "formula": "Mandelbrot",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 338.0,
+    "coldAfter": 315.0,
+    "before": 24.0,
+    "after": 14.0
+   },
+   {
+    "mode": "period",
+    "formula": "Mandelbrot",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 72.0,
+    "coldAfter": 82.0,
+    "before": 40.0,
+    "after": 37.0
+   },
+   {
+    "mode": "period",
+    "formula": "Burning Ship",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 129.0,
+    "coldAfter": 95.0,
+    "before": 23.0,
+    "after": 31.0
+   },
+   {
+    "mode": "period",
+    "formula": "Burning Ship",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 78.0,
+    "coldAfter": 65.0,
+    "before": 43.0,
+    "after": 31.0
+   },
+   {
+    "mode": "period",
+    "formula": "Burning Ship",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 326.0,
+    "coldAfter": 341.0,
+    "before": 36.0,
+    "after": 33.0
+   },
+   {
+    "mode": "period",
+    "formula": "Burning Ship",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 79.0,
+    "coldAfter": 98.0,
+    "before": 48.0,
+    "after": 49.0
+   },
+   {
+    "mode": "period",
+    "formula": "Sine",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 158.0,
+    "coldAfter": 88.0,
+    "before": 58.0,
+    "after": 41.0
+   },
+   {
+    "mode": "period",
+    "formula": "Sine",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 79.0,
+    "coldAfter": 64.0,
+    "before": 47.0,
+    "after": 36.0
+   },
+   {
+    "mode": "period",
+    "formula": "Sine",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 114.0,
+    "coldAfter": 383.0,
+    "before": 61.0,
+    "after": 39.0
+   },
+   {
+    "mode": "period",
+    "formula": "Tangent",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 189.0,
+    "coldAfter": 152.0,
+    "before": 87.0,
+    "after": 82.0
+   },
+   {
+    "mode": "period",
+    "formula": "Tangent",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 371.0,
+    "coldAfter": 237.0,
+    "before": 274.0,
+    "after": 194.0
+   },
+   {
+    "mode": "period",
+    "formula": "Tangent",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 236.0,
+    "before": null,
+    "after": 165.0
+   },
+   {
+    "mode": "period",
+    "formula": "Factorial",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 1089.0,
+    "coldAfter": 1592.0,
+    "before": 317.0,
+    "after": 244.0
+   },
+   {
+    "mode": "period",
+    "formula": "Factorial",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 248.0,
+    "coldAfter": 205.0,
+    "before": 210.0,
+    "after": 168.0
+   },
+   {
+    "mode": "period",
+    "formula": "Factorial",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 1027.0,
+    "coldAfter": 861.0,
+    "before": 131.0,
+    "after": 83.0
+   },
+   {
+    "mode": "period",
+    "formula": "tanh square",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 244.0,
+    "coldAfter": 426.0,
+    "before": 159.0,
+    "after": 127.0
+   },
+   {
+    "mode": "period",
+    "formula": "tanh square",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 130.0,
+    "coldAfter": 122.0,
+    "before": 93.0,
+    "after": 86.0
+   },
+   {
+    "mode": "period",
+    "formula": "tanh square",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 552.0,
+    "coldAfter": 183.0,
+    "before": 190.0,
+    "after": 117.0
+   },
+   {
+    "mode": "period",
+    "formula": "argument drift",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 162.0,
+    "coldAfter": 527.0,
+    "before": 47.0,
+    "after": 33.0
+   },
+   {
+    "mode": "period",
+    "formula": "argument drift",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 79.0,
+    "coldAfter": 78.0,
+    "before": 45.0,
+    "after": 43.0
+   },
+   {
+    "mode": "period",
+    "formula": "argument drift",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 86.0,
+    "coldAfter": 402.0,
+    "before": 44.0,
+    "after": 44.0
+   },
+   {
+    "mode": "period",
+    "formula": "fract tiling",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 344.0,
+    "coldAfter": 440.0,
+    "before": 31.0,
+    "after": 25.0
+   },
+   {
+    "mode": "period",
+    "formula": "mod lattice",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 369.0,
+    "coldAfter": 490.0,
+    "before": 43.0,
+    "after": 29.0
+   },
+   {
+    "mode": "period",
+    "formula": "mod lattice",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 31.0,
+    "coldAfter": 32.0,
+    "before": 14.0,
+    "after": 12.0
+   },
+   {
+    "mode": "period",
+    "formula": "mod lattice",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 315.0,
+    "coldAfter": 306.0,
+    "before": 9.0,
+    "after": 8.0
+   },
+   {
+    "mode": "period",
+    "formula": "mod lattice",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 41.0,
+    "coldAfter": 46.0,
+    "before": 15.0,
+    "after": 15.0
+   },
+   {
+    "mode": "period",
+    "formula": "iteration ripple",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 159.0,
+    "coldAfter": 93.0,
+    "before": 26.0,
+    "after": 24.0
+   },
+   {
+    "mode": "period",
+    "formula": "iteration ripple",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 569.0,
+    "coldAfter": 143.0,
+    "before": 432.0,
+    "after": 27.0
+   },
+   {
+    "mode": "period",
+    "formula": "zDelay feedback",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 341.0,
+    "coldAfter": 151.0,
+    "before": 199.0,
+    "after": 41.0
+   },
+   {
+    "mode": "period",
+    "formula": "zDelay feedback",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1893.0,
+    "coldAfter": 152.0,
+    "before": 1861.0,
+    "after": 58.0
+   },
+   {
+    "mode": "period",
+    "formula": "zDelay feedback",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 106.0,
+    "before": null,
+    "after": 78.0
+   },
+   {
+    "mode": "period",
+    "formula": "zDelay feedback",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 167.0,
+    "before": null,
+    "after": 140.0
+   },
+   {
+    "mode": "period",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 318.0,
+    "coldAfter": 208.0,
+    "before": 131.0,
+    "after": 39.0
+   },
+   {
+    "mode": "period",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1265.0,
+    "coldAfter": 43.0,
+    "before": 1117.0,
+    "after": 21.0
+   },
+   {
+    "mode": "period",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 185.0,
+    "before": null,
+    "after": 12.0
+   },
+   {
+    "mode": "period",
+    "formula": "Newton · Mandelbrot Copy",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 51.0,
+    "before": null,
+    "after": 15.0
+   },
+   {
+    "mode": "period",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 160.0,
+    "coldAfter": 159.0,
+    "before": 19.0,
+    "after": 11.0
+   },
+   {
+    "mode": "period",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 484.0,
+    "coldAfter": 45.0,
+    "before": 326.0,
+    "after": 18.0
+   },
+   {
+    "mode": "period",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 165.0,
+    "before": null,
+    "after": 11.0
+   },
+   {
+    "mode": "period",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 50.0,
+    "before": null,
+    "after": 16.0
+   },
+   {
+    "mode": "period",
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 449.0,
+    "coldAfter": 548.0,
+    "before": 46.0,
+    "after": 30.0
+   },
+   {
+    "mode": "period",
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 46.0,
+    "coldAfter": 42.0,
+    "before": 17.0,
+    "after": 16.0
+   },
+   {
+    "mode": "period",
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 345.0,
+    "coldAfter": 328.0,
+    "before": 13.0,
+    "after": 13.0
+   },
+   {
+    "mode": "period",
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 43.0,
+    "coldAfter": 52.0,
+    "before": 21.0,
+    "after": 17.0
+   },
+   {
+    "mode": "period",
+    "formula": "z*z + z/c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 354.0,
+    "coldAfter": 298.0,
+    "before": 39.0,
+    "after": 38.0
+   },
+   {
+    "mode": "period",
+    "formula": "z*z + z/c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 89.0,
+    "coldAfter": 82.0,
+    "before": 80.0,
+    "after": 83.0
+   },
+   {
+    "mode": "period",
+    "formula": "z*z + z/c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 403.0,
+    "coldAfter": 85.0,
+    "before": 42.0,
+    "after": 35.0
+   },
+   {
+    "mode": "period",
+    "formula": "z*z + z/c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 125.0,
+    "coldAfter": 101.0,
+    "before": 58.0,
+    "after": 62.0
+   },
+   {
+    "mode": "period",
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 437.0,
+    "coldAfter": 620.0,
+    "before": 63.0,
+    "after": 36.0
+   },
+   {
+    "mode": "period",
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 44.0,
+    "coldAfter": 39.0,
+    "before": 21.0,
+    "after": 15.0
+   },
+   {
+    "mode": "period",
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 378.0,
+    "coldAfter": 362.0,
+    "before": 23.0,
+    "after": 17.0
+   },
+   {
+    "mode": "period",
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 68.0,
+    "coldAfter": 61.0,
+    "before": 30.0,
+    "after": 21.0
+   },
+   {
+    "mode": "period",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 277.0,
+    "coldAfter": 633.0,
+    "before": 156.0,
+    "after": 56.0
+   },
+   {
+    "mode": "period",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 95.0,
+    "coldAfter": 89.0,
+    "before": 50.0,
+    "after": 49.0
+   },
+   {
+    "mode": "period",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 126.0,
+    "coldAfter": 358.0,
+    "before": 85.0,
+    "after": 27.0
+   },
+   {
+    "mode": "period",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 118.0,
+    "coldAfter": 113.0,
+    "before": 74.0,
+    "after": 54.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^3 + c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 156.0,
+    "coldAfter": 433.0,
+    "before": 33.0,
+    "after": 30.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^3 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 43.0,
+    "coldAfter": 47.0,
+    "before": 13.0,
+    "after": 13.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^3 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 63.0,
+    "coldAfter": 58.0,
+    "before": 15.0,
+    "after": 14.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^3 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 58.0,
+    "coldAfter": 51.0,
+    "before": 34.0,
+    "after": 15.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^2.5 + c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 192.0,
+    "coldAfter": 427.0,
+    "before": 89.0,
+    "after": 65.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^2.5 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 145.0,
+    "coldAfter": 171.0,
+    "before": 120.0,
+    "after": 117.0
+   },
+   {
+    "mode": "period",
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 268.0,
+    "coldAfter": 220.0,
+    "before": 212.0,
+    "after": 170.0
+   },
+   {
+    "mode": "period",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 318.0,
+    "coldAfter": 82.0,
+    "before": 22.0,
+    "after": 22.0
+   },
+   {
+    "mode": "period",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 258.0,
+    "coldAfter": 45.0,
+    "before": 118.0,
+    "after": 24.0
+   },
+   {
+    "mode": "period",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 1744.0,
+    "coldAfter": 103.0,
+    "before": 1418.0,
+    "after": 33.0
+   },
+   {
+    "mode": "period",
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 1741.0,
+    "coldAfter": 95.0,
+    "before": 1553.0,
+    "after": 35.0
+   },
+   {
+    "mode": "period",
+    "formula": "c*sin(z)",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 161.0,
+    "coldAfter": 569.0,
+    "before": 56.0,
+    "after": 42.0
+   },
+   {
+    "mode": "period",
+    "formula": "c*sin(z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 53.0,
+    "coldAfter": 50.0,
+    "before": 30.0,
+    "after": 27.0
+   },
+   {
+    "mode": "period",
+    "formula": "c*sin(z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 65.0,
+    "coldAfter": 338.0,
+    "before": 35.0,
+    "after": 16.0
+   },
+   {
+    "mode": "period",
+    "formula": "c*sin(z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 64.0,
+    "coldAfter": 55.0,
+    "before": 36.0,
+    "after": 28.0
+   },
+   {
+    "mode": "period",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 206.0,
+    "coldAfter": 747.0,
+    "before": 102.0,
+    "after": 78.0
+   },
+   {
+    "mode": "period",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 54.0,
+    "coldAfter": 57.0,
+    "before": 31.0,
+    "after": 33.0
+   },
+   {
+    "mode": "period",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 74.0,
+    "coldAfter": 502.0,
+    "before": 32.0,
+    "after": 29.0
+   },
+   {
+    "mode": "period",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 70.0,
+    "coldAfter": 74.0,
+    "before": 39.0,
+    "after": 32.0
+   },
+   {
+    "mode": "period",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 83.0,
+    "coldAfter": 646.0,
+    "before": 24.0,
+    "after": 20.0
+   },
+   {
+    "mode": "period",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 72.0,
+    "coldAfter": 71.0,
+    "before": 37.0,
+    "after": 34.0
+   },
+   {
+    "mode": "period",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 101.0,
+    "coldAfter": 455.0,
+    "before": 40.0,
+    "after": 36.0
+   },
+   {
+    "mode": "period",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 91.0,
+    "coldAfter": 93.0,
+    "before": 47.0,
+    "after": 59.0
+   },
+   {
+    "mode": "period",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 156.0,
+    "coldAfter": 608.0,
+    "before": 52.0,
+    "after": 41.0
+   },
+   {
+    "mode": "period",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 40.0,
+    "coldAfter": 41.0,
+    "before": 14.0,
+    "after": 13.0
+   },
+   {
+    "mode": "period",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 366.0,
+    "coldAfter": 343.0,
+    "before": 12.0,
+    "after": 8.0
+   },
+   {
+    "mode": "period",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 52.0,
+    "coldAfter": 47.0,
+    "before": 17.0,
+    "after": 15.0
+   },
+   {
+    "mode": "period",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 350.0,
+    "coldAfter": 466.0,
+    "before": 28.0,
+    "after": 24.0
+   },
+   {
+    "mode": "period",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 329.0,
+    "coldAfter": 54.0,
+    "before": 13.0,
+    "after": 23.0
+   },
+   {
+    "mode": "period",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 42.0,
+    "coldAfter": 66.0,
+    "before": 22.0,
+    "after": 15.0
+   },
+   {
+    "mode": "period",
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 53.0,
+    "coldAfter": 41.0,
+    "before": 16.0,
+    "after": 22.0
+   }
+  ],
+  "TIA": [
+   {
+    "mode": "tia",
+    "formula": "Mandelbrot",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 90.0,
+    "coldAfter": 272.0,
+    "before": 44.0,
+    "after": 29.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Mandelbrot",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 88.0,
+    "coldAfter": 88.0,
+    "before": 47.0,
+    "after": 50.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Mandelbrot",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 83.0,
+    "coldAfter": 74.0,
+    "before": 43.0,
+    "after": 34.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Mandelbrot",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 88.0,
+    "coldAfter": 126.0,
+    "before": 49.0,
+    "after": 71.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Burning Ship",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 73.0,
+    "coldAfter": 223.0,
+    "before": 31.0,
+    "after": 34.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Burning Ship",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 126.0,
+    "coldAfter": 83.0,
+    "before": 62.0,
+    "after": 55.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Burning Ship",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 103.0,
+    "coldAfter": 287.0,
+    "before": 58.0,
+    "after": 57.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Burning Ship",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 106.0,
+    "coldAfter": 122.0,
+    "before": 75.0,
+    "after": 81.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Sine",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 77.0,
+    "coldAfter": 135.0,
+    "before": 44.0,
+    "after": 45.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Sine",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 101.0,
+    "coldAfter": 103.0,
+    "before": 72.0,
+    "after": 71.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Sine",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 154.0,
+    "coldAfter": 306.0,
+    "before": 115.0,
+    "after": 79.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Tangent",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 150.0,
+    "coldAfter": 136.0,
+    "before": 109.0,
+    "after": 102.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Tangent",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 270.0,
+    "coldAfter": 237.0,
+    "before": 229.0,
+    "after": 198.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Tangent",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 358.0,
+    "coldAfter": 221.0,
+    "before": 301.0,
+    "after": 155.0
+   },
+   {
+    "mode": "tia",
+    "formula": "tanh square",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 441.0,
+    "coldAfter": 149.0,
+    "before": 113.0,
+    "after": 105.0
+   },
+   {
+    "mode": "tia",
+    "formula": "tanh square",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 175.0,
+    "coldAfter": 158.0,
+    "before": 134.0,
+    "after": 133.0
+   },
+   {
+    "mode": "tia",
+    "formula": "tanh square",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 789.0,
+    "coldAfter": 435.0,
+    "before": 458.0,
+    "after": 383.0
+   },
+   {
+    "mode": "tia",
+    "formula": "argument drift",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 261.0,
+    "coldAfter": 478.0,
+    "before": 41.0,
+    "after": 40.0
+   },
+   {
+    "mode": "tia",
+    "formula": "argument drift",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 109.0,
+    "coldAfter": 104.0,
+    "before": 63.0,
+    "after": 62.0
+   },
+   {
+    "mode": "tia",
+    "formula": "argument drift",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 111.0,
+    "coldAfter": 309.0,
+    "before": 65.0,
+    "after": 63.0
+   },
+   {
+    "mode": "tia",
+    "formula": "mod lattice",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 295.0,
+    "coldAfter": 454.0,
+    "before": 44.0,
+    "after": 33.0
+   },
+   {
+    "mode": "tia",
+    "formula": "mod lattice",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 60.0,
+    "coldAfter": 58.0,
+    "before": 31.0,
+    "after": 32.0
+   },
+   {
+    "mode": "tia",
+    "formula": "mod lattice",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 281.0,
+    "coldAfter": 262.0,
+    "before": 29.0,
+    "after": 31.0
+   },
+   {
+    "mode": "tia",
+    "formula": "mod lattice",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 71.0,
+    "coldAfter": 63.0,
+    "before": 31.0,
+    "after": 36.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 367.0,
+    "coldAfter": 68.0,
+    "before": 205.0,
+    "after": 33.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 1007.0,
+    "coldAfter": 67.0,
+    "before": 902.0,
+    "after": 34.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": null,
+    "coldAfter": 81.0,
+    "before": null,
+    "after": 38.0
+   },
+   {
+    "mode": "tia",
+    "formula": "Newton · Cube Roots of Unity",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": null,
+    "coldAfter": 70.0,
+    "before": null,
+    "after": 37.0
+   },
+   {
+    "mode": "tia",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 161.0,
+    "coldAfter": 377.0,
+    "before": 100.0,
+    "after": 88.0
+   },
+   {
+    "mode": "tia",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 146.0,
+    "coldAfter": 124.0,
+    "before": 105.0,
+    "after": 93.0
+   },
+   {
+    "mode": "tia",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 189.0,
+    "coldAfter": 381.0,
+    "before": 145.0,
+    "after": 72.0
+   },
+   {
+    "mode": "tia",
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 164.0,
+    "coldAfter": 123.0,
+    "before": 123.0,
+    "after": 78.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^3 + c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 106.0,
+    "coldAfter": 245.0,
+    "before": 32.0,
+    "after": 42.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^3 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 60.0,
+    "coldAfter": 64.0,
+    "before": 36.0,
+    "after": 35.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^3 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 82.0,
+    "coldAfter": 247.0,
+    "before": 32.0,
+    "after": 30.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^3 + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 81.0,
+    "coldAfter": 81.0,
+    "before": 37.0,
+    "after": 35.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^2.5 + c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 99.0,
+    "coldAfter": 89.0,
+    "before": 41.0,
+    "after": 61.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^2.5 + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 207.0,
+    "coldAfter": 213.0,
+    "before": 122.0,
+    "after": 124.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 421.0,
+    "coldAfter": 223.0,
+    "before": 281.0,
+    "after": 181.0
+   },
+   {
+    "mode": "tia",
+    "formula": "c*sin(z)",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 79.0,
+    "coldAfter": 265.0,
+    "before": 39.0,
+    "after": 38.0
+   },
+   {
+    "mode": "tia",
+    "formula": "c*sin(z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 95.0,
+    "coldAfter": 261.0,
+    "before": 54.0,
+    "after": 40.0
+   },
+   {
+    "mode": "tia",
+    "formula": "c*sin(z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 98.0,
+    "coldAfter": 285.0,
+    "before": 57.0,
+    "after": 47.0
+   },
+   {
+    "mode": "tia",
+    "formula": "c*sin(z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 99.0,
+    "coldAfter": 89.0,
+    "before": 53.0,
+    "after": 50.0
+   },
+   {
+    "mode": "tia",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 95.0,
+    "coldAfter": 353.0,
+    "before": 59.0,
+    "after": 36.0
+   },
+   {
+    "mode": "tia",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 145.0,
+    "coldAfter": 104.0,
+    "before": 62.0,
+    "after": 70.0
+   },
+   {
+    "mode": "tia",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 102.0,
+    "coldAfter": 380.0,
+    "before": 54.0,
+    "after": 56.0
+   },
+   {
+    "mode": "tia",
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 89.0,
+    "coldAfter": 114.0,
+    "before": 58.0,
+    "after": 67.0
+   },
+   {
+    "mode": "tia",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 330.0,
+    "coldAfter": 276.0,
+    "before": 30.0,
+    "after": 35.0
+   },
+   {
+    "mode": "tia",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 71.0,
+    "coldAfter": 70.0,
+    "before": 32.0,
+    "after": 35.0
+   },
+   {
+    "mode": "tia",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 102.0,
+    "coldAfter": 327.0,
+    "before": 52.0,
+    "after": 47.0
+   },
+   {
+    "mode": "tia",
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 121.0,
+    "coldAfter": 155.0,
+    "before": 78.0,
+    "after": 83.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e0",
+    "maxIter": 1000,
+    "coldBefore": 307.0,
+    "coldAfter": 277.0,
+    "before": 30.0,
+    "after": 33.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e7",
+    "maxIter": 750,
+    "coldBefore": 71.0,
+    "coldAfter": 70.0,
+    "before": 36.0,
+    "after": 36.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e13",
+    "maxIter": 1110,
+    "coldBefore": 327.0,
+    "coldAfter": 293.0,
+    "before": 28.0,
+    "after": 30.0
+   },
+   {
+    "mode": "tia",
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e30",
+    "maxIter": 2100,
+    "coldBefore": 71.0,
+    "coldAfter": 69.0,
+    "before": 32.0,
+    "after": 38.0
+   }
+  ]
+ },
+ "compile": [
+  {
+   "formula": "Mandelbrot",
+   "zoom": "1e13",
+   "before": 107,
+   "cubicOnly": 117,
+   "after": 108
+  },
+  {
+   "formula": "Tangent",
+   "zoom": "1e13",
+   "before": 129,
+   "cubicOnly": 137,
+   "after": 122
+  },
+  {
+   "formula": "Factorial",
+   "zoom": "1e7",
+   "before": 533,
+   "cubicOnly": 721,
+   "after": 516
+  },
+  {
+   "formula": "Factorial",
+   "zoom": "1e13",
+   "before": 543,
+   "cubicOnly": 790,
+   "after": 525
+  },
+  {
+   "formula": "Newton · Bessel Zeros",
+   "zoom": "1e7",
+   "before": 2937,
+   "cubicOnly": 4183,
+   "after": 1897
+  },
+  {
+   "formula": "Newton · Zeta Zeros",
+   "zoom": "1e7",
+   "before": 9584,
+   "cubicOnly": 14336,
+   "after": 6952
+  }
+ ],
+ "cli": [
+  {
+   "name": "mandelbrot",
+   "beforeMs": 5.7,
+   "afterMs": 5.7,
+   "gpuBeforeMs": 1.392251,
+   "gpuAfterMs": 1.400831,
+   "output": "match"
+  },
+  {
+   "name": "mandelbrot-direct",
+   "beforeMs": 2.9,
+   "afterMs": 2.8,
+   "gpuBeforeMs": 1.696021,
+   "gpuAfterMs": 1.677215,
+   "output": "match"
+  },
+  {
+   "name": "orbit-period",
+   "beforeMs": 16.9,
+   "afterMs": 17.4,
+   "gpuBeforeMs": 14.66426,
+   "gpuAfterMs": 14.939547,
+   "output": "match"
+  },
+  {
+   "name": "orbit-period-labels",
+   "beforeMs": 16.9,
+   "afterMs": 17.1,
+   "gpuBeforeMs": 14.041786,
+   "gpuAfterMs": 14.288158,
+   "output": "match"
+  },
+  {
+   "name": "orbit-period-supersampled",
+   "beforeMs": 97.2,
+   "afterMs": 97.2,
+   "gpuBeforeMs": 91.167862,
+   "gpuAfterMs": 91.245823,
+   "output": "match"
+  },
+  {
+   "name": "julia-period-labels",
+   "beforeMs": 3.8,
+   "afterMs": 3.9,
+   "gpuBeforeMs": 1.479811,
+   "gpuAfterMs": 1.457394,
+   "output": "match"
+  },
+  {
+   "name": "julia-period-supersampled",
+   "beforeMs": 10.9,
+   "afterMs": 7.8,
+   "gpuBeforeMs": 7.444929,
+   "gpuAfterMs": 5.018132,
+   "output": "match"
+  },
+  {
+   "name": "julia-period-complex-c",
+   "beforeMs": 72.4,
+   "afterMs": 15.4,
+   "gpuBeforeMs": 10.038264,
+   "gpuAfterMs": 11.050289,
+   "output": "match"
+  },
+  {
+   "name": "julia-custom-period-labels",
+   "beforeMs": 4.2,
+   "afterMs": 5.1,
+   "gpuBeforeMs": 2.109093,
+   "gpuAfterMs": 2.150009,
+   "output": "match"
+  },
+  {
+   "name": "burning-ship-period-labels",
+   "beforeMs": 39.3,
+   "afterMs": 13.1,
+   "gpuBeforeMs": 5.898577,
+   "gpuAfterMs": 7.210181,
+   "output": "mismatch"
+  },
+  {
+   "name": "burning-ship-period-supersampled",
+   "beforeMs": 87.4,
+   "afterMs": 43.6,
+   "gpuBeforeMs": 22.552864,
+   "gpuAfterMs": 23.624722,
+   "output": "mismatch"
+  },
+  {
+   "name": "tricorn-period-labels",
+   "beforeMs": 30.5,
+   "afterMs": 12.5,
+   "gpuBeforeMs": 3.524362,
+   "gpuAfterMs": 6.368737,
+   "output": "match"
+  },
+  {
+   "name": "custom-period-labels",
+   "beforeMs": 115.9,
+   "afterMs": 18.8,
+   "gpuBeforeMs": 12.865553,
+   "gpuAfterMs": 14.440695,
+   "output": "match"
+  },
+  {
+   "name": "cosine-period-labels",
+   "beforeMs": 184.4,
+   "afterMs": 41.4,
+   "gpuBeforeMs": 36.888229,
+   "gpuAfterMs": 36.063116,
+   "output": "match"
+  },
+  {
+   "name": "tangent-period-labels",
+   "beforeMs": 134.4,
+   "afterMs": 32.2,
+   "gpuBeforeMs": 29.847879,
+   "gpuAfterMs": 27.769159,
+   "output": "mismatch"
+  },
+  {
+   "name": "exponential-period-labels",
+   "beforeMs": 123.7,
+   "afterMs": 54.8,
+   "gpuBeforeMs": 27.598412,
+   "gpuAfterMs": 30.247788,
+   "output": "mismatch"
+  },
+  {
+   "name": "newton-period-labels",
+   "beforeMs": 34.5,
+   "afterMs": 6.5,
+   "gpuBeforeMs": 0.267413,
+   "gpuAfterMs": 3.788318,
+   "output": "match"
+  },
+  {
+   "name": "julia",
+   "beforeMs": 2.8,
+   "afterMs": 2.8,
+   "gpuBeforeMs": 1.34523,
+   "gpuAfterMs": 1.346479,
+   "output": "match"
+  },
+  {
+   "name": "burning-ship",
+   "beforeMs": 2.4,
+   "afterMs": 2.4,
+   "gpuBeforeMs": 1.094941,
+   "gpuAfterMs": 1.086401,
+   "output": "match"
+  },
+  {
+   "name": "custom",
+   "beforeMs": 2.7,
+   "afterMs": 3.4,
+   "gpuBeforeMs": 1.473185,
+   "gpuAfterMs": 1.84818,
+   "output": "match"
+  },
+  {
+   "name": "newton",
+   "beforeMs": 3.1,
+   "afterMs": 2.8,
+   "gpuBeforeMs": 0.711531,
+   "gpuAfterMs": 0.712323,
+   "output": "match"
+  },
+  {
+   "name": "newton-orbit-trap",
+   "beforeMs": 1.2,
+   "afterMs": 1.2,
+   "gpuBeforeMs": 0.378744,
+   "gpuAfterMs": 0.378952,
+   "output": "match"
+  },
+  {
+   "name": "newton-buddhabrot",
+   "beforeMs": 2.3,
+   "afterMs": 2.3,
+   "gpuBeforeMs": 0.352912,
+   "gpuAfterMs": 0.410827,
+   "output": "match"
+  },
+  {
+   "name": "rotate-quarter",
+   "beforeMs": 2.3,
+   "afterMs": 2.8,
+   "gpuBeforeMs": 0.946861,
+   "gpuAfterMs": 1.090317,
+   "output": "match"
+  },
+  {
+   "name": "rotate-variable",
+   "beforeMs": 2.4,
+   "afterMs": 2.6,
+   "gpuBeforeMs": 1.214981,
+   "gpuAfterMs": 1.32373,
+   "output": "match"
+  },
+  {
+   "name": "orbit-trap",
+   "beforeMs": 1.2,
+   "afterMs": 1.3,
+   "gpuBeforeMs": 0.563491,
+   "gpuAfterMs": 0.565742,
+   "output": "match"
+  },
+  {
+   "name": "tia-certified-shallow",
+   "beforeMs": 72.3,
+   "afterMs": 78.6,
+   "gpuBeforeMs": 10.200595,
+   "gpuAfterMs": 13.47842,
+   "output": "match"
+  },
+  {
+   "name": "orbit-trap-bitmap",
+   "beforeMs": 5.4,
+   "afterMs": 5.4,
+   "gpuBeforeMs": 4.849509,
+   "gpuAfterMs": 4.767177,
+   "output": "match"
+  },
+  {
+   "name": "buddhabrot",
+   "beforeMs": 1.8,
+   "afterMs": 1.9,
+   "gpuBeforeMs": 0.381035,
+   "gpuAfterMs": 0.370995,
+   "output": "match"
+  },
+  {
+   "name": "anti-buddhabrot",
+   "beforeMs": 2.5,
+   "afterMs": 2.1,
+   "gpuBeforeMs": 0.824362,
+   "gpuAfterMs": 0.535534,
+   "output": "match"
+  },
+  {
+   "name": "julia-buddhabrot",
+   "beforeMs": 1.5,
+   "afterMs": 1.6,
+   "gpuBeforeMs": 0.213538,
+   "gpuAfterMs": 0.337245,
+   "output": "match"
+  },
+  {
+   "name": "rotate-buddhabrot",
+   "beforeMs": 2,
+   "afterMs": 2,
+   "gpuBeforeMs": 0.369119,
+   "gpuAfterMs": 0.382743,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-sine-no-bla",
+   "beforeMs": 0.6,
+   "afterMs": 0.6,
+   "gpuBeforeMs": 0.016415,
+   "gpuAfterMs": 0.018498,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-sine",
+   "beforeMs": 0.5,
+   "afterMs": 0.5,
+   "gpuBeforeMs": 0.016206,
+   "gpuAfterMs": 0.01854,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-sine-long",
+   "beforeMs": 1.3,
+   "afterMs": 1.3,
+   "gpuBeforeMs": 0.085495,
+   "gpuAfterMs": 0.112994,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-tricorn",
+   "beforeMs": 0.6,
+   "afterMs": 0.7,
+   "gpuBeforeMs": 0.016667,
+   "gpuAfterMs": 0.018624,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-tail-escape",
+   "beforeMs": 2.2,
+   "afterMs": 2.4,
+   "gpuBeforeMs": 1.448831,
+   "gpuAfterMs": 1.592161,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-tail-normal-exp",
+   "beforeMs": 2.6,
+   "afterMs": 1.3,
+   "gpuBeforeMs": 1.315854,
+   "gpuAfterMs": 0.610772,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-tail-mixed",
+   "beforeMs": 2.7,
+   "afterMs": 1.3,
+   "gpuBeforeMs": 1.31523,
+   "gpuAfterMs": 0.68399,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-tail-extreme",
+   "beforeMs": 1.2,
+   "afterMs": 0.4,
+   "gpuBeforeMs": 0.234538,
+   "gpuAfterMs": 0.041417,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-tail-control",
+   "beforeMs": 1.2,
+   "afterMs": 1.3,
+   "gpuBeforeMs": 0.084666,
+   "gpuAfterMs": 0.111998,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-history-control",
+   "beforeMs": 0.4,
+   "afterMs": 0.5,
+   "gpuBeforeMs": 0.016416,
+   "gpuAfterMs": 0.019459,
+   "output": "match"
+  },
+  {
+   "name": "deep-ad-branch-control",
+   "beforeMs": 0.6,
+   "afterMs": 0.6,
+   "gpuBeforeMs": 0.149539,
+   "gpuAfterMs": 0.159165,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-sine",
+   "beforeMs": 0.5,
+   "afterMs": 0.5,
+   "gpuBeforeMs": 0.016834,
+   "gpuAfterMs": 0.01875,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-sine-extreme",
+   "beforeMs": 0.4,
+   "afterMs": 0.4,
+   "gpuBeforeMs": 0.01625,
+   "gpuAfterMs": 0.018667,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-exponential",
+   "beforeMs": 0.6,
+   "afterMs": 0.6,
+   "gpuBeforeMs": 0.01675,
+   "gpuAfterMs": 0.019041,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-tangent",
+   "beforeMs": 0.5,
+   "afterMs": 0.5,
+   "gpuBeforeMs": 0.016083,
+   "gpuAfterMs": 0.018958,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-zeta",
+   "beforeMs": 1.6,
+   "afterMs": 1.6,
+   "gpuBeforeMs": 0.909528,
+   "gpuAfterMs": 0.935861,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-history",
+   "beforeMs": 0.7,
+   "afterMs": 0.7,
+   "gpuBeforeMs": 0.040082,
+   "gpuAfterMs": 0.040957,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-branch",
+   "beforeMs": 0.7,
+   "afterMs": 0.7,
+   "gpuBeforeMs": 0.167331,
+   "gpuAfterMs": 0.17608,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-fold",
+   "beforeMs": 0.6,
+   "afterMs": 0.6,
+   "gpuBeforeMs": 0.01725,
+   "gpuAfterMs": 0.019,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-magnitude-cold",
+   "beforeMs": 11.2,
+   "afterMs": 18.9,
+   "gpuBeforeMs": 0.062208,
+   "gpuAfterMs": 0.163081,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-sqrt-julia-cold",
+   "beforeMs": 20.6,
+   "afterMs": 5.8,
+   "gpuBeforeMs": 0.016666,
+   "gpuAfterMs": 0.153039,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-zeta-precision",
+   "beforeMs": 37.3,
+   "afterMs": 37.8,
+   "gpuBeforeMs": 0.285662,
+   "gpuAfterMs": 0.671948,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-zeta-julia-precision",
+   "beforeMs": 39.2,
+   "afterMs": 39.9,
+   "gpuBeforeMs": 0.274038,
+   "gpuAfterMs": 0.652783,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-gamma-precision",
+   "beforeMs": 8.1,
+   "afterMs": 8.1,
+   "gpuBeforeMs": 0.072206,
+   "gpuAfterMs": 0.144748,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-mandelbrot-control",
+   "beforeMs": 0.6,
+   "afterMs": 0.5,
+   "gpuBeforeMs": 0.016542,
+   "gpuAfterMs": 0.019167,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-mandelbrot-control",
+   "beforeMs": 0.4,
+   "afterMs": 0.4,
+   "gpuBeforeMs": 0.008708,
+   "gpuAfterMs": 0.010083,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-direct-history",
+   "beforeMs": 58.4,
+   "afterMs": 58.6,
+   "gpuBeforeMs": null,
+   "gpuAfterMs": null,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-direct-branch",
+   "beforeMs": 18.2,
+   "afterMs": 18.3,
+   "gpuBeforeMs": null,
+   "gpuAfterMs": null,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-direct-sine",
+   "beforeMs": 150.2,
+   "afterMs": 150.2,
+   "gpuBeforeMs": null,
+   "gpuAfterMs": null,
+   "output": "match"
+  },
+  {
+   "name": "deep-fold-precision-edge-a",
+   "beforeMs": 8.9,
+   "afterMs": 4.9,
+   "gpuBeforeMs": 6.876104,
+   "gpuAfterMs": 3.646278,
+   "output": "mismatch"
+  },
+  {
+   "name": "deep-fold-precision-edge-b",
+   "beforeMs": 10,
+   "afterMs": 5.4,
+   "gpuBeforeMs": 7.738131,
+   "gpuAfterMs": 4.055729,
+   "output": "mismatch"
+  },
+  {
+   "name": "deep-fold-precision-edge-a-mandelbrot",
+   "beforeMs": 2.1,
+   "afterMs": 1.5,
+   "gpuBeforeMs": 0.309995,
+   "gpuAfterMs": 0.314954,
+   "output": "match"
+  },
+  {
+   "name": "deep-fold-precision-edge-b-mandelbrot",
+   "beforeMs": 2,
+   "afterMs": 1.4,
+   "gpuBeforeMs": 0.339995,
+   "gpuAfterMs": 0.346078,
+   "output": "match"
+  },
+  {
+   "name": "deep-fold-imag",
+   "beforeMs": 2.8,
+   "afterMs": 2.6,
+   "gpuBeforeMs": 1.398812,
+   "gpuAfterMs": 1.26044,
+   "output": "match"
+  },
+  {
+   "name": "deep-fold-inside",
+   "beforeMs": 2.1,
+   "afterMs": 2,
+   "gpuBeforeMs": 1.146232,
+   "gpuAfterMs": 1.142232,
+   "output": "match"
+  },
+  {
+   "name": "deep-fold-permalink",
+   "beforeMs": 6.4,
+   "afterMs": 3.3,
+   "gpuBeforeMs": 5.376001,
+   "gpuAfterMs": 2.155677,
+   "output": "mismatch"
+  },
+  {
+   "name": "extreme-fold-permalink",
+   "beforeMs": 9.1,
+   "afterMs": 5.6,
+   "gpuBeforeMs": 7.983378,
+   "gpuAfterMs": 4.205061,
+   "output": "mismatch"
+  },
+  {
+   "name": "extreme-fold-permalink-mandelbrot",
+   "beforeMs": 1.2,
+   "afterMs": 1.2,
+   "gpuBeforeMs": 0.285038,
+   "gpuAfterMs": 0.305954,
+   "output": "match"
+  },
+  {
+   "name": "deep-fold-permalink-mandelbrot",
+   "beforeMs": 1.1,
+   "afterMs": 1.2,
+   "gpuBeforeMs": 0.265912,
+   "gpuAfterMs": 0.271037,
+   "output": "match"
+  },
+  {
+   "name": "deep-burning-ship",
+   "beforeMs": 1.2,
+   "afterMs": 0.9,
+   "gpuBeforeMs": 0.356744,
+   "gpuAfterMs": 0.273454,
+   "output": "mismatch"
+  },
+  {
+   "name": "deep-tricorn",
+   "beforeMs": 1.1,
+   "afterMs": 1,
+   "gpuBeforeMs": 0.478702,
+   "gpuAfterMs": 0.279495,
+   "output": "match"
+  },
+  {
+   "name": "deep-sine",
+   "beforeMs": 0.6,
+   "afterMs": 0.7,
+   "gpuBeforeMs": 0.016875,
+   "gpuAfterMs": 0.01925,
+   "output": "match"
+  },
+  {
+   "name": "deep-smooth-ss",
+   "beforeMs": 1.4,
+   "afterMs": 1.1,
+   "gpuBeforeMs": 0.858695,
+   "gpuAfterMs": 0.592741,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-mandel-6",
+   "beforeMs": 9.2,
+   "afterMs": 9.8,
+   "gpuBeforeMs": 6.937369,
+   "gpuAfterMs": 7.016,
+   "output": "match"
+  },
+  {
+   "name": "boundary-mandel-50",
+   "beforeMs": 20.4,
+   "afterMs": 22.8,
+   "gpuBeforeMs": 14.038946,
+   "gpuAfterMs": 11.785974,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-cubic-6",
+   "beforeMs": 23.1,
+   "afterMs": 18.9,
+   "gpuBeforeMs": 15.707343,
+   "gpuAfterMs": 4.575972,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-cubic-15",
+   "beforeMs": 8.5,
+   "afterMs": 7,
+   "gpuBeforeMs": 4.966383,
+   "gpuAfterMs": 3.063703,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-ship-15",
+   "beforeMs": 12,
+   "afterMs": 10.8,
+   "gpuBeforeMs": 9.475897,
+   "gpuAfterMs": 7.280264,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-cosine-15",
+   "beforeMs": 15.5,
+   "afterMs": 11.8,
+   "gpuBeforeMs": 7.301431,
+   "gpuAfterMs": 2.136551,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-tangent-15",
+   "beforeMs": 52.5,
+   "afterMs": 33.8,
+   "gpuBeforeMs": 30.309329,
+   "gpuAfterMs": 8.075876,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-sinh2-15",
+   "beforeMs": 14.8,
+   "afterMs": 10.6,
+   "gpuBeforeMs": 7.758257,
+   "gpuAfterMs": 1.689225,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-quartic-50",
+   "beforeMs": 33.8,
+   "afterMs": 33.6,
+   "gpuBeforeMs": 7.840381,
+   "gpuAfterMs": 6.98931,
+   "output": "match"
+  },
+  {
+   "name": "boundary-power-13",
+   "beforeMs": 83.8,
+   "afterMs": 57.4,
+   "gpuBeforeMs": 50.057069,
+   "gpuAfterMs": 47.582232,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-logarithm-13",
+   "beforeMs": 13,
+   "afterMs": 15.7,
+   "gpuBeforeMs": 10.52359,
+   "gpuAfterMs": 10.375634,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-newton-13",
+   "beforeMs": 10,
+   "afterMs": 8.3,
+   "gpuBeforeMs": 0.91207,
+   "gpuAfterMs": 1.033942,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-bessel-13",
+   "beforeMs": 312.9,
+   "afterMs": 137.2,
+   "gpuBeforeMs": 122.541589,
+   "gpuAfterMs": 106.989743,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-cubic-6-period",
+   "beforeMs": 27.7,
+   "afterMs": 26,
+   "gpuBeforeMs": 17.816061,
+   "gpuAfterMs": 7.402095,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-cosine-15-period",
+   "beforeMs": 31.8,
+   "afterMs": 12.6,
+   "gpuBeforeMs": 23.079523,
+   "gpuAfterMs": 2.341465,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-cubic-15-trap",
+   "beforeMs": 7.3,
+   "afterMs": 7.6,
+   "gpuBeforeMs": 3.960065,
+   "gpuAfterMs": 2.385714,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-mandel-15-trap",
+   "beforeMs": 9.3,
+   "afterMs": 8.6,
+   "gpuBeforeMs": 6.080741,
+   "gpuAfterMs": 2.772667,
+   "output": "mismatch"
+  }
+ ]
+}

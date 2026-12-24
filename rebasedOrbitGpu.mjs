@@ -1,7 +1,6 @@
 // Orbit Trap と Orbit Period を、通常配色と同じ再基準化カーネルで最後まで GPU 上で求める。
 // 全反復の点を読み戻さず、画素ごとに集計した値だけを転送する。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
@@ -10,13 +9,15 @@ import { ORBIT_PERIOD_CPU_PIXEL, orbitPeriodLimit } from './orbitPeriod.mjs'
 import { canRenderOrbitPeriodWebGPU, refineOnCpu } from './orbitPeriodWebGPU.mjs'
 import { hexColorToRgb, orbitPeriodRgb } from './palette.js'
 import { UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
-import { canRebase, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchSamples, rebasedShader, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
+import { dispatchSamples, MAX_DISPATCH_SAMPLES, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
 // 残った標本を CPU の固定小数点で補う上限。反復数との積で決める。
 const REPAIR_ITERATIONS = 2 ** 20
 const MAX_REFERENCES = 32
+// 組の精度で求め直す画素の上限。演算数の見積もりで、通常の投入の約 1/8 に抑える。
+const EXACT_OPERATIONS = 4e11
 
 const trapPixel = (image) => `
 ${image ? `
@@ -89,29 +90,32 @@ const entryPoint = `
 @group(0) @binding(1) var<storage,read_write> results:array<u32>;
 @group(0) @binding(2) var<storage,read> params:array<f32>;
 @group(0) @binding(3) var<storage,read> retry:array<u32>;
+${tiledPixel}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id:vec3u){
-  if(id.x>=u32(params[0])){return;}
-  var index=id.x;
-  if(params[31]>0.0){index=retry[id.x];}
-  pixel(id.x,index,u32(params[1])*u32(params[1]));
+  let listed=params[31]>0.0;
+  let thread=select(tiledPixel(id.x,u32(params[2])),id.x,listed);
+  if(thread>=u32(params[0])){return;}
+  var index=thread;
+  if(listed){index=retry[thread];}
+  pixel(thread,index,u32(params[1])*u32(params[1]));
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, hasTable, trap, period, image) {
+async function pipelineFor(device, deep, { bases, cubic }, trap, period, image, exact) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
-  const key = JSON.stringify([deep.task.iterationFunction, hasTable, trap ? trapShaderKey(trap) : period, image])
+  const key = JSON.stringify([deep.task.iterationFunction, !!bases.length, cubic, trap ? trapShaderKey(trap) : period, image, exact])
   let pipeline = cache.get(key)
   cache.delete(key)
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable, trap, period, extra: trap ? trapParameters(trap).length : 0 }) +
+    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, trap, period, exact }) +
       (trap ? trapPixel(image) : periodPixel) + entryPoint
     pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
     })
-    if (cache.size >= 4) cache.delete(cache.keys().next().value)
+    if (cache.size >= 6) cache.delete(cache.keys().next().value)
   }
   cache.set(key, pipeline)
   return pipeline
@@ -125,36 +129,8 @@ export function canClassifyPeriod(view) {
   const julia = view.fractalType === 'julia' || view.fractalType === 'julia-custom'
   if (!julia && getQuadraticOrbitVariant(formula) === 'mandelbrot' && canRenderOrbitPeriodWebGPU({ max_iter: view.maxIter, ...view })) return false
   const program = deltaProgram(formula)
-  return !!program && canRebase(program, formula) && view.requiredPrecision <= MAX_DELTA_BITS &&
-    (view.max_iter ?? view.maxIter) <= 100000 && (view.escapeRadius ?? 4) > 0 &&
-    // 収束式の通常倍率は、既存の判定で足りる。
-    (!program.converge || view.requiredPrecision > 30)
-}
-
-// 収束した画素に周期はない。収束式は通常配色と同じ描画で全画素の収束を調べ、残った画素だけを CPU で判定する。
-export async function renderConvergedPeriod(device, task, stopped, borrowWorker, onProgress) {
-  const { w, h } = task, samples = task.supersampling || 1
-  // 標本ごとに判定が分かれる画素は、色の平均が必要になる。
-  if (samples > 1) return null
-  const frame = await renderCustomDeepGpu(device, { ...task, periodRotation: null, trapSpec: null, readEscapeZ: true }, stopped, onProgress)
-  if (stopped() || !frame?.values) return null
-  const rgba = new Uint8ClampedArray(w * h * 4), packed = new Uint32Array(rgba.buffer)
-  const [r, g, b] = orbitPeriodRgb(0, task.periodRotation, task.periodStyle)
-  const color = (r | (g << 8) | (b << 16) | 0xff000000) >>> 0
-  const marks = new Uint32Array(h)
-  let missing = 0
-  for (let i = 0; i < packed.length; i++) {
-    if (frame.values[i] >= 4) packed[i] = color
-    else {
-      packed[i] = ORBIT_PERIOD_CPU_PIXEL << 24
-      marks[Math.floor(i / w)]++
-      missing++
-    }
-  }
-  if (missing > w * h / 4) return null
-  const orbitPeriods = task.showPeriodLabels ? new Uint8Array(w * h) : null
-  if (missing && !(await refineOnCpu(task, rgba, orbitPeriods, marks, missing, stopped, borrowWorker, undefined, null, 8))) return null
-  return { rgba, orbitPeriods }
+  return !!program && canShareKernel(program, formula) && view.requiredPrecision <= MAX_DELTA_BITS &&
+    (view.max_iter ?? view.maxIter) <= 100000 && (view.escapeRadius ?? 4) > 0
 }
 
 export async function renderRebasedPeriod(device, task, stopped, borrowWorker, onProgress) {
@@ -171,7 +147,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   const samples = task.supersampling || 1, count = samples * samples
   const period = task.periodRotation != null ? orbitPeriodLimit(task.periodStyle, task.maxIter) : 0
   const bitmap = trap ? trapBitmap(trap) : null
-  if (!deep.rebasable || !deep.references[0] || deep.bailout === Infinity || (!period && (!trap || task.periodRotation != null)))
+  if (!deep.rebasable || !deep.references[0] || (deep.bailout === Infinity && !deep.program.converge) || (!period && (!trap || task.periodRotation != null)))
     return null
   // 画像が未設定の Bitmap は、標本の合成だけが特別な値になる。
   if (trap && isBitmapTrap(trap) && !bitmap) return null
@@ -182,14 +158,14 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     colors[12] = r * 65536 + g * 256 + b
   }
   const words = trap ? 2 : 1
-  const rows = Math.max(1, Math.min(h, Math.floor(Math.min(524288, dispatchSamples(deep)) / (w * count))))
+  const rows = Math.max(1, Math.min(h, Math.floor(Math.min(MAX_DISPATCH_SAMPLES, dispatchSamples(deep)) / (w * count))))
   if (w * rows > 64 * device.limits.maxComputeWorkgroupsPerDimension) return null
   const { allocate, finish } = borrowDeepGpuScratch(device)
   let completed = false
-  const prepare = async (reference) => {
+  const prepare = async (reference, exact = false) => {
     const data = prepareRebase(deep, reference, trap)
     if (!data || stopped()) return null
-    const pipeline = await pipelineFor(device, deep, data.bases.length > 0, trap, period, image)
+    const pipeline = await pipelineFor(device, deep, data, trap, period, image, exact)
     if (stopped()) return null
     return { pipeline, ...uploadRebased(device, allocate, deep, reference, data, colors) }
   }
@@ -226,7 +202,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
-      pass.dispatchWorkgroups(Math.ceil(size / 64))
+      pass.dispatchWorkgroups(indices ? Math.ceil(size / 64) : tiledGroups(w, size))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, size * words * 4)
       device.queue.submit([encoder.finish()])
@@ -279,13 +255,21 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
         if (!missing) break
         indices = indices.subarray(0, missing)
         // 参照の追加で未確定画素が減らなくなったら、残りは画素ごとに求める方が速い。
-        const stalled = period > 0 && used > 2 && missing > 0.8 * size
+        const stalled = period > 0 && used > 3 && missing > 0.8 * size
         size = missing
-        if (shallow || stalled || used >= MAX_REFERENCES || missing * count < 64) break
+        // まず同じ参照のまま、離れた後を組の精度で求め直す。以降の参照もこのカーネルで進める。
+        if (used === 1 && missing * count * repairCost(deep) > 2 && missing * count * task.maxIter * deep.program.ops.length <= EXACT_OPERATIONS) {
+          kernel = await prepare(deep.references[0], true)
+          if (stopped()) return null
+          if (!kernel) break
+          bind(kernel)
+          continue
+        }
+        if (shallow || stalled || used >= MAX_REFERENCES || missing * count * repairCost(deep) < 8) break
         const pixel = indices[Math.floor(missing / 2)], x = pixel % w, py = y + Math.floor(pixel / w)
         deep.addReference(x, py, true)
         const reference = deep.references.find((ref) => ref.x === x && ref.y === py)
-        kernel = !stopped() && reference && (await prepare(reference))
+        kernel = !stopped() && reference && (await prepare(reference, true))
         if (stopped()) return null
         if (!kernel) break
         bind(kernel)

@@ -12,7 +12,8 @@ const NEAR = 2 ** -13
 const POINT_NOISE = 2 ** -20
 
 // 返り値は 0 が脱出、1 が周期なし、p+1 が周期 p。色の表の添字と一致する。
-export const periodShader = (limit, held = false) => `
+// settles を外すと、縮小写像としての外挿をせず、最大反復まで進めて末尾の点だけで決める。
+export const periodShader = (limit, { held = false, settles = true } = {}) => `
 const PERIODS=${limit}u;
 const TAIL=${REPEATS * limit}u;
 // 参照の座標、参照の下位の桁と差分の和。二つの和は f64 に近い桁を持つ。
@@ -31,7 +32,7 @@ fn periodStart(z:vec2f){
   testWait=PERIODS;
   if(TAIL>u32(params[12])){tail[0]=vec4f(z,0.0,0.0);tailNoise=${POINT_NOISE};}
 }
-fn slopes(z:vec2f,c:vec2f)->mat2x2f{
+${settles ? `fn slopes(z:vec2f,c:vec2f)->mat2x2f{
   // 差分を極端に小さくすると、二次以上の項は丸めより小さくなる。
   let none=vec2f(0.0);
   ${held ? 'heldShift=0.0;' : ''}
@@ -175,14 +176,14 @@ fn settle(start:vec2f,c:vec2f,gap:vec2f,candidate:u32,first:u32,limit:u32)->u32{
     if(rough || excess<margin){return ${UNKNOWN_PERIOD}u;}
   }
   return 1u;
-}
+}` : ''}
 // 各反復の点を記録する。周期が確定した場合だけ 0 以外を返す。
 fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   if(n+TAIL>limit){
     tail[n+TAIL-limit-1u]=vec4f(high,low);
     if(plain){tailNoise=${POINT_NOISE};}
   }
-  let gap=z-anchor;
+  ${settles ? `let gap=z-anchor;
   let span=n-anchorAt;
   if(dot(gap,gap)<${NEAR * NEAR} && n>=nextTest){
     let found=settle(z,c,gap,span,n,limit);
@@ -196,7 +197,7 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   }else if(span>=PERIODS){
     anchor=z;
     anchorAt=n;
-  }
+  }` : ''}
   return 0u;
 }
 // 最後の ${REPEATS} 周を従来と同じ順に比べる。誤差の範囲で決まらない標本だけを残す。

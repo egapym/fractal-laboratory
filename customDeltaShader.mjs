@@ -93,7 +93,7 @@ const EXPENSIVE = new Set(['/', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'hypot', 'l
 export function parameterOnly({ ops, output }) {
   const fixed = [false, false, true, true]
   const inputs = ({ kind, a, b }) => {
-    if (kind === 'const') return []
+    if (['const', 'index', 'at', 'delay'].includes(kind)) return []
     if (kind === 'choose' || kind === 'merge') return [a, ...b]
     return ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr'].includes(kind) ? [a, b] : [a]
   }
@@ -140,9 +140,11 @@ export function deltaShader(
   const indices = new Set(ops.filter((o) => o.kind === 'at').map((o) => o.a))
   const length = 1 + Math.max(-1, ...ops.filter((o) => o.kind === 'delay').map((o) => o.a))
   // 指数を変更しても過去の差分は保存時の指数から復元する。全履歴の積み直しは不要。
-  const type = extended ? 'vec3f' : 'vec2f'
-  const stored = extended ? 'vec3f(d,exponent)' : 'd'
+  const type = extended || rebased ? 'vec3f' : 'vec2f'
+  const stored = extended || rebased ? 'vec3f(d,exponent)' : 'd'
   const read = (name, axis) =>
+    // 共通カーネルの指数は、差分が縮んだときに増えることもある。
+    rebased ? `${name}[${axis}]*power(i32(exponent-${name}.z))` :
     extended ? `${name}[${axis}]*exp2(clamp(exponent-${name}.z,-126.0,0.0))` : `${name}[${axis}]`
   const storage = [...indices].map((n) => `var<private> at${n}:${type};`)
   const save = [...indices].map((n) => `if(n==${n}u){at${n}=${stored};}`)
@@ -318,10 +320,14 @@ export function deltaShader(
     fn delta${suffix}(z:vec2f,c:vec2f,d:vec2f,dc:vec2f,scale:f32,inv:f32,n:u32,exponent:f32)->vec2f{
       let v0=z.x; let v1=z.y; let v2=c.x; let v3=c.y;
       let d0=d.x; let d1=d.y; let d2=dc.x; let d3=dc.y;
-      ${save.join('\n')}
+      ${rebased ? '' : save.join('\n')}
       ${lines.join('\n')}
       return vec2f(d${output[0]},d${output[1]});
     }`
+  // 高精度の中間値を使う反復でも残せるよう、共通カーネルでは保存を分ける。
+  const keep = rebased && save.length ? `
+    fn keepDelta(d:vec2f,exponent:f32,n:u32){${save.join('\n')}}` : ''
+  const fromPoint = ops.some(({ kind }) => ['index', 'at', 'delay'].includes(kind))
   const advance = `
     fn advance${suffix}(z:vec2f,c:vec2f)->vec2f{
       let v0=z.x;let v1=z.y;let v2=c.x;let v3=c.y;
@@ -332,7 +338,8 @@ export function deltaShader(
   return `
     ${storage.join('\n')}
     ${ops.some(({ kind }) => isRichKind(kind)) ? richFunctions : ''}
-    ${rebased ? advance : ''}
+    ${keep}
+    ${rebased && !fromPoint ? advance : ''}
     ${
       resume
         ? `
