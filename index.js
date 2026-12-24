@@ -1680,7 +1680,10 @@ class Mandelbrot {
     const periodRotation = this.paletteComponent.palette.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
     if ((periodRotation != null) !== (this._periodRotation != null) || this.paletteComponent.palette.trapSpec?.mode === 'tia') this._updatePrecision()
     this._periodRotation = periodRotation
-    this.canvasInteractionAt = canvasStatusRequestAt(this.zoom, canvasInteractionAt)
+    // Mandelbrot は深い倍率でも連続操作中の再描画があるため、最後の入力から表示を待つ。
+    this.canvasInteractionAt = this.fractalType === 'mandelbrot'
+      ? canvasInteractionAt
+      : canvasStatusRequestAt(this.zoom, canvasInteractionAt)
     this._skippedPixels = false
     this._periodStyleKey = JSON.stringify(this.paletteComponent.palette.periodStyle)
     this._showPeriodLabels = !!this.paletteComponent.palette.showPeriodLabels
