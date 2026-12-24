@@ -1857,7 +1857,7 @@ class JuliaRenderer {
 
   // 次の正確なフレームを待つ間にも、連続する微小なスクロールを同じ基準画像から表示する。
   // 完成画像が届くまで累積した変形を使い、最近傍の微小移動消失や逐次再サンプリングを避ける。
-  previewTransform(factor, tx, ty) {
+  previewTransform(factor, tx, ty, { drag = false } = {}) {
     const canvas = this.canvas
     if (!canvas.width || !canvas.height || !(factor > 0 && Number.isFinite(factor)) ||
       !Number.isFinite(tx) || !Number.isFinite(ty)) return
@@ -1886,15 +1886,26 @@ class JuliaRenderer {
 
     const ctx = canvas.getContext('2d')
     ctx.save()
-    // 縮小・パンで露出する領域にも元の画像を残し、黒画面を挟まない。
-    if (transform.tx > 0 || transform.ty > 0 ||
-      transform.tx + transform.scale * canvas.width < canvas.width ||
-      transform.ty + transform.scale * canvas.height < canvas.height) {
+    // メインCanvasと同様にGPUのドラッグは端画素を未計算領域へ引きずる。
+    // 累積基準画像はそのまま使い、ズーム/ピンチのプレビューには適用しない。
+    if (drag && (this._canUseOrbitTrapGpu() || this._canUseGpu())) {
       ctx.setTransform(1, 0, 0, 1, 0, 0)
-      ctx.drawImage(frame, 0, 0)
+      ctx.imageSmoothingEnabled = true
+      drawClampedCanvasTransform(transform.scale, transform.tx, transform.ty, frame, canvas, { keepPreviousFrame: true })
+      ctx.restore()
+      return
+    }
+    // CPUドラッグは露出領域を直前の表示のまま残す。
+    // 深いズームのメインCanvasと同様、ズームでは直前の表示を変形して未計算領域を引きずる。
+    // 既計算部分は累積基準画像から描き直し、微小スクロールの消失や再サンプリングの劣化を避ける。
+    ctx.imageSmoothingEnabled = true
+    if (!drag && (previous.scale !== 1 || previous.tx !== 0 || previous.ty !== 0) &&
+      (transform.tx > 0 || transform.ty > 0 ||
+      transform.tx + transform.scale * canvas.width < canvas.width ||
+      transform.ty + transform.scale * canvas.height < canvas.height)) {
+      drawCanvasTransformKeepingPreviousFrame(factor, tx, ty, canvas, canvas)
     }
     ctx.setTransform(transform.scale, 0, 0, transform.scale, transform.tx, transform.ty)
-    ctx.imageSmoothingEnabled = true
     ctx.drawImage(frame, 0, 0)
     ctx.restore()
   }
@@ -6769,7 +6780,8 @@ function copyCanvasToTempCanvas(sourceCanvas = canvasElement) {
   tempCtx.drawImage(sourceCanvas, 0, 0)
 }
 
-function drawClampedCanvasTransform(scale, tx, ty, sourceCanvas = tempCanvas, destinationCanvas = canvasElement) {
+function drawClampedCanvasTransform(scale, tx, ty, sourceCanvas = tempCanvas, destinationCanvas = canvasElement,
+  { keepPreviousFrame = false } = {}) {
   const width = destinationCanvas.width
   const height = destinationCanvas.height
   const ctx = destinationCanvas.getContext('2d')
@@ -6789,12 +6801,18 @@ function drawClampedCanvasTransform(scale, tx, ty, sourceCanvas = tempCanvas, de
 
   ctx.save()
   ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.clearRect(0, 0, width, height)
+  // Juliaでは小数座標の境界に透過隙間を作らないよう、直前の表示を下地に残す。
+  if (!keepPreviousFrame) ctx.clearRect(0, 0, width, height)
   ctx.setTransform(scale, 0, 0, scale, tx, ty)
   ctx.drawImage(sourceCanvas, 0, 0)
   ctx.restore()
 
   // 変形後の画像の外側だけを、直前フレームの対応する端色で引き延ばす。
+  // Juliaの露出帯もメインの最近傍方式と同じ端画素を使い、内部の滑らかな補間は維持する。
+  if (keepPreviousFrame) {
+    ctx.save()
+    ctx.imageSmoothingEnabled = false
+  }
   for (let row = 0; row < yBands.length; row++) {
     for (let column = 0; column < xBands.length; column++) {
       if (row === 1 && column === 1) continue
@@ -6811,6 +6829,7 @@ function drawClampedCanvasTransform(scale, tx, ty, sourceCanvas = tempCanvas, de
       ctx.drawImage(sourceCanvas, sx, sy, sw, sh, left, top, destinationWidth, destinationHeight)
     }
   }
+  if (keepPreviousFrame) ctx.restore()
 }
 
 function drawCanvasTransformKeepingPreviousFrame(
@@ -7173,7 +7192,7 @@ function _juliaDocMouseMove(evt) {
   renderer.center = [renderer.center[0].withScale(p).add(dxFx), renderer.center[1].withScale(p).add(dyFx)]
 
   // ホイールやピンチと同じ基準画像にパン変形も合成する。
-  renderer.previewTransform(1, dx, dy)
+  renderer.previewTransform(1, dx, dy, { drag: true })
 
   juliaDragStart = [x, y]
   _juliaPinDragged = true
@@ -9571,7 +9590,7 @@ function initListeners() {
 
           renderer.center = [renderer.center[0].withScale(p).add(dxFx), renderer.center[1].withScale(p).add(dyFx)]
 
-          renderer.previewTransform(1, dx, dy)
+          renderer.previewTransform(1, dx, dy, { drag: true })
 
           juliaDragStart = [x, y]
           _juliaPinDragged = true

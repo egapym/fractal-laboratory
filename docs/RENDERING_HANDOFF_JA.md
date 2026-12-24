@@ -68,12 +68,6 @@ Apple M5/Chrome 159.0.8154.113/Metal。1174×936の実UI、Canvas50%（377×440�
 
 前後測定・棄却案・実際の固定点値・各試行のRGBA SHA-256/補正件数：[記録](benchmarks/rendering-orbit-trap-tia-speed-2026-12-24.json)。
 
-### Julia Canvas の操作中プレビュー（同日の関連修正）
-
-Juliaのwheel（Ctrl付きトラックパッドピンチを含む）と二本指touchmoveは、座標更新後すぐ再計算を要求するだけで、メインCanvasのような既存画像の変形表示がなかった。TIAの描画待ちで目立つがGPUの精度・TIAの計算自体が原因ではない。JuliaRendererに基準画像と累積アフィン変形を保持し、wheel/pinch/dragを合成して同期的に描く。プレビューだけ線形補間を使い、縮小・パンの露出領域に基準画像を残す。CPU/GPUの実際のフレーム反映、配色変更、リサイズ、別の通常再描画で基準画像の変形を無効にする。描画要求・取消・進捗、最終RGBA、メインCanvasの操作処理は従来どおり。
-
-Apple M5/Chrome 159/Metalの実UI（377×440）で、通常Julia GPU、TIA CPU/GPU、3次TIA SS2 GPU、100万倍TIA JuliaのCPU/GPUを検証。微小wheel20回、通常wheel7回、Ctrl付きwheel5回、二本指touchmove4回、縮小5回の同期画像変化は旧0回→新すべての入力。マウスdragも3/3回追従。100万倍は中心1.3660254037844386+0i、c=-0.5+0i、256反復で固定点設定。その各完成画面と旧版、TIA GPU/CPUのRGBA SHA-256は一致。wheel座標アンカーの誤差は旧版と同じ（最大約3.05e-15表示ピクセル）。WebGPUの描画要求回数は新旧同一。既存の `test/test.html?suite=julia-toggle&case=preview` で読戻し保留中の即時変形、完成画像・旧ジョブの置換を検査する。1174/500pxのCPU・GPU、新旧TIA CLI（3対、壁時間82.6→81.9ms、深部8.3→8.6ms）も確認。物理タッチパッド・Safariの実操作は未検証（Chromeのwheel/ctrlKey/TouchEventによる再現）。
-
 ## 第 39 追試：Orbit Trap TIA の厳密な色認定 WebGPU（基準 `a14fb91`）
 
 - TIA は従来UIの `_canUseOrbitTrapGpu` がメイン/Juliaとも明示的に拒否していた。深部共通カーネルにもTIAの近似集計はあったが、GPUの代数式・float32の丸めと旧CPUの逐次計算は同じではない。GPU拒否だけの解除や色の差を許容する方式は不採用。CPUの定義（TIA用脱出判定 `|z|²>1e20`、初回・脱出点は集計しない、分母 `>1e-10` のときだけ加算して件数には数える、最後の二平均による補間、Float32格納と既存配色）を変更しない。

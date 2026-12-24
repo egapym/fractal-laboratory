@@ -50,8 +50,8 @@ async function checkJuliaNavigationPreview(doc, gpu, passed) {
     }
     const rect = canvas.getBoundingClientRect()
     const x = rect.left + rect.width * 0.47, y = rect.top + rect.height * 0.43
-    const wheel = (deltaY, ctrlKey = false) => canvas.dispatchEvent(new win.WheelEvent('wheel', {
-      bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY, ctrlKey,
+    const wheel = (deltaY, ctrlKey = false, clientX = x, clientY = y) => canvas.dispatchEvent(new win.WheelEvent('wheel', {
+      bubbles: true, cancelable: true, clientX, clientY, deltaY, ctrlKey,
     }))
     const touch = (type, points) => canvas.dispatchEvent(new win.TouchEvent(type, {
       bubbles: true, cancelable: true,
@@ -59,11 +59,20 @@ async function checkJuliaNavigationPreview(doc, gpu, passed) {
         identifier, target: canvas, clientX, clientY, pageX: clientX, pageY: clientY,
       })),
     }))
-    let dispatching = false, actualDraws = 0, lastDrawAt = 0, mapStarted = false, release
+    let dispatching = false, actualDraws = 0, lastDrawAt = 0, mapStarted = false, release, lastShift
+    let lastTransform, shiftedFrame, shiftedTransform, inspectWheel = false
+    const pixels = () => new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer)
     const originalDraw = ctx.drawImage, originalMap = win.GPUBuffer?.prototype.mapAsync
     const hold = new Promise(resolve => { release = resolve })
     ctx.drawImage = function (...args) {
+      if (dispatching && args.length === 3) {
+        const m = ctx.getTransform()
+        if (m.a === 1 && m.d === 1 && (m.e || m.f)) lastShift = [m.e, m.f]
+        lastTransform = [m.a, m.e, m.f]
+        if (inspectWheel && args[0] === canvas) shiftedTransform = lastTransform
+      }
       originalDraw.apply(this, args)
+      if (dispatching && inspectWheel && args[0] === canvas) shiftedFrame = pixels()
       if (!dispatching) {
         actualDraws++
         lastDrawAt = performance.now()
@@ -87,7 +96,74 @@ async function checkJuliaNavigationPreview(doc, gpu, passed) {
         throw new Error(mode + ': preview changed final drawing interpolation')
     }
     try {
+      // 未計算帯はGPUなら基準フレームの端色を延伸し、CPUなら直前表示を保持。
+      // 同じフレーム内の連続・逆方向ドラッグで、単に初期画像を塗り戻していないことを調べる。
+      const base = pixels()
+      const mouse = (type, clientX, clientY, buttons) => canvas.dispatchEvent(new win.MouseEvent(type, {
+        bubbles: true, cancelable: true, button: 0, buttons, clientX, clientY,
+      }))
+      let cx = x, cy = y
+      mouse('mousedown', cx, cy, 1)
+      for (const [dx, dy] of [[16, 0], [8, 0], [-5, 12], [-23, -18]]) {
+        const before = pixels()
+        cx += dx * rect.width / canvas.width
+        cy += dy * rect.height / canvas.height
+        lastShift = null
+        checkImmediate('drag', () => mouse('mousemove', cx, cy, 1))
+        if (!lastShift) throw new Error(mode + ': drag transform missing')
+        const [tx, ty] = lastShift, after = pixels()
+        let checked = 0
+        for (let yy = 0; yy < canvas.height; yy++) for (let xx = 0; xx < canvas.width; xx++) {
+          // 小数座標の補間境界1画素は除外し、完全に露出した領域を全件照合する。
+          const sx = xx - tx, sy = yy - ty
+          if (sx >= -1 && sx < canvas.width && sy >= -1 && sy < canvas.height) continue
+          if (Math.abs(sx - Math.floor(sx) - 0.5) < 0.01 || Math.abs(sy - Math.floor(sy) - 0.5) < 0.01) continue
+          const i = yy * canvas.width + xx
+          const edge = Math.max(0, Math.min(canvas.height - 1, Math.round(sy))) * canvas.width +
+            Math.max(0, Math.min(canvas.width - 1, Math.round(sx)))
+          if (after[i] !== (gpu ? base[edge] : before[i]))
+            throw new Error(mode + ': drag exposed area did not retain edge/previous pixels')
+          checked++
+        }
+        if (!checked) throw new Error(mode + ': drag exposed area missing')
+      }
+      mouse('mouseup', cx, cy, 0)
       checkImmediate('first trackpad wheel', () => wheel(-0.4))
+      // 縮小→拡大→別の中心で縮小しても、操作開始時の画像に巻き戻さない。
+      // メインCanvasの深いズーム同様、未計算帯は直前表示の変形を引き継ぐ。
+      let movedUnknown = 0, retainedOuter = 0
+      const outside = (xx, yy, [scale, tx, ty]) =>
+        xx + 1 < tx || xx > tx + scale * canvas.width + 1 ||
+        yy + 1 < ty || yy > ty + scale * canvas.height + 1
+      for (const [delta, ctrl, px, py] of [
+        [160, false, 0.47, 0.43], [160, false, 0.47, 0.43], [-100, false, 0.47, 0.43],
+        [80, false, 0.39, 0.57], [1.5, true, 0.55, 0.35], [-240, false, 0.55, 0.35],
+        [400, false, 0.5, 0.5], [-120, false, 0.5, 0.5],
+      ]) {
+        const before = pixels(), previous = lastTransform
+        shiftedFrame = shiftedTransform = null
+        inspectWheel = true
+        try {
+          checkImmediate('wheel exposed area', () => wheel(delta, ctrl,
+            rect.left + rect.width * px, rect.top + rect.height * py))
+        } finally { inspectWheel = false }
+        if (!shiftedFrame || !shiftedTransform) throw new Error(mode + ': previous wheel frame was not transformed')
+        const [factor, tx, ty] = shiftedTransform
+        const composed = [factor * previous[0], factor * previous[1] + tx, factor * previous[2] + ty]
+        if (composed.some((v, i) => Math.abs(v - lastTransform[i]) > 0.001))
+          throw new Error(mode + ': wheel frame and cumulative transform disagree')
+        const after = pixels()
+        for (let yy = 0; yy < canvas.height; yy++) for (let xx = 0; xx < canvas.width; xx++) {
+          if (!outside(xx, yy, lastTransform)) continue
+          const i = yy * canvas.width + xx
+          if (after[i] !== shiftedFrame[i]) throw new Error(mode + ': wheel exposed area was overwritten')
+          if (outside(xx, yy, shiftedTransform)) {
+            if (after[i] !== before[i]) throw new Error(mode + ': wheel outer area did not retain previous pixels')
+            retainedOuter++
+          } else if (after[i] !== before[i]) movedUnknown++
+        }
+      }
+      if (!movedUnknown || !retainedOuter) throw new Error(mode + ': wheel exposed area coverage missing')
       if (gpu && originalMap) await waitFor(() => mapStarted, 'Julia GPU did not begin readback')
       // 同期イベントの間にはGPU/Workerの新しい画像を描けないため、追従はプレビューだけで確認できる。
       for (let i = 0; i < 5; i++) checkImmediate('small wheel', () => wheel(-0.4))
@@ -107,7 +183,7 @@ async function checkJuliaNavigationPreview(doc, gpu, passed) {
       await delay(250)
       if (canvas.toDataURL() !== final) throw new Error(mode + ': old rendering overwrote the final Julia image')
       passed.push('PASS: Julia ' + mode + ' ' + (gpu ? 'WebGPU' : 'CPU') +
-        ' immediate wheel, reverse, pinch, held readback and final image')
+        ' drag/wheel exposed pixels, immediate wheel, reverse, pinch, held readback and final image')
     } finally {
       release()
       if (originalMap) win.GPUBuffer.prototype.mapAsync = originalMap
