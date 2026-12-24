@@ -6635,8 +6635,7 @@ function isMainRenderGpuPath() {
 }
 
 function shouldRedrawMainGpuDuringInteraction() {
-  if (fractal?._canUseOrbitPeriodGpu()) return false
-  return fractal?.fractalType !== 'mandelbrot' || shouldUseDirectMandelbrotGpu(fractal)
+  return !fractal?._canUseOrbitPeriodGpu()
 }
 
 function getMainGpuRenderScreenForState(renderer) {
@@ -6984,7 +6983,7 @@ function scheduleGpuInteractiveRedraw() {
     gpuInteractiveFinalizeTimer = null
   }
   gpuInteractiveRedrawPending = true
-  // 深いズームの Mandelbrot と周期パレットは、操作中は直前の画像を変形して追従させ、GPU 再計算は操作終了時まで遅らせる。
+  // 周期パレットでは操作中に直前の画像を変形し、GPU 再計算は操作終了時まで遅らせる。
   if (!shouldRedrawMainGpuDuringInteraction()) return
   const now = Date.now()
   const wait = Math.max(0, GPU_INTERACTIVE_REDRAW_INTERVAL_MS - (now - lastGpuInteractiveRedrawAt))
