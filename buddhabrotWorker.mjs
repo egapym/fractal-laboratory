@@ -161,11 +161,35 @@ function releasePresentations() {
   pendingPresentations.clear()
 }
 
+let universalConnection,universalClient
+function releaseUniversalConnection(){
+  if(universalConnection){clearTimeout(universalConnection.timer);universalConnection.resolve(null);universalConnection=null}
+  universalClient?.dispose();universalClient=null
+}
+function connectUniversalPort(jobCtx){
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>{universalConnection=null;resolve(null)},2000)
+    universalConnection={jobId:jobCtx.jobId,timer,resolve}
+    postMessage({type:'universalConnect',jobId:jobCtx.jobId})
+  })
+}
 self.onmessage = (e) => {
   const data = e.data
+  if(data.cmd==='universalConnect'){
+    import('./buddhabrotUniversalGpu.mjs').then(m=>m.serveUniversalPort(data.port,data.jobId)).catch(()=>{data.port.postMessage({fatal:true});data.port.close()})
+    return
+  }
+  if(data.cmd==='universalPort'){
+    if(universalConnection?.jobId===data.jobId&&running&&currentJobId===data.jobId){
+      const connection=universalConnection;universalConnection=null
+      clearTimeout(connection.timer);connection.resolve(data.port??null)
+    }else if(data.port){data.port.postMessage({cmd:'close'});data.port.close()}
+    return
+  }
   if (data.cmd === 'start') {
     releasePresentations()
     releaseSlotWait()
+    releaseUniversalConnection()
     running = true
     renderDelay = data.renderDelay ?? 0 // start 時に待ち時間を初期化する
     renderPointBatchSize = normalizeRenderPointBatchSize(data.renderPointBatchSize)
@@ -193,6 +217,7 @@ self.onmessage = (e) => {
     })
   } else if (data.cmd === 'stop') {
     preparedOrbitCache = null
+    releaseUniversalConnection()
     releasePresentations()
     releaseSlotWait()
     running = false
@@ -566,13 +591,51 @@ async function runSampling(opts) {
     return keep ? trajLen : 0
   }
 
-  let gpuDevice, gpu, readOrbit, batchStart = 0, batchEnd = 0, gpuSamples = 0, universalSamples = 0, firstUniversal = 0
+  let gpuDevice, gpu, readOrbit, batchStart = 0, batchEnd = 0, gpuSamples = 0, universalSamples = 0, reportedGpuSamples = 0, reportedUniversalSamples = 0
+  let practical=false,practicalStarted=false,practicalCandidate,cpuFallbackMs=0,cpuFallbackCount=0,samplingFinished=false
+  function reportGpuSamples(force=false){
+    if(!jobCtx.isActive()||gpuSamples===reportedGpuSamples||(!force&&universalSamples===reportedUniversalSamples))return
+    postMessage({type:'deepGpu',jobId:jobCtx.jobId,gpuSamples:gpuSamples-reportedGpuSamples,
+      ...(opts.experimentalUniversalGpu===true||universalSamples?{universalSamples:universalSamples-reportedUniversalSamples}:{})})
+    reportedGpuSamples=gpuSamples;reportedUniversalSamples=universalSamples
+  }
+  async function connectPracticalClient(module){
+    const port=await connectUniversalPort(jobCtx)
+    if(!port||!jobCtx.isActive()||samplingFinished){
+      if(port){port.postMessage({cmd:'close'});port.close()}
+      return null
+    }
+    universalClient=module.makeUniversalGpuClient(port,opts,{timeoutMs:opts.experimentalUniversalGpu===true?30000:8000})
+    return universalClient
+  }
+  function warmPractical(sampleIndex){
+    if(!practical||practicalStarted||cpuFallbackCount<64||cpuFallbackMs<80||renderDelay!==0)return
+    const ratio=cpuFallbackCount/(sampleIndex+1),remaining=samples-sampleIndex-1
+    if(ratio<0.25||remaining*ratio*cpuFallbackMs/cpuFallbackCount<1500)return
+    practicalStarted=true
+    const primary=gpu
+    // 描画開始後に実際のCPU補正が重いことを確認してから準備。準備中は従来処理を止めない。
+    void (async()=>{
+      let candidate
+      try{
+        const module=await import('./buddhabrotUniversalGpu.mjs')
+        if(!jobCtx.isActive()||samplingFinished)return
+        candidate=module.prepareExperimentalUniversalGpu(gpuDevice,opts,primary,()=>!jobCtx.isActive()||samplingFinished||renderDelay!==0,
+          ()=>connectPracticalClient(module),{automatic:true,cpuMsPerSample:cpuFallbackMs/cpuFallbackCount})
+        if(candidate===primary)return
+        if(await candidate?.warm()&&jobCtx.isActive()&&!samplingFinished&&gpu===primary&&renderDelay===0)practicalCandidate=candidate
+        else candidate?.discard()
+      }catch(error){if(candidate&&candidate!==primary)candidate.discard?.();if(jobCtx.isActive())ErrorHelpers.warn('Buddhabrot practical GPU',error)}
+    })()
+  }
   if (deep && opts.deepGpu && renderDelay === 0 && self.navigator?.gpu) {
     try {
       const adapter = await self.navigator.gpu.requestAdapter()
       const device = await adapter?.requestDevice()
       if (device) {
         gpuDevice = device
+        practical=opts.experimentalUniversalGpu!==true&&opts.practicalUniversalGpu!==false&&opts.waitForPresentation===true&&
+          !opts.orbitCacheBytes&&!adapter.info?.isFallbackAdapter&&!/swiftshader|software/i.test(adapter.info?.architecture??'')
         try {
           gpu = await deep.prepareGpu(device, () => !jobCtx.isActive())
         } catch (error) {
@@ -581,8 +644,9 @@ async function runSampling(opts) {
         if (opts.experimentalUniversalGpu === true && jobCtx.isActive()) {
           // 通常の高速経路を置き換えない。内部の検証指定時だけ未確定標本への汎用VMを接続する。
           try {
-            const { prepareExperimentalUniversalGpu } = await import('./buddhabrotUniversalGpu.mjs')
-            if (jobCtx.isActive()) gpu = prepareExperimentalUniversalGpu(device, opts, gpu, () => !jobCtx.isActive())
+            const { prepareExperimentalUniversalGpu, makeUniversalGpuClient } = await import('./buddhabrotUniversalGpu.mjs')
+            if (jobCtx.isActive()) gpu = prepareExperimentalUniversalGpu(device, opts, gpu, () => !jobCtx.isActive(),
+              opts.sharedUniversalGpu ? ()=>connectPracticalClient({makeUniversalGpuClient}):undefined)
           } catch (error) {
             ErrorHelpers.warn('Buddhabrot universal GPU', error)
           }
@@ -592,7 +656,7 @@ async function runSampling(opts) {
       ErrorHelpers.warn('Buddhabrot GPU', error)
     }
   }
-  const gpuVisible = gpu?.sparse && !orbitCache ? new Uint32Array(gpu.sparse + 1) : null
+  let gpuVisible = gpu?.sparse && !orbitCache ? new Uint32Array(gpu.sparse + 1) : null
   // 先読みは通常の乱数列の状態を変更しない。ステップ描画へ切り替わっても標本番号を保つ。
   async function readBatch(start) {
     batchStart = start
@@ -640,14 +704,12 @@ async function runSampling(opts) {
         trajLen = !stepped && readOrbit ? readOrbit(trajBuf, sampleIndex - batchStart, visible) : null
         if (trajLen === null) {
           visible = null
+          const started=practical&&!practicalStarted&&!stepped?performance.now():0
           trajLen = deep(trajBuf, randomX, randomY, radius * Math.cos(angle), -radius * Math.sin(angle))
+          if(started){cpuFallbackMs+=performance.now()-started;cpuFallbackCount++;warmPractical(sampleIndex)}
         } else {
           if (readOrbit.isUniversal?.(sampleIndex - batchStart)) universalSamples++
-          if (++gpuSamples === 1 && jobCtx.isActive()) {
-            firstUniversal = universalSamples
-            postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: 1,
-              ...(opts.experimentalUniversalGpu === true ? { universalSamples: firstUniversal } : {}) })
-          }
+          if (++gpuSamples === 1) reportGpuSamples(true)
         }
       } else {
         trajLen = traceOrbit(sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm, cr, ci)
@@ -766,11 +828,12 @@ async function runSampling(opts) {
   try {
     await drawSamples()
   } finally {
+    samplingFinished=true
+    practicalCandidate?.discard()
     gpu?.dispose()
     gpuDevice?.destroy()
   }
-  if (gpuSamples > 1 && jobCtx.isActive()) postMessage({ type: 'deepGpu', jobId: jobCtx.jobId, gpuSamples: gpuSamples - 1,
-    ...(opts.experimentalUniversalGpu === true ? { universalSamples: universalSamples - firstUniversal } : {}) })
+  reportGpuSamples(true)
 
   async function drawSamples() {
     while (jobCtx.isActive() && (nextSample < samples || trajectories.length > 0)) {
@@ -780,6 +843,10 @@ async function runSampling(opts) {
           const trajectory = trajectories.shift()
           while (!trajectory.next().done && jobCtx.isActive()) {}
         } else {
+          if(practicalCandidate&&nextSample>=batchEnd){
+            gpu=practicalCandidate;practicalCandidate=null
+            gpuVisible=gpu?.sparse&&!orbitCache?new Uint32Array(gpu.sparse+1):null
+          }
           if (gpu && nextSample >= batchEnd) {
             await readBatch(nextSample)
             if (!jobCtx.isActive()) break
@@ -798,6 +865,7 @@ async function runSampling(opts) {
           // 短いジョブでもループ後に残りを必ず反映する。
           if (!orbitCache?.complete && Date.now() - lastDensityFlush >= displayInterval) {
             flushSparse(jobCtx)
+            if(universalSamples>reportedUniversalSamples)reportGpuSamples()
             if (orbitCache) orbitCache.flushes.add(completedSamples)
             lastDensityFlush = Date.now()
           }

@@ -1,10 +1,8 @@
 // 値の巨大なprivate配列渡しを避け、storage arena上のアドレスで多倍長整数を扱う。
 export const SCRATCH_SLOTS=160
-export function integerShader(precision,limbs,{interleaved=false}={}) {
+export function integerShader(precision,limbs,{interleaved=false,runtimePrecision=false}={}) {
   const code= /* wgsl */ `
-const P:u32=${precision}u;
-const L:u32=${limbs}u;
-const STRIDE:u32=L+2u;
+${runtimePrecision?'var<private> P:u32;var<private> L:u32;var<private> STRIDE:u32;':`const P:u32=${precision}u;const L:u32=${limbs}u;const STRIDE:u32=L+2u;`}
 const MASK:u32=65535u;
 const DATA_TAG:u32=0x80000000u;
 alias B=u32;
@@ -196,11 +194,25 @@ fn divRaw(a:B,b:B)->B{
 fn divU(a:B,b:u32)->B{
   if(b<=MASK){return divSmall(a,b);}let out=allocB();let mark=sp;copyB(out,divRaw(a,uintB(b)));sp=mark;return out;
 }
-fn mulF(a:B,b:B)->B{if(a==unitB()){return b;}if(b==unitB()){return a;}if(alen(a)==0u||alen(b)==0u){return zeroB();}let r=allocB();let mark=sp;copyB(r,shrF(mulRaw(a,b),P));sp=mark;return r;}
-fn mulT(a:B,b:B)->B{if(a==unitB()){return b;}if(b==unitB()){return a;}if(alen(a)==0u||alen(b)==0u){return zeroB();}let r=allocB();let mark=sp;copyB(r,shrT(mulRaw(a,b),P));sp=mark;return r;}
+// 有効桁数だけで固定点の一量子未満が証明できる場合、全積を計算しない。
+fn belowQuantum(a:B,b:B)->bool{return (alen(a)+alen(b))*16u<=P;}
+fn mulF(a:B,b:B)->B{
+  if(a==unitB()){return b;}if(b==unitB()){return a;}
+  if(alen(a)==0u||alen(b)==0u){return zeroB();}
+  if(belowQuantum(a,b)){
+    if(signB(a)!=signB(b)){let one=uintB(1u);header(one,1u,1u);return one;}return zeroB();
+  }
+  let r=allocB();let mark=sp;copyB(r,shrF(mulRaw(a,b),P));sp=mark;return r;
+}
+fn mulT(a:B,b:B)->B{
+  if(a==unitB()){return b;}if(b==unitB()){return a;}
+  if(alen(a)==0u||alen(b)==0u||belowQuantum(a,b)){return zeroB();}
+  let r=allocB();let mark=sp;copyB(r,shrT(mulRaw(a,b),P));sp=mark;return r;
+}
 // 級数の truncateProduct(a,b) / k を合成する。固定点の切捨ては同じ二段階の整数商に等しい。
 fn mulTDivU(a:B,b:B,k:u32)->B{
-  if(k>MASK){return divU(mulT(a,b),k);}
+  if(k>MASK||k==0u){return divU(mulT(a,b),k);}
+  if(belowQuantum(a,b)){return zeroB();}
   let out=allocB();let mark=sp;let product=mulRaw(a,b);
   let n=alen(product);let w=P/16u;let t=P%16u;
   if(n<=w){sp=mark;return out;}

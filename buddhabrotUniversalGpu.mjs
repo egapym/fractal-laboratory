@@ -1,5 +1,5 @@
 // ユーザー式から型付き命令を生成し、GPUで固定点演算・軌道・投影を実行する。
-// 通常の高速経路は維持し、実験指定された未確定標本だけに使用する。
+// 通常の高速経路は維持し、実験指定または実際のCPU補正負荷に応じて未確定標本だけに使用する。
 import { getParsedIteration, getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { parseExprFromString } from './wgslCompiler.mjs'
 import { fixedSpecialCoefficients } from './customFixedFormula.mjs'
@@ -11,8 +11,8 @@ import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
 import { integerShader, SCRATCH_SLOTS } from './buddhabrotUniversalGpuIntegers.mjs'
 
 const OP = Object.fromEntries('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL DIV SQUARE POWINT POWER CONJ FOLD ABS ABS2 ARG BOXFOLD FRAC MOD ROTATE EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY JLT JMP BUDGET RET QUAD JLE JEQ INDEX LIMIT SPEND TABLE FAIL DIVINT MULDIV FLOORABS ZSUM ZTAIL DIVSMALL JVALID'.split(' ').map((name,i)=>[name,i+1]))
-const HEADER=20
-const BASE_CONSTANTS=24
+const HEADER=23
+const BASE_CONSTANTS=26
 const operations = {
   complexAdd:'ADD',complexSubtract:'SUB',complexMultiply:'MUL',complexDivide:'DIV',
   convergenceDivide:'DIV',complexConj:'CONJ',complexFold:'FOLD',complexAbs:'ABS',
@@ -494,9 +494,9 @@ const cases = {
  v=C(addB(subB(rr,ii),c.x),addB(cross,c.y));`,
 }
 
-function vmShader(precision,limbs,used,{interleaved=false}={}) {
+function vmShader(precision,limbs,used,{interleaved=false,runtimePrecision=false}={}) {
   const opCases=used.map(name=>'case '+OP[name]+'u:{'+cases[name]+'}').join('\n')
-  return integerShader(precision,limbs,{interleaved})+/* wgsl */`
+  return integerShader(precision,limbs,{interleaved,runtimePrecision})+/* wgsl */`
 @group(0) @binding(0) var<storage,read> prog:array<u32>;
 @group(0) @binding(1) var<storage,read> data:array<u32>;
 @group(0) @binding(2) var<storage,read_write> mem:array<u32>;
@@ -539,7 +539,19 @@ fn outside(z:C,convergence:bool)->bool{
   let limit=getConst(4u);
   if(cmpAbs(z.x,limit)>=0||cmpAbs(z.y,limit)>=0){return true;}
   if(convergence){return false;}
+  let radius=getConst(24u);let inner=getConst(25u);
+  if(cmpAbs(z.x,radius)>0||cmpAbs(z.y,radius)>0){return true;}
+  if(cmpAbs(z.x,inner)<=0&&cmpAbs(z.y,inner)<=0){return false;}
   return cmpAbs(rawNorm(z),getConst(5u))>0;
+}
+// 画素の整数境界を共有定数として保存し、軌道点の巨大な積を正確な比較に置換。
+fn pixelTable(z:B,start:u32,length:u32,descending:bool)->i32{
+  var lo=0u;var hi=length;
+  while(lo+1u<hi){
+    let mid=(lo+hi)/2u;let order=cmp(z,getConst(start+mid-1u));
+    if(select(order>=0,order<=0,descending)){lo=mid;}else{hi=mid;}
+  }
+  return i32(lo);
 }
 fn project(z0:C)->vec2i{
   sp=scratchStart;
@@ -550,12 +562,14 @@ fn project(z0:C)->vec2i{
   }
   var x=-1;var y=-1;
   if(cmp(z.x,getConst(13u))>=0&&cmp(z.x,getConst(14u))<=0){
-    let u=addB(getConst(9u),mulRaw(subB(z.x,getConst(6u)),getConst(8u)));
-    x=i32(lowU(shrT(u,2u*P+2u)));
+    if(data[20]!=0u){x=pixelTable(z.x,data[20],data[2],false);}
+    else{let u=addB(getConst(9u),mulRaw(subB(z.x,getConst(6u)),getConst(8u)));
+    x=i32(lowU(shrT(u,2u*P+2u)));}
   }
   if(cmp(z.y,getConst(15u))>=0&&cmp(z.y,getConst(16u))<=0){
-    let v=subB(getConst(10u),mulRaw(addB(z.y,getConst(7u)),getConst(8u)));
-    y=i32(lowU(shrT(v,2u*P+2u)));
+    if(data[20]!=0u){y=pixelTable(z.y,data[20]+data[2]-1u,data[3],true);}
+    else{let v=subB(getConst(10u),mulRaw(addB(z.y,getConst(7u)),getConst(8u)));
+    y=i32(lowU(shrT(v,2u*P+2u)));}
   }
   return vec2i(x,y);
 }
@@ -742,10 +756,10 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   }else if(state[s+8u]>=ZETA_ORDER){setReg(prog[i+1u],tail);state[s+1u]=pc+1u;state[s+7u]=0u;}
 }`
 }
-function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits,tailChunk,workgroupSize,interleaved){
+function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits,tailChunk,workgroupSize,interleaved,runtimePrecision){
   if(name==='ZSUM_TERMS'||name==='ZSUM_REDUCE')return zetaSumShader(precision,limbs,name==='ZSUM_TERMS')
   if(name==='ZTAIL')return zetaTailShader(precision,limbs,tailChunk,workgroupSize,interleaved)
-  const source=vmShader(precision,limbs,ops.length?ops:['RET'],{interleaved})
+  const source=vmShader(precision,limbs,ops.length?ops:['RET'],{interleaved,runtimePrecision})
   const head=source.slice(0,source.indexOf('@compute @workgroup_size(8)'))
   const casesForGroup=ops.map(op=>{
     let code=cases[op],store=true
@@ -872,6 +886,7 @@ fn finish(escaped:bool){
 @compute @workgroup_size(${workgroupSize})
 fn main(@builtin(global_invocation_id) id:vec3u){
   lane=id.x;if(lane>=data[14]){return;}
+  ${runtimePrecision?'P=data[21u];L=data[22u];STRIDE=L+2u;':''}
   s=lane*${STATE_WORDS}u;base=lane*(4u+(data[1]+1u)*pointWords());
   if(state[s]==4u){return;}fault=outputData[base];iteration=state[s+2u];
   ${interleaved?'laneMemoryBase=offset(0u);laneMemoryCount=data[14];laneMemoryIndex=lane;':''}
@@ -906,12 +921,20 @@ export function prepareUniversalJob(opts,randoms,{rawVisits=true,parallelZeta=tr
   const constants=[u,math.pi(),math.log(2n*u),math.literal(1e-12)*u,math.literal(1e20),radius*radius,
     ...display,scale,shiftX,shiftY,span*BigInt(width),span*BigInt(height),
     display[0]-shiftX/scale,display[0]+(shiftX-1n)/scale,-display[1]-(shiftY-1n)/scale,-display[1]+shiftY/scale,
-    ...[projection.xx,projection.xy,projection.yx,projection.yy,projection.tx,projection.ty].map(math.literal),0n]
+    ...[projection.xx,projection.xy,projection.yx,projection.yy,projection.tx,projection.ty].map(math.literal),0n,radius,radius*181n>>8n]
   if(constants.length!==BASE_CONSTANTS)throw Error('Constant layout')
   const candidate=!parsed.seed&&radius<=64n*u?getQuadraticOrbitVariant(formula):null
   // CPUの固定点二次専用経路が用意する丸め契約だけを使う。虚部折り返しの一般式は汎用命令へ。
   const variant=['mandelbrot','tricorn','burning_ship','burning_ship_conjugate'].includes(candidate)?candidate:null
   const program=compileUniversalProgram(formula,math,constants,variant,{parallelZeta,fuseZetaTail,compactRegisters,memoInvariant})
+  // ceil/floor は符号付き境界でも厳密。各整数画素の左/上境界の座標を一度だけ計算。
+  // 巨大な画像では定数表の領域を制限し、従来の積・シフトを使う。
+  const projectionTable=width+height<=8192&&(width+height)*(Math.ceil((3*precision+128)/16)+2)*4<=4*1024**2?constants.length:0
+  if(projectionTable){
+    const floor=(a,b)=>a/b-(a<0n&&a%b!==0n?1n:0n)
+    for(let k=1;k<width;k++)constants.push(display[0]-floor(shiftX-BigInt(k)*span,scale))
+    for(let k=1;k<height;k++)constants.push(-display[1]+floor(shiftY-BigInt(k)*span,scale))
+  }
   const sample=([rx,ry])=>{
     const r=opts.samplingRadius?opts.samplingRadius*Math.sqrt(rx):0,a=2*Math.PI*ry
     const x=source[0]+(opts.samplingRadius?math.literal(r*Math.cos(a)):math.mul(half,math.literal(2*rx-1)))
@@ -920,7 +943,7 @@ export function prepareUniversalJob(opts,randoms,{rawVisits=true,parallelZeta=tr
   }
   const historyUsed=program.used.some(x=>x==='AT'||x==='DELAY'),historyRing=historyUsed&&!program.historyFull
   const historySlots=historyUsed?(historyRing?Math.min(maxIter+1,program.historyDelay+1):maxIter+1):0
-  return {opts,precision,constants,samples:randoms.map(sample),sample,program,julia,convergence:!!parsed.seed,projection,variant,rawVisits,historySlots,historyRing}
+  return {opts,precision,constants,samples:randoms.map(sample),sample,program,julia,convergence:!!parsed.seed,projection,variant,rawVisits,historySlots,historyRing,projectionTable}
 }
 
 function packB(target,offset,value,limbs) {
@@ -940,6 +963,50 @@ function unpackB(data,offset,limbs) {
   return data[offset+1]?-v:v
 }
 const pipelines=new WeakMap()
+const dynamicLayouts=new WeakMap()
+const packedConstants=new WeakMap()
+const MAX_PIPELINES=48
+async function getDynamicStages(device,job,limbs,execution={}){
+  const {precision,program}=job,workgroupSize=execution.workgroupSize??32
+  const workers=program.used.includes('ZSUM')?(execution.zetaWorkers??16):0
+  let cache=pipelines.get(device)
+  if(!cache)pipelines.set(device,cache=new Map())
+  const fuseControl=execution.fuseControl??true
+    const interleaved=(execution.interleaved??false)&&!workers
+    const workBudget=execution.stepsPerDispatch??(fuseControl?(precision<=512?128:precision<=2048?64:32):32)
+    // 一つのGPUDevice内で、式の他の命令が異なっても共通カーネルを再利用する。
+    // 一時的な倍率/式変更の列でパイプラインを無制限に保持しない。
+    if(!dynamicLayouts.has(device)){
+      const bindLayout=device.createBindGroupLayout({entries:[
+        ...['read-only-storage','read-only-storage','storage','storage','storage','storage'].map((type,binding)=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type}})),
+      ]})
+      dynamicLayouts.set(device,{bindLayout,layout:device.createPipelineLayout({bindGroupLayouts:[bindLayout]})})
+    }
+    const layout=dynamicLayouts.get(device)
+    const bindLayout=layout.bindLayout
+    const compiled=await Promise.all(dynamicGroups(program,fuseControl).map(async ([name,ops])=>{
+      ops=ops.slice().sort()
+      const steps=['BASIC','CONTROL_BASIC'].includes(name)?workBudget:1
+      const runtimePrecision=execution.runtimePrecision!==false&&!['ZSUM_TERMS','ZSUM_REDUCE','ZTAIL'].includes(name)
+      const stageKey=['stage',runtimePrecision?'runtime':precision,runtimePrecision?'runtime':limbs,name,...ops,steps,execution.divisionDigits??8,execution.tailChunk??4,workgroupSize,Number(interleaved)].join(':')
+      let future=cache.get(stageKey)
+      execution.onPipeline?.({name,reused:!!future})
+      if(future)cache.delete(stageKey)
+      else{
+        future=(async()=>{
+          const shader=device.createShaderModule({code:dynamicShader(precision,limbs,name,ops,steps,execution.divisionDigits??8,execution.tailChunk??4,workgroupSize,interleaved,runtimePrecision),label:'Universal resumable GPU '+name})
+          const info=await shader.getCompilationInfo()
+          if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+          return device.createComputePipelineAsync({layout:layout.layout,compute:{module:shader,entryPoint:'main'}})
+        })()
+      }
+      cache.set(stageKey,future)
+      while(cache.size>MAX_PIPELINES)cache.delete(cache.keys().next().value)
+      try{return [name,await future]}
+      catch(error){if(cache.get(stageKey)===future)cache.delete(stageKey);throw error}
+    }))
+    return {bindLayout,stages:new Map(compiled)}
+}
 async function runBatch(device,job,indices,limbs,split,execution={}) {
   const {opts,precision,program,constants,samples,convergence,julia,projection}=job
   const workgroupSize=execution.workgroupSize??32
@@ -947,8 +1014,15 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
   const stride=limbs+2,pointStride=job.rawVisits?2+2*stride:2,outputStride=4+(opts.maxIter+1)*pointStride
   const configuration=new Uint32Array(HEADER+(constants.length+indices.length*4)*stride)
   configuration.set([program.registers,opts.maxIter,opts.width,opts.height,Number(opts.mode==='antibuddha'),Number(julia),Number(convergence),
-    program.step,program.seed,program.residual,program.tolerance,program.binding,workers,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing)])
-  constants.forEach((v,i)=>packB(configuration,HEADER+i*stride,v,limbs))
+    program.step,program.seed,program.residual,program.tolerance,program.binding,workers,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing),job.projectionTable,precision,limbs])
+  // 同じ画角の画素境界と式定数を各バッチでBigIntから再パックしない。
+  let packed=packedConstants.get(constants)
+  if(!packed||packed.limbs!==limbs){
+    const words=new Uint32Array(constants.length*stride)
+    constants.forEach((v,i)=>packB(words,i*stride,v,limbs))
+    packed={limbs,words};packedConstants.set(constants,packed)
+  }
+  configuration.set(packed.words,HEADER)
   indices.forEach((index,i)=>samples[index].forEach((v,j)=>packB(configuration,HEADER+(constants.length+i*4+j)*stride,v,limbs)))
   let cache=pipelines.get(device)
   if(!cache)pipelines.set(device,cache=new Map())
@@ -964,25 +1038,7 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
   }
   let pipeline,commands,stages,bindLayout,commandStride
   if(dynamic){
-    const fuseControl=execution.fuseControl??true
-    const interleaved=(execution.interleaved??false)&&!workers
-    const workBudget=execution.stepsPerDispatch??(fuseControl?(precision<=512?128:precision<=2048?64:32):32)
-    const dynamicKey=['dynamic',precision,limbs,...program.used,workBudget,execution.divisionDigits??8,execution.tailChunk??4,Number(fuseControl),workgroupSize,Number(interleaved)].join(':')
-    if(!cache.has(dynamicKey))cache.set(dynamicKey,(async()=>{
-      const bindLayout=device.createBindGroupLayout({entries:[
-        ...['read-only-storage','read-only-storage','storage','storage','storage','storage'].map((type,binding)=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type}})),
-      ]})
-      const layout=device.createPipelineLayout({bindGroupLayouts:[bindLayout]})
-      const stages=new Map()
-      for(const [name,ops]of dynamicGroups(program,fuseControl)){
-        const shader=device.createShaderModule({code:dynamicShader(precision,limbs,name,ops,['BASIC','CONTROL_BASIC'].includes(name)?workBudget:1,execution.divisionDigits??8,execution.tailChunk??4,workgroupSize,interleaved),label:'Universal resumable GPU '+name})
-        const info=await shader.getCompilationInfo()
-        if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
-        stages.set(name,await device.createComputePipelineAsync({layout,compute:{module:shader,entryPoint:'main'}}))
-      }
-      return {bindLayout,stages}
-    })())
-    ;({bindLayout,stages}=await cache.get(dynamicKey))
+    ;({bindLayout,stages}=await getDynamicStages(device,job,limbs,execution))
   }else if(split){
     if(convergence)throw Error('Split prototype: convergence scheduling not implemented')
     commands=splitCommands(program,opts)
@@ -1105,15 +1161,22 @@ export function universalPageCapacity(device,job,limbs,split,requested=8,maxPage
   return {capacity,memoryBytes,outputBytes,constantBytes,cap}
 }
 
+// 画素境界を定数表で照合する基本命令だけの式は、投影用の約3P桁を最初から確保する必要がない。
+function preferredLimbs(job){
+  const standard=Math.ceil((3*job.precision+128)/16)
+  const compact=job.projectionTable&&job.program.used.every(n=>SIMPLE_OPS.has(n))?Math.ceil((2*job.precision+160)/16):standard
+  return job.minimumLimbs??=(job.constants.reduce((n,v)=>Math.max(n,Math.ceil((v<0n?-v:v).toString(2).length/16)),compact))
+}
 // Pは変えず作業桁だけを増やし、未完了標本を同じ番号で再投入する。
 // 取消・仕事量上限・バッファ不足は確定標本と別に残す。
 export async function executeUniversalJob(device,job,{initialLimbs,maxRetries=Infinity,batchSize=8,split=false,...execution}={}) {
   for(const v of [execution.stepsPerDispatch??32,execution.divisionDigits??8,execution.chunkSweeps??16,execution.zetaWorkers??16,execution.tailChunk??4,execution.workgroupSize??32,batchSize]){
     if(!Number.isSafeInteger(v)||v<1||v>65536)throw new RangeError('Invalid GPU scheduling budget')
   }
-  let limbs=Math.max(2,initialLimbs??job.constants.reduce((n,v)=>Math.max(n,Math.ceil((v<0n?-v:v).toString(2).length/16)),Math.ceil((3*job.precision+128)/16)))
+  let limbs=Math.max(2,initialLimbs??preferredLimbs(job))
+  const standardLimbs=Math.ceil((3*job.precision+128)/16)
   let pending=job.samples.map((_,i)=>i),results=Array(pending.length),attempts=0,rounds=[],unresolved=[],pages=[]
-  for(let r=0;r<=maxRetries&&pending.length;r++,limbs*=2){
+  for(let r=0;r<=maxRetries&&pending.length;r++,limbs=initialLimbs===undefined&&limbs<standardLimbs?standardLimbs:limbs*2){
     const next=[];let at=0
     const page=universalPageCapacity(device,job,limbs,split,batchSize,execution.maxPageBytes,execution.zetaWorkers)
     if(page.capacity<1){
@@ -1134,23 +1197,78 @@ export async function executeUniversalJob(device,job,{initialLimbs,maxRetries=In
   return {results,pending:[...pending,...unresolved.map(x=>x.index)],unresolved,attempts,rounds,pages}
 }
 
-// 既存GPUで確定しない標本だけを汎用VMへ渡す。通常ランナーは明示的実験指定なしに呼び出さない。
-// 旧readの契約（null: 未確定、0: 棄却、>0: 全訪問の画素）と乱数順を維持する。
-export function prepareExperimentalUniversalGpu(device,opts,primary,stopped){
-  const job=prepareUniversalJob(opts,[],{rawVisits:false})
+function serviceOptions(job){
   const heavy=job.historySlots>0||job.program.used.some(n=>['ZSUM','ZTAIL','EXP','LOG','LOG10','SQRT','ATANSQRT','SIN','COS','TAN','SINH','COSH','TANH','POWER','MULDIV','DIVINT','ABS','ARG'].includes(n))
-  const requested=heavy?32:512
-  const limbs=Math.max(Math.ceil((3*job.precision+128)/16),...job.constants.map(v=>Math.ceil((v<0n?-v:v).toString(2).length/16)))
+  return {split:'dynamic',batchSize:heavy?32:512,chunkSweeps:4,targetSliceMs:heavy?12:16,
+    fuseControl:heavy||job.opts.continuous||!Number.isFinite(job.opts.samples)||job.opts.samples*job.opts.maxIter>100000,
+    interleaved:!heavy,workgroupSize:heavy?8:32,maxPageBytes:48*1024**2}
+}
+// 64個以上の重い超越関数を逐次評価することが静的に判明するフォームは、高精度の実用経路から外す。
+/* 動的な上限や少数のフォームを一律除外しない。CPU契約・検証用の汎用VMはそのまま。 */
+function expensiveLiteralLoop(parsed){
+  const expensive=new Set(['complexExp','complexLog','complexLog10','complexSin','complexCos','complexTan','complexSinh','complexCosh','complexTanh','complexSqrt','complexAtanSqrt','complexArg'])
+  const integer=node=>node?.type==='tuple'&&Number(node.items?.[1]?.value)===0&&Number.isSafeInteger(Number(node.items?.[0]?.value))?Number(node.items[0].value):undefined
+  function work(node){
+    if(!node||typeof node!=='object')return 0
+    if(node.type==='call'){
+      const children=node.args.map(work),name=node.name.slice(4),form=node.name.startsWith('form')&&FORMULA_FORMS[name]
+      if(form&&['sum','prod','series','seriesslope','integral','iterate','iterateuntil'].includes(name)){
+        const args=node.args.slice(form[0]),body=args.at(-1)
+        let count=name==='sum'||name==='prod'?integer(args[1])-integer(args[0])+1:
+          name==='integral'?integer(args[2])*integer(args[3]):integer(args[name==='series'?1:0])
+        // 不変項や動的な上限では静的な繰返し費を確定しない。
+        if(Number.isSafeInteger(count)&&count>0&&/formlocal\d+/.test(JSON.stringify(body)))return Math.min(4096,count*work(body))
+      }
+      return (expensive.has(node.name)?1:0)+children.reduce((a,b)=>a+b,0)
+    }
+    return Object.values(node).filter(v=>v&&typeof v==='object').reduce((total,v)=>total+(Array.isArray(v)?v.reduce((a,b)=>a+work(b),0):work(v)),0)
+  }
+  for(const expr of [parsed.step,parsed.seed,parsed.residual,parsed.tolerance])if(typeof expr==='string'){
+    try{if(work(parseExprFromString(expr))>=64)return true}catch{}
+  }
+  return false
+}
+// 特殊関数全体ではなく、現在の画角・履歴容量・実測仕事量で通常経路への投入を選ぶ。
+export function practicalUniversalAdmission(device,job){
+  const parsed=getParsedIteration(job.opts.iterationFunction||'z^2+c')
+  if(/complex(?:Factorial|Zeta)/.test(JSON.stringify(parsed)))return {eligible:false,reason:'special-function'}
+  if(job.precision>=384&&expensiveLiteralLoop(parsed))return {eligible:false,reason:'expensive-literal-loop'}
+  const limbs=preferredLimbs(job),execution=serviceOptions(job)
+  const page=universalPageCapacity(device,job,limbs,'dynamic',execution.batchSize,execution.maxPageBytes)
+  const historyBytes=job.historySlots*2*(limbs+2)*4
+  if(historyBytes>1024**2)return {eligible:false,reason:'history-memory',historyBytes}
+  if(page.capacity<16)return {eligible:false,reason:'page-capacity',capacity:page.capacity}
+  return {eligible:true,capacity:page.capacity,historyBytes}
+}
+// 既存GPUで確定しない標本だけを汎用VMへ渡す。実用経路は準備中もCPUを止めない。
+// 旧readの契約（null: 未確定、0: 棄却、>0: 全訪問の画素）と乱数順を維持する。
+export function prepareExperimentalUniversalGpu(device,opts,primary,stopped,connect,{automatic=false,cpuMsPerSample=0}={}){
+  if(automatic&&/complex(?:Factorial|Zeta)/.test(JSON.stringify(getParsedIteration(opts.iterationFunction||'z^2+c'))))return primary
+  const job=prepareUniversalJob(opts,[],{rawVisits:false})
+  if(automatic&&!practicalUniversalAdmission(device,job).eligible)return primary
+  const execution=serviceOptions(job),requested=execution.batchSize
+  const limbs=preferredLimbs(job)
   const cap=universalPageCapacity(device,job,limbs,'dynamic',requested,48*1024**2).capacity
   if(cap<1)return primary
-  const capacity=Math.min(primary?.capacity??cap,cap)
+  const capacity=automatic?(primary?.capacity??cap):Math.min(primary?.capacity??cap,cap)
   const trialPoints=new Int32Array(2*(opts.maxIter+1))
-  let disposed=false,unavailable=false
+  let disposed=false,unavailable=false,remote,connected=false,slowBatches=0,flight=null,strong=false
+  async function getRemote(){
+    if(connect&&!connected){connected=true;remote=await connect()}
+    return remote
+  }
   return {
-    capacity,
+    get capacity(){return unavailable&&primary?primary.capacity:capacity},
+    async warm(){
+      const target=await getRemote()
+      if(!target||stopped()||disposed)return false
+      try{return !!(await target.warm()).ready}catch{return false}
+    },
+    discard(){remote?.dispose()},
     sparse:primary?.sparse?Math.max(primary.sparse,opts.maxIter+1):undefined,
-    dispose(){if(disposed)return;disposed=true;primary?.dispose()},
+    dispose(){if(disposed)return;disposed=true;remote?.dispose();primary?.dispose()},
     async compute(count,random){
+      if(unavailable)return primary?primary.compute(count,random):()=>null
       const coordinates=Array.from({length:count},(_,i)=>random(i))
       let readPrimary
       if(primary){
@@ -1161,25 +1279,52 @@ export function prepareExperimentalUniversalGpu(device,opts,primary,stopped){
         }
       }
       const result=new Map()
-      if(!disposed&&!stopped()&&!unavailable){
+      // 実用経路は温まったGPUとCPUを並行させる。遅い条件の単なる移行で全Workerを待たせない。
+      let trial=null
+      if(automatic&&flight){
+        if(!flight.done)remote?.cancel()
+        if(flight.consumed<Math.max(1,flight.count/8))slowBatches++;else slowBatches=0
+        if(slowBatches>=2){unavailable=true;remote?.dispose()}
+        flight=null
+      }
+      if(!disposed&&!stopped()&&!unavailable&&(!automatic||!flight)){
         const indices=[]
-        for(let i=0;i<count;i++)if(!readPrimary||readPrimary(trialPoints,i)===null)indices.push(i)
+        if(automatic&&!strong){
+          // 後半の未確定標本を先にGPUに投入し、前半のCPU補正中にGPUの結果を待つ。
+          for(let i=count-1;i>=0&&indices.length<cap;i--)if(!readPrimary||readPrimary(trialPoints,i)===null)indices.push(i)
+          indices.reverse()
+        }else for(let i=0;i<count;i++)if(!readPrimary||readPrimary(trialPoints,i)===null)indices.push(i)
         if(indices.length){
-          try{
-            const prepared={...job,samples:indices.map(i=>job.sample(coordinates[i]))}
-            const solved=await executeUniversalJob(device,prepared,{split:'dynamic',batchSize:capacity,
-              chunkSweeps:4,targetSliceMs:heavy?12:16,interleaved:!heavy,workgroupSize:heavy?8:32,maxPageBytes:48*1024**2,cancelled:()=>disposed||stopped()})
-            for(const [i,row]of solved.results.entries())if(row)result.set(indices[i],row)
-          }catch(error){
-            // デバイスの制限や未対応の式で標本を棄却しない。従来のCPU保険へ戻す。
-            unavailable=true
-            if(!stopped())console.warn('Buddhabrot universal WebGPU:',error)
+          const calculate=async()=>{
+            try{
+              const target=await getRemote(),started=performance.now()
+              if(automatic&&flight!==trial)return
+              if(automatic&&!target)throw Error('Universal GPU service unavailable')
+              const solved=target?await target.compute(indices.map(i=>coordinates[i])):
+                await executeUniversalJob(device,{...job,samples:indices.map(i=>job.sample(coordinates[i]))},
+                  {...execution,batchSize:Math.min(cap,capacity),cancelled:()=>disposed||stopped()})
+              for(const [i,row]of solved.results.entries())if(row)result.set(indices[i],row)
+              if(automatic&&flight===trial){
+                const perSample=(performance.now()-started)/Math.max(1,result.size)
+                // 全量のGPUがCPUより速い実測条件だけ、その後の小バッチをGPU待ちへ移す。
+                strong=!primary&&result.size===indices.length&&perSample<cpuMsPerSample*0.8
+              }
+            }catch(error){
+              unavailable=true
+              if(!stopped())console.warn('Buddhabrot universal WebGPU:',error)
+            }finally{if(trial)trial.done=true}
           }
+          if(automatic){
+            trial={done:false,count:indices.length,consumed:0};flight=trial
+            if(strong)await calculate()
+            else void calculate()
+          }else await calculate()
         }
       }
       const read=(points,i,visible)=>{
         const row=result.get(i)
         if(!row)return readPrimary?readPrimary(points,i,visible):null
+        if(trial)trial.consumed++
         if(!row.keep)return 0
         points.set(row.points)
         if(visible){
@@ -1193,4 +1338,140 @@ export function prepareExperimentalUniversalGpu(device,opts,primary,stopped){
       return read
     },
   }
+}
+
+// 汎用補正専用のWorker。CPUの標本列・旧GPUの確定順は変更せず、一つのGPUDeviceで命令パイプラインを再利用する。
+const serviceJobs=new Map()
+let serviceDevice,serviceQueue=[],serviceRunning=false,serviceWake,serviceIdle
+async function getServiceDevice(){
+  clearTimeout(serviceIdle)
+  if(!serviceDevice){
+    const future=(async()=>{
+      const adapter=await navigator.gpu?.requestAdapter(),device=await adapter?.requestDevice()
+      if(!device)throw Error('Universal WebGPU unavailable')
+      device.lost.then(()=>{if(serviceDevice===future)serviceDevice=undefined})
+      return device
+    })()
+    serviceDevice=future
+    future.catch(()=>{if(serviceDevice===future)serviceDevice=undefined})
+  }
+  return serviceDevice
+}
+function retireServiceDevice(){
+  clearTimeout(serviceIdle)
+  serviceIdle=setTimeout(()=>{
+    const previous=serviceDevice;serviceDevice=undefined
+    previous?.then(device=>device.destroy(),()=>{})
+  },60000)
+}
+function scheduleService(){
+  if(serviceRunning||serviceWake!==undefined)return
+  // 同じ描画を担当する複数Workerの未確定標本を一つの投入へまとめる。
+  serviceWake=setTimeout(()=>{serviceWake=undefined;void runService()},0)
+}
+async function runService(){
+  serviceRunning=true
+  try{
+    while(serviceQueue.length){
+      const first=serviceQueue.shift()
+      if(first.client.closed||first.cancelled)continue
+      const group=first.client.group,requests=[first]
+      let size=first.coordinates.length
+      const pageLimit=first.client.group.job?serviceOptions(first.client.group.job).batchSize:512
+      const maxGroup=Math.max(size,Math.min(pageLimit,Math.floor(48*1024**2/(8*(first.opts.maxIter+1)))))
+      for(let i=0;i<serviceQueue.length;){
+        const req=serviceQueue[i]
+        if(req.client.closed||req.cancelled){serviceQueue.splice(i,1);continue}
+        if(req.client.group===group&&size+req.coordinates.length<=maxGroup){
+          serviceQueue.splice(i,1);requests.push(req);size+=req.coordinates.length
+        }else i++
+      }
+      try{
+        const device=await getServiceDevice()
+        const job=group.job??(group.job=prepareUniversalJob(first.opts,[],{rawVisits:false}))
+        const prepared={...job,samples:requests.flatMap(req=>req.coordinates.map(job.sample))}
+        const result=await executeUniversalJob(device,prepared,{...serviceOptions(job),cancelled:()=>requests.every(r=>r.client.closed||r.cancelled)})
+        let offset=0
+        for(const req of requests){
+          const results=result.results.slice(offset,offset+req.coordinates.length)
+          offset+=req.coordinates.length
+          req.client.requests.delete(req.id)
+          if(req.client.closed||req.cancelled)continue
+          req.client.port.postMessage({id:req.id,results},results.flatMap(row=>row?[row.points.buffer]:[]))
+        }
+      }catch(error){
+        for(const req of requests){req.client.requests.delete(req.id);if(!req.client.closed&&!req.cancelled)req.client.port.postMessage({id:req.id,error:String(error)})}
+      }
+    }
+  }finally{serviceRunning=false;retireServiceDevice();if(serviceQueue.length)scheduleService()}
+}
+export function serveUniversalPort(port,jobId){
+  let group=serviceJobs.get(jobId)
+  if(!group)serviceJobs.set(jobId,group={clients:0,job:null})
+  group.clients++
+  const client={port,group,closed:false,requests:new Map()}
+  const close=()=>{
+    if(client.closed)return
+    client.closed=true;client.requests.clear();port.close()
+    if(--group.clients===0)serviceJobs.delete(jobId)
+  }
+  port.onmessage=({data})=>{
+    if(data.cmd==='close'){close();return}
+    if(data.cmd==='cancel'){const req=client.requests.get(data.id);if(req){req.cancelled=true;client.requests.delete(data.id)}return}
+    if(data.cmd==='warm'&&!client.closed){
+      // コンパイルだけをバックグラウンドで行う。標本を生成・確定済み扱いにはしない。
+      if(!group.warm)group.warm=(async()=>{
+        const device=await getServiceDevice()
+        const job=group.job??(group.job=prepareUniversalJob(data.opts,[],{rawVisits:false}))
+        const admission=practicalUniversalAdmission(device,job)
+        if(!admission.eligible)return false
+        await getDynamicStages(device,job,preferredLimbs(job),serviceOptions(job))
+        return true
+      })()
+      group.warm.then(ready=>{if(!client.closed)port.postMessage({id:data.id,ready})},
+        error=>{if(!client.closed)port.postMessage({id:data.id,error:String(error)})}).finally(()=>{if(!serviceRunning)retireServiceDevice()})
+      return
+    }
+    if(data.cmd==='compute'&&!client.closed){
+      const req={client,id:data.id,coordinates:data.coordinates,opts:data.opts,cancelled:false}
+      client.requests.set(req.id,req);serviceQueue.push(req)
+      scheduleService()
+    }
+  }
+  port.onmessageerror=close
+}
+export function makeUniversalGpuClient(port,opts,{timeoutMs=30000}={}){
+  let pending,serial=0,closed=false
+  const {iterationFunctionCompiled,...settings}=opts
+  const dispose=()=>{
+    if(closed)return
+    closed=true
+    try{port.postMessage({cmd:'close'})}catch{}
+    port.close()
+    if(pending){clearTimeout(pending.timer);pending.reject(Error('Universal GPU service closed'));pending=null}
+  }
+  port.onmessage=({data})=>{
+    if(data.fatal){dispose();return}
+    if(!pending||data.id!==pending.id)return
+    const request=pending;pending=null;clearTimeout(request.timer)
+    if(data.error)request.reject(Error(data.error))
+    else request.resolve(data)
+  }
+  port.onmessageerror=dispose
+  function send(cmd,coordinates){
+    if(closed||pending)return Promise.reject(Error('Universal GPU service unavailable'))
+    return new Promise((resolve,reject)=>{
+      const id=++serial,timer=setTimeout(dispose,timeoutMs)
+      pending={id,resolve,reject,timer}
+      try{port.postMessage({cmd,id,opts:settings,coordinates})}
+      catch(error){dispose()}
+    })
+  }
+  function cancel(){
+    if(!pending)return
+    const request=pending;pending=null;clearTimeout(request.timer)
+    try{port.postMessage({cmd:'cancel',id:request.id})}catch{}
+    request.resolve({results:[]})
+  }
+  return {dispose,cancel,compute:coordinates=>send('compute',coordinates),warm:()=>send('warm')}
 }

@@ -1,4 +1,4 @@
-import { executeUniversalJob,prepareUniversalJob,universalPageCapacity,prepareExperimentalUniversalGpu } from '../buddhabrotUniversalGpu.mjs'
+import { executeUniversalJob,prepareUniversalJob,universalPageCapacity,prepareExperimentalUniversalGpu,practicalUniversalAdmission,makeUniversalGpuClient } from '../buddhabrotUniversalGpu.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
 import { fixedEscapeCheck } from '../customFixedMath.mjs'
 import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
@@ -384,10 +384,69 @@ export async function runUniversalGpuTests(config={}) {
   }finally{device.destroy()}
   return {architecture:adapter.info.architecture,results}
 }
+// 画素境界の整数比較・異なる精度でのパイプライン再利用・実用経路の制約を独立オラクルで検証。
+export async function runUniversalPracticalTests(){
+  const adapter=await navigator.gpu?.requestAdapter(),device=await adapter?.requestDevice()
+  if(!device)throw Error('WebGPU unavailable')
+  const reports=[]
+  try{
+    const {opts}=makeCase('projection boundaries','z+c',100,{center:[0.125,-0.25],julia:true,juliaC:[0,0],maxIter:1,mode:'antibuddha'})
+    const job=prepareUniversalJob(opts,[])
+    const base=job.projectionTable,table=job.constants
+    assert(base>0,'projection table')
+    const xs=[table[13],table[base],table[base+Math.floor(opts.width/2)-1],table[14]+1n]
+    const ys=[table[15]-1n,table[base+opts.width-1],table[base+opts.width-1+Math.floor(opts.height/2)-1],table[16]]
+    for(const [i,x]of xs.entries())for(const d of [-1n,0n,1n])job.samples.push([0n,0n,x+d,ys[i]+d])
+    const expected=job.samples.map(s=>oracle(job,s))
+    for(const candidate of [job,{...job,projectionTable:0,minimumLimbs:undefined}]){
+      const got=await executeUniversalJob(device,candidate,{split:'dynamic',batchSize:job.samples.length})
+      assert(!got.pending.length,'projection unresolved')
+      assert(got.results.every((g,i)=>g.keep===expected[i].keep&&g.visits.length===expected[i].visits.length&&g.visits.every((v,j)=>v.pixel.every((p,k)=>p===expected[i].visits[j].pixel[k])&&v.z.every((p,k)=>p===expected[i].visits[j].z[k]))),'integer boundary parity')
+      reports.push({case:candidate.projectionTable?'table boundaries':'large table fallback',samples:got.results.length,differences:0})
+    }
+    // 異なる固定点精度・容量でも、共通命令群は同じパイプラインを使用できる。
+    for(const power of [100,350,500]){
+      const item=makeCase('shared precision','z^3+c*(1+n/1024)',power,{maxIter:4,count:3,mode:'antibuddha'})
+      const job=prepareUniversalJob(item.opts,[[.25,.25],[.5,.5],[.875,.625]])
+      const stages=[],t=performance.now(),got=await executeUniversalJob(device,job,{split:'dynamic',stepsPerDispatch:128,interleaved:true,onPipeline:r=>stages.push(r)})
+      assert(!got.pending.length,'runtime precision pending')
+      const expected=job.samples.map(s=>oracle(job,s))
+      assert(got.results.every((g,i)=>g.keep===expected[i].keep&&g.visits.length===expected[i].visits.length&&g.visits.every((v,j)=>v.pixel.every((p,k)=>p===expected[i].visits[j].pixel[k])&&v.z.every((p,k)=>p===expected[i].visits[j].z[k]))),'runtime precision parity')
+      if(power!==100)assert(stages.every(s=>s.reused),'precision pipeline did not reuse')
+      reports.push({case:'shared precision',power,ms:performance.now()-t,stages,differences:0})
+    }
+    for(const [formula,maxIter,reason]of [['z+sum(k,1,4,k*c)',16,null],['sum(k,1,n+2,exp(z+c*k))',16,null],['0.01*sum(k,1,64,exp(z+c*k))+c',16,'expensive-literal-loop'],['z/(2+z)+c',16,null],['z+zDelay(2)+c',10000,null],['z+zAt(Re(z)+1)+c',10000,'history-memory'],['zeta(z+2)+c',16,'special-function']]){
+      const item=makeCase('admission',formula,100,{maxIter})
+      const admission=practicalUniversalAdmission(device,prepareUniversalJob(item.opts,[],{rawVisits:false}))
+      assert(reason?admission.reason===reason:admission.eligible,'practical eligibility '+formula+JSON.stringify(admission))
+      reports.push({case:'practical eligibility',formula,...admission})
+    }
+    const channel=new MessageChannel()
+    const client=makeUniversalGpuClient(channel.port1,opts,{timeoutMs:30})
+    let cancelled=false
+    try{await client.warm()}catch{cancelled=true}finally{channel.port2.close()}
+    assert(cancelled,'service timeout must reject')
+    reports.push({case:'service timeout',cancelled:true})
+    const relay=new MessageChannel(),late=makeUniversalGpuClient(relay.port1,opts,{timeoutMs:500})
+    relay.port2.onmessage=({data})=>{
+      if(data.cmd==='compute')relay.port2.postMessage({id:data.id,results:[data.coordinates[0][0]]})
+    }
+    try{
+      const old=late.compute([[0.25,0]])
+      late.cancel()
+      assert((await old).results.length===0,'cancelled remote result')
+      const current=await late.compute([[0.75,0]])
+      assert(current.results.length===1&&current.results[0]===0.75,'late result from cancelled pilot')
+      reports.push({case:'service stale reply',cancelled:true})
+    }finally{late.dispose();relay.port2.close()}
+
+  }finally{device.destroy()}
+  return {architecture:adapter.info.architecture,reports}
+}
 if(document.getElementById('result')){
   const el=document.getElementById('result'),limit=new URLSearchParams(location.search).get('case')
   try{
-    const report=limit==='division arithmetic'?await runDivisionOracleTests():limit==='multiplication arithmetic'?await runDivisionOracleTests({operation:'multiply'}):limit==='scheduling'?await runUniversalSchedulingTests():limit==='product worker'?await runUniversalProductTests():limit==='presets ordinary'?await runUniversalPresetOrbitTests({started:name=>{el.textContent='Running '+name+'…'}}):await runUniversalGpuTests({limit:limit?[limit]:undefined,started:name=>{el.textContent='Running '+name+'…'}})
+    const report=limit==='division arithmetic'?await runDivisionOracleTests():limit==='multiplication arithmetic'?await runDivisionOracleTests({operation:'multiply'}):limit==='practical'?await runUniversalPracticalTests():limit==='scheduling'?await runUniversalSchedulingTests():limit==='product worker'?await runUniversalProductTests():limit==='presets ordinary'?await runUniversalPresetOrbitTests({started:name=>{el.textContent='Running '+name+'…'}}):await runUniversalGpuTests({limit:limit?[limit]:undefined,started:name=>{el.textContent='Running '+name+'…'}})
     if(limit==='presets ordinary'&&report.failures.length)throw Error(JSON.stringify(report.failures))
     el.textContent='PASS: universal GPU prototype\n'+JSON.stringify(report,null,2)
   }catch(error){

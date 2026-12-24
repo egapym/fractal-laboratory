@@ -12,6 +12,17 @@ import { buddhabrotWorkerScript, createWorkerFrom } from './workerLoader.mjs'
 // CPU 描画をやり直すときも待機中の Worker は再利用し、Render のたびにモジュールと依存先を取得するのを防ぐ。ページが所有し、停止・終了後に解放する。
 const idleWorkers = []
 let nextRunnerId = 0
+let universalService
+function acquireUniversalService(){
+  if(!universalService){
+    const requested=createWorkerFrom(buddhabrotWorkerScript,{type:'module'})
+    universalService=requested
+    requested.then(worker=>{
+      worker.onerror=()=>{if(universalService===requested)universalService=undefined;worker.terminate()}
+    },()=>{if(universalService===requested)universalService=undefined})
+  }
+  return universalService
+}
 
 async function acquireWorker() {
   return idleWorkers.pop() || createBuddhabrotWorker()
@@ -392,7 +403,10 @@ export class BuddhabrotRunner {
         samplingCenter: params.samplingCenter,
         samplingZoom: params.samplingZoom,
         deepGpu: !!params.gpu,
-        ...(params.experimentalUniversalGpu === true ? { experimentalUniversalGpu: true } : {}),
+        // 小さい有限仕事は共有デバイスの冷起動を抑える。強制検証の長い仕事では並列Workerの温スループットを保つ。
+        ...(params.experimentalUniversalGpu === true ? { experimentalUniversalGpu: true,
+          sharedUniversalGpu:params.sharedUniversalGpu===true||(params.sharedUniversalGpu!==false&&!this.continuous&&assign*this.maxIter<=100000) } : {}),
+        ...(params.practicalUniversalGpu===false?{practicalUniversalGpu:false}:{}),
         fixedView: params.fixedView,
         fixedSampling: params.fixedSampling,
         juliaFixed: params.juliaFixed,
@@ -527,6 +541,16 @@ export class BuddhabrotRunner {
     }
     // stop() 後に届いた残りのチャンクを処理しないようにする
     if (!this.running) return
+    if(data.type==='universalConnect'){
+      const owner=e.target,jobId=data.jobId
+      acquireUniversalService().then(service=>{
+        if(!this.running||this._currentJobId!==jobId||!this.workers.includes(owner))return
+        const {port1,port2}=new MessageChannel()
+        service.postMessage({cmd:'universalConnect',jobId,port:port1},[port1])
+        owner.postMessage({cmd:'universalPort',jobId,port:port2},[port2])
+      }).catch(()=>{if(this.running&&this._currentJobId===jobId)try{owner.postMessage({cmd:'universalPort',jobId})}catch{}})
+      return
+    }
     // worker 側のデバッグログは抑制している
     if (data.type === 'deepGpu') {
       const first = this.deepGpuSamples === 0
