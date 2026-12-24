@@ -2,6 +2,42 @@ const QUADRATIC = 'z*z+c'
 const SEED = 0x1badb002
 const QUERY_CAPACITY = 2048
 
+// UI の倍率は入力文字列のまま保持する。Infinity は JSON で null になり、
+// 既定倍率に置き換わっても完了してしまうため、直列化前と Worker の実値で検証する。
+function benchmarkZoomFraction(value) {
+  if ((typeof value !== 'string' && typeof value !== 'number') ||
+      (typeof value === 'number' && !Number.isFinite(value))) throw new RangeError('Invalid benchmark zoom')
+  const text = String(value).trim()
+  const match = /^\+?(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(text)
+  if (!match) throw new RangeError('Invalid benchmark zoom: ' + text)
+  const fraction = match[2] ?? match[3] ?? ''
+  const mantissa = BigInt((match[1] ?? '0') + fraction)
+  const exponent = Number(match[4] ?? 0) - fraction.length
+  // 検査用の整数構築が無制限にならないようにする。製品側の倍率制限ではない。
+  if (mantissa <= 0n || !Number.isSafeInteger(exponent) || Math.abs(exponent) > 100000) {
+    throw new RangeError('Invalid benchmark zoom: ' + text)
+  }
+  return { text, numerator: mantissa * 10n ** BigInt(Math.max(0, exponent)), denominator: 10n ** BigInt(Math.max(0, -exponent)) }
+}
+
+export function benchmarkZoomText(value) {
+  return benchmarkZoomFraction(value).text
+}
+
+export function assertBenchmarkFixedZoom(fixed, requested) {
+  const { text, numerator, denominator } = benchmarkZoomFraction(requested)
+  const scale = fixed?.scale
+  if (!Number.isSafeInteger(scale) || scale < 0 || scale > 100000 || fixed?.bigInt == null) {
+    throw new RangeError('Missing or invalid Worker fixed zoom for ' + text)
+  }
+  const actual = BigInt(fixed.bigInt)
+  const error = actual * denominator - (numerator << BigInt(scale))
+  // 固定点の最小単位までの丸め誤差だけを許す。整数倍率は整数として一致する。
+  const tolerance = numerator % denominator === 0n ? 0n : denominator
+  if (actual <= 0n || error < -tolerance || error > tolerance) throw new Error('Worker fixed zoom differs from requested zoom ' + text)
+  return text
+}
+
 // 1174×936 のビューで Canvas Scale 50% にしたとき、UI が生成する原寸タスク。
 const FOLD_PERMALINK = {
   deep: true, optIn: true, viewportSize: [377, 440],
@@ -503,7 +539,7 @@ function settingsFor(spec, cpu, workload, maxIter) {
       : spec.center ?? { x: spec.rotateView || (period && spec.type?.startsWith('julia')) ? 0 : -0.5, y: spec.rotateView ? -0.5 : 0 },
     zoom: spec.zoomPower != null ? 10 ** spec.zoomPower : spec.fixedZoom ? Number(spec.fixedZoom) / 2**spec.fixedScale :
       spec.deep ? 10 ** (spec.medium ? 6 : 45) : 1,
-    ...(spec.zoomPower == null ? {} : { zoomPower: spec.zoomPower }),
+    ...(spec.zoomPower == null ? {} : { zoomPower: spec.zoomPower, zoomText: benchmarkZoomText(`1e${spec.zoomPower}`) }),
     escapeRadius: 4,
     fractalType: spec.type ?? 'mandelbrot',
     iterationFunction: spec.expression ?? QUADRATIC,

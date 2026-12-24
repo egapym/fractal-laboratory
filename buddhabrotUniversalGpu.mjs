@@ -10,7 +10,7 @@ import { FORMULA_FORMS, FORMULA_QUADRATURE, FORMULA_QUADRATURE_24 } from './form
 import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
 import { integerShader, SCRATCH_SLOTS } from './buddhabrotUniversalGpuIntegers.mjs'
 
-const OP = Object.fromEntries('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL DIV SQUARE POWINT POWER CONJ FOLD ABS ABS2 ARG BOXFOLD FRAC MOD ROTATE EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY JLT JMP BUDGET RET QUAD JLE JEQ INDEX LIMIT SPEND TABLE FAIL DIVINT MULDIV FLOORABS ZSUM ZTAIL DIVSMALL JVALID'.split(' ').map((name,i)=>[name,i+1]))
+const OP = Object.fromEntries('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL DIV SQUARE POWINT POWER CONJ FOLD ABS ABS2 ARG BOXFOLD FRAC MOD ROTATE EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY JLT JMP BUDGET RET QUAD JLE JEQ INDEX LIMIT SPEND TABLE FAIL DIVINT MULDIV FLOORABS ZSUM ZTAIL DIVSMALL JVALID ITERCONST SCALE'.split(' ').map((name,i)=>[name,i+1]))
 const HEADER=23
 const BASE_CONSTANTS=26
 const operations = {
@@ -37,9 +37,9 @@ function compactUniversalRegisters(words,registers,locals,binding){
   const pinned=new Set([0,1,2,...locals]);if(binding!==0xffffffff)pinned.add(binding)
   const names=Object.fromEntries(Object.entries(OP).map(([name,id])=>[id,name]))
   const branch=new Set(['JLT','JLE','JEQ','JVALID'])
-  const unary=new Set('COPY REAL IMAG NEG SQUARE CONJ FOLD ABS ABS2 ARG FRAC EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY INDEX TABLE FLOORABS DIVSMALL JVALID'.split(' '))
+  const unary=new Set('COPY REAL IMAG NEG SQUARE CONJ FOLD ABS ABS2 ARG FRAC EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY INDEX TABLE FLOORABS DIVSMALL JVALID SCALE'.split(' '))
   const control=new Set(['RET','FAIL','JMP','JLT','JLE','JEQ','JVALID','BUDGET','LIMIT','SPEND'])
-  const immediate=new Set(['CONST','FAIL','JMP','BUDGET'])
+  const immediate=new Set(['CONST','ITERCONST','FAIL','JMP','BUDGET'])
   const count=words.length/5,records=[]
   for(let pc=0;pc<count;pc++){
     const [op,dst,a,b,flags]=words.slice(pc*5,pc*5+5),name=names[op]
@@ -87,7 +87,7 @@ function compactUniversalRegisters(words,registers,locals,binding){
   })
   return {words:output,registers:used,binding:binding===0xffffffff?binding:physical[binding]}
 }
-export function compileUniversalProgram(formula,math,constants,quadratic,{parallelZeta=true,fuseZetaTail=Number(math.bits)<=2048,compactRegisters=true,memoInvariant=true}={}) {
+export function compileUniversalProgram(formula,math,constants,quadratic,{parallelZeta=true,fuseZetaTail=Number(math.bits)<=2048,compactRegisters=true,memoInvariant=true,iterationCount=0}={}) {
   const parsed=getParsedIteration(formula), words=[],used=new Set(),locals=new Map()
   let registers=3 // z, c, n
   let historyFull=false,historyDelay=0
@@ -281,7 +281,88 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     if(n.type==='binary')return n.op==='*'||invariantCost(n.left)||invariantCost(n.right)
     return n.type==='unary'&&invariantCost(n.arg)
   }
+  // nだけに依存する純粋な算術は全標本で同値。固定点CPUの演算順・丸めを共有定数表にする。
+  // 未選択枝や仕事予算を変えないよう、フォーム・履歴・局所変数・特殊関数は対象外。
+  const iterationTables=new Map()
+  const iterationOps=new Set(['complexAdd','complexSubtract','complexMultiply','complexDivide','convergenceDivide','complexRe','complexIm','complexConj','complexFold','abs'])
+  const tableBudget=Math.floor(2*1024**2/((Math.ceil((3*Number(math.bits)+128)/16)+2)*4))
+  let tableWords=0
+  function iterationInfo(n){
+    if(!n)return null
+    if(n.type==='number')return {n:false,cost:0}
+    if(n.type==='ident')return ['iterIndex','Math.PI','Math.E'].includes(n.name)?{n:n.name==='iterIndex',cost:0}:null
+    const children=n.type==='tuple'?n.items:n.type==='unary'?[n.arg]:n.type==='binary'&&['+','-','*'].includes(n.op)?[n.left,n.right]:n.type==='call'&&iterationOps.has(n.name)?n.args:null
+    if(!children)return null
+    const info=children.map(iterationInfo)
+    if(info.some(x=>!x))return null
+    return {n:info.some(x=>x.n),cost:info.reduce((sum,x)=>sum+x.cost,n.type==='call'||n.type==='binary'?1:0)}
+  }
+  function evalIteration(n,k,forms){
+    if(n.type==='number')return math.literal(n.value)
+    if(n.type==='ident')return n.name==='iterIndex'?math.integer(k):n.name==='Math.PI'?math.pi():math.exp(math.unit)
+    if(n.type==='tuple')return n.items.map(x=>evalIteration(x,k,forms))
+    if(n.type==='unary')return -evalIteration(n.arg,k,forms)
+    if(n.type==='binary'){
+      const a=evalIteration(n.left,k,forms),b=evalIteration(n.right,k,forms)
+      return n.op==='+'?a+b:n.op==='-'?a-b:math.mul(a,b)
+    }
+    const name=forms&&n.name==='complexDivide'?'convergenceDivide':n.name
+    const v=math.functions[name](...n.args.map(x=>evalIteration(x,k,forms)))
+    return Array.isArray(v)?math.check(v):v
+  }
+  function sharedIteration(n,forms){
+    if(iterationCount<16||iterationCount>4096||tableWords+iterationCount*2>tableBudget)return null
+    const info=iterationInfo(n)
+    if(!info?.n||info.cost<2)return null
+    const key=Number(!!forms)+JSON.stringify(n)
+    let base=iterationTables.get(key)
+    if(base===undefined){
+      const values=[]
+      try{
+        for(let k=0;k<iterationCount;k++){
+          const value=evalIteration(n,k,forms),pair=Array.isArray(value)?value:[value,0n]
+          if(pair.length!==2||pair.some(x=>typeof x!=='bigint'))throw Error('Iteration table type')
+          values.push(pair[0],pair[1])
+        }
+      }catch{return null} // 極/未定義が一つでもあれば元の遅延実行へ戻す。
+      base=constants.length;constants.push(...values);iterationTables.set(key,base);tableWords+=values.length
+    }
+    return emit('ITERCONST',base)
+  }
+  const scaleTables=new Map()
+  function dyadicTable(node,forms){
+    const info=iterationInfo(node)
+    if(!info||info.n&&(iterationCount<16||iterationCount>4096))return null
+    const count=info.n?iterationCount:1,key=Number(!!forms)+JSON.stringify(node)
+    if(scaleTables.has(key))return scaleTables.get(key)
+    if(tableWords+count*2>tableBudget)return null
+    const values=[]
+    try{
+      for(let k=0;k<count;k++){
+        const v=evalIteration(node,k,forms),pair=Array.isArray(v)?v:[v,0n]
+        if(pair[1]!==0n||typeof pair[0]!=='bigint')return null
+        let value=pair[0],mag=math.abs(value),shift=math.bits
+        if(mag===0n){values.push(0n,0n);continue}
+        // 上位1limbの有効仮数と指数へ分解。単に近いdyadicに丸めてはいけない。
+        while((mag&65535n)===0n){mag>>=16n;shift-=16n}
+        while((mag&1n)===0n){mag>>=1n;shift--}
+        if(mag>65535n||math.abs(shift)>2147483647n)return null
+        values.push(value<0n?-mag:mag,shift)
+      }
+    }catch{return null}
+    const table={base:constants.length,varying:info.n}
+    constants.push(...values);scaleTables.set(key,table);tableWords+=values.length
+    return table
+  }
+  function compileScale(a,b,forms,check=1){
+    let coefficient=dyadicTable(a,forms),other=b
+    if(!coefficient){coefficient=dyadicTable(b,forms);other=a}
+    if(!coefficient)return null
+    return emit('SCALE',compile(other,forms),coefficient.base,check+(coefficient.varying?2:0))
+  }
   function compile(n,forms){
+    const shared=iterationCount?sharedIteration(n,forms):null
+    if(shared!==null)return shared
     if(memoInvariant&&!insideMemo&&n&&invariant(n)&&invariantCost(n)){
       const key=Number(!!forms)+JSON.stringify(n)
       let cache=memoSlots.get(key)
@@ -312,6 +393,7 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     if(n.type==='tuple')return emit('TUPLE',compile(n.items[0],forms),compile(n.items[1],forms))
     if(n.type==='unary')return emit('NEG',compile(n.arg,forms))
     if(n.type==='binary') {
+      if(n.op==='*'){const scaled=compileScale(n.left,n.right,forms,0);if(scaled!==null)return scaled}
       const name={'+':'ADD','-':'SUB','*':'MUL'}[n.op]
       if(!name)throw Error('Unsupported scalar binary '+n.op)
       return emit(name,compile(n.left,forms),compile(n.right,forms))
@@ -374,6 +456,7 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     if(n.name==='abs')return emit('ABS',compile(a[0],forms))
     if(n.name==='Math.exp')return emit('REAL',emit('EXP',compile(a[0],forms)))
     if(n.name in scalarTrig)return emit('REAL',emit(trigOpcodes[scalarTrig[n.name]],compile(a[0],forms)))
+    if(n.name==='complexMultiply'){const scaled=compileScale(a[0],a[1],forms);if(scaled!==null)return scaled}
     const name=operations[n.name]
     if(!name)throw Error('Unimplemented prototype operation: '+n.name)
     // 固定添字の遅延だけなら最後のmaxDelay+1点で十分。一般の履歴は全点を保持する。
@@ -416,7 +499,7 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
   const seed=entry(parsed.seed),residual=entry(parsed.residual),tolerance=entry(parsed.tolerance)
   const binding=parsed.binding===undefined?0xffffffff:local(parsed.binding)
   const allocation=compactRegisters?compactUniversalRegisters(words,registers,[...locals.values(),...memoRegisters],binding):{words:Uint32Array.from(words),registers,binding}
-  return {...allocation,virtualRegisters:registers,memoCount:memoSlots.size,used:[...used].sort(),step,seed,residual,tolerance,historyFull,historyDelay}
+  return {...allocation,virtualRegisters:registers,memoCount:memoSlots.size,iterationTableCount:iterationTables.size,scaleTableCount:scaleTables.size,used:[...used].sort(),step,seed,residual,tolerance,historyFull,historyDelay}
 }
 
 const ZETA_WORK_SLOTS=67
@@ -450,7 +533,8 @@ fn zetaTail(x:C,count:B,base:u32)->C{
 }
 `
 const cases = {
- CONST:'v=scalar(getConst(a));', COPY:'v=getReg(a);', TUPLE:'v=C(getReg(a).x,getReg(b).x);',
+ CONST:'v=scalar(getConst(a));', ITERCONST:'v=C(getConst(a+2u*iteration),getConst(a+2u*iteration+1u));',
+ SCALE:'let index=b+select(0u,2u*iteration,(flags&2u)!=0u);let factor=getConst(index);let e=getConst(index+1u);let shift=i32(lowU(e))*select(1,-1,signB(e)!=0u);let z=getReg(a);v=C(mulDyad(z.x,lowU(factor),signB(factor),shift),mulDyad(z.y,lowU(factor),signB(factor),shift));', COPY:'v=getReg(a);', TUPLE:'v=C(getReg(a).x,getReg(b).x);',
  REAL:'v=scalar(getReg(a).x);', IMAG:'v=scalar(getReg(a).y);', NEG:'v=cneg(getReg(a));',
  ADD:'v=cadd(getReg(a),getReg(b));', SUB:'v=csub(getReg(a),getReg(b));', MUL:'v=cmul(getReg(a),getReg(b));',
  DIV:'v=cdiv(getReg(a),getReg(b),(flags&2u)!=0u);', SQUARE:'v=csquare(getReg(a));',
@@ -679,7 +763,7 @@ function splitCommands(program,opts){
 // 動的な分岐・反復・収束を標本別pcで進める。storageに状態を保持したまま少量ずつ投入する。
 const STATE_WORDS=12
 const RESUME_SLOTS=8
-const SIMPLE_OPS=new Set('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 BOXFOLD QUAD AT DELAY JLT JLE JEQ JVALID JMP BUDGET INDEX LIMIT SPEND TABLE FAIL FLOORABS DIVSMALL RET'.split(' '))
+const SIMPLE_OPS=new Set('CONST ITERCONST SCALE COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 BOXFOLD QUAD AT DELAY JLT JLE JEQ JVALID JMP BUDGET INDEX LIMIT SPEND TABLE FAIL FLOORABS DIVSMALL RET'.split(' '))
 function dynamicGroups(program,fused){
   const basic=program.used.filter(n=>SIMPLE_OPS.has(n))
   return [
@@ -926,7 +1010,7 @@ export function prepareUniversalJob(opts,randoms,{rawVisits=true,parallelZeta=tr
   const candidate=!parsed.seed&&radius<=64n*u?getQuadraticOrbitVariant(formula):null
   // CPUの固定点二次専用経路が用意する丸め契約だけを使う。虚部折り返しの一般式は汎用命令へ。
   const variant=['mandelbrot','tricorn','burning_ship','burning_ship_conjugate'].includes(candidate)?candidate:null
-  const program=compileUniversalProgram(formula,math,constants,variant,{parallelZeta,fuseZetaTail,compactRegisters,memoInvariant})
+  const program=compileUniversalProgram(formula,math,constants,variant,{parallelZeta,fuseZetaTail,compactRegisters,memoInvariant,iterationCount:maxIter})
   // ceil/floor は符号付き境界でも厳密。各整数画素の左/上境界の座標を一度だけ計算。
   // 巨大な画像では定数表の領域を制限し、従来の積・シフトを使う。
   const projectionTable=width+height<=8192&&(width+height)*(Math.ceil((3*precision+128)/16)+2)*4<=4*1024**2?constants.length:0
@@ -965,6 +1049,22 @@ function unpackB(data,offset,limbs) {
 const pipelines=new WeakMap()
 const dynamicLayouts=new WeakMap()
 const packedConstants=new WeakMap()
+const bufferPools=new WeakMap(),POOL_BYTES=64*1024**2
+function acquireBuffer(device,size,usage){
+  let pool=bufferPools.get(device)
+  if(!pool)bufferPools.set(device,pool={buffers:[],bytes:0})
+  const at=pool.buffers.findIndex(b=>b.size===size&&b.usage===usage)
+  if(at<0)return {buffer:device.createBuffer({size,usage}),reused:false}
+  const buffer=pool.buffers.splice(at,1)[0];pool.bytes-=buffer.size
+  return {buffer,reused:true}
+}
+function releaseBuffer(device,buffer){
+  const pool=bufferPools.get(device)
+  if(!pool||buffer.size>POOL_BYTES||buffer.mapState!=='unmapped'){buffer.destroy();return}
+  pool.buffers.push(buffer);pool.bytes+=buffer.size
+  while(pool.bytes>POOL_BYTES){const old=pool.buffers.shift();pool.bytes-=old.size;old.destroy()}
+}
+
 const MAX_PIPELINES=48
 async function getDynamicStages(device,job,limbs,execution={}){
   const {precision,program}=job,workgroupSize=execution.workgroupSize??32
@@ -1057,28 +1157,35 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
     }
     commandStride=Math.max(16,device.limits.minUniformBufferOffsetAlignment)
   }else pipeline=await compile(key,vmShader(precision,limbs,program.used),'auto')
-  const buffers=[]
-  const allocate=(size,usage)=>{
+  const buffers=[],clear=[]
+  const reuse=dynamic&&!workers&&execution.reuseBuffers===true
+  let recyclable=false,reusedBytes=0
+  const allocate=(size,usage,zero=false)=>{
     if(!Number.isSafeInteger(size)||size>device.limits.maxBufferSize||size>device.limits.maxStorageBufferBindingSize||size>0x80000000*4)
       throw new RangeError('GPU buffer capacity')
-    const b=device.createBuffer({size,usage});buffers.push(b);return b
+    if(reuse&&zero)usage|=GPUBufferUsage.COPY_DST
+    const row=reuse?acquireBuffer(device,size,usage):{buffer:device.createBuffer({size,usage}),reused:false}
+    const b=row.buffer;buffers.push(b)
+    if(row.reused){reusedBytes+=b.size;if(zero)clear.push(b)}
+    return b
   }
   try {
     const upload=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST
     const p=allocate(program.words.byteLength,upload),d=allocate(configuration.byteLength,upload)
-    const m=allocate(indices.length*((program.registers+job.historySlots)*2+SCRATCH_SLOTS+reserved+workers*ZETA_WORK_SLOTS)*stride*4,GPUBufferUsage.STORAGE)
-    const out=allocate(indices.length*outputStride*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
+    const m=allocate(indices.length*((program.registers+job.historySlots)*2+SCRATCH_SLOTS+reserved+workers*ZETA_WORK_SLOTS)*stride*4,GPUBufferUsage.STORAGE,true)
+    const out=allocate(indices.length*outputStride*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC,true)
     const read=allocate(out.size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
     device.queue.writeBuffer(p,0,program.words);device.queue.writeBuffer(d,0,configuration)
     const entries=[p,d,m,out].map((buffer,binding)=>({binding,resource:{buffer}}))
     let encoder=device.createCommandEncoder()
     let sweeps=0,slices=0,lastStates=null,finalStateRead=null,stateReadBytes=0,allCompleted=false
     if(dynamic){
-      const state=allocate(indices.length*STATE_WORDS*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
-      const completed=allocate(4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC)
+      const state=allocate(indices.length*STATE_WORDS*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC,true)
+      const completed=allocate(4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC,true)
       const stateRead=allocate(state.size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
       const counterRead=allocate(4,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
       const bind=device.createBindGroup({layout:bindLayout,entries:[...entries,{binding:4,resource:{buffer:state}},{binding:5,resource:{buffer:completed}}]})
+      for(const buffer of clear)encoder.clearBuffer(buffer)
       const maxSweeps=execution.maxSweeps??65536,inspect=!!execution.onSlice||execution.fullStateReadback===true
       let chunk=execution.chunkSweeps??16,finished=false
       for(;sweeps<maxSweeps&&!finished;){
@@ -1133,7 +1240,7 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
     await Promise.all([read.mapAsync(GPUMapMode.READ),...(finalStateRead?[finalStateRead.mapAsync(GPUMapMode.READ)]:[])])
     const data=new Uint32Array(read.getMappedRange()).slice();read.unmap()
     if(finalStateRead){lastStates=new Uint32Array(finalStateRead.getMappedRange()).slice();finalStateRead.unmap()}
-    return indices.map((index,i)=>{
+    const rows=indices.map((index,i)=>{
       const start=i*outputStride,status=dynamic&&!allCompleted&&lastStates?.[i*STATE_WORDS]!==4?4:data[start],keep=!!data[start+1],n=data[start+2],escaped=!!data[start+3]
       if(status>=2)return {index,status,keep:false,visits:[]}
       if(n>opts.maxIter+1)throw Error('Invalid GPU orbit length')
@@ -1143,9 +1250,10 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
         const k=start+4+j*pointStride
         return {pixel:[data[k]|0,data[k+1]|0],z:[unpackB(data,k+2,limbs),unpackB(data,k+2+stride,limbs)]}
       }):undefined
-      return {index,status,keep,escaped,visits,points,sweeps,slices,stateReadBytes,divisionDispatches:lastStates?.[i*STATE_WORDS+9]}
+      return {index,status,keep,escaped,visits,points,sweeps,slices,stateReadBytes,reusedBytes,divisionDispatches:lastStates?.[i*STATE_WORDS+9]}
     })
-  }finally{for(const b of buffers)b.destroy()}
+    recyclable=true;return rows
+  }finally{for(const b of buffers){if(reuse&&recyclable)releaseBuffer(device,b);else b.destroy()}}
 }
 
 // 一標本全履歴がアドレス可能な場合は、標本を連続したメモリーページに分割する。
@@ -1240,9 +1348,28 @@ export function practicalUniversalAdmission(device,job){
   if(page.capacity<16)return {eligible:false,reason:'page-capacity',capacity:page.capacity}
   return {eligible:true,capacity:page.capacity,historyBytes}
 }
+// 同じCPU Worker内のGPUDeviceを使う適応補正。独立したGPUキューの並行実行が有利な密な仕事で比較する。
+function localUniversalExecutor(device,job,execution,stopped){
+  // 同じWorkerでCPU補正を続ける間の読み戻し再開を減らす。GPUの小仕事単位と取消確認は維持。
+  execution={...execution,chunkSweeps:job.precision<=2048?16:8,maxChunkSweeps:32}
+  let active=null,closed=false
+  return {
+    async warm(){if(closed||stopped())return {ready:false};await getDynamicStages(device,job,preferredLimbs(job),execution);return {ready:!closed&&!stopped()}},
+    compute(coordinates,allowWait){
+      if(closed||stopped()||active)return Promise.resolve({results:[]})
+      const run={cancelled:false};active=run
+      const result=executeUniversalJob(device,{...job,samples:coordinates.map(job.sample)},{...execution,cancelled:()=>closed||run.cancelled||stopped()})
+        .finally(()=>{if(active===run)active=null})
+      result.admission=Promise.resolve(!!allowWait)
+      return result
+    },
+    cancel(){if(active)active.cancelled=true},
+    dispose(){closed=true;if(active)active.cancelled=true},
+  }
+}
 // 既存GPUで確定しない標本だけを汎用VMへ渡す。実用経路は準備中もCPUを止めない。
 // 旧readの契約（null: 未確定、0: 棄却、>0: 全訪問の画素）と乱数順を維持する。
-export function prepareExperimentalUniversalGpu(device,opts,primary,stopped,connect,{automatic=false,cpuMsPerSample=0}={}){
+export function prepareExperimentalUniversalGpu(device,opts,primary,stopped,connect,{automatic=false,cpuMsPerSample=0,cpuFallbackRatio=0,remainingCpuMs=0,localAutomatic}={}){
   if(automatic&&/complex(?:Factorial|Zeta)/.test(JSON.stringify(getParsedIteration(opts.iterationFunction||'z^2+c'))))return primary
   const job=prepareUniversalJob(opts,[],{rawVisits:false})
   if(automatic&&!practicalUniversalAdmission(device,job).eligible)return primary
@@ -1250,15 +1377,164 @@ export function prepareExperimentalUniversalGpu(device,opts,primary,stopped,conn
   const limbs=preferredLimbs(job)
   const cap=universalPageCapacity(device,job,limbs,'dynamic',requested,48*1024**2).capacity
   if(cap<1)return primary
+  // 共有キューの直列待ちを避ける価値がある密な基本命令の仕事だけ、既にあるWorkerのGPUDeviceで並行補正。
+  // 固定倍率/式名でなく、実測CPU一ページ費用と未確定率を用いる。疎/重い仕事は共有の適応補正を維持。
+  const useLocal=automatic&&(localAutomatic??(cpuFallbackRatio>=0.5&&remainingCpuMs>=1500&&cap>=128&&cpuMsPerSample*cap>=40&&job.program.used.every(n=>SIMPLE_OPS.has(n))))
   const capacity=automatic?(primary?.capacity??cap):Math.min(primary?.capacity??cap,cap)
   const trialPoints=new Int32Array(2*(opts.maxIter+1))
-  let disposed=false,unavailable=false,remote,connected=false,slowBatches=0,flight=null,strong=false
+  let disposed=false,unavailable=false,remote,connected=false,slowBatches=0
+  let pendingTrial=null,readTrial=null,ahead=null,sequence=0,gpuLatency=Infinity,gpuCount=1
+  // 同じVMでは小バッチが比例して短くなるとは限らない。観測した投入時間を下限にする。
+  const predictGpu=count=>gpuLatency*Math.max(1,count/gpuCount)
+  const faster=(count,ratio=0.8)=>predictGpu(count)<cpuMsPerSample*count*ratio
   async function getRemote(){
-    if(connect&&!connected){connected=true;remote=await connect()}
+    if(!connected){connected=true;remote=useLocal?localUniversalExecutor(device,job,execution,stopped):connect?await connect():null}
     return remote
+  }
+  function cancelTrial(trial){
+    if(!trial)return
+    trial.cancelled=true
+    if(trial.page)cancelTrial(trial.page)
+    if(pendingTrial===trial){remote?.cancel();pendingTrial=null}
+  }
+  function finishReadTrial(){
+    if(!readTrial)return
+    const trial=readTrial;readTrial=null
+    if(!trial.done)cancelTrial(trial)
+    if(trial.count>=16){
+      if(trial.consumed<Math.max(1,trial.count/8))slowBatches++;else slowBatches=0
+      if(slowBatches>=3){unavailable=true;cancelTrial(ahead);ahead=null;remote?.dispose()}
+    }
+  }
+  function launch(indices,coordinates,start,allowWait){
+    if(pendingTrial||unavailable||disposed||stopped())return null
+    let admitted
+    const admission=new Promise(resolve=>{admitted=resolve})
+    const trial={start,count:indices.length,consumed:0,done:false,cancelled:false,result:new Map(),started:performance.now(),admission}
+    pendingTrial=trial
+    trial.promise=(async()=>{
+      try{
+        const target=await getRemote()
+        if(trial.cancelled||disposed||stopped()){admitted(false);return}
+        if(!target)throw Error('Universal GPU service unavailable')
+        const request=target.compute(indices.map(i=>coordinates[i]),allowWait)
+        if(request.admission)request.admission.then(admitted,()=>admitted(false));else admitted(false)
+        const solved=await request
+        if(trial.cancelled||disposed||stopped())return
+        for(const [i,row]of solved.results.entries())if(row)trial.result.set(indices[i],row)
+        if(indices.length>=16&&trial.result.size===indices.length){
+          // キュー待ち・転送も含む実時間。観測したバッチが小さくなっても固定費を無視しない。
+          gpuLatency=performance.now()-trial.started;gpuCount=indices.length
+        }
+      }catch(error){
+        if(!trial.cancelled){unavailable=true;if(!stopped())console.warn('Buddhabrot universal WebGPU:',error)}
+      }finally{admitted(false);trial.done=true;if(pendingTrial===trial)pendingTrial=null}
+    })()
+    return trial
+  }
+  function waitAtMost(promise,ms){
+    let timer
+    return Promise.race([promise,new Promise(resolve=>{timer=setTimeout(resolve,ms)})]).finally(()=>clearTimeout(timer))
+  }
+  async function waitIfFaster(trial,lease){
+    if(!trial||trial.done||!faster(trial.count))return
+    const budget=Math.min(lease?80:40,cpuMsPerSample*trial.count*(lease?0.8:0.5))
+    if(budget<2)return
+    const t=performance.now()
+    if(lease&&!await waitAtMost(trial.admission,Math.min(4,budget)))return
+    const remaining=budget-(performance.now()-t)
+    if(remaining>0)await waitAtMost(trial.promise,remaining)
+  }
+  function makeReader(readPrimary,trial){
+    const read=(points,i,visible)=>{
+      if(trial)trial.lastRead=i
+      const row=trial?.result.get(i)
+      if(!row)return readPrimary?readPrimary(points,i,visible):null
+      trial.consumed++
+      if(!row.keep)return 0
+      points.set(row.points)
+      if(visible){
+        let n=0
+        for(let k=0;k<row.points.length/2;k++)if(row.points[2*k]>=0&&row.points[2*k+1]>=0)visible[++n]=k
+        visible[0]=n
+      }
+      return row.points.length/2
+    }
+    read.isUniversal=i=>!!trial?.result.has(i)
+    return read
+  }
+  async function practicalRead(count,random,plan,coordinates,readPrimary){
+    const token=++sequence
+    finishReadTrial()
+    if(unavailable||disposed||stopped())return makeReader(readPrimary,null)
+    // 全件未確定の経路では次の標本番号を先読みする。現在の標本をCPUで処理している間に未来の確定点を準備する。
+    // 旧GPUが存在する時は、まだ分類していない次バッチをGPUへ重複投入しない。
+    const canAhead=!primary&&plan&&Number.isSafeInteger(plan.start)&&Number.isSafeInteger(plan.nextCount)&&plan.nextCount>=0&&plan.nextCount<=cap
+    if(canAhead){
+      const current=ahead?.start===plan.start&&ahead.count===count?ahead:null
+      if(ahead&&!current)cancelTrial(ahead)
+      ahead=null
+      function queueNext(){
+        if(token!==sequence||unavailable||disposed||stopped()||pendingTrial||plan.nextCount<Math.max(16,count/2)||!faster(plan.nextCount,0.9))return
+        const future=Array.from({length:plan.nextCount},(_,i)=>random(count+i))
+        ahead=launch(future.map((_,i)=>i),future,plan.start+count,false)
+      }
+      if(current){
+        readTrial=current
+        if(current.done)queueNext();else void current.promise.then(queueNext)
+        await waitIfFaster(current,false)
+        return makeReader(null,current)
+      }
+      // 実測が速くなった時は現在バッチから開始し、共有GPUが空いている場合だけ短い待機を認める。
+      // 未来を先読みするために現在の標本を無条件にCPUへ回さない。
+      if(faster(count)){
+        const trial=launch(coordinates.map((_,i)=>i),coordinates,plan.start,true)
+        if(trial){
+          readTrial=trial;void trial.promise.then(queueNext)
+          await waitIfFaster(trial,true)
+          return makeReader(null,trial)
+        }
+      }
+      // 初回や遅い条件は現在バッチの適応補正に戻す。
+    }else if(ahead){cancelTrial(ahead);ahead=null}
+    const indices=[]
+    let at=count-1
+    for(;at>=0&&indices.length<cap;at--)if(!readPrimary||readPrimary(trialPoints,at)===null)indices.push(at)
+    indices.reverse()
+    // 疎な未確定リストの転送往復よりCPU補正が短いと実測される条件を避ける。
+    if(indices.length*cpuMsPerSample<2||indices.length<cap&&Number.isFinite(gpuLatency)&&predictGpu(indices.length)>indices.length*cpuMsPerSample*1.25)return makeReader(readPrimary,null)
+    // 既存GPUの一つの結果に多数の未確定点が残る場合、同じ分類結果から後半ページを連続して救済する。
+    // GPUが実測上速い時だけ次の未確定ページへ進み、CPUが通過した標本は投入しない。
+    if(readPrimary&&at>=0&&indices.length===cap){
+      const batch={result:new Map(),count:0,consumed:0,lastRead:-1,done:false,cancelled:false,page:null}
+      function append(ids){
+        if(batch.cancelled||token!==sequence||unavailable||disposed||stopped()||!ids.length){batch.done=true;return}
+        const page=launch(ids,coordinates,null,false)
+        if(!page){batch.done=true;return}
+        batch.page=page;batch.count+=ids.length
+        void page.promise.then(()=>{
+          if(batch.cancelled||token!==sequence||disposed||stopped()){batch.done=true;return}
+          for(const [i,row]of page.result)if(i>batch.lastRead)batch.result.set(i,row)
+          if(!faster(page.count,0.95)){batch.done=true;return}
+          const next=[]
+          for(;at>batch.lastRead&&next.length<cap;at--)if(readPrimary(trialPoints,at)===null)next.push(at)
+          next.reverse()
+          if(next.length*cpuMsPerSample<2||!faster(next.length,1.0)){batch.done=true;return}
+          append(next)
+        })
+      }
+      append(indices);readTrial=batch
+      return makeReader(readPrimary,batch)
+    }
+    const allowWait=at<0&&faster(indices.length)
+    const trial=launch(indices,coordinates,null,allowWait)
+    readTrial=trial
+    if(allowWait)await waitIfFaster(trial,true)
+    return makeReader(readPrimary,trial)
   }
   return {
     get capacity(){return unavailable&&primary?primary.capacity:capacity},
+    localPractical:!!useLocal,
     async warm(){
       const target=await getRemote()
       if(!target||stopped()||disposed)return false
@@ -1267,7 +1543,7 @@ export function prepareExperimentalUniversalGpu(device,opts,primary,stopped,conn
     discard(){remote?.dispose()},
     sparse:primary?.sparse?Math.max(primary.sparse,opts.maxIter+1):undefined,
     dispose(){if(disposed)return;disposed=true;remote?.dispose();primary?.dispose()},
-    async compute(count,random){
+    async compute(count,random,plan){
       if(unavailable)return primary?primary.compute(count,random):()=>null
       const coordinates=Array.from({length:count},(_,i)=>random(i))
       let readPrimary
@@ -1278,64 +1554,20 @@ export function prepareExperimentalUniversalGpu(device,opts,primary,stopped,conn
           if(!stopped())console.warn('Buddhabrot primary GPU:',error)
         }
       }
-      const result=new Map()
-      // 実用経路は温まったGPUとCPUを並行させる。遅い条件の単なる移行で全Workerを待たせない。
-      let trial=null
-      if(automatic&&flight){
-        if(!flight.done)remote?.cancel()
-        if(flight.consumed<Math.max(1,flight.count/8))slowBatches++;else slowBatches=0
-        if(slowBatches>=2){unavailable=true;remote?.dispose()}
-        flight=null
-      }
-      if(!disposed&&!stopped()&&!unavailable&&(!automatic||!flight)){
+      if(automatic)return practicalRead(count,random,plan,coordinates,readPrimary)
+      const trial={result:new Map(),consumed:0}
+      if(!disposed&&!stopped()){
         const indices=[]
-        if(automatic&&!strong){
-          // 後半の未確定標本を先にGPUに投入し、前半のCPU補正中にGPUの結果を待つ。
-          for(let i=count-1;i>=0&&indices.length<cap;i--)if(!readPrimary||readPrimary(trialPoints,i)===null)indices.push(i)
-          indices.reverse()
-        }else for(let i=0;i<count;i++)if(!readPrimary||readPrimary(trialPoints,i)===null)indices.push(i)
-        if(indices.length){
-          const calculate=async()=>{
-            try{
-              const target=await getRemote(),started=performance.now()
-              if(automatic&&flight!==trial)return
-              if(automatic&&!target)throw Error('Universal GPU service unavailable')
-              const solved=target?await target.compute(indices.map(i=>coordinates[i])):
-                await executeUniversalJob(device,{...job,samples:indices.map(i=>job.sample(coordinates[i]))},
-                  {...execution,batchSize:Math.min(cap,capacity),cancelled:()=>disposed||stopped()})
-              for(const [i,row]of solved.results.entries())if(row)result.set(indices[i],row)
-              if(automatic&&flight===trial){
-                const perSample=(performance.now()-started)/Math.max(1,result.size)
-                // 全量のGPUがCPUより速い実測条件だけ、その後の小バッチをGPU待ちへ移す。
-                strong=!primary&&result.size===indices.length&&perSample<cpuMsPerSample*0.8
-              }
-            }catch(error){
-              unavailable=true
-              if(!stopped())console.warn('Buddhabrot universal WebGPU:',error)
-            }finally{if(trial)trial.done=true}
-          }
-          if(automatic){
-            trial={done:false,count:indices.length,consumed:0};flight=trial
-            if(strong)await calculate()
-            else void calculate()
-          }else await calculate()
-        }
+        for(let i=0;i<count;i++)if(!readPrimary||readPrimary(trialPoints,i)===null)indices.push(i)
+        if(indices.length)try{
+          const target=await getRemote()
+          const solved=target?await target.compute(indices.map(i=>coordinates[i])):
+            await executeUniversalJob(device,{...job,samples:indices.map(i=>job.sample(coordinates[i]))},
+              {...execution,batchSize:Math.min(cap,capacity),cancelled:()=>disposed||stopped()})
+          for(const [i,row]of solved.results.entries())if(row)trial.result.set(indices[i],row)
+        }catch(error){unavailable=true;if(!stopped())console.warn('Buddhabrot universal WebGPU:',error)}
       }
-      const read=(points,i,visible)=>{
-        const row=result.get(i)
-        if(!row)return readPrimary?readPrimary(points,i,visible):null
-        if(trial)trial.consumed++
-        if(!row.keep)return 0
-        points.set(row.points)
-        if(visible){
-          let n=0
-          for(let k=0;k<row.points.length/2;k++)if(row.points[2*k]>=0&&row.points[2*k+1]>=0)visible[++n]=k
-          visible[0]=n
-        }
-        return row.points.length/2
-      }
-      read.isUniversal=i=>result.has(i)
-      return read
+      return makeReader(readPrimary,trial)
     },
   }
 }
@@ -1382,7 +1614,7 @@ async function runService(){
       for(let i=0;i<serviceQueue.length;){
         const req=serviceQueue[i]
         if(req.client.closed||req.cancelled){serviceQueue.splice(i,1);continue}
-        if(req.client.group===group&&size+req.coordinates.length<=maxGroup){
+        if(!first.waiting&&req.client.group===group&&size+req.coordinates.length<=maxGroup){
           serviceQueue.splice(i,1);requests.push(req);size+=req.coordinates.length
         }else i++
       }
@@ -1390,7 +1622,7 @@ async function runService(){
         const device=await getServiceDevice()
         const job=group.job??(group.job=prepareUniversalJob(first.opts,[],{rawVisits:false}))
         const prepared={...job,samples:requests.flatMap(req=>req.coordinates.map(job.sample))}
-        const result=await executeUniversalJob(device,prepared,{...serviceOptions(job),cancelled:()=>requests.every(r=>r.client.closed||r.cancelled)})
+        const result=await executeUniversalJob(device,prepared,{...serviceOptions(job),reuseBuffers:true,cancelled:()=>requests.every(r=>r.client.closed||r.cancelled)})
         let offset=0
         for(const req of requests){
           const results=result.results.slice(offset,offset+req.coordinates.length)
@@ -1433,7 +1665,9 @@ export function serveUniversalPort(port,jobId){
       return
     }
     if(data.cmd==='compute'&&!client.closed){
-      const req={client,id:data.id,coordinates:data.coordinates,opts:data.opts,cancelled:false}
+      const waiting=!!data.allowWait&&!serviceRunning&&serviceQueue.length===0
+      if(data.allowWait)port.postMessage({id:data.id,admission:waiting})
+      const req={client,id:data.id,coordinates:data.coordinates,opts:data.opts,cancelled:false,waiting}
       client.requests.set(req.id,req);serviceQueue.push(req)
       scheduleService()
     }
@@ -1448,30 +1682,36 @@ export function makeUniversalGpuClient(port,opts,{timeoutMs=30000}={}){
     closed=true
     try{port.postMessage({cmd:'close'})}catch{}
     port.close()
-    if(pending){clearTimeout(pending.timer);pending.reject(Error('Universal GPU service closed'));pending=null}
+    if(pending){clearTimeout(pending.timer);pending.admit(false);pending.reject(Error('Universal GPU service closed'));pending=null}
   }
   port.onmessage=({data})=>{
     if(data.fatal){dispose();return}
     if(!pending||data.id!==pending.id)return
-    const request=pending;pending=null;clearTimeout(request.timer)
+    if(data.admission!==undefined){pending.admit(data.admission);return}
+    const request=pending;pending=null;clearTimeout(request.timer);request.admit(false)
     if(data.error)request.reject(Error(data.error))
     else request.resolve(data)
   }
   port.onmessageerror=dispose
-  function send(cmd,coordinates){
+  function send(cmd,coordinates,allowWait=false){
     if(closed||pending)return Promise.reject(Error('Universal GPU service unavailable'))
-    return new Promise((resolve,reject)=>{
+    let admit
+    const admission=new Promise(resolve=>{admit=resolve})
+    if(!allowWait)admit(false)
+    const result=new Promise((resolve,reject)=>{
       const id=++serial,timer=setTimeout(dispose,timeoutMs)
-      pending={id,resolve,reject,timer}
-      try{port.postMessage({cmd,id,opts:settings,coordinates})}
+      pending={id,resolve,reject,timer,admit}
+      try{port.postMessage({cmd,id,opts:settings,coordinates,allowWait})}
       catch(error){dispose()}
     })
+    result.admission=admission
+    return result
   }
   function cancel(){
     if(!pending)return
-    const request=pending;pending=null;clearTimeout(request.timer)
+    const request=pending;pending=null;clearTimeout(request.timer);request.admit(false)
     try{port.postMessage({cmd:'cancel',id:request.id})}catch{}
     request.resolve({results:[]})
   }
-  return {dispose,cancel,compute:coordinates=>send('compute',coordinates),warm:()=>send('warm')}
+  return {dispose,cancel,compute:(coordinates,allowWait)=>send('compute',coordinates,allowWait),warm:()=>send('warm')}
 }

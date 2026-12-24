@@ -9,6 +9,7 @@ import { functionPresets } from '../functionPresets.mjs'
 import { BuddhabrotRunner } from '../buddhabrot.mjs'
 import { mapBuddhabrotFrame } from '../buddhabrotCpuColorMap.mjs'
 import { integerShader,SCRATCH_SLOTS } from '../buddhabrotUniversalGpuIntegers.mjs'
+import { benchmarkZoomText, assertBenchmarkFixedZoom } from './renderPerformanceBrowser.mjs'
 
 const assert=(ok,message)=>{if(!ok)throw Error(message)}
 const fixed=(n,scale)=>({bigInt:String(n),scale})
@@ -23,7 +24,8 @@ function makeCase(name,formula,power,{center=[0,0],maxIter=16,count=4,mode='budd
     z0Real:0,z0Imag:0,juliaComponents:'both',z0Components:'both'}
   if(julia)opts.juliaFixed=juliaC.map(v=>fromNumber(v,p).toJSON())
   if(samplingRadius)opts.samplingRadius=samplingRadius
-  return {name,opts,count,limbs}
+  assertBenchmarkFixedZoom(view.zoom, `1e${power}`)
+  return {name,opts,count,limbs,power}
 }
 const cases=[
   makeCase('moving polynomial','z^3+c',21,{center:[0.7,-0.21],maxIter:16}),
@@ -69,6 +71,11 @@ const cases=[
   makeCase('vm invariant selected pole','iflt(n,2,c,z+sin(c)+log(0))',21,{center:[0.1,-0.07],maxIter:3,count:3}),
   makeCase('vm ordinary polynomial 500','z^3+c*(1+n/1024)',500,{center:[0,0],maxIter:4,count:3,mode:'antibuddha'}),
   makeCase('vm branch 350','iflt(n,2,z^3+c*(1+n/1024),z^3-c*(1+n/1024))',350,{center:[0,0],maxIter:4,count:3,mode:'antibuddha'}),
+  makeCase('signed dyadic and n table','(-3/8)*z+c*(1+n/1024)',100,{center:[0,0],maxIter:32,count:4,mode:'antibuddha'}),
+  makeCase('dyadic left shift','2048*z+c',350,{center:[0,0],maxIter:32,count:4,mode:'antibuddha'}),
+  makeCase('dyadic carry and fallback','65535*z+65537*c',100,{center:[0,0],maxIter:20,count:4,mode:'antibuddha'}),
+  makeCase('lazy n table pole','iflt(n,4,c,z+1/(n-3))',100,{maxIter:16,count:2,mode:'antibuddha'}),
+  makeCase('iteration-only non-dyadic table','z+c+0.001*(n*n/3)',100,{maxIter:16,count:3,mode:'antibuddha'}),
   makeCase('capacity retry','z/(2+z)+c',100,{center:[0.1,-0.2],mode:'antibuddha',maxIter:8,count:2,limbs:60}),
 ]
 function oracle(job,sample) {
@@ -187,6 +194,64 @@ fn getConst(i:u32)->B{return DATA_TAG|0u;}
     }
     return {architecture:adapter.info.architecture,count,limbs,operation,times,median:[...times].sort((a,b)=>a-b)[Math.floor(times.length/2)],differences:0}
   }finally{for(const buffer of buffers)buffer.destroy();device.destroy()}
+}
+// 符号付き整数×1limb仮数の右方向丸めを、大きな桁・零・左シフトを含め独立BigIntと比較する。
+export async function runDyadicOracleTests({count=256,limbs=64,rounds=3}={}){
+  const adapter=await navigator.gpu?.requestAdapter(),device=await adapter?.requestDevice()
+  if(!device)throw Error('WebGPU unavailable')
+  const stride=limbs+2,width=stride+3,outStride=stride+1,words=new Uint32Array(count*width+stride),cases=[]
+  let state=0x6147fa39
+  const word=()=>{state^=state<<13;state^=state>>>17;state^=state<<5;return state>>>0}
+  for(let i=0;i<count;i++){
+    const bits=1+word()%(limbs*16-96);let value=0n
+    for(let k=0;k<bits;k+=16)value|=BigInt(word()&65535)<<BigInt(k)
+    value&=(1n<<BigInt(bits))-1n
+    if(i%7===0)value=(1n<<BigInt(bits))-1n;if(i%13===0)value=0n;if(i%2===0)value=-value
+    const factor=i%11===0?0:i%5===0?65535:i%3===0?1:word()&65535
+    const negative=i%4===0,shift=Number(word()%177)-48
+    const expected=(value*BigInt(factor)*(negative?-1n:1n))>>BigInt(shift)
+    cases.push(expected)
+    const at=i*width;let v=value<0n?-value:value,n=0
+    words[at+1]=Number(value<0n)
+    while(v){words[at+2+n++]=Number(v&65535n);v>>=16n}words[at]=n
+    words[at+stride]=factor;words[at+stride+1]=Number(negative);words[at+stride+2]=shift>>>0
+  }
+  const code=integerShader(192,limbs)+`
+@group(0) @binding(0) var<storage,read> data:array<u32>;
+@group(0) @binding(1) var<storage,read_write> mem:array<u32>;
+@group(0) @binding(2) var<storage,read_write> result:array<u32>;
+fn getConst(i:u32)->B{return DATA_TAG|${count*width}u;}
+@compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id:vec3u){
+ let lane=id.x;if(lane>=${count}u){return;}
+ scratchStart=lane*${SCRATCH_SLOTS}u*STRIDE;scratchEnd=scratchStart+${SCRATCH_SLOTS}u*STRIDE;sp=scratchStart;fault=0u;
+ let at=lane*${width}u;
+ let q=mulDyad(DATA_TAG|at,data[at+STRIDE],data[at+STRIDE+1u],bitcast<i32>(data[at+STRIDE+2u]));
+ let out=lane*(STRIDE+1u);result[out]=fault;result[out+1u]=alen(q);result[out+2u]=signB(q);
+ for(var k=0u;k<alen(q);k++){result[out+3u+k]=digit(q,k);}
+}`
+  const buffers=[]
+  try{
+    const shader=device.createShaderModule({code}),info=await shader.getCompilationInfo()
+    if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+    const pipeline=await device.createComputePipelineAsync({layout:'auto',compute:{module:shader,entryPoint:'main'}})
+    const alloc=(size,usage)=>{const b=device.createBuffer({size,usage});buffers.push(b);return b}
+    const data=alloc(words.byteLength,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST),mem=alloc(count*stride*SCRATCH_SLOTS*4,GPUBufferUsage.STORAGE),out=alloc(count*outStride*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC),read=alloc(out.size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
+    device.queue.writeBuffer(data,0,words)
+    const bind=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[data,mem,out].map((buffer,binding)=>({binding,resource:{buffer}}))}),times=[]
+    for(let r=0;r<=rounds;r++){
+      const t=performance.now(),encoder=device.createCommandEncoder(),pass=encoder.beginComputePass()
+      pass.setPipeline(pipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(Math.ceil(count/32));pass.end()
+      encoder.copyBufferToBuffer(out,0,read,0,out.size);device.queue.submit([encoder.finish()]);await read.mapAsync(GPUMapMode.READ)
+      const values=new Uint32Array(read.getMappedRange()).slice();read.unmap();if(r)times.push(performance.now()-t)
+      for(let i=0;i<count;i++){
+        const k=i*outStride,n=values[k+1];assert(values[k]===0&&n<=limbs,'dyadic capacity '+i)
+        let value=0n;for(let j=n;j>0;j--)value=value*65536n+BigInt(values[k+2+j])
+        if(values[k+2])value=-value
+        assert(value===cases[i],'dyadic signed floor '+i)
+      }
+    }
+    return {architecture:adapter.info.architecture,count,limbs,times,differences:0}
+  }finally{for(const b of buffers)b.destroy();device.destroy()}
 }
 export async function runUniversalSchedulingTests(){
   const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice()
@@ -421,6 +486,17 @@ export async function runUniversalPracticalTests(){
       assert(reason?admission.reason===reason:admission.eligible,'practical eligibility '+formula+JSON.stringify(admission))
       reports.push({case:'practical eligibility',formula,...admission})
     }
+    const ringCase=makeCase('pooled register history','0.5*z+c+0.25*zDelay(2)',100,{maxIter:16,count:4,mode:'antibuddha'})
+    let reused=0
+    for(const offset of [.125,.375]){
+      const job=prepareUniversalJob(ringCase.opts,Array.from({length:4},(_,i)=>[offset+i/16,.875-i/16]))
+      const got=await executeUniversalJob(device,job,{split:'dynamic',batchSize:4,reuseBuffers:true})
+      const expected=job.samples.map(s=>oracle(job,s))
+      assert(!got.pending.length&&got.results.every((g,i)=>g.keep===expected[i].keep&&g.visits.length===expected[i].visits.length&&g.visits.every((v,j)=>v.pixel.every((p,k)=>p===expected[i].visits[j].pixel[k])&&v.z.every((p,k)=>p===expected[i].visits[j].z[k]))),'reused arena parity')
+      reused+=got.results[0].reusedBytes??0
+    }
+    assert(reused>0,'reused arena was not exercised')
+    reports.push({case:'initialized reused arena',reusedBytes:reused,differences:0})
     const channel=new MessageChannel()
     const client=makeUniversalGpuClient(channel.port1,opts,{timeoutMs:30})
     let cancelled=false
@@ -443,14 +519,223 @@ export async function runUniversalPracticalTests(){
   }finally{device.destroy()}
   return {architecture:adapter.info.architecture,reports}
 }
+// 実アプリ入口から超深倍率を設定し、描画要求の実際の固定点倍率まで比較する。
+export async function runUniversalZoomInputTests() {
+  for (const value of [Infinity, NaN, null, 0, '0', '', 'Infinity', '-1e350']) {
+    let rejected = false
+    try { benchmarkZoomText(value) } catch { rejected = true }
+    assert(rejected, 'Invalid zoom accepted: ' + value)
+  }
+  let wrongZoomRejected = false
+  try { assertBenchmarkFixedZoom(fixed(32000n << 76n, 76), '1e350') } catch { wrongZoomRejected = true }
+  assert(wrongZoomRejected, 'Incorrect fallback zoom accepted')
+  const frame = document.createElement('iframe')
+  frame.style.cssText = 'width:1174px;height:936px;border:0;display:block'
+  const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }))
+  frame.src = '../index.html'
+  document.body.append(frame)
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  async function waitFor(check, message) {
+    const end = performance.now() + 30000
+    while (!check()) { if (performance.now() > end) throw Error(message); await delay(25) }
+  }
+  try {
+    await loaded
+    const doc = frame.contentDocument, win = doc.defaultView, get = id => doc.getElementById(id)
+    await waitFor(() => get('mandelbrot-canvas').width > 1 && get('renderTimeValue').textContent.includes('ms'), 'Initial render missing')
+    const set = (id, value) => { const el = get(id); el[typeof value === 'boolean' ? 'checked' : 'value'] = value; el.dispatchEvent(new win.Event('change', { bubbles:true })) }
+    set('max-iterations', '2'); set('canvas-scale', '25'); set('gpu', false); set('buddha-gpu', false)
+    set('buddha-iterations', '64'); set('buddhaMode', 'antibuddha')
+    const render = get('buddha-render'), idle = render.textContent.trim(), records = []
+    const proto = win.Worker.prototype, original = proto.postMessage
+    let observed = []
+    proto.postMessage = function(data, ...args) {
+      if (data?.cmd === 'start' && data.fixedView && data.samples > 0) observed.push(data.fixedView.zoom)
+      return original.call(this,data,...args)
+    }
+    try {
+      for (const requested of ['1e350','1e500']) {
+        if (get('buddha-toggle').checked) get('canvas-view-normal').click()
+        get('coordX').value = '0'; get('coordY').value = '0'; get('coordZoom').value = benchmarkZoomText(requested)
+        get('applyCoords').click()
+        await waitFor(() => render.textContent.trim() === idle && !render.disabled,'Coordinate setting did not settle')
+        await delay(300)
+        observed = []; render.click()
+        await waitFor(() => observed.length > 0 && get('buddha-toggle').checked && render.textContent.trim() === idle,'Buddhabrot render did not finish')
+        for (const zoom of observed) assertBenchmarkFixedZoom(zoom,requested)
+        records.push({requested,workerCount:observed.length,actual:observed[0]})
+      }
+    } finally { proto.postMessage = original }
+    return { records, rejectedInvalid:true, rejectedWrongFallback:true }
+  } finally { frame.remove() }
+}
+
 if(document.getElementById('result')){
   const el=document.getElementById('result'),limit=new URLSearchParams(location.search).get('case')
   try{
-    const report=limit==='division arithmetic'?await runDivisionOracleTests():limit==='multiplication arithmetic'?await runDivisionOracleTests({operation:'multiply'}):limit==='practical'?await runUniversalPracticalTests():limit==='scheduling'?await runUniversalSchedulingTests():limit==='product worker'?await runUniversalProductTests():limit==='presets ordinary'?await runUniversalPresetOrbitTests({started:name=>{el.textContent='Running '+name+'…'}}):await runUniversalGpuTests({limit:limit?[limit]:undefined,started:name=>{el.textContent='Running '+name+'…'}})
+    const report=limit==='zoom input'?await runUniversalZoomInputTests():limit==='dyadic arithmetic'?await runDyadicOracleTests():limit==='division arithmetic'?await runDivisionOracleTests():limit==='multiplication arithmetic'?await runDivisionOracleTests({operation:'multiply'}):limit==='correction'?await runUniversalCorrectionProbe({rounds:3,count:1024,runAuto:true,crossover:true}):limit==='practical'?await runUniversalPracticalTests():limit==='scheduling'?await runUniversalSchedulingTests():limit==='product worker'?await runUniversalProductTests():limit==='presets ordinary'?await runUniversalPresetOrbitTests({started:name=>{el.textContent='Running '+name+'…'}}):await runUniversalGpuTests({limit:limit?[limit]:undefined,started:name=>{el.textContent='Running '+name+'…'}})
     if(limit==='presets ordinary'&&report.failures.length)throw Error(JSON.stringify(report.failures))
     el.textContent='PASS: universal GPU prototype\n'+JSON.stringify(report,null,2)
   }catch(error){
     el.textContent='FAIL: '+(error.stack||error)
     throw error
   }
+}
+// 同じ旧GPUの未確定標本番号・乱数列でCPU/汎用GPU/適応補正を比較する。
+export async function runUniversalCorrectionProbe({limit,rounds=3,runAuto=true,count=2048,crossover=false,poolCompare=false,primaryAuto=false,localOverride}={}){
+  const tests=[
+    makeCase('branch100','iflt(n,128,z^3+c*(1+n/1024),z^3-c*(1+n/1024))',100,{maxIter:256,mode:'antibuddha'}),
+    makeCase('branch350','iflt(n,64,z^3+c*(1+n/1024),z^3-c*(1+n/1024))',350,{maxIter:128,mode:'antibuddha'}),
+    makeCase('poly100','z^3+c*(1+n/1024)',100,{maxIter:256,mode:'antibuddha'}),
+    makeCase('poly350','z^3+c*(1+n/1024)',350,{maxIter:128,mode:'antibuddha'}),
+    makeCase('sparse-moving-division','2*z+sin(z/(2+z))+c',100,{center:[0.3,-0.12],maxIter:256}),
+    makeCase('ordinary-division','iflt(n,8,z/(2+z)+c,z/2+c)',100,{center:[0.13,-0.08],maxIter:24,mode:'antibuddha'}),
+    makeCase('small-loop','0.2*sum(k,1,4,z+c*k)+c',100,{center:[0.1,-0.07],maxIter:16,mode:'antibuddha'}),
+    makeCase('heavy-exp-control','0.01*sum(k,1,64,exp(z+c*k))+c',100,{center:[0.001,-0.002],maxIter:2,mode:'antibuddha'}),
+  ];
+  const adapter=await navigator.gpu?.requestAdapter(),device=await adapter?.requestDevice()
+  if(!device)throw Error('WebGPU unavailable')
+  const reports=[]
+  const key=mix(seed)
+  const same=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i])
+  const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',x)),n=>n.toString(16).padStart(2,'0')).join('')
+  try{
+    for(const test of tests.filter(t=>!limit||limit.includes(t.name))){
+      const opts={...test.opts,width:377,height:440},total=test.name==='heavy-exp-control'?16:count
+      assertBenchmarkFixedZoom(opts.fixedView.zoom, `1e${test.power}`)
+      const randoms=Array.from({length:total},(_,i)=>{const x=mix(i^key);return [x/2**32,mix(key^x^0x9e3779b9)/2**32]})
+      const projection=getBuddhabrotProjection(opts.iterationFunction,opts.fractalType),trace=createDeepTrajectory(opts,projection)
+      const direct=createDeepTrajectory({...opts,directOnly:true},projection),points=new Int32Array(2*(opts.maxIter+1))
+      const cpuOne=([x,y])=>{const n=direct(points,x,y,0,0);return points.slice(0,n*2)}
+      let start=performance.now(),primary=await trace.prepareGpu(device,()=>false),primaryPrepMs=performance.now()-start
+      const unknown=[],known=new Map(); start=performance.now()
+      try{
+        if(primary)for(let at=0;at<total;at+=primary.capacity){
+          const size=Math.min(primary.capacity,total-at),read=await primary.compute(size,i=>randoms[at+i])
+          for(let i=0;i<size;i++){const n=read(points,i);if(n===null)unknown.push(at+i);else known.set(at+i,points.slice(0,n*2))}
+        }else for(let i=0;i<total;i++)unknown.push(i)
+      }finally{primary?.dispose()}
+      const primaryRunMs=performance.now()-start,unresolved=unknown.map(i=>randoms[i])
+      const idHash=await digest(Uint32Array.from(unknown))
+      start=performance.now()
+      const job=prepareUniversalJob({...opts,samples:total},unresolved,{rawVisits:false}),prepMs=performance.now()-start
+      const admission=practicalUniversalAdmission(device,job)
+      const expected=unresolved.map(cpuOne)
+      let knownErrors=0
+      for(const [i,row]of known){
+        const expected=cpuOne(randoms[i])
+        if(row.length!==expected.length){knownErrors++;continue}
+        for(let k=0;k<row.length;k+=2){const a=row[k]>=0&&row[k+1]>=0&&row[k]<opts.width&&row[k+1]<opts.height,b=expected[k]>=0&&expected[k+1]>=0&&expected[k]<opts.width&&expected[k+1]<opts.height
+          if(a!==b||(a&&(row[k]!==expected[k]||row[k+1]!==expected[k+1]))){knownErrors++;break}
+        }
+      }
+      assert(knownErrors===0,test.name+' primary oracle mismatch')
+      const heavy=job.historySlots>0||job.program.used.some(n=>['ZSUM','ZTAIL','EXP','LOG','LOG10','SQRT','ATANSQRT','SIN','COS','TAN','SINH','COSH','TANH','POWER','MULDIV','DIVINT','ABS','ARG'].includes(n))
+      const config={split:'dynamic',batchSize:heavy?32:512,chunkSweeps:4,targetSliceMs:heavy?12:16,interleaved:!heavy,workgroupSize:heavy?8:32,maxPageBytes:48*1024**2}
+      const cpu=()=>unresolved.map(cpuOne)
+      async function gpu(reuseBuffers){
+        const result=await executeUniversalJob(device,job,{...config,...(reuseBuffers===undefined?{}:{reuseBuffers})})
+        const corrected=expected.map((_,i)=>{const r=result.results[i];return r?r.keep?r.points:new Int32Array(0):cpuOne(unresolved[i])})
+        assert(corrected.every((a,i)=>same(a,expected[i])),test.name+' GPU correction mismatch')
+        return {resolved:result.results.filter(Boolean).length,unresolved:result.pending.length,pages:result.pages,slices:result.results.find(Boolean)?.slices,readback:result.results.find(Boolean)?.stateReadBytes,reusedBytes:result.results.find(Boolean)?.reusedBytes}
+      }
+      const report={name:test.name,opts,total,unknown:unknown.length,unknownIds:unknown,idHash,known:known.size,primaryPrepMs,primaryRunMs,prepMs,admission,knownErrors,pairs:[]}
+      if(!unresolved.length){reports.push(report);continue}
+      if(admission.eligible){
+        start=performance.now();const cold=await gpu();report.cold={ms:performance.now()-start,...cold}
+        for(let r=0;r<rounds;r++){
+          const pair={}
+          for(const backend of r%2?['gpu','cpu']:['cpu','gpu']){
+            const t=performance.now();if(backend==='cpu'){const out=cpu();assert(out.every((v,i)=>same(v,expected[i])),'CPU repeat');pair.cpuMs=performance.now()-t}
+            else {pair.result=await gpu();pair.gpuMs=performance.now()-t}
+          }
+          report.pairs.push(pair)
+        }
+        if(poolCompare){
+          report.poolPairs=[]
+          for(let r=0;r<5;r++){
+            const pair={}
+            for(const reuse of r%2?[true,false]:[false,true]){
+              const t=performance.now(),result=await gpu(reuse)
+              pair[reuse?'reuse':'fresh']={ms:performance.now()-t,reusedBytes:result.reusedBytes}
+            }
+            report.poolPairs.push(pair)
+          }
+        }
+        if(crossover&&unknown.length>=16){
+          report.crossover=[]
+          for(const size of [16,64,128,256,512].filter(n=>n<=unknown.length)){
+            const subset={...job,samples:job.samples.slice(0,size)},pairs=[]
+            for(let r=0;r<3;r++){
+              const row={}
+              for(const backend of r%2?['gpu','cpu']:['cpu','gpu']){
+                const t=performance.now()
+                if(backend==='cpu'){for(let i=0;i<size;i++)assert(same(cpuOne(unresolved[i]),expected[i]),'prefix CPU');row.cpuMs=performance.now()-t}
+                else{const got=await executeUniversalJob(device,subset,config);assert(!got.pending.length,'prefix GPU capacity');assert(got.results.every((g,i)=>same(g.keep?g.points:new Int32Array(0),expected[i])),'prefix GPU');row.gpuMs=performance.now()-t}
+              }
+              pairs.push(row)
+            }
+            report.crossover.push({size,pairs})
+          }
+        }
+        if(runAuto&&unknown.length>=16){
+          const worker=new Worker(new URL('../buddhabrotWorker.mjs',import.meta.url),{type:'module'}),{port1,port2}=new MessageChannel()
+          worker.postMessage({cmd:'universalConnect',jobId:'correction-'+test.name,port:port1},[port1])
+          const client=makeUniversalGpuClient(port2,{...opts,samples:total})
+          const ref=prepareExperimentalUniversalGpu(device,{...opts,samples:total},null,()=>false,async()=>client,{automatic:true,cpuMsPerSample:report.pairs.map(x=>x.cpuMs).sort((a,b)=>a-b)[Math.floor(rounds/2)]/unknown.length,cpuFallbackRatio:unknown.length/total,remainingCpuMs:report.pairs.map(x=>x.cpuMs).sort((a,b)=>a-b)[Math.floor(rounds/2)],localAutomatic:localOverride})
+          try{
+            start=performance.now();const ready=await ref.warm();report.autoPrepMs=performance.now()-start
+            if(ready){
+              start=performance.now();let actual=0,finished=0,since=start
+              for(let at=0;at<unresolved.length;){
+                const n=Math.min(ref.capacity,unresolved.length-at),read=await ref.compute(n,i=>unresolved[at+i],{start:at,nextCount:Math.min(ref.capacity,unresolved.length-at-n)})
+                for(let i=0;i<n;i++){
+                  let len=read(points,i),row
+                  if(len===null)row=cpuOne(unresolved[at+i]);else{actual++;row=points.slice(0,len*2)}
+                  assert(same(row,expected[at+i]),test.name+' auto correction mismatch '+(at+i))
+                  if(++finished%100===0&&performance.now()-since>=8){await new Promise(resolve=>setTimeout(resolve,0));since=performance.now()}
+                }
+                at+=n
+              }
+              report.auto={ms:performance.now()-start,resolved:actual,cpu:unknown.length-actual,local:ref.localPractical}
+            }
+          }finally{ref?.dispose();client.dispose();worker.terminate()}
+        }
+        if(primaryAuto&&known.size&&unknown.length>=16){
+          const service=new Worker(new URL('../buddhabrotWorker.mjs',import.meta.url),{type:'module'}),{port1,port2}=new MessageChannel()
+          service.postMessage({cmd:'universalConnect',jobId:'primary-mask-'+test.name,port:port1},[port1])
+          const client=makeUniversalGpuClient(port2,{...opts,samples:total}),unknownMap=new Map(unknown.map((id,i)=>[id,expected[i]]))
+          let cursor=0
+          const primaryMask={capacity:Math.min(total,4096),dispose(){},async compute(n){
+            const at=cursor;cursor+=n
+            return (out,i)=>{const row=known.get(at+i);if(!row)return null;out.set(row);return row.length/2}
+          }}
+          const adaptive=prepareExperimentalUniversalGpu(device,{...opts,samples:total},primaryMask,()=>false,async()=>client,{automatic:true,cpuMsPerSample:report.pairs.map(x=>x.cpuMs).sort((a,b)=>a-b)[Math.floor(rounds/2)]/unknown.length,cpuFallbackRatio:unknown.length/total,remainingCpuMs:report.pairs.map(x=>x.cpuMs).sort((a,b)=>a-b)[Math.floor(rounds/2)],localAutomatic:localOverride})
+          try{
+            const ready=await adaptive.warm()
+            if(ready){
+              const begin=performance.now();let actual=0,cpu=0,since=begin
+              for(let at=0;at<total;){
+                const n=Math.min(adaptive.capacity,total-at),read=await adaptive.compute(n,i=>randoms[at+i],{start:at,nextCount:Math.min(adaptive.capacity,total-at-n)})
+                for(let i=0;i<n;i++){
+                  const id=at+i,knownRow=known.get(id),expected=knownRow??unknownMap.get(id)
+                  let len=read(points,i),row
+                  if(len===null){cpu++;row=cpuOne(randoms[id])}else{if(read.isUniversal?.(i))actual++;row=points.slice(0,len*2)}
+                  assert(same(row,expected),test.name+' primary-mask correction mismatch '+id)
+                  if((id+1)%100===0&&performance.now()-since>=8){await new Promise(resolve=>setTimeout(resolve,0));since=performance.now()}
+                }
+                at+=n
+              }
+              report.autoPrimaryMask={ms:performance.now()-begin,resolved:actual,cpu,oldGpu:known.size,local:adaptive.localPractical}
+            }
+          }finally{adaptive.dispose();client.dispose();service.terminate()}
+        }
+      }else{
+        // 対象外は強制GPUに投入せず、同じリストのCPUだけを計測。
+        for(let r=0;r<rounds;r++){const t=performance.now();cpu();report.pairs.push({cpuMs:performance.now()-t})}
+      }
+      reports.push(report)
+    }
+    return {architecture:adapter.info.architecture,seed,reports}
+  }finally{device.destroy()}
 }

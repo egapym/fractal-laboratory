@@ -196,6 +196,17 @@ fn divU(a:B,b:u32)->B{
 }
 // 有効桁数だけで固定点の一量子未満が証明できる場合、全積を計算しない。
 fn belowQuantum(a:B,b:B)->bool{return (alen(a)+alen(b))*16u<=P;}
+// 正確に1limbの仮数と二進指数へ分解できる定数係数。負積は右シフト前に符号を付ける。
+fn mulDyad(a:B,factor:u32,negative:u32,shift:i32)->B{
+  if(factor==0u||alen(a)==0u){return zeroB();}
+  if(factor==1u&&shift==0){if(negative==0u){return a;}return negB(a);}
+  let out=allocB();let mark=sp;let product=allocB();let n=alen(a);
+  header(product,n,signB(a)^negative);var carry=0u;
+  for(var j=0u;j<n;j++){let x=readB(a,2u+j)*factor+carry;writeD(product,j,x&MASK);carry=x>>16u;}
+  if(carry!=0u){if(n>=L){fail(2u);}else{writeD(product,n,carry);header(product,n+1u,signB(a)^negative);}}
+  if(shift>=0){copyB(out,shrF(product,u32(shift)));}else{copyB(out,shl(product,u32(-shift)));}
+  sp=mark;return out;
+}
 fn mulF(a:B,b:B)->B{
   if(a==unitB()){return b;}if(b==unitB()){return a;}
   if(alen(a)==0u||alen(b)==0u){return zeroB();}

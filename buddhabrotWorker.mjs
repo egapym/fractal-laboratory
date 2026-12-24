@@ -621,7 +621,7 @@ async function runSampling(opts) {
         const module=await import('./buddhabrotUniversalGpu.mjs')
         if(!jobCtx.isActive()||samplingFinished)return
         candidate=module.prepareExperimentalUniversalGpu(gpuDevice,opts,primary,()=>!jobCtx.isActive()||samplingFinished||renderDelay!==0,
-          ()=>connectPracticalClient(module),{automatic:true,cpuMsPerSample:cpuFallbackMs/cpuFallbackCount})
+          ()=>connectPracticalClient(module),{automatic:true,cpuMsPerSample:cpuFallbackMs/cpuFallbackCount,cpuFallbackRatio:ratio,remainingCpuMs:remaining*ratio*cpuFallbackMs/cpuFallbackCount})
         if(candidate===primary)return
         if(await candidate?.warm()&&jobCtx.isActive()&&!samplingFinished&&gpu===primary&&renderDelay===0)practicalCandidate=candidate
         else candidate?.discard()
@@ -667,7 +667,7 @@ async function runSampling(opts) {
         const key = mixBuddhabrotSampleWord(Math.floor(index / 0x100000000) ^ seed)
         const x = mixBuddhabrotSampleWord(index ^ key)
         return [x / 0x100000000, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 0x100000000]
-      })
+      },{start,nextCount:Math.min(gpu.capacity,samples-batchEnd)})
     } catch (error) {
       ErrorHelpers.warn('Buddhabrot GPU readback', error)
       gpu.dispose()

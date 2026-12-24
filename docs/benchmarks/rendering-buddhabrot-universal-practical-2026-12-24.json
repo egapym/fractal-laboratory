@@ -1660,7 +1660,15 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "requestedZoom": "1e100",
+        "actualZoom": "1e100",
+        "verifiedCapturedWorkerZooms": 12,
+        "scales": [
+          393
+        ]
+      }
     },
     "service-app-anti": {
       "cfg": {
@@ -1927,7 +1935,15 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "requestedZoom": "1e100",
+        "actualZoom": "1e100",
+        "verifiedCapturedWorkerZooms": 8,
+        "scales": [
+          393
+        ]
+      }
     },
     "app-repeat": {
       "cfg": {
@@ -2694,7 +2710,15 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "requestedZoom": "1e100",
+        "actualZoom": "1e100",
+        "verifiedCapturedWorkerZooms": 24,
+        "scales": [
+          393
+        ]
+      }
     },
     "app-cold-split": {
       "cfg": {
@@ -3467,7 +3491,15 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "requestedZoom": "1e100",
+        "actualZoom": "1e100",
+        "verifiedCapturedWorkerZooms": 24,
+        "scales": [
+          393
+        ]
+      }
     },
     "app-large": {
       "cfg": {
@@ -3738,7 +3770,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 8,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-large-live": {
       "cfg": {
@@ -4255,7 +4294,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 16,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-large-local-final": {
       "cfg": {
@@ -4770,7 +4816,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 16,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-auto": {
       "cfg": {
@@ -5082,7 +5135,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 8,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-auto-long": {
       "cfg": {
@@ -5897,7 +5957,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 16,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-auto-cont": {
       "cfg": {
@@ -6484,7 +6551,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 8,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-auto-async": {
       "cfg": {
@@ -7346,7 +7420,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 16,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-auto-async-cont": {
       "cfg": {
@@ -7936,7 +8017,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 8,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-auto-final": {
       "cfg": {
@@ -8776,7 +8864,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 16,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "app-auto-final-cont": {
       "cfg": {
@@ -9934,7 +10029,14 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000",
+        "verifiedCapturedWorkerZooms": 16,
+        "evidence": "Exact worker fixedView.zoom integer and binary scale",
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "practical-final-live": {
       "chrome": "Chrome/159.0.8154.113",
@@ -11783,7 +11885,13 @@
           ],
           "view": "Showing Buddhabrot."
         }
-      ]
+      ],
+      "zoomInputAudit": {
+        "serializedZoom": null,
+        "actualZoom": "32000 (inferred harness default, fixed point not captured)",
+        "verifiedCapturedWorkerZooms": 0,
+        "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements."
+      }
     },
     "swift-final": {
       "chrome": "Chrome/159.0.8154.113",
@@ -15294,5 +15402,23 @@
       "gpu-resources",
       "buddhabrot-gpu-preview"
     ]
+  },
+  "zoomInputErratum": {
+    "reason": "Numeric 1e350 overflows to Infinity; JSON.stringify produced null and the UI harness substituted 32000. Timings are not 10^350 measurements.",
+    "affectedMeasurements": [
+      "app-large",
+      "app-large-live",
+      "app-large-local-final",
+      "app-auto",
+      "app-auto-long",
+      "app-auto-cont",
+      "app-auto-async",
+      "app-auto-async-cont",
+      "app-auto-final",
+      "app-auto-final-cont",
+      "built-final-live"
+    ],
+    "directFixedPointTests": "Unaffected; they construct exact fixedView integers and do not use the UI fallback. Earlier app records with serialized decimal string or fixed permalink do not exhibit this null condition.",
+    "supersedingActualDeepBenchmark": "rendering-buddhabrot-universal-correction-2026-12-24.json, app-true350-auto and app-true350-cont"
   }
 }
