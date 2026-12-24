@@ -6,6 +6,8 @@ const assert = (condition, message) => {
 }
 const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)]
 const query = new URLSearchParams(location.search)
+const section = query.get('case') ?? 'timing'
+const includes = name => section === 'all' || section === name
 const measuredRounds = Number(query.get('rounds') || 7)
 const benchmarkSize = {
   width: Number(query.get('width') || 640), height: Number(query.get('height') || 640),
@@ -14,6 +16,7 @@ const benchmarkSize = {
 }
 
 async function run() {
+  assert(['all','timing','regressions','offset-stress'].includes(section), 'Unknown test group: ' + section)
   const adapter = await navigator.gpu?.requestAdapter()
   assert(adapter, 'WebGPU unavailable')
   const timestamps = adapter.features.has('timestamp-query')
@@ -116,7 +119,7 @@ async function run() {
   const rows = []
   device.pushErrorScope('validation')
   try {
-    for (const [label, options] of [
+    if (includes('timing')) for (const [label, options] of [
       ['Mandelbrot', {}],
       ['Rotated', { iterationFunction: 'z*z+c*i', fractalType: 'custom' }],
       ['Translated', { iterationFunction: 'z*z+c+i', fractalType: 'custom' }],
@@ -142,6 +145,7 @@ async function run() {
           densityMaps = 0
           await runner.start({
             ...benchmarkSize,
+            sampleSeed: 0x1badb002,
             center: { x: 0, y: 0 },
             zoom: 1,
             escapeRadius: 4,
@@ -203,130 +207,142 @@ async function run() {
         })
     }
     // 実時間を待たずに定期的な読み戻しの境界を作る。各バッチのシードをそろえ、クリアと累積の後も全チャンネルが保たれることを確認する。
-    const clockDescriptor = Object.getOwnPropertyDescriptor(performance, 'now')
-    let elapsedDisplayTime = 0
-    Object.defineProperty(performance, 'now', { configurable: true, value: () => elapsedDisplayTime })
-    try {
-      for (const mode of ['buddha', 'antibuddha']) {
-        let expected
-        const targetSamples = 4096 * 16
-        for (const previews of [false, true]) {
-          const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
-          let count = 0, frames = 0, failure
-          runner.onProgress = data => {
-            count += data.delta
-            if (previews) elapsedDisplayTime += 1001
-            if (count >= targetSamples) runner.stop()
-          }
-          runner.onChunk = () => frames++
-          runner.onComplete = result => { if (result.error) failure = result.error }
-          await runner.start({ width: 64, height: 64, samples: targetSamples, maxIter: 1000,
-            center: { x: 0, y: 0 }, zoom: 1, escapeRadius: 4, gpu: true, mode, continuous: true })
-          assert(!failure && !runner._cpuRunner, failure || 'Continuous test fell back to CPU')
-          assert(count === targetSamples, 'Continuous Stop counted the wrong sample total')
-          const channels = [runner.densityR, runner.densityG, runner.densityB]
-          if (!previews) expected = channels.map(channel => channel.slice())
-          else {
-            assert(frames >= 2, 'Periodic GPU readback did not publish updates')
-            // 桁あふれ防止の反映と定期表示では Float32 の加算順が異なり得るが、寄与はすべて保つ。
-            for (let ch = 0; ch < channels.length; ch++)
-              assert(channels[ch].every((value, i) =>
-                Math.abs(value - expected[ch][i]) <= Math.max(1 / 1024, Math.abs(expected[ch][i]) * 0.000002)),
-                `${mode}: continuous histogram clearing lost or duplicated density`)
+    if (includes('regressions')) {
+      const clockDescriptor = Object.getOwnPropertyDescriptor(performance, 'now')
+      let elapsedDisplayTime = 0
+      Object.defineProperty(performance, 'now', { configurable: true, value: () => elapsedDisplayTime })
+      try {
+        for (const mode of ['buddha', 'antibuddha']) {
+          let expected
+          const targetSamples = 4096 * 16
+          for (const previews of [false, true]) {
+            const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
+            let count = 0, frames = 0, failure
+            runner.onProgress = data => {
+              count += data.delta
+              if (previews) elapsedDisplayTime += 1001
+              if (count >= targetSamples) runner.stop()
+            }
+            runner.onChunk = () => frames++
+            runner.onComplete = result => { if (result.error) failure = result.error }
+            await runner.start({ width: 64, height: 64, samples: targetSamples, maxIter: 1000,
+              center: { x: 0, y: 0 }, zoom: 1, escapeRadius: 4, gpu: true, mode, continuous: true, sampleSeed: 0x1badb002 })
+            assert(!failure && !runner._cpuRunner, failure || 'Continuous test fell back to CPU')
+            assert(count === targetSamples, 'Continuous Stop counted the wrong sample total')
+            const channels = [runner.densityR, runner.densityG, runner.densityB]
+            if (!previews) expected = channels.map(channel => channel.slice())
+            else {
+              assert(frames >= 2, 'Periodic GPU readback did not publish updates')
+              // 桁あふれ防止の反映と定期表示では Float32 の加算順が異なり得るが、寄与はすべて保つ。
+              for (let ch = 0; ch < channels.length; ch++)
+                {
+                  const mismatch = channels[ch].findIndex((value, i) =>
+                    Math.abs(value - expected[ch][i]) > Math.max(1 / 1024, Math.abs(expected[ch][i]) * 0.000002))
+                  assert(mismatch === -1, `${mode}: continuous histogram clearing lost or duplicated density (${ch}/${mismatch}: ${expected[ch][mismatch]} vs ${channels[ch][mismatch]})`)
+                }
+            }
           }
         }
+      } finally {
+        if (clockDescriptor) Object.defineProperty(performance, 'now', clockDescriptor)
+        else delete performance.now
       }
-    } finally {
-      if (clockDescriptor) Object.defineProperty(performance, 'now', clockDescriptor)
-      else delete performance.now
     }
     // 報告座標で、桁上がりをまたぐバッチと200億以降の描画を検証する。
-    const width = 800, height = 600
-    const limit = width * height * 256
-    const plotted = new Uint8Array(width * height)
-    const late = 20_000_000_000
-    for (const base of [0x100000000 - width * height / 2, late >>> 0, late]) {
-      sampleBase = base
-      let finiteCoverage
-      for (const continuous of [false, true]) {
-        let count = 0, failure
-        const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
-        runner.onProgress = ({ delta }) => {
-          count += delta
-          if (continuous && count >= limit) runner.stop()
+    if (includes('offset-stress')) {
+      const width = 800, height = 600
+      const limit = width * height * 256
+      const plotted = new Uint8Array(width * height)
+      const late = 20_000_000_000
+      for (const base of [0x100000000 - width * height / 2, late >>> 0, late]) {
+        sampleBase = base
+        let finiteCoverage
+        for (const continuous of [false, true]) {
+          let count = 0, failure
+          const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
+          runner.onProgress = ({ delta }) => {
+            count += delta
+            if (continuous && count >= limit) runner.stop()
+          }
+          runner.onComplete = (result) => { if (result.error) failure = result.error }
+          await runner.start({ gpu: true, continuous, samples: limit, width, height, maxIter: 1000, sampleSeed: 0x1badb002,
+            center: { x: -1769255561243174 / 2 ** 64, y: -244430321922128 / 2 ** 64 },
+            zoom: 28405270818401369120098 / 2 ** 64,
+            iterationFunction: 'z*z + c', escapeRadius: 4, mode: 'buddha',
+            samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5, samplingRadius: 4,
+            palette: getBuddhaPalette('Preset-01'), buddhaBandMode: 'perTrajectory' })
+          assert(!failure && !runner._cpuRunner, failure || 'High sample offset test fell back to CPU')
+          assert(count === limit, 'High sample offset changed the progress count')
+          const coverage = runner.densityR.map((r, i) => Number(!!(r || runner.densityG[i] || runner.densityB[i])))
+          if (continuous) {
+            assert(coverage.every((value, i) => value === finiteCoverage[i]), 'Finite and Continuous sampled different pixels')
+            continue
+          }
+          finiteCoverage = coverage
+          let newPixels = 0
+          for (let i = 0; i < coverage.length; i++) {
+            if (!coverage[i]) continue
+            if (!plotted[i]) newPixels++
+            plotted[i] = 1
+          }
+          assert(newPixels > 0, `No new pixels at sample offset ${base}`)
         }
-        runner.onComplete = (result) => { if (result.error) failure = result.error }
-        await runner.start({ gpu: true, continuous, samples: limit, width, height, maxIter: 1000,
-          center: { x: -1769255561243174 / 2 ** 64, y: -244430321922128 / 2 ** 64 },
-          zoom: 28405270818401369120098 / 2 ** 64,
-          iterationFunction: 'z*z + c', escapeRadius: 4, mode: 'buddha',
-          samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5, samplingRadius: 4,
-          palette: getBuddhaPalette('Preset-01'), buddhaBandMode: 'perTrajectory' })
-        assert(!failure && !runner._cpuRunner, failure || 'High sample offset test fell back to CPU')
-        assert(count === limit, 'High sample offset changed the progress count')
-        const coverage = runner.densityR.map((r, i) => Number(!!(r || runner.densityG[i] || runner.densityB[i])))
-        if (continuous) {
-          assert(coverage.every((value, i) => value === finiteCoverage[i]), 'Finite and Continuous sampled different pixels')
-          continue
-        }
-        finiteCoverage = coverage
-        let newPixels = 0
-        for (let i = 0; i < coverage.length; i++) {
-          if (!coverage[i]) continue
-          if (!plotted[i]) newPixels++
-          plotted[i] = 1
-        }
-        assert(newPixels > 0, `No new pixels at sample offset ${base}`)
       }
+      sampleBase = 0
     }
-    sampleBase = 0
     // 固定した長い軌道は画面外で200ステップ以上進んでから拡大表示域に入る場合がある。収束判定用の格子は拡大前の座標に固定する。
-    for (const zoom of [100, 1000]) {
-      let unlockedChannels
+    if (includes('regressions')) {
+      for (const zoom of [100, 1000]) {
+        let unlockedChannels
+        for (const locked of [false, true]) {
+          const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
+          let failure
+          runner.onComplete = result => { if (result.error) failure = result.error }
+          const params = { gpu: true, width: 160, height: 90, samples: 16,
+            maxIter: 600, mode: 'antibuddha', iterationFunction: 'z+0.005', fractalType: 'custom',
+            z0Real: 0, escapeRadius: 4, center: { x: 1.5, y: 0 }, zoom,
+            sampleSeed: 12345, samplingCenter: { x: 0, y: 0 }, samplingZoom: 1 }
+          if (locked) params.convergenceView = { center: params.center, zoom, width: 160, height: 90 }
+          await runner.start(params)
+          assert(!failure && !runner._cpuRunner, failure || 'Deep zoom test fell back to CPU')
+          const channels = [runner.densityR, runner.densityG, runner.densityB]
+          assert(channels.some(channel => channel.some(value => value > 0)),
+            `Orbit disappeared at zoom ${zoom} before entering the viewport`)
+          if (!locked) unlockedChannels = channels.map(channel => channel.slice())
+          else assert(channels.every((channel, ch) => channel.every((value, i) => value === unlockedChannels[ch][i])),
+            'Enabling Fixed Samples added or removed orbit contributions')
+        }
+      }
+      // Preset-05 は固定表示域外の後半の黄・赤の色帯を保持すること。
+      let widePaletteChannels
       for (const locked of [false, true]) {
         const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
         let failure
         runner.onComplete = result => { if (result.error) failure = result.error }
-        const params = { gpu: true, width: 160, height: 90, samples: 16,
-          maxIter: 600, mode: 'antibuddha', iterationFunction: 'z+0.005', fractalType: 'custom',
-          z0Real: 0, escapeRadius: 4, center: { x: 1.5, y: 0 }, zoom,
-          sampleSeed: 12345, samplingCenter: { x: 0, y: 0 }, samplingZoom: 1 }
-        if (locked) params.convergenceView = { center: params.center, zoom, width: 160, height: 90 }
-        await runner.start(params)
-        assert(!failure && !runner._cpuRunner, failure || 'Deep zoom test fell back to CPU')
+        await runner.start({ gpu: true, width: 160, height: 90, samples: 16, maxIter: 600,
+          mode: 'antibuddha', iterationFunction: 'z+0.005', fractalType: 'custom',
+          z0Real: 0, escapeRadius: 4, center: { x: 1.5, y: 0 }, zoom: 1,
+          sampleSeed: 12345, samplingCenter: { x: 0, y: 0 }, samplingZoom: 1,
+          palette: getBuddhaPalette('Preset-05'), buddhaBandMode: 'perPoint',
+          convergenceView: locked ? { center: { x: 1.5, y: 0 }, zoom: 1000, width: 160, height: 90 } : undefined })
+        assert(!failure && !runner._cpuRunner, failure || 'Zoom-out palette test fell back to CPU')
         const channels = [runner.densityR, runner.densityG, runner.densityB]
-        assert(channels.some(channel => channel.some(value => value > 0)),
-          `Orbit disappeared at zoom ${zoom} before entering the viewport`)
-        if (!locked) unlockedChannels = channels.map(channel => channel.slice())
-        else assert(channels.every((channel, ch) => channel.every((value, i) => value === unlockedChannels[ch][i])),
-          'Enabling Fixed Samples added or removed orbit contributions')
-      }
-    }
-    // Preset-05 は固定表示域外の後半の黄・赤の色帯を保持すること。
-    let widePaletteChannels
-    for (const locked of [false, true]) {
-      const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
-      let failure
-      runner.onComplete = result => { if (result.error) failure = result.error }
-      await runner.start({ gpu: true, width: 160, height: 90, samples: 16, maxIter: 600,
-        mode: 'antibuddha', iterationFunction: 'z+0.005', fractalType: 'custom',
-        z0Real: 0, escapeRadius: 4, center: { x: 1.5, y: 0 }, zoom: 1,
-        sampleSeed: 12345, samplingCenter: { x: 0, y: 0 }, samplingZoom: 1,
-        palette: getBuddhaPalette('Preset-05'), buddhaBandMode: 'perPoint',
-        convergenceView: locked ? { center: { x: 1.5, y: 0 }, zoom: 1000, width: 160, height: 90 } : undefined })
-      assert(!failure && !runner._cpuRunner, failure || 'Zoom-out palette test fell back to CPU')
-      const channels = [runner.densityR, runner.densityG, runner.densityB]
-      if (!locked) widePaletteChannels = channels.map(channel => channel.slice())
-      else {
-        assert(channels[0].some(value => value > 0), 'Preset-05 lost yellow/red outside the lock')
-        assert(channels.every((channel, ch) => channel.every((value, i) => value === widePaletteChannels[ch][i])),
-          'Zooming out of the fixed grid changed orbit hits or palette contributions')
+        if (!locked) widePaletteChannels = channels.map(channel => channel.slice())
+        else {
+          assert(channels[0].some(value => value > 0), 'Preset-05 lost yellow/red outside the lock')
+          assert(channels.every((channel, ch) => channel.every((value, i) => value === widePaletteChannels[ch][i])),
+            'Zooming out of the fixed grid changed orbit hits or palette contributions')
+        }
       }
     }
     const error = await device.popErrorScope()
     assert(!error, error?.message)
     const validation = runners.length > 1 && compareDensity ? 'fixed-seed density parity' : 'fixed-seed sampling'
-    return `PASS: ${validation}; continuous readback/Stop density parity; finite and continuous plot new pixels beyond 20 billion samples; locked deep-zoom orbit retention; Preset-05 zoom-out palette parity; median of ${measuredRounds} runs after 2 warmups\n${JSON.stringify(rows, null, 2)}`
+    const passed = []
+    if (includes('timing')) passed.push(`${validation}; median of ${measuredRounds} runs after 2 warmups`)
+    if (includes('regressions')) passed.push('continuous readback/Stop density parity; locked deep-zoom orbit retention; Preset-05 zoom-out palette parity')
+    if (includes('offset-stress')) passed.push('finite and continuous plot new pixels beyond 20 billion samples')
+    return `PASS: ${passed.join('; ')}\n${JSON.stringify(rows, null, 2)}`
   } finally {
     for (const { runner } of runners) runner.stop()
     querySet?.destroy()
@@ -339,6 +355,6 @@ async function run() {
 try {
   document.querySelector('#result').textContent = await run()
 } catch (error) {
-  document.querySelector('#result').textContent = error.stack
+  document.querySelector('#result').textContent = 'FAIL: ' + (error.stack || error)
   console.error(error)
 }

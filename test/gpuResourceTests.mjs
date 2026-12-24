@@ -10,8 +10,7 @@ import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 import * as fxp from '../fxp.mjs'
-import { checkPerturbationShaderParity } from './perturbationShaderTests.mjs'
-import { checkCustomShaderParity } from './customShaderTests.mjs'
+import { checkPerturbationShaderParity, checkCustomShaderParity } from './shaderParityChecks.mjs'
 
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
 const equal = (a, b) => {

@@ -713,6 +713,6 @@ async function run() {
 try {
   await run()
 } catch (error) {
-  document.querySelector('#result').textContent = error.stack
+  document.querySelector('#result').textContent = 'FAIL: ' + (error.stack || error)
   console.error(error)
 }

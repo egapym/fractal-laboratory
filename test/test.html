@@ -8,7 +8,7 @@
   <body>
     <main id="test-index">
       <h1>Browser tests</h1>
-      <p>Select a suite to run it. WebGPU suites require a compatible browser.</p>
+      <p>Select a suite to run it. WebGPU suites require a compatible browser. Detailed or benchmark suites run only when selected.</p>
       <h2>Settings and navigation</h2>
       <ul>
         <li><a href="?suite=settings-layout" data-module="./settingsLayoutBrowserTests.mjs">Settings layout regression tests</a></li>
@@ -26,8 +26,8 @@
         <li><a href="?suite=buddhabrot-adaptive-sampling" data-module="./buddhabrotAdaptiveSamplingBrowserTests.mjs">Buddhabrot adaptive sampling tests</a></li>
         <li><a href="?suite=buddhabrot-convergence" data-module="./buddhabrotConvergenceTests.mjs">Buddhabrot full-orbit regression</a></li>
         <li><a href="?suite=buddhabrot-disk" data-module="./buddhabrotDiskBrowserTests.mjs">Buddhabrot disk sampling tests</a></li>
-        <li><a href="?suite=buddhabrot-universal-gpu" data-module="./buddhabrotUniversalGpuBrowserTests.mjs">Buddhabrot universal fixed-point GPU prototype</a></li>
-        <li><a href="?suite=buddhabrot-gpu-preview" data-module="./buddhabrotGpuPreviewBrowserTests.mjs">Buddhabrot GPU finite previews</a></li>
+        <li><a href="?suite=buddhabrot-universal-gpu" data-module="./buddhabrotUniversalGpuBrowserTests.mjs">Buddhabrot universal fixed-point GPU core regressions</a> (<a href="?suite=buddhabrot-universal-gpu&amp;case=all">all orbits</a>, <a href="?suite=buddhabrot-universal-gpu&amp;case=practical">admission and boundaries</a>, <a href="?suite=buddhabrot-universal-gpu&amp;case=product%20worker">product Worker</a>, <a href="?suite=buddhabrot-universal-gpu&amp;case=scheduling">cancellation</a>, <a href="?suite=buddhabrot-universal-gpu&amp;case=zoom%20input">exact deep-zoom input</a>)</li>
+        <li><a href="?suite=buddhabrot-gpu-preview" data-module="./buddhabrotGpuPreviewBrowserTests.mjs">Buddhabrot GPU preview, Stop and representative deep rendering</a> (<a href="?suite=buddhabrot-gpu-preview&amp;case=all">all precision and orbit models</a>)</li>
         <li><a href="?suite=buddhabrot-orbit" data-module="./buddhabrotOrbitBrowserTests.mjs">Buddhabrot Orbit navigation regression</a></li>
         <li><a href="?suite=buddhabrot-palette" data-module="./buddhabrotPaletteBrowserTests.mjs">Buddhabrot palette gradient regression</a></li>
         <li><a href="?suite=buddhabrot-view" data-module="./buddhabrotViewBrowserTests.mjs">Buddhabrot View restoration regression</a></li>
@@ -39,20 +39,25 @@
       </ul>
       <h2>Specialized regression pages</h2>
       <ul>
-        <li><a href="./complexIterationBrowserTests.html">Complex iteration CPU / WebGPU comparisons</a></li>
+        <li><a href="?suite=complex-iteration" data-module="./complexIterationBrowserTests.mjs">Complex iteration CPU / WebGPU comparisons</a></li>
         <li><a href="./orbitPeriodGpuBrowserTests.html">Orbit Period WebGPU comparison</a></li>
         <li><a href="./orbitPinBrowserTests.html">Pinned Orbit zoom regression</a></li>
       </ul>
       <h2>Benchmarks and GPU diagnostics</h2>
       <ul>
         <li><a href="?suite=gpu-rendering-diagnostics" data-module="./gpuRenderingDiagnosticsBrowserTests.mjs">WebGPU deep zoom samples and Orbit Period CPU refinement</a></li>
-        <li><a href="./animationPreparePerformanceBrowserTests.html">Animation Prepare performance and parity</a></li>
-        <li><a href="./buddhabrotGpuFunctionsBrowserTests.html">Buddhabrot GPU function parity</a></li>
-        <li><a href="./buddhabrotPerformanceBrowserTests.html">Buddhabrot GPU performance comparison</a></li>
+        <li><a href="?suite=animation-prepare-performance" data-module="./animationPreparePerformanceBrowserTests.mjs">Animation Prepare performance and parity</a></li>
+        <li><a href="?suite=buddhabrot-gpu-functions" data-module="./buddhabrotGpuFunctionsBrowserTests.mjs">Buddhabrot GPU function parity</a></li>
+        <li><a href="?suite=buddhabrot-performance" data-module="./buddhabrotPerformanceBrowserTests.mjs">Buddhabrot GPU timing</a> (<a href="?suite=buddhabrot-performance&amp;case=regressions">density and fixed-view regressions</a>, <a href="?suite=buddhabrot-performance&amp;case=offset-stress">large sample-offset stress</a>, <a href="?suite=buddhabrot-performance&amp;case=all">all</a>)</li>
       </ul>
     </main>
     <p id="test-back" hidden><a href="./test.html">All browser tests</a></p>
     <pre id="result" hidden></pre>
+    <div id="comparison" hidden style="display:flex;flex-wrap:wrap;gap:24px" aria-label="CPU and WebGPU images">
+      <figure><figcaption>通常描画：z*z+c*i</figcaption><canvas id="ordinary" width="400" height="300" style="max-width:100%;background:#000"></canvas></figure>
+      <figure><figcaption>Buddhabrot：z*z+c*i（表示座標を補正）</figcaption><canvas id="buddha" width="400" height="300" style="max-width:100%;background:#000"></canvas></figure>
+    </div>
+    <style>#comparison[hidden] { display: none !important; }</style>
     <script type="module">
       const suite = new URLSearchParams(location.search).get('suite')
       if (suite !== null) {
@@ -69,6 +74,7 @@
           document.title = entry.textContent + ' | Fractal Laboratory'
           result.textContent = 'Running…'
           result.setAttribute('aria-busy', 'true')
+          if (suite === 'complex-iteration') document.getElementById('comparison').hidden = false
           try {
             await import(entry.dataset.module)
           } catch (error) {

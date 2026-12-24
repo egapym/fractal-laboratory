@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { isParameterOnlyAst, parseExprFromString } from '../wgslCompiler.mjs'
+import { getParsedIteration } from '../customFunctionParser.mjs'
 import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel } from '../buddhabrotDeepLinearGpu.mjs'
 import { FixedBuddhabrotSamples, getBuddhabrotSampleSeed, getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
+
+// 固定点CPU・汎用GPU・両摂動の不変項判定を共通化しても採否とノード上限は変えない。
+const parameterAst = expression => parseExprFromString(getParsedIteration(expression).step)
+for (const expression of ['c', 'sin(c)+1', 'zeta(c+2)', 'Re(c)*Im(c)']) assert.ok(isParameterOnlyAst(parameterAst(expression)))
+for (const expression of ['z+c', 'n+c', 'c+zDelay(2)', 'let(w,c,w+1)', 'iflt(Re(c),0,c,0)']) assert.equal(isParameterOnlyAst(parameterAst(expression)), false)
+assert.equal(isParameterOnlyAst(parameterAst('sin(c)+1'), 1), false)
+assert.ok(isParameterOnlyAst(parameterAst('sin(c)+1'), 256))
 
 // 倍精度で0に見える定数でも、固定小数点では深い画角の中心を動かす。
 assert.deepEqual(getBuddhabrotLinearModel('(2+i)*z+7.5e-1*c'), [[2, -1, 0.75, 0], [1, 2, 0, 0.75]])

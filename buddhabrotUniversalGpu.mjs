@@ -1,7 +1,7 @@
 // ユーザー式から型付き命令を生成し、GPUで固定点演算・軌道・投影を実行する。
 // 通常の高速経路は維持し、実験指定または実際のCPU補正負荷に応じて未確定標本だけに使用する。
 import { getParsedIteration, getQuadraticOrbitVariant } from './customFunctionParser.mjs'
-import { parseExprFromString } from './wgslCompiler.mjs'
+import { isParameterOnlyAst, parseExprFromString } from './wgslCompiler.mjs'
 import { fixedSpecialCoefficients } from './customFixedFormula.mjs'
 import { fixedMath } from './customFixedMath.mjs'
 import { fromJSON } from './fxp.mjs'
@@ -10,8 +10,8 @@ import { FORMULA_FORMS, FORMULA_QUADRATURE, FORMULA_QUADRATURE_24 } from './form
 import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
 import { integerShader, SCRATCH_SLOTS } from './buddhabrotUniversalGpuIntegers.mjs'
 
-const OP = Object.fromEntries('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL DIV SQUARE POWINT POWER CONJ FOLD ABS ABS2 ARG BOXFOLD FRAC MOD ROTATE EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY JLT JMP BUDGET RET QUAD JLE JEQ INDEX LIMIT SPEND TABLE FAIL DIVINT MULDIV FLOORABS ZSUM ZTAIL DIVSMALL JVALID ITERCONST SCALE'.split(' ').map((name,i)=>[name,i+1]))
-const HEADER=23
+const OP = Object.fromEntries('CONST COPY TUPLE REAL IMAG NEG ADD SUB MUL DIV SQUARE POWINT POWER CONJ FOLD ABS ABS2 ARG BOXFOLD FRAC MOD ROTATE EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY JLT JMP BUDGET RET QUAD JLE JEQ INDEX LIMIT SPEND TABLE FAIL DIVINT MULDIV FLOORABS ZSUM ZTAIL DIVSMALL JVALID ITERCONST SCALE JITER'.split(' ').map((name,i)=>[name,i+1]))
+const HEADER=24
 const BASE_CONSTANTS=26
 const operations = {
   complexAdd:'ADD',complexSubtract:'SUB',complexMultiply:'MUL',complexDivide:'DIV',
@@ -36,10 +36,10 @@ function isReal(node) {
 function compactUniversalRegisters(words,registers,locals,binding){
   const pinned=new Set([0,1,2,...locals]);if(binding!==0xffffffff)pinned.add(binding)
   const names=Object.fromEntries(Object.entries(OP).map(([name,id])=>[id,name]))
-  const branch=new Set(['JLT','JLE','JEQ','JVALID'])
+  const branch=new Set(['JLT','JLE','JEQ','JVALID','JITER'])
   const unary=new Set('COPY REAL IMAG NEG SQUARE CONJ FOLD ABS ABS2 ARG FRAC EXP LOG LOG10 SQRT ATANSQRT SIN COS TAN SINH COSH TANH AT DELAY INDEX TABLE FLOORABS DIVSMALL JVALID SCALE'.split(' '))
-  const control=new Set(['RET','FAIL','JMP','JLT','JLE','JEQ','JVALID','BUDGET','LIMIT','SPEND'])
-  const immediate=new Set(['CONST','ITERCONST','FAIL','JMP','BUDGET'])
+  const control=new Set(['RET','FAIL','JMP','JLT','JLE','JEQ','JVALID','JITER','BUDGET','LIMIT','SPEND'])
+  const immediate=new Set(['CONST','ITERCONST','JITER','FAIL','JMP','BUDGET'])
   const count=words.length/5,records=[]
   for(let pc=0;pc<count;pc++){
     const [op,dst,a,b,flags]=words.slice(pc*5,pc*5+5),name=names[op]
@@ -90,7 +90,7 @@ function compactUniversalRegisters(words,registers,locals,binding){
 export function compileUniversalProgram(formula,math,constants,quadratic,{parallelZeta=true,fuseZetaTail=Number(math.bits)<=2048,compactRegisters=true,memoInvariant=true,iterationCount=0}={}) {
   const parsed=getParsedIteration(formula), words=[],used=new Set(),locals=new Map()
   let registers=3 // z, c, n
-  let historyFull=false,historyDelay=0
+  let historyFull=false,historyDelay=0,usesIndex=false
   const memoRegisters=[],memoSlots=new Map();let insideMemo=false
   const reg=()=>registers++
   function instruction(name,dst=0,a=0,b=0,aux=0) {
@@ -265,15 +265,6 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
   }
   // cとリテラルだけに依存する高価な純粋部分式を、各標本で最初に実行された時だけ評価する。
   // ifltの未選択枝の例外やフォーム仕事予算を変えないため、事前評価・z依存・局所変数は対象外。
-  function invariant(n){
-    if(!n)return false
-    if(n.type==='number')return true
-    if(n.type==='ident')return ['c','cReal','cImag','Math.PI','Math.E'].includes(n.name)
-    if(n.type==='tuple')return n.items.every(invariant)
-    if(n.type==='unary')return invariant(n.arg)
-    if(n.type==='binary')return invariant(n.left)&&invariant(n.right)
-    return n.type==='call'&&!/^(?:form|complexZAt$|complexZDelay$)/.test(n.name)&&n.args.every(invariant)
-  }
   const costly=new Set(['complexMultiply','complexDivide','convergenceDivide','complexPower','complexAbs','complexSqrt','complexArg','complexAtanSqrt','complexRotate','complexMod','complexExp','complexLog','complexLog10','complexFactorial','complexZeta','Math.exp',...trigNames,...Object.keys(scalarTrig)])
   function invariantCost(n){
     if(n.type==='call')return costly.has(n.name)||n.args.some(invariantCost)
@@ -329,6 +320,28 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     }
     return emit('ITERCONST',base)
   }
+  // 反復番号だけで決まる分岐は共有真偽表にする。両比較項を同じ固定点演算で評価し、
+  // 一つでも未定義なら従来の遅延命令へ戻す。枝自体の評価・仕事予算には触れない。
+  const iterationBranches=new Map()
+  function sharedBranch(a,b,forms){
+    if(iterationCount<16||iterationCount>4096||tableWords+iterationCount>tableBudget)return null
+    const left=iterationInfo(a),right=iterationInfo(b)
+    if(!left||!right||!(left.n||right.n))return null
+    const key=Number(!!forms)+JSON.stringify([a,b]);let base=iterationBranches.get(key)
+    if(base===undefined){
+      const values=[]
+      const real=x=>Array.isArray(x)?x[0]:x
+      try{
+        for(let k=0;k<iterationCount;k++){
+          const l=real(evalIteration(a,k,forms)),r=real(evalIteration(b,k,forms))
+          if(typeof l!=='bigint'||typeof r!=='bigint')return null
+          values.push(l<r?1n:0n)
+        }
+      }catch{return null}
+      base=constants.length;constants.push(...values);iterationBranches.set(key,base);tableWords+=values.length
+    }
+    return base
+  }
   const scaleTables=new Map()
   function dyadicTable(node,forms){
     const info=iterationInfo(node)
@@ -363,7 +376,7 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
   function compile(n,forms){
     const shared=iterationCount?sharedIteration(n,forms):null
     if(shared!==null)return shared
-    if(memoInvariant&&!insideMemo&&n&&invariant(n)&&invariantCost(n)){
+    if(memoInvariant&&!insideMemo&&n&&isParameterOnlyAst(n)&&invariantCost(n)){
       const key=Number(!!forms)+JSON.stringify(n)
       let cache=memoSlots.get(key)
       if(!cache){cache={value:reg(),flag:reg()};memoSlots.set(key,cache);memoRegisters.push(cache.value,cache.flag)}
@@ -382,7 +395,7 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     if(n.type==='ident') {
       if(n.name==='z')return 0
       if(n.name==='c')return 1
-      if(n.name==='iterIndex')return 2
+      if(n.name==='iterIndex'){usesIndex=true;return 2}
       if(n.name==='Math.PI')return emit('CONST',1)
       if(n.name==='Math.E')return literal(math.exp(math.unit))
       if(n.name.startsWith('formlocal'))return local(Number(n.name.slice(9)))
@@ -406,8 +419,8 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
       return compile(a[2],forms)
     }
     if(n.name==='formiflt') {
-      const l=compile(a[0],forms), r=compile(a[1],forms), result=reg()
-      const branch=instruction('JLT',0,l,r)
+      const shared=sharedBranch(a[0],a[1],forms),result=reg()
+      const branch=shared===null?instruction('JLT',0,compile(a[0],forms),compile(a[1],forms)):instruction('JITER',0,shared)
       instruction('COPY',result,compile(a[3],forms))
       const jump=instruction('JMP')
       patch(branch,pc())
@@ -435,18 +448,22 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
     if(n.name==='complexPower') {
       if(a[1].type==='number'&&a[1].value==='2')return emit('SQUARE',compile(a[0],forms),0,1)
       // 固定点CPUが指数を先に評価する順序も保持する。
-      const exponent=compile(a[1],forms),base=compile(a[0],forms)
+      const literalExponent=a[1].type==='number'?math.literal(a[1].value):null
+      const specialized=literalExponent!==null&&literalExponent%math.unit===0n&&math.abs(literalExponent/math.unit)<=16777216n
+      const exponent=specialized?null:compile(a[1],forms),base=compile(a[0],forms)
       const guarded=!forms&&isReal(a[1])?2:0
       if(a[1].type==='number'){
         const n=math.literal(a[1].value)
         if(n%math.unit===0n&&math.abs(n/math.unit)<=16777216n){
           // 固定整数指数はCPUと同じ二進法を命令列へ展開し、不要な汎用対数・除算を呼ばない。
-          let magnitude=Number(math.abs(n/math.unit)),result=emit('CONST',0),z=base
+          let magnitude=Number(math.abs(n/math.unit)),result=null,z=base
+          // 複素積の同じ二進法。単位元との積は検査付きコピー、同一値の積はxyを一回求める平方命令。
           while(magnitude){
-            if(magnitude%2)result=emit('MUL',result,z,1)
+            if(magnitude%2)result=result===null?emit('COPY',z,0,1):emit('MUL',result,z,1)
             magnitude=Math.floor(magnitude/2)
-            if(magnitude)z=emit('MUL',z,z,1)
+            if(magnitude)z=emit('SQUARE',z,0,1)
           }
+          if(result===null)result=emit('CONST',0)
           return n<0n?emit('DIV',emit('CONST',0),result,guarded):result
         }
       }
@@ -499,7 +516,7 @@ export function compileUniversalProgram(formula,math,constants,quadratic,{parall
   const seed=entry(parsed.seed),residual=entry(parsed.residual),tolerance=entry(parsed.tolerance)
   const binding=parsed.binding===undefined?0xffffffff:local(parsed.binding)
   const allocation=compactRegisters?compactUniversalRegisters(words,registers,[...locals.values(),...memoRegisters],binding):{words:Uint32Array.from(words),registers,binding}
-  return {...allocation,virtualRegisters:registers,memoCount:memoSlots.size,iterationTableCount:iterationTables.size,scaleTableCount:scaleTables.size,used:[...used].sort(),step,seed,residual,tolerance,historyFull,historyDelay}
+  return {...allocation,virtualRegisters:registers,memoCount:memoSlots.size,iterationTableCount:iterationTables.size,scaleTableCount:scaleTables.size,used:[...used].sort(),step,seed,residual,tolerance,historyFull,historyDelay,usesIndex}
 }
 
 const ZETA_WORK_SLOTS=67
@@ -566,6 +583,7 @@ const cases = {
  JLE:'if(cmp(getReg(a).x,getReg(b).x)<=0){pc=flags;}continue;',
  JEQ:'if(cmp(getReg(a).x,getReg(b).x)==0){pc=flags;}continue;',
  JLT:'if(cmp(getReg(a).x,getReg(b).x)<0){pc=flags;}continue;',
+ JITER:'if(alen(getConst(a+iteration))!=0u){pc=flags;}continue;',
  JMP:'pc=flags;continue;',
  BUDGET:'if(a>budget){fail(1u);}else{budget-=a;}continue;',
  RET:'return getReg(a);',
@@ -629,15 +647,28 @@ fn outside(z:C,convergence:bool)->bool{
   return cmpAbs(rawNorm(z),getConst(5u))>0;
 }
 // 画素の整数境界を共有定数として保存し、軌道点の巨大な積を正確な比較に置換。
-fn pixelTable(z:B,start:u32,length:u32,descending:bool)->i32{
+fn pixelBoundaryPassed(z:B,start:u32,k:u32,descending:bool)->bool{
+  let order=cmp(z,getConst(start+k-1u));return select(order>=0,order<=0,descending);
+}
+fn pixelTable(z:B,start:u32,length:u32,descending:bool,previous:i32)->i32{
   var lo=0u;var hi=length;
+  // 前の訪問画素の両境界を厳密比較し、同じ/隣の画素なら全範囲の二分探索を省く。
+  if(previous>=0&&u32(previous)<length){
+    let p=u32(previous);
+    if(p>0u&&!pixelBoundaryPassed(z,start,p,descending)){
+      hi=p;if(p==1u||pixelBoundaryPassed(z,start,p-1u,descending)){return i32(p-1u);}hi=p-1u;
+    }else{
+      lo=p;if(p+1u>=length||!pixelBoundaryPassed(z,start,p+1u,descending)){return previous;}
+      lo=p+1u;if(lo+1u>=length||!pixelBoundaryPassed(z,start,lo+1u,descending)){return i32(lo);}lo++;
+    }
+  }
   while(lo+1u<hi){
     let mid=(lo+hi)/2u;let order=cmp(z,getConst(start+mid-1u));
     if(select(order>=0,order<=0,descending)){lo=mid;}else{hi=mid;}
   }
   return i32(lo);
 }
-fn project(z0:C)->vec2i{
+fn project(z0:C,previous:vec2i)->vec2i{
   sp=scratchStart;
   var z=z0;
   if(data[13]==0u){
@@ -646,12 +677,12 @@ fn project(z0:C)->vec2i{
   }
   var x=-1;var y=-1;
   if(cmp(z.x,getConst(13u))>=0&&cmp(z.x,getConst(14u))<=0){
-    if(data[20]!=0u){x=pixelTable(z.x,data[20],data[2],false);}
+    if(data[20]!=0u){x=pixelTable(z.x,data[20],data[2],false,previous.x);}
     else{let u=addB(getConst(9u),mulRaw(subB(z.x,getConst(6u)),getConst(8u)));
     x=i32(lowU(shrT(u,2u*P+2u)));}
   }
   if(cmp(z.y,getConst(15u))>=0&&cmp(z.y,getConst(16u))<=0){
-    if(data[20]!=0u){y=pixelTable(z.y,data[20]+data[2]-1u,data[3],true);}
+    if(data[20]!=0u){y=pixelTable(z.y,data[20]+data[2]-1u,data[3],true,previous.y);}
     else{let v=subB(getConst(10u),mulRaw(addB(z.y,getConst(7u)),getConst(8u)));
     y=i32(lowU(shrT(v,2u*P+2u)));}
   }
@@ -663,7 +694,9 @@ fn storeOut(offset:u32,b:B){
 }
 fn pointWords()->u32{return select(2u,2u+2u*STRIDE,data[17]!=0u);}
 fn visit(base:u32,n:u32,z:C){
-  let pos=project(z);let k=base+4u+n*pointWords();
+  let k=base+4u+n*pointWords();var previous=vec2i(-1,-1);
+  if(n>0u&&data[20]!=0u){let previousOffset=k-pointWords();previous=vec2i(bitcast<i32>(outputData[previousOffset]),bitcast<i32>(outputData[previousOffset+1u]));}
+  let pos=project(z,previous);
   outputData[k]=bitcast<u32>(pos.x);outputData[k+1u]=bitcast<u32>(pos.y);
   if(data[17]!=0u){storeOut(k+2u,z.x);storeOut(k+2u+STRIDE,z.y);}
 }
@@ -682,7 +715,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     if(data[5]!=0u){visit(base,count,z);count++;}
     setReg(1u,c);
     for(var n=0u;n<data[1]&&fault==0u;n++){
-      iteration=n;budget=4096u;sp=scratchStart;setReg(0u,z);setReg(2u,scalar(integer(n)));storeHistory(z);
+      iteration=n;budget=4096u;sp=scratchStart;setReg(0u,z);if(data[23]!=0u){setReg(2u,scalar(integer(n)));}storeHistory(z);
       var next:C;
       if(convergence){
         if(n==0u){next=vm(data[8]);}
@@ -718,7 +751,7 @@ function splitShader(precision,limbs,stage) {
       if(outside(getReg(0u),false)){outputData[base]=fault;outputData[base+1u]=0u;return;}
       outputData[base+1u]=1u;
       if(data[5]!=0u){visit(base,0u,getReg(0u));outputData[base+2u]=1u;}`,
-    PRE:`setReg(2u,scalar(integer(iteration)));storeHistory(getReg(0u));`,
+    PRE:`if(data[23]!=0u){setReg(2u,scalar(integer(iteration)));}storeHistory(getReg(0u));`,
     POST:`let z=getReg(0u);
       if(outside(z,false)){outputData[base+3u]=1u;outputData[base+1u]=2u;}
       else{let n=outputData[base+2u];visit(base,n,z);outputData[base+2u]=n+1u;}`,
@@ -747,7 +780,7 @@ function splitCommands(program,opts){
   const instructions=[]
   for(let pc=program.step;pc<program.words.length/5;pc++){
     const name=opcodeNames[program.words[pc*5]]
-    if(['JLT','JMP','BUDGET'].includes(name))throw Error('Split prototype: branch/form scheduling not implemented')
+    if(['JLT','JITER','JMP','BUDGET'].includes(name))throw Error('Split prototype: branch/form scheduling not implemented')
     instructions.push({name,pc})
     if(name==='RET')break
   }
@@ -763,7 +796,7 @@ function splitCommands(program,opts){
 // 動的な分岐・反復・収束を標本別pcで進める。storageに状態を保持したまま少量ずつ投入する。
 const STATE_WORDS=12
 const RESUME_SLOTS=8
-const SIMPLE_OPS=new Set('CONST ITERCONST SCALE COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 BOXFOLD QUAD AT DELAY JLT JLE JEQ JVALID JMP BUDGET INDEX LIMIT SPEND TABLE FAIL FLOORABS DIVSMALL RET'.split(' '))
+const SIMPLE_OPS=new Set('CONST ITERCONST SCALE COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 BOXFOLD QUAD AT DELAY JLT JLE JEQ JVALID JITER JMP BUDGET INDEX LIMIT SPEND TABLE FAIL FLOORABS DIVSMALL RET'.split(' '))
 function dynamicGroups(program,fused){
   const basic=program.used.filter(n=>SIMPLE_OPS.has(n))
   return [
@@ -863,7 +896,7 @@ function dynamicShader(precision,limbs,name,ops,stepLimit,divisionDigits,tailChu
     }
     case 1u:{
       if(iteration>=data[1]){finish(false);return;}
-      setReg(2u,scalar(integer(iteration)));storeHistory(getReg(0u));state[s+3u]=4096u;
+      if(data[23]!=0u){setReg(2u,scalar(integer(iteration)));}storeHistory(getReg(0u));state[s+3u]=4096u;
       state[s+1u]=data[7];state[s+4u]=0u;
       if(data[6]!=0u){
         if(iteration==0u){state[s+1u]=data[8];}
@@ -1114,7 +1147,7 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
   const stride=limbs+2,pointStride=job.rawVisits?2+2*stride:2,outputStride=4+(opts.maxIter+1)*pointStride
   const configuration=new Uint32Array(HEADER+(constants.length+indices.length*4)*stride)
   configuration.set([program.registers,opts.maxIter,opts.width,opts.height,Number(opts.mode==='antibuddha'),Number(julia),Number(convergence),
-    program.step,program.seed,program.residual,program.tolerance,program.binding,workers,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing),job.projectionTable,precision,limbs])
+    program.step,program.seed,program.residual,program.tolerance,program.binding,workers,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing),job.projectionTable,precision,limbs,Number(program.usesIndex)])
   // 同じ画角の画素境界と式定数を各バッチでBigIntから再パックしない。
   let packed=packedConstants.get(constants)
   if(!packed||packed.limbs!==limbs){

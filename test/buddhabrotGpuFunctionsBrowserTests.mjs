@@ -54,4 +54,4 @@ try {
     }
     result.textContent = JSON.stringify({ status: 'PASS: exact RGB density parity', passed: passed.length, skipped, presets: comparablePresets.length, historyBoundaryExpressions: presets.length - comparablePresets.length }, null, 2)
   } finally { for (const runner of runners) runner._cpuRunner?.terminate(); device.destroy() }
-} catch (error) { result.textContent = error.stack; console.error(error) }
+} catch (error) { result.textContent = 'FAIL: ' + (error.stack || error); console.error(error) }

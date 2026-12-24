@@ -270,11 +270,15 @@ for (const buddhaBandMode of ['perPoint', 'perTrajectory']) {
   assert.deepEqual(many.hits, new Map(Array.from(single.hits, ([key, count]) => [key, count * 1024])))
 }
 
-let cases = 4
+let cases = 4, paletteCase = 0
+const exhaustive = process.env.BUDDHA_TEST_EXHAUSTIVE === '1' || !!referenceSource
+const palettes = [null, ...BUDDHA_PALETTES]
 for (const expression of [null, 'z*z+c', 'z*z+c*i', 'z*z+c+i', 'c*(z+1/(z^2))', 'z*z+c+0.1*zDelay(2)']) {
   for (const mode of ['buddha', 'antibuddha']) {
     for (const buddhaBandMode of ['perPoint', 'perTrajectory']) {
-      for (const paletteStops of [null, ...BUDDHA_PALETTES]) {
+      // 通常は全式・両モード・両バンドと無指定/各パレットを組合せで網羅。代表式では全色を比較。
+      const selectedPalettes = exhaustive || expression === null ? palettes : [palettes[paletteCase++ % palettes.length]]
+      for (const paletteStops of selectedPalettes) {
         const opts = { iterationFunction: expression, mode, buddhaBandMode, paletteStops, samples: 128, maxIter: 240 }
         equalDensity(await sample(opts), await sample(opts, 10))
         if (referenceSource) equalDensity(await sample({ ...opts, workerSource: referenceSource }), await sample(opts), true)

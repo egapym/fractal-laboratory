@@ -345,6 +345,48 @@ UI比較は `zoom: "1e350"` の10進文字列で指定。記録された各Worke
 
 再現：`test/test.html?suite=buddhabrot-universal-gpu&case=correction`、同 `case=dyadic%20arithmetic`、`case=practical`。前後のソースで `runUniversalCorrectionProbe({count:1024,rounds:3,runAuto:true,crossover:true})`、4096条件は `{count:4096,rounds:3,runAuto:true,primaryAuto:true,limit:['branch100','branch350']}`。同じseedと旧GPUが返した標本番号リスト・SHA、GPU確定数、冷温・CPU対・実Canvas/生密度差は [第5段階計測](benchmarks/rendering-buddhabrot-universal-correction-2026-12-24.json)。正式CLIは `node test/renderPerformanceBenchmark.mjs --baseline b0c04c8 --backend native --cases deep-buddha-quadratic-permalink,buddhabrot --workload 4 --warmup 1 --rounds 3`。
 
+## 13. 第6段階：汎用GPU命令短縮・投影局所性とテスト整理（基準 `5ed6ff3`、2026-12-24）
+
+- 任意の固定整数冪を同じ二進法で計算し、単位元との積を検査付きコピー、同値の複素積を共通平方命令にする。元の固定点丸めと各演算後の範囲検査を維持。未使用の指数レジスタと、実際にnを読まない式の高精度nレジスタ更新を省く。
+- nだけで決まる `iflt` の条件は固定点CPUの共有0/1真偽表（16〜4096行、既存2MiB予算）と `JITER` にする。履歴・フォーム・標本依存の条件や未定義値がある場合は従来の遅延命令に戻す。未選択枝と仕事予算を変えない。
+- 直前の軌道訪問画素と隣接画素を正確な整数境界で比較し、同じ画素なら全域二分探索を省く。大きい移動、画面外、表なしは旧厳密比較に戻る。多倍長加減算の別案は利得が混在（10¹⁰⁰倍分岐56.8→62.3ms、3次66.6→48.9ms）し不採用。
+- 専用線形/解析摂動、固定点CPU、汎用GPUの4重複した不変項判定を `isParameterOnlyAst` に統合。線形256節点の上限、履歴・形式・局所変数の除外を維持。重複した専用判定を削除したが、必要な軌道証明自体は維持する。
+
+### 直接GPU補正と実UI
+
+Apple M5 / Chrome 159.0.8154.113 Metal、377×440、seed `0x13579268`。1,024試行から旧高速GPUの未確定IDを同一SHA・同一固定点倍率で照合、対ごとにCPU軌道と一致。旧/新3交互対・各2温測定中央値（6測定/版）。
+
+| 条件 | 未確定 | CPU旧→新 | 汎用GPU旧→新 |
+|---|---:|---:|---:|
+| 10¹⁰⁰倍 分岐 | 588 | 95.2→95.4ms | 55.5→33.8ms |
+| 10³⁵⁰倍 分岐 | 388 | 64.8→65.0ms | 24.0→12.0ms |
+| 10¹⁰⁰倍 3次式 | 588 | 91.7→92.0ms | 52.9→31.8ms |
+| 10³⁵⁰倍 3次式 | 388 | 63.1→62.9ms | 19.7→10.9ms |
+| 4項小ループ | 911 | 15.5→15.8ms | 27.5→27.2ms |
+
+CPUが速い小ループ・疎な補正、従来の非現実的条件の打ち切りを維持。初回コンパイルは温値と区別。実UIはCanvas50%、377×440、Anti、Current View、中心0、Slowdown 0、同一seed。全10 Workerの固定倍率整数を文字列入力と厳密照合して交互2対を測定した。
+
+| 条件 | 旧→新 | 排他的試行内訳 |
+|---|---:|---|
+| 10³⁵⁰倍分岐128反復・16万標本 | 2,600.3→2,411.3ms | 高速各99,765、汎用27,501/27,627→30,503/28,956、CPU32,734/32,608→29,732/31,279 |
+| 同Continuous（初回通知2秒後から3.5秒） | 70,412→73,864 Samples/s | 完了標本数、異なる予算は画像比較にしない |
+| 10¹⁰⁰倍3次256反復・24万標本 | 4,079.5→3,868.1ms | 高速各104,523、汎用39,696/42,194→45,100/44,878、CPU95,781/93,283→90,377/90,599 |
+
+有限全対RGBA一致（165,880画素）。Float32チャンク加算順の生密度最大差は10³⁵⁰倍6.10352e-5（ピーク645.08215）、10¹⁰⁰倍1.52588e-4（ピーク1464.42249）。元二次式約1996253.57倍300万標本前後全高速GPU確定・RGBA一致、1,340.5→1,360.7ms単対、Continuous292.85→290.35万Samples/s、1秒Canvas反映/Stop。1倍300万の2対も同一RGBA。既存高速経路の明確な速度変化なし。
+
+### 専用経路の削除判定
+
+非固定点多項式の専用証明を一般解析証明で代替する隔離試作は512標本のCPU可視・軌道比較で差0だが、decimal 10¹⁰⁰倍439→413、Julia 10¹⁰⁰倍344→318、Julia 10³⁵⁰倍282→256件とGPU確定が減るため撤回。混合多項式10²¹/10⁵⁰⁰倍は512/509件・時間4.1/8.4→4.0/8.1ms。原点線形/正弦の旧GPUは0.9/1.5ms・510/512件確定でなお有用。専用重複AST判定のみ削除し、必要な証明と精度エスカレーションは残す。全実用条件のGPU完全実行/専用経路全面削除は未達。
+
+### テスト整理
+
+- `test/` 60→54ファイル（8削除/2追加）。共通入口へHTMLラッパー4件を統合（複素反復の比較Canvas維持）、旧CPU計時を固定seed・隔離版比較の現CLIへ統合、露出/配色と旧shader比較ヘルパーを各統合。参照fixtureは保持。
+- `node test/runTests.mjs` は実Nodeの22モジュールのみ。旧23モジュール166件3.02秒→165件2.57秒、Worker密度直積196→76比較（全式/両モード/両帯/全パレットを保持）、合否に使わない配色計時100→3回。`--extended` では全196比較/100回計時を保持して165件3.20秒PASS。旧版対照では自動で全直積。件数差1は露出/配色のモジュール統合。
+- GPU preview通常5群23.60→14.71秒、旧全12群は `case=all` 23.75秒PASS。汎用GPU通常11条件、全軌道は `case=all`（51条件131標本3,216訪問430可視、固定点CPU差0）。温条件で旧全49条件1.45→新代表11条件0.31秒。新規シェーダー初回25.74秒/全56.47秒は既存キャッシュの旧版と同条件でなく冷コンパイル費として別記。
+- 明示選択の `case=timing/regressions/offset-stress/all` にBuddhabrot GPU計時、密度/Stop・固定表示域/色帯、巨大標本番号を分離。旧検査のシード依存比較の失敗を明示sampleSeedで修正し全回帰PASS、失敗欄もFAIL表示。Node/CPU Worker/GPU resources/複素反復/製品Worker/実用判定/取消/e350・e500実倍率、隔離公開ビルドと保護2検査PASS。公開版e350も10 Worker実倍率照合・16万試行（高速99,765＋汎用30,252＋CPU29,983）、完成RGBA一致。最終全51条件と通常43プリセット、SwiftShader係数積・整数乗除各64組および直接分割3次式4標本16訪問がCPUと差0。動的VMのSwiftShader全条件は未確認。
+
+再現：`test/test.html?suite=buddhabrot-universal-gpu&case=correction`、`runUniversalCorrectionProbe({count:1024,rounds:2,runAuto:false,limit:['branch100','branch350','poly100','poly350','small-loop']})` 前後3交互対。全測定・同一ID・画像・倍率・検査結果 [第6段階計測](benchmarks/rendering-buddhabrot-universal-execution-2026-12-24.json)。
+
 ## 参考一次資料
 
 * [WGSL](https://www.w3.org/TR/WGSL/) — 32-bit 整数、アドレス空間、評価規則。

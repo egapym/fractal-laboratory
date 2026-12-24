@@ -1,7 +1,7 @@
 import { BUDDHA_ANALYTIC_WGSL } from './buddhabrotDeepAnalyticGpu.mjs'
 import { getParsedIteration } from './customFunctionParser.mjs'
 import { BUDDHA_GPU_VISITS as VISITS, BUDDHA_GPU_PATTERN_START as PATTERN, buddhabrotSparseCapacity, prepareBuddhabrotSparseGpu } from './buddhabrotSparseGpu.mjs'
-import { parseExprFromString } from './wgslCompiler.mjs'
+import { isParameterOnlyAst, parseExprFromString } from './wgslCompiler.mjs'
 
 const constant = value => [0, 0, 0, 0, value]
 const variable = i => constant(0).map((v, j) => i === j ? 1 : v)
@@ -100,23 +100,9 @@ export function getBuddhabrotDrivenModel(formula) {
   if (rows) return rows.map((row, i) => [row[0], row[1], Number(i === 0), Number(i === 1)])
   // z と混ざらない加減算の一辺だけを不変項として扱う。反復番号と履歴・束縛式は不可。
   if (expression?.type !== 'call' || !['complexAdd', 'complexSubtract'].includes(expression.name)) return null
-  let budget = 256
-  function onlyC(node) {
-    if (!node || --budget < 0) return false
-    switch (node.type) {
-      case 'number': return true
-      case 'ident': return ['c', 'cReal', 'cImag', 'Math.PI', 'Math.E'].includes(node.name)
-      case 'tuple': return node.items.every(onlyC)
-      case 'unary': return onlyC(node.arg)
-      case 'binary': return onlyC(node.left) && onlyC(node.right)
-      case 'call': return !/^(?:form|complexZAt$|complexZDelay$)/.test(node.name) && node.args.every(onlyC)
-      default: return false
-    }
-  }
   for (let i = 0; i < 2; i++) {
-    budget = 256
     const linear = homogeneousRows(expression.args[i], true)
-    if (!linear || !onlyC(expression.args[1 - i])) continue
+    if (!linear || !isParameterOnlyAst(expression.args[1 - i], 256)) continue
     const sign = i === 1 && expression.name === 'complexSubtract' ? -1 : 1
     return linear.map(([x, y], k) => [sign * x, sign * y, Number(k === 0), Number(k === 1)])
   }

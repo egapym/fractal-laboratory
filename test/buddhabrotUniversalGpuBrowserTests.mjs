@@ -76,6 +76,8 @@ const cases=[
   makeCase('dyadic carry and fallback','65535*z+65537*c',100,{center:[0,0],maxIter:20,count:4,mode:'antibuddha'}),
   makeCase('lazy n table pole','iflt(n,4,c,z+1/(n-3))',100,{maxIter:16,count:2,mode:'antibuddha'}),
   makeCase('iteration-only non-dyadic table','z+c+0.001*(n*n/3)',100,{maxIter:16,count:3,mode:'antibuddha'}),
+  makeCase('generic integer powers','0.1*(z^0+z^1+z^3+z^5+(z+2)^(-3))+c',21,{center:[0.13,-0.08],maxIter:12,count:3,mode:'antibuddha'}),
+  makeCase('shared iteration predicate','iflt(n/3,5.5,z^3+c,z^3-c)',100,{center:[0,0],maxIter:32,count:3,mode:'antibuddha'}),
   makeCase('capacity retry','z/(2+z)+c',100,{center:[0.1,-0.2],mode:'antibuddha',maxIter:8,count:2,limbs:60}),
 ]
 function oracle(job,sample) {
@@ -573,7 +575,10 @@ export async function runUniversalZoomInputTests() {
 if(document.getElementById('result')){
   const el=document.getElementById('result'),limit=new URLSearchParams(location.search).get('case')
   try{
-    const report=limit==='zoom input'?await runUniversalZoomInputTests():limit==='dyadic arithmetic'?await runDyadicOracleTests():limit==='division arithmetic'?await runDivisionOracleTests():limit==='multiplication arithmetic'?await runDivisionOracleTests({operation:'multiply'}):limit==='correction'?await runUniversalCorrectionProbe({rounds:3,count:1024,runAuto:true,crossover:true}):limit==='practical'?await runUniversalPracticalTests():limit==='scheduling'?await runUniversalSchedulingTests():limit==='product worker'?await runUniversalProductTests():limit==='presets ordinary'?await runUniversalPresetOrbitTests({started:name=>{el.textContent='Running '+name+'…'}}):await runUniversalGpuTests({limit:limit?[limit]:undefined,started:name=>{el.textContent='Running '+name+'…'}})
+    // 実用対象の代表式を通常検査。特殊関数、全フォーム、長履歴の詳細オラクルは case=all に残す。
+    const smoke=['moving polynomial','moving division 500','branch and local','vm ring history','vm invariant lazy branch',
+      'vm ordinary polynomial 500','vm branch 350','signed dyadic and n table','capacity retry','generic integer powers','shared iteration predicate']
+    const report=limit==='zoom input'?await runUniversalZoomInputTests():limit==='dyadic arithmetic'?await runDyadicOracleTests():limit==='division arithmetic'?await runDivisionOracleTests():limit==='multiplication arithmetic'?await runDivisionOracleTests({operation:'multiply'}):limit==='correction'?await runUniversalCorrectionProbe({rounds:3,count:1024,runAuto:true,crossover:true}):limit==='practical'?await runUniversalPracticalTests():limit==='scheduling'?await runUniversalSchedulingTests():limit==='product worker'?await runUniversalProductTests():limit==='presets ordinary'?await runUniversalPresetOrbitTests({started:name=>{el.textContent='Running '+name+'…'}}):await runUniversalGpuTests({limit:limit==='all'?undefined:limit?[limit]:smoke,started:name=>{el.textContent='Running '+name+'…'}})
     if(limit==='presets ordinary'&&report.failures.length)throw Error(JSON.stringify(report.failures))
     el.textContent='PASS: universal GPU prototype\n'+JSON.stringify(report,null,2)
   }catch(error){

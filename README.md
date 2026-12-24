@@ -422,6 +422,27 @@ passes keep their accumulated results. Resizing replaces only affected buffers.
 
 ## Testing
 
+Run the normal Node regression suite (no browser or benchmark diagnostics):
+
+```sh
+node test/runTests.mjs
+node test/runTests.mjs --extended  # full Worker formula/palette combinations and color timing diagnostic
+```
+
+The normal suite retains every formula, both Buddhabrot modes and band modes, all
+palettes, and seeded CPU/precision/state regressions. The extended suite retains
+the complete cross-product of Worker color settings. Do not glob browser modules
+with `node --test`. Browser regressions have a single entry point at
+`http://localhost:3030/test/test.html`. Select the affected mode; the Buddhabrot
+GPU preview and universal GPU suites default to core regressions. Use
+`?suite=buddhabrot-gpu-preview&case=all` for all deep orbit models and
+`?suite=buddhabrot-universal-gpu&case=all` for all fixed-point oracle cases,
+including experimental special functions and histories. The index also links the
+separate admission, scheduling, product Worker and exact deep-zoom input checks.
+Run these detailed checks when changing the corresponding renderer. Benchmarks,
+legacy whole-preset parity and diagnostics are explicitly selected, not part of
+normal Node validation.
+
 For changes that affect rendering performance, compare the current working tree
 with the pre-change renderer using Chrome and Node.js 22 or later. The command
 uses a temporary browser profile and leaves the Git working tree and index in place.
@@ -553,7 +574,7 @@ Initial View domain and Fixed Samples regressions: `node test/buddhabrotSampling
 Open `test/test.html?suite=buddhabrot-adaptive-sampling` to verify on CPU Workers and
 WebGPU that the derived disk recovers trajectories missed by the old fixed disk.
 Complex formula and escape-rule regressions: `node --test test/complexIterationTests.mjs`.
-Open `test/complexIterationBrowserTests.html` for CPU/WebGPU formula forms,
+Open `test/test.html?suite=complex-iteration` for CPU/WebGPU formula forms,
 special-function approximations, escape classification, Orbit Trap and Buddhabrot checks. Custom formulas
 use the selected escape radius with Smooth both OFF and ON; smoothing never
 changes an escaped point into an interior point. Non-finite results and
@@ -573,22 +594,19 @@ Buddhabrot CPU checks: `node test/buddhabrotWorkerTests.mjs`,
 and `node test/buddhabrotContinuousTests.mjs`.
 The worker tests accept `BUDDHA_REFERENCE_WORKER=/path/to/old-worker.mjs` to
 compare seeded orbit hits, colors and immediate RGB density with an earlier implementation.
-Run `node test/buddhabrotCpuBenchmark.mjs` for a seeded single-worker Node benchmark
-(640×360, 1,000 iterations, Delay=0, two warmups plus three measured runs).
-It also accepts `BUDDHA_REFERENCE_WORKER`, `BUDDHA_BENCH_SAMPLES` (default 10,000)
-and `BUDDHA_BENCH_REPEATS` (default 3). `BUDDHA_BENCH_CASES` filters case names
-with a regular expression. Reference/current runs alternate to reduce timing bias.
-These times exclude browser canvas coloring.
+For seeded single-worker CPU timing use `node test/renderPerformanceBenchmark.mjs --backend cpu --cases buddhabrot,anti-buddhabrot,history-buddhabrot --rounds 3 --warmup 2`.
+The shared benchmark compares isolated revisions with an explicit sample seed and
+includes Worker completion; the separate old single-worker timing script is no longer needed.
 For seeded WebGPU parity across the formula presets, run
 `python3 test/buildBuddhabrotGpuParityReference.py` and open
-`test/buddhabrotGpuFunctionsBrowserTests.html`. The reference uses the renderer
+`test/test.html?suite=buddhabrot-gpu-functions`. The reference uses the renderer
 from before finite previews, with the same projection and palette semantics.
 The old GPU prototype profiler was used for the historical experiments under
 `docs/benchmarks`; use the current-renderer benchmarks for new measurements.
-Open `test/buddhabrotPerformanceBrowserTests.html` for fixed-seed GPU timing
+Open `test/test.html?suite=buddhabrot-performance` for fixed-seed GPU timing
 (seven measured runs after two warmups). It uses GPU timestamps when supported,
-and reports end-to-end sampling/readback time separately. An optional
-`?reference=./reference.mjs` compares a local earlier module and verifies exact
+and reports end-to-end sampling/readback time separately. The default runs only timing; add `&case=regressions` for Continuous Stop and fixed-view/palette parity, `&case=offset-stress` for the large sample-counter stress case, or `&case=all` for the original combined run. An optional
+`&reference=./reference.mjs` compares a local earlier module and verifies exact
 density parity; its relative imports must resolve from the reference location.
 Use `&compareDensity=false` only when comparing with a version whose intended
 orbit/density semantics differ, such as the version before full-orbit replay.
@@ -596,7 +614,7 @@ Benchmark size can be set with `width`, `height`, `samples`, `maxIter`, `palette
 and `rounds`; `cases` selects comma-separated case names. Results include the
 number of density-buffer mappings, with an assertion against repeated full-image
 readbacks in finite renders. For example, use
-`?width=1920&height=1080&samples=100000&maxIter=10000&palette=Preset-05&cases=Anti%20Mandelbrot`.
+`?suite=buddhabrot-performance&width=1920&height=1080&samples=100000&maxIter=10000&palette=Preset-05&cases=Anti%20Mandelbrot`.
 Immediate CPU sampling yields at sample checkpoints when its 8 ms time slice
 expires; delayed rendering still advances each active trajectory once per Delay.
 
@@ -647,7 +665,7 @@ reference-limit ties, custom formulas using iteration numbers and orbit history,
 smooth coloring, and supersampling.
 
 Animation Prepare benchmark: open
-`test/animationPreparePerformanceBrowserTests.html?repeats=3` with the local server.
+`test/test.html?suite=animation-prepare-performance&repeats=3` with the local server.
 It measures complete Prepare time (including PNG encoding and storage commit),
 GPU readback bytes, pipeline/buffer creation and exact-reference calculation
 counts for normal, deep-zoom, CPU Buddhabrot and GPU Buddhabrot frames. It also

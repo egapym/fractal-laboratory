@@ -1,5 +1,5 @@
 import { getParsedIteration } from './customFunctionParser.mjs'
-import { parseExprFromString } from './wgslCompiler.mjs'
+import { isParameterOnlyAst, parseExprFromString } from './wgslCompiler.mjs'
 
 const RADIUS = 1 / 16
 const zero = [0, 0]
@@ -23,18 +23,6 @@ function literal(node) {
   if (m.length > 64 || Math.abs(p) > 128 || !Number.isInteger(p)) return null
   const d = BigInt(m.replace('.', '')) * 65536n, u = BigInt(value * 65536)
   return (p < 0 ? d * 10n ** BigInt(-p) === u : d === u * 10n ** BigInt(p)) ? value : null
-}
-
-function onlyParameter(node) {
-  switch (node?.type) {
-    case 'number': return true
-    case 'ident': return ['c', 'cReal', 'cImag', 'Math.PI', 'Math.E'].includes(node.name)
-    case 'tuple': return node.items.every(onlyParameter)
-    case 'unary': return onlyParameter(node.arg)
-    case 'binary': return onlyParameter(node.left) && onlyParameter(node.right)
-    case 'call': return !/^(?:form|complexZAt$|complexZDelay$)/.test(node.name) && node.args.every(onlyParameter)
-    default: return false
-  }
 }
 
 const ANALYTIC = new Map([
@@ -159,7 +147,7 @@ export function getBuddhabrotAnalyticModel(formula) {
   if (node?.type !== 'call' || !['complexAdd', 'complexSubtract'].includes(node.name) || node.args.length !== 2) return null
   for (let i = 0; i < 2; i++) {
     const forcing = node.args[1 - i]
-    if (!onlyParameter(forcing)) continue
+    if (!isParameterOnlyAst(forcing)) continue
     const model = seriesModel(node.args[i])
     if (!model) continue
     const sign = i === 1 && node.name === 'complexSubtract' ? -1 : 1

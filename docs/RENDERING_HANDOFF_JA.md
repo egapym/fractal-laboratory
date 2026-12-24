@@ -24,6 +24,10 @@
 
 基準 `b0c04c8`。nのみの共有固定点算術表・厳密16bit仮数と二進指数のSCALE命令、補正の固定費を含む実測選択、同じ旧分類マスクの追加ページ、将来標本番号の先読み、密な基本命令の並行GPUDeviceを実装。同一未確定388件の10³⁵⁰倍分岐/3次式を最終49.2→31.2ms/35.2→23.4ms（一部温対は24.3/20.3ms）、4,096試行の同じ分類マスクの新CPU残628/536件（旧1,797/1,134）。実UIの入力倍率を厳密固定点で確認した10³⁵⁰倍16万標本2対は3,622→2,656ms（旧高速GPU99,765、汎用GPU約14,950→27,537、CPU約45,285→32,699件）、Continuous46,503→66,772 Samples/s。16,000試行の強制検証は全GPU、1,028→656ms。全10 Workerを検査する再測定も3,596→2,639ms。旧実UIの2,881→2,373ms、62,832→69,911 Samples/sは32,000倍に訂正（JSONの入力null→既定値）。試験ハーネスに文字列倍率・Worker実倍率照合を追加しe350/e500を確認。10¹⁰⁰倍24万標本でもGPU補正は約1,507→12,713件だが時間ほぼ同水準。49 Metal条件/新整数積256組を固定点CPUと照合。疎/短いCPUが速い条件・既存の打ち切りを維持、全対象式/深度の完全GPUは未達。詳細は [設計書第12節](BUDDHABROT_GPU_UNIVERSAL_JA.md)。
 
+## 汎用多倍長GPU第6段階（命令短縮・投影局所性・テスト整理）
+
+基準 `5ed6ff3`。固定整数冪の単位元コピー/共通平方、不要なnレジスタ更新の省略、nだけの厳密真偽分岐表、前訪問画素の厳密境界比較。同一未確定IDの3交互対で10¹⁰⁰/10³⁵⁰倍分岐55.5→33.8/24.0→12.0ms、3次52.9→31.8/19.7→10.9ms、軌道CPU一致。真10³⁵⁰倍16万試行2,600→2,411ms、Continuous70,412→73,864 Samples/s、10¹⁰⁰倍24万3次4,079→3,868ms、RGBA同一。専用多項式を一般解析へ置換すると確定率低下のため維持、4重複の不変項AST判定を共通化して専用の重複判定を削除。全実用条件の完全GPU化/全面専用経路削除は未達。test/は60→54ファイル、`node test/runTests.mjs` 3.02→2.57秒（166→165件、統合による件数差）、`--extended` で全組合せ。GPU preview通常23.60→14.71秒、汎用GPU温通常1.45→0.31秒、全軌道/詳細は明示 `case=all`。51 Metal条件131標本3,216訪問、通常43プリセット、SwiftShader整数と直接軌道、元リンク300万全高速GPU、実倍率/画像、公開版を確認。[設計書第13節](BUDDHABROT_GPU_UNIVERSAL_JA.md)。
+
 ## 第 37 追試：逐次移動参照・履歴の指数分離・消去型Exp（基準 `817de73`）
 
 - これまでの差分モデルは画面中心付近の固定点が主対象で、従来の一軌道共有も大きい仮数の投影制限や脱出・画素の曖昧さで未確定になった。正確な固定小数点参照 `Z_n` を一つ計算し、各ステップで別の基準として使う。構文木から `F(K+d)=F(K)+Σ A_i d_i+E`、`|E|≤r*max(|d_i|)^2` の係数球と元の固定小数点丸め幅を求める。z、c、定数・反復番号から決まる最大2種類の履歴添字の変位を別々に保持し、GPUで標本別の差分と誤差を進める。脱出半径・画素境界をまたぐ幅は確定しない。画面外も含めた採否と全歩数を保持し、可視点は従来の疎な形式で転送する。通常の矩形、軸方向、内部精度≤2,048bit、最大8,192反復、脱出半径1/256〜64、AST64節点、物理変位<0.001等に限定する。旧線形・固定点差分・二次多倍長は優先。参考：[高精度参照の再基準化](https://mathr.co.uk/blog/2022-02-21_deep_zoom_theory_and_practice_again.html)、[誤差球](https://fredrikj.net/fdoc/html/algorithms/ball-arithmetic/error-propagation.html)、[WGSL丸め規則](https://www.w3.org/TR/WGSL/#floating-point-evaluation)。
@@ -335,7 +339,7 @@ Continuous OFF は各4対で3回描画。下表は初回を除いたクリック
 ### 検証・再現
 
 - 旧版と固定標本・同シードで Metal 30条件・6,147,350画素、SwiftShader 7条件・33,453画素のRGB密度とRGBAに差なし。75万標本、32ビットの標本番号の折り返し、Anti、Julia、任意式を含む。実アプリの停止後の更新なし、画像保持、再開、完了標本数と表示の一致を確認。Node 166件、Chrome 6スイート。Safari、モバイル、別の実GPUでの速度は未確認。
-- 第26追試直後で `node test/renderPerformanceBenchmark.mjs --save-baseline "$bench/before"`。変更後に `node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$bench/before" --backend native --cases buddhabrot,anti-buddhabrot,julia-buddhabrot,sine-buddhabrot,history-lag-anti,deep-buddha-sample-boundary --max-iter 1000 --warmup 2 --rounds 7 --workload 4`。`node --test test/buddhabrotGpuSamplingTests.mjs test/buddhabrotExposureTests.mjs`。 [測定結果](benchmarks/rendering-buddhabrot-batches-exposure-2026-12-23.json)。
+- 第26追試直後で `node test/renderPerformanceBenchmark.mjs --save-baseline "$bench/before"`。変更後に `node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$bench/before" --backend native --cases buddhabrot,anti-buddhabrot,julia-buddhabrot,sine-buddhabrot,history-lag-anti,deep-buddha-sample-boundary --max-iter 1000 --warmup 2 --rounds 7 --workload 4`。`node --test test/buddhabrotGpuSamplingTests.mjs test/buddhabrotCpuColorMapTests.mjs`。 [測定結果](benchmarks/rendering-buddhabrot-batches-exposure-2026-12-23.json)。
 
 ## 第 26 追試：Buddhabrot の連続計算と有限描画（基準 `9ccf8c8`）
 
@@ -1134,7 +1138,7 @@ node --test test/cpuRenderingTests.mjs test/complexIterationTests.mjs test/custo
 | [WebGPU 描画診断](http://localhost:3030/test/test.html?suite=gpu-rendering-diagnostics) | 高倍率 3 画面の標本、実 GPU の高倍率二次式 1 画面全体、14 条件の周期と色、補正画素数。最後に PASS と JSON が出るまで待つ |
 | [GPU resources](http://localhost:3030/test/test.html?suite=gpu-resources) | 深い倍率の小画面全画素、合成 RGBA、履歴参照、バッファの再利用・解放、読み戻し失敗からの復旧 |
 | [Orbit Period 比較](http://localhost:3030/test/orbitPeriodGpuBrowserTests.html) | プリセット、Julia、履歴、SS、キャンセル、Worker の貸出・返却。標準画面と式別の差分を確認 |
-| [反復式](http://localhost:3030/test/complexIterationBrowserTests.html) | CPU と WGSL の評価、脱出、軌道、反復番号と履歴に依存する式 |
+| [反復式](http://localhost:3030/test/test.html?suite=complex-iteration) | CPU と WGSL の評価、脱出、軌道、反復番号と履歴に依存する式 |
 | [Canvas 再描画 GPU](http://localhost:3030/test/test.html?suite=canvas-redraw&gpu=true) / [CPU](http://localhost:3030/test/test.html?suite=canvas-redraw) | Julia 切り替え、前画像の保持。GPU ではホイール後の重複描画、描画完了と Render time の差も検査 |
 | [CPU Worker](http://localhost:3030/test/test.html?suite=cpu-worker) / [Buddhabrot](http://localhost:3030/test/test.html?suite=buddhabrot-gpu-preview) / [アニメーション](http://localhost:3030/test/test.html?suite=animation) | 共通処理の変更時に、CPU 経路、途中画像と Stop、フレーム準備への影響を確認 |
 

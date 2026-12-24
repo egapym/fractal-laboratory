@@ -9,7 +9,7 @@ import {
   FORMULA_QUADRATURE_24,
   FORMULA_WORK_LIMIT,
 } from './formulaForms.mjs'
-import { parseExprFromString } from './wgslCompiler.mjs'
+import { isParameterOnlyAst, parseExprFromString } from './wgslCompiler.mjs'
 
 // Brent–Harvey の三項漸化式。正接数には描画精度が混ざっていないため、小さい表は式をまたいで再利用する。
 const TANGENT_CACHE_LIMIT = 384
@@ -124,26 +124,6 @@ function specialFunctions(m) {
     return add(sum, product(term(count), tail))
   }
   return { complexFactorial: (z) => gamma(add(z, one)), complexZeta: zeta }
-}
-
-// 固定した c と定数だけを読む式。履歴、局所変数、分岐の記録、式の予算消費は外へ出さない。
-function onlyParameter(node) {
-  switch (node.type) {
-    case 'number':
-      return true
-    case 'ident':
-      return ['c', 'cReal', 'cImag', 'Math.PI', 'Math.E'].includes(node.name)
-    case 'tuple':
-      return node.items.every(onlyParameter)
-    case 'unary':
-      return onlyParameter(node.arg)
-    case 'binary':
-      return onlyParameter(node.left) && onlyParameter(node.right)
-    case 'call':
-      return !/^(?:form|complexZAt$|complexZDelay$)/.test(node.name) && node.args.every(onlyParameter)
-    default:
-      return false
-  }
 }
 
 const expensiveFixed = new Set([
@@ -354,7 +334,7 @@ export function fixedFormula(formula, precision) {
       const result = operation(a(f), b?.(f))
       return Array.isArray(result) ? check(result) : result
     }
-    return expensiveFixed.has(t.name) && t.args.every(onlyParameter) ? memoParameter(evaluate) : evaluate
+    return expensiveFixed.has(t.name) && t.args.every(node => isParameterOnlyAst(node)) ? memoParameter(evaluate) : evaluate
   }
   function build(code, binding = false) {
     forms = binding || /\bform/.test(code)

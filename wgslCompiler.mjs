@@ -169,6 +169,24 @@ export function jsExprToWGSL(expr) {
   return jsExprToWGSL_ast(expr)
 }
 
+// CPU固定点・汎用GPU・摂動の共通AST判定。cと定数以外を読み、履歴やフォームの仕事予算を消費する部分は移動できない。
+export function isParameterOnlyAst(root, nodeLimit = Infinity) {
+  let remaining = nodeLimit
+  function visit(node) {
+    if (!node || --remaining < 0) return false
+    switch (node.type) {
+      case 'number': return true
+      case 'ident': return ['c', 'cReal', 'cImag', 'Math.PI', 'Math.E'].includes(node.name)
+      case 'tuple': return node.items.every(visit)
+      case 'unary': return visit(node.arg)
+      case 'binary': return visit(node.left) && visit(node.right)
+      case 'call': return !/^(?:form|complexZAt$|complexZDelay$)/.test(node.name) && node.args.every(visit)
+      default: return false
+    }
+  }
+  return visit(root)
+}
+
 export function parseExprFromString(str) {
   const input = str.trim()
   if (input.length === 0) return null

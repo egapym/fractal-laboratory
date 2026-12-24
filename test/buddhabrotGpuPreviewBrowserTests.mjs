@@ -859,5 +859,20 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
-try { document.querySelector('#result').textContent = `${await run()}; ${await checkAppDisplay()}; ${await checkDeepWorker()}; ${await checkFixedQuadraticWorker()}; ${await checkQuadraticPrecisionTiers()}; ${await checkAnalyticDeepTrajectories()}; ${await checkLongVisibleDeepTrajectories()}; ${await checkNonfixedPolynomialTrajectories()}; ${await checkMovingReferenceTrajectories()}; ${await checkScaledLinearWorker()}; ${await checkFusedTrajectories()}; ${await checkSteppedPlayback()}` }
-catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }
+// 通常は実UI/停止/表示間隔、代表的な深部GPUと精度境界を検証する。
+// モデルを横断する全オラクルは case=all、個別群は名前で再実行できる。
+const groups = {
+  preview: run, app: checkAppDisplay, deep: checkDeepWorker, quadratic: checkFixedQuadraticWorker,
+  tiers: checkQuadraticPrecisionTiers, analytic: checkAnalyticDeepTrajectories, long: checkLongVisibleDeepTrajectories,
+  polynomial: checkNonfixedPolynomialTrajectories, moving: checkMovingReferenceTrajectories,
+  linear: checkScaledLinearWorker, fused: checkFusedTrajectories, stepped: checkSteppedPlayback,
+}
+const requested = new URLSearchParams(location.search).get('case') || 'smoke'
+try {
+  const selected = requested === 'all' ? Object.keys(groups) : requested === 'smoke' ?
+    ['preview', 'app', 'deep', 'quadratic', 'stepped'] : requested.split(',')
+  if (selected.some(name => !groups[name])) throw Error('Unknown test group: ' + requested)
+  const reports = []
+  for (const name of selected) reports.push(await groups[name]())
+  document.querySelector('#result').textContent = 'PASS: ' + selected.join(', ') + '\n' + reports.join('; ')
+} catch (error) { document.querySelector('#result').textContent = `FAIL: ${error.stack || error}` }
