@@ -1,10 +1,12 @@
 import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { MandelbrotFloat } from '../mandelbrotFloat.mjs'
+import { canRenderTiaGpu, renderTiaWebGPU } from '../orbitTiaWebGPU.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { isConvergenceIteration } from '../customFunctionParser.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
-import { getPalette, initPallet } from '../palette.js'
+import { getPalette, initPallet, OrbitTrapPalette, makeOrbitTrapColorFn } from '../palette.js'
 import { OrbitTrapWebGPU } from '../orbitTrapBitmapWebGPU.mjs'
 import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
@@ -642,11 +644,89 @@ async function checkOrbitTrapCapture(device) {
   }
 }
 
+// 実UIと同じ16pxタイルで、CPUのFloat32格納から最終RGBAまで完全一致を確認する。
+async function checkTia(device) {
+  const w=39,h=27,base={w,h,frameWidth:w,frameHeight:h,xOffset:0,yOffset:0,maxIter:96,escapeRadius:4,
+    z0Real:0,z0Imag:0,z0Components:'both',juliaComponents:'both',juliaRe:-0.8,juliaIm:0.156,trapSpec:{mode:'tia'},
+    colorPatternId:'tia_triangle',patternCycles:4,inSetColor:[13,26,53],skipTopLeft:false}
+  const conditions=[
+    ['Mandelbrot','mandelbrot','z^2+c',0,true,0,-.5,0],
+    ['Cubic SS2','custom','z^3+c',2,true,0,0,0],
+    ['Burning Ship','custom','(|Re(z)|-i*|Im(z)|)^2+c',0,false,0,-.5,0],
+    ['Julia SS2','julia','z^2+c',2,true,0,0,0],
+    ['Real Julia SS2','julia','z^2+c',2,true,0,0,0],
+    ['Shifted cubic','custom','z^3+c',0,true,0,0,.125],
+    ['Custom TIA colors','custom','z^3+c',3,true,0,0,0,'tia_triangle',12.7],
+    ['Zero TIA cycles','mandelbrot','z^2+c',0,true,0,-.5,0,'tia_triangle',0],
+    ['History','custom','0.5*z+c+0.125*zDelay(2)',0,true,0,1.5,0],
+    ['Division','custom','z^2+c/(1+z^2)',0,true,0,0,0],
+    ['Branch','custom','iflt(Re(z),0,z^2-c,z^2+c)',0,true,0,0,0],
+    ['Sine','custom','sin(z)+c',0,false,0,1.5,0],
+    ['Mixed Exp','custom','0.5*exp(z)+c',0,true,0,0,0],
+    ['Mixed Sine','custom','z^2+0.25*sin(z+c)',0,true,0,0,0],
+    ['Deep cubic','custom','z^3+c',0,true,350,1.5,.25],
+    ['Deep history','custom','2*z+c+0.25*zDelay(2)',0,true,100,1.5,.25],
+    ['Subnormal branch','custom','iflt(Re(c),0,5,0)',0,false,350,0,0],
+    ['Cosine palette','mandelbrot','z^2+c',3,false,0,-.5,0,'cosine_rgb',64],
+    ['Custom Cosine','custom','z^3+c',2,true,0,0,0,'cosine_rgb',8.7],
+    ['HSL palette','mandelbrot','z^2+c',0,true,0,-.5,0,'hsl_capture',1],
+  ]
+  const reports=[]
+  for(const [name,fractalType,iterationFunction,supersampling,smooth,depth,cx,cy,pattern='tia_triangle',cycles=4] of conditions){
+    const precision=Math.max(80,depth*4+100),unit=1n<<BigInt(precision),half=depth?unit/10n**BigInt(depth):2n*unit
+    const x=BigInt(Math.round(cx*1024))*unit/1024n,y=BigInt(Math.round(cy*1024))*unit/1024n
+    const corner=sign=>[new fxp.FxP(x+sign*half,precision),new fxp.FxP(y+sign*half*BigInt(h)/BigInt(w),precision)]
+    const task={...base,fractalType,iterationFunction,supersampling,smooth,precision,requiredPrecision:depth?Math.ceil(depth*Math.log2(10))+10:15,
+      frameTopLeft:corner(-1n),frameBottomRight:corner(1n),colorPatternId:pattern,patternCycles:cycles,
+      ...(name==='Real Julia SS2'?{juliaIm:0}:{}),...(name==='Custom TIA colors'?{patternColors:[[251,8,19],[6,220,128],[31,17,234]]}:name==='Custom Cosine'?{patternColors:[[201,6,231],[11,245,37]]}:{})}
+    assert(canRenderTiaGpu(task),'TIA admission '+name)
+    const render=new OrbitTrapWebGPU(null,{devicePromise:Promise.resolve(device)})
+    const actual=await render.render(task)
+    const cpu=depth||fractalType==='custom'?new MandelbrotCustom({shouldStop:()=>false}):new MandelbrotFloat({shouldStop:()=>false}),
+      palette=new OrbitTrapPalette('test',name,task.trapSpec,makeOrbitTrapColorFn(pattern,task.patternColors,cycles),{inSetColor:task.inSetColor}),expected=new Uint8ClampedArray(w*h*4)
+    for(let yy=0;yy<h;yy+=16)for(let xx=0;xx<w;xx+=16){
+      const tw=Math.min(16,w-xx),th=Math.min(16,h-yy),value=await cpu.process({...task,w:tw,h:th,xOffset:xx,yOffset:yy}),tile=new Uint8ClampedArray(tw*th*4)
+      palette.renderPixels(tile,null,value.values,value.smooth,value.signs,null,false,value.zreal,value.zimag,value.otData)
+      for(let j=0;j<th;j++)expected.set(tile.subarray(j*tw*4,(j+1)*tw*4),4*((yy+j)*w+xx))
+    }
+    assert(expected.every((v,i)=>v===actual.rgba[i]),name+' TIA RGBA differs')
+    const counts=actual.tiaDiagnostics;assert(counts.gpuColored+counts.gpuInside+counts.corrected===w*h,name+' pixel count')
+    if(['Mandelbrot','Cubic SS2','Burning Ship','Julia SS2','History','Deep cubic','Deep history'].includes(name))assert(counts.gpuColored>0,name+' no GPU TIA work')
+    if(['Mandelbrot','Cubic SS2','Real Julia SS2','Custom TIA colors','Zero TIA cycles'].includes(name)){
+      assert(counts.gpuEvaluatedPixels<w*h,name+' conjugate row certificate not used')
+      assert(counts.gpuPacked>0,name+' GPU palette not used')
+    }
+    if(['Burning Ship','Julia SS2','Shifted cubic','Deep cubic','Deep history'].includes(name))
+      assert(counts.gpuEvaluatedPixels===w*h,name+' unjustified mirrored result')
+    if(['Cosine palette','Custom Cosine'].includes(name))assert(counts.gpuPacked>0,name+' GPU cosine color not certified')
+    if(name.startsWith('Deep'))assert(counts.corrected===0,name+' expected fully certified')
+    if(name==='Subnormal branch')assert(counts.corrected>0,'Fixed point sign underflow must not be guessed')
+    assert(await renderTiaWebGPU(device,task,()=>true)===null,'TIA cancellation')
+    reports.push({name,...counts})
+  }
+  // 377×440の実UIで標準CPUのmaxIter+1回目にだけ脱出した対称2画素。
+  // TIAを96回に保ちつつ通常脱出判定の差を検出する。
+  const precision=58,point=(re,im)=>[new fxp.FxP(BigInt(re),precision),new fxp.FxP(BigInt(im),precision)]
+  for(const yOffset of [208,224]){
+    const task={...base,w:16,h:16,frameWidth:377,frameHeight:440,xOffset:112,yOffset,precision,requiredPrecision:13,maxIter:96,
+      frameTopLeft:point('-720575940379279360','-672792389956250224'),frameBottomRight:point('432345564227567616','672792389956250224'),
+      fractalType:'mandelbrot',iterationFunction:'z^2+c',smooth:true,supersampling:0,patternCycles:12.7,inSetColor:[0,0,0]}
+    const expected=await new MandelbrotFloat({shouldStop:()=>false}).process(task),gpu=await renderTiaWebGPU(device,task),rgba=new Uint8ClampedArray(16*16*4),
+      palette=new OrbitTrapPalette('tia','TIA',task.trapSpec,makeOrbitTrapColorFn('tia_triangle',undefined,12.7))
+    palette.renderPixels(rgba,null,expected.values,expected.smooth,expected.signs,null,false,expected.zreal,expected.zimag,expected.otData)
+    assert(rgba.every((v,i)=>v===gpu.rgba[i]),'Standard last escape regression '+yOffset)
+    reports.push({name:'Standard last escape '+yOffset,...gpu.tiaDiagnostics})
+  }
+  assert(!canRenderTiaGpu({...base,fractalType:'custom',iterationFunction:'converge(z+c,z/2,z,0.01)'}),'Convergence needs independent proof')
+  return 'PASS: TIA CPU/GPU RGBA parity, GPU outcomes, exact deep zoom, palette, cancellation\n'+JSON.stringify(reports,null,2)
+}
+
 async function run() {
   const errors = []
   const renderer = new MandelbrotCustomWebGPU({ onGpuUpdate() {} }, new WorkerContext(), error => errors.push(error))
   const device = await renderer.devicePromise
   assert(device, 'WebGPU is required; this test must not silently pass on CPU')
+  if(new URLSearchParams(location.search).get('case')==='tia') {try{return await checkTia(device)}finally{renderer.pipeline.dispose()}}
   device.addEventListener('uncapturederror', event => errors.push(event.error.message))
   const params = {
     w: 63, h: 35, max_iter: 120, refr: -2, refi: -1, ddr0: 0, ddi0: 0,

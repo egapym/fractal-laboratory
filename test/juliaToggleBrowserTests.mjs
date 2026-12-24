@@ -25,6 +25,97 @@ function hasRenderedPixels(doc, id) {
   return opaque === canvas.width * canvas.height && colored > 0
 }
 
+// 描画結果を待たず、操作イベントの同期処理だけでJuliaの表示が追従することを確認する。
+async function checkJuliaNavigationPreview(doc, gpu, passed) {
+  const win = doc.defaultView
+  const canvas = doc.getElementById('julia-canvas')
+  const ctx = canvas.getContext('2d')
+  for (const [id, value] of [['fractalType', 'preset:0'], ['canvas-scale', '50'], ['max-iterations', '96'], ['supersampling', '0']]) {
+    const control = doc.getElementById(id)
+    control.value = value
+    control.dispatchEvent(new win.Event('change', { bubbles: true }))
+  }
+  doc.querySelector('[data-palette="mandelbrot"]').click()
+  doc.getElementById('resetPosition').click()
+  await waitFor(() => hasRenderedPixels(doc, 'julia-canvas'), 'Julia preview source missing')
+  await delay(650)
+  for (const mode of ['normal', 'TIA']) {
+    if (mode === 'TIA') {
+      const previous = canvas.toDataURL()
+      const tia = [...doc.querySelectorAll('#trap-presets button')].find(button => button.textContent.trim() === 'TIA')
+      if (!tia) throw new Error('Missing TIA palette')
+      tia.click()
+      await waitFor(() => hasRenderedPixels(doc, 'julia-canvas') && canvas.toDataURL() !== previous, 'TIA source image missing')
+      await delay(650)
+    }
+    const rect = canvas.getBoundingClientRect()
+    const x = rect.left + rect.width * 0.47, y = rect.top + rect.height * 0.43
+    const wheel = (deltaY, ctrlKey = false) => canvas.dispatchEvent(new win.WheelEvent('wheel', {
+      bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY, ctrlKey,
+    }))
+    const touch = (type, points) => canvas.dispatchEvent(new win.TouchEvent(type, {
+      bubbles: true, cancelable: true,
+      touches: points.map(([clientX, clientY], identifier) => new win.Touch({
+        identifier, target: canvas, clientX, clientY, pageX: clientX, pageY: clientY,
+      })),
+    }))
+    let dispatching = false, actualDraws = 0, lastDrawAt = 0, mapStarted = false, release
+    const originalDraw = ctx.drawImage, originalMap = win.GPUBuffer?.prototype.mapAsync
+    const hold = new Promise(resolve => { release = resolve })
+    ctx.drawImage = function (...args) {
+      originalDraw.apply(this, args)
+      if (!dispatching) {
+        actualDraws++
+        lastDrawAt = performance.now()
+      }
+    }
+    if (gpu && originalMap) {
+      win.GPUBuffer.prototype.mapAsync = async function (...args) {
+        mapStarted = true
+        const value = await originalMap.apply(this, args)
+        await hold
+        return value
+      }
+    }
+    const checkImmediate = (name, action) => {
+      const before = canvas.toDataURL(), smoothing = ctx.imageSmoothingEnabled
+      dispatching = true
+      try { action() } finally { dispatching = false }
+      if (canvas.toDataURL() === before || !hasRenderedPixels(doc, 'julia-canvas'))
+        throw new Error(mode + ': ' + name + ' did not update the existing image immediately')
+      if (ctx.imageSmoothingEnabled !== smoothing)
+        throw new Error(mode + ': preview changed final drawing interpolation')
+    }
+    try {
+      checkImmediate('first trackpad wheel', () => wheel(-0.4))
+      if (gpu && originalMap) await waitFor(() => mapStarted, 'Julia GPU did not begin readback')
+      // 同期イベントの間にはGPU/Workerの新しい画像を描けないため、追従はプレビューだけで確認できる。
+      for (let i = 0; i < 5; i++) checkImmediate('small wheel', () => wheel(-0.4))
+      checkImmediate('reverse wheel', () => wheel(20))
+      checkImmediate('ctrl wheel pinch', () => wheel(-1.5, true))
+      touch('touchstart', [[x - 25, y], [x + 25, y]])
+      checkImmediate('two-finger pinch and pan', () => touch('touchmove', [[x - 30, y + 4], [x + 38, y + 4]]))
+      touch('touchend', [])
+      if (gpu && originalMap && actualDraws)
+        throw new Error(mode + ': superseded GPU output was presented while readback was held')
+      release()
+      if (originalMap) win.GPUBuffer.prototype.mapAsync = originalMap
+      await waitFor(() => actualDraws > 0 && hasRenderedPixels(doc, 'julia-canvas') &&
+        performance.now() - lastDrawAt > 250 && doc.getElementById('julia-render-indicator').hidden,
+      mode + ': final Julia rendering did not settle')
+      const final = canvas.toDataURL()
+      await delay(250)
+      if (canvas.toDataURL() !== final) throw new Error(mode + ': old rendering overwrote the final Julia image')
+      passed.push('PASS: Julia ' + mode + ' ' + (gpu ? 'WebGPU' : 'CPU') +
+        ' immediate wheel, reverse, pinch, held readback and final image')
+    } finally {
+      release()
+      if (originalMap) win.GPUBuffer.prototype.mapAsync = originalMap
+      ctx.drawImage = originalDraw
+    }
+  }
+}
+
 try {
   const passed = []
   const params = new URLSearchParams(location.search)
@@ -46,6 +137,10 @@ try {
         setToggle(doc, 'julia-toggle', true)
         await waitFor(() => hasRenderedPixels(doc, 'mandelbrot-canvas') && hasRenderedPixels(doc, 'julia-canvas'), 'Initial Julia render missing')
         await delay(750)
+        if (params.get('case') === 'preview') {
+          await checkJuliaNavigationPreview(doc, gpu, passed)
+          continue
+        }
         const components = doc.getElementById('julia-components')
         const juliaImage = () => doc.getElementById('julia-canvas').toDataURL()
         if (components.value !== 'both' || !components.offsetWidth) throw new Error('Missing Julia component selector')

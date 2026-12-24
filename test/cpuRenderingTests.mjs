@@ -765,3 +765,26 @@ test('ビットマップの一点は最終UVが変わっても正しく、異な
   assert.equal(bitmapTrapVisit(orbit, seam, 16, 1e-12), null)
   assert.equal(bitmapTrapVisit(orbit, { ...spec, tx: 0.5 }, 16, 1e-12), null)
 })
+
+
+test('TIA GPU未確定画素のCPU補正は元タイルの値を維持し次の通常描画へマスクを残さない', async () => {
+  const mask = Uint8Array.from({length:baseTask.w*baseTask.h}, (_,i)=>+(i%4===1||i%7===0))
+  for (const [Renderer, fractalType, iterationFunction, depth] of [
+    [MandelbrotFloat,'mandelbrot','z^2+c',0], [MandelbrotFloat,'julia','z^2+c',0],
+    [MandelbrotCustom,'custom','sin(z)+c',0], [MandelbrotCustom,'custom','2*z+c+0.25*zDelay(2)',100],
+  ]) {
+    const renderer = new Renderer(context), task={...baseTask,fractalType,iterationFunction,trapSpec:{mode:TRAP_MODE.TIA},supersampling:depth?0:2}
+    if(depth){const p=440,u=1n<<BigInt(p),d=u/10n**100n;Object.assign(task,{precision:p,requiredPrecision:340,
+      frameTopLeft:[new fxp.FxP(3n*u/2n-d,p),new fxp.FxP(-d,p)],frameBottomRight:[new fxp.FxP(3n*u/2n+d,p),new fxp.FxP(d,p)]})}
+    const expected=await renderer.process(task),masked=await renderer.process({...task,tiaGpuUncertain:mask}),
+      colored=await renderer.process({...task,tiaGpuUncertain:mask,tiaGpuColorOnly:true}),again=await renderer.process(task)
+    for(let i=0;i<mask.length;i++)if(mask[i]){
+      assert.equal(colored.values[i],expected.values[i],fractalType+' color-only classification')
+      if(expected.values[i]>3)assert.equal(colored.otData[i],expected.otData[i],fractalType+' color-only TIA')
+    }
+    for(const key of ['values','otData']){
+      assert.deepEqual(again[key],expected[key])
+      for(let i=0;i<mask.length;i++)if(mask[i])assert.equal(masked[key][i],expected[key][i],fractalType+' '+key+' '+i)
+    }
+  }
+})

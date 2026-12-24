@@ -95,6 +95,7 @@ function sendResult(result, answers = [result]) {
       delete answer.task.trapSpec
       delete answer.task.periodGpuRgba
       delete answer.task.periodGpuLabels
+      delete answer.task.tiaGpuUncertain
       for (const name of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba', 'orbitPeriods']) {
         if (answer[name]?.buffer) transfers.push(answer[name].buffer)
       }

@@ -107,6 +107,8 @@ export class MandelbrotCustom {
    */
 
   async process(task) {
+    this.tiaGpuUncertain = task.tiaGpuUncertain ?? null
+    this.tiaGpuColorOnly = !!task.tiaGpuColorOnly
     this.max_iter = task.maxIter
     this.fractalType = task.fractalType || 'custom'
     this.coordinateMask = coordinateMask(task.fractalType === 'julia-custom', task)
@@ -150,6 +152,7 @@ export class MandelbrotCustom {
     if (deep) {
       if (!task.skipTopLeft && !task.convergenceSupersampling && deep.allInside()) return this.insideTile(task)
       const result = this.renderDeepSamples(task, (x, y) => deep.sample(x, y))
+      if (task.tiaGpuColorOnly && this.tiaGpuUncertain) this.tiaGpuUncertain = this.tiaGpuUncertain.map((v, i) => v && result.values[i] > 3 ? 1 : 0)
       if (task.trapSpec) result.otData = this.deepTraps(task, deep)
       return result
     }
@@ -205,6 +208,10 @@ export class MandelbrotCustom {
     )
 
     // trapSpec を持つパレットのときだけ Orbit trap を計算する
+    if (task.tiaGpuColorOnly && this.tiaGpuUncertain) {
+      // TIA の非発散色は軌道平均に依存しない。GPU補正で必要な色だけ計算する。
+      this.tiaGpuUncertain = this.tiaGpuUncertain.map((v, i) => v && values[i] > 3 ? 1 : 0)
+    }
     let otData = null
     if (task.trapSpec) {
       otData = this._trapData
@@ -308,7 +315,7 @@ export class MandelbrotCustom {
       ? createOrbitTrapSupersampler(trapSpec, { samples, dr: 1, di: 1, sampleTrap })
       : sampleTrap
     for (let y = 0; y < h && !deep.stopped(); y++) {
-      for (let x = 0; x < w; x++) data[y*w+x] = sample(x, y)
+      for (let x = 0; x < w; x++) if (!this.tiaGpuUncertain || this.tiaGpuUncertain[y*w+x]) data[y*w+x] = sample(x, y)
     }
     return data
   }
@@ -415,6 +422,7 @@ export class MandelbrotCustom {
       if (this.ctx.shouldStop(jobToken)) return
       const im = imin + di * y
       for (let x = 0; x < w; x++) {
+        if (this.tiaGpuUncertain && !this.tiaGpuUncertain[y * w + x]) continue
         if (this._trapReplay && !(this._trapSkipTopLeft && y % 2 === 0 && x % 2 === 0)) continue
         const re = rmin + dr * x
         if (supersample) {
@@ -453,10 +461,12 @@ export class MandelbrotCustom {
       const im = imin + di * y
       if (skipTopLeft && y % 2 === 0) {
         for (let x = 1; x < w; x += 2) {
+          if (this.tiaGpuUncertain && !this.tiaGpuUncertain[y * w + x]) continue
           this.calculatePixel(y, w, x, rmin, dr, di, im, values, smooth, signs, zreal, zimag, supersampling)
         }
       } else {
         for (let x = 0; x < w; x++) {
+          if (this.tiaGpuUncertain && !this.tiaGpuUncertain[y * w + x]) continue
           this.calculatePixel(y, w, x, rmin, dr, di, im, values, smooth, signs, zreal, zimag, supersampling)
         }
       }
@@ -666,7 +676,7 @@ export class MandelbrotCustom {
       }
     } finally {
       this.compiledFunction = fn
-      if (replay) {
+      if (replay && (!this.tiaGpuColorOnly || values[offset] > 3)) {
         this._trapData[offset] = calculatePixelOrbitTrap(
           this.coordinateMask & 1 ? this.juliaRe : re,
           this.coordinateMask & 2 ? this.juliaIm : im,

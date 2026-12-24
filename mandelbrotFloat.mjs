@@ -33,6 +33,7 @@ export class MandelbrotFloat {
   }
 
   async process(task) {
+    this.tiaGpuUncertain = task.tiaGpuUncertain ?? null
     if (task.periodRotation != null) return renderOrbitPeriod(task, this.ctx)
 
     // タスクからフラクタル種別を受け取る
@@ -87,6 +88,10 @@ export class MandelbrotFloat {
 
     // アクティブなパレットが trapSpec を持つ場合のみOrbit trapを計算する
     // (trapSpec がない通常パレットでは計算をスキップしてパフォーマンスを節約)
+    if (task.tiaGpuColorOnly && this.tiaGpuUncertain) {
+      // TIA の非発散色は軌道平均に依存しない。GPU補正で必要な色だけ計算する。
+      this.tiaGpuUncertain = this.tiaGpuUncertain.map((v, i) => v && values[i] > 3 ? 1 : 0)
+    }
     let otData = null
     if (task.trapSpec) {
       otData = new Float32Array(w * h)
@@ -150,6 +155,7 @@ export class MandelbrotFloat {
       if (this.ctx.shouldStop(jobToken)) return
       const im = imin + di * y
       for (let x = 0; x < w; x++) {
+        if (this.tiaGpuUncertain && !this.tiaGpuUncertain[y * w + x]) continue
         const re = rmin + dr * x
         if (supersample) {
           otData[y * w + x] = supersample(re, im)
@@ -200,10 +206,12 @@ export class MandelbrotFloat {
       const im = imin + di * y
       if (skipTopLeft && y % 2 === 0) {
         for (let x = 1; x < w; x += 2) {
+          if (this.tiaGpuUncertain && !this.tiaGpuUncertain[y * w + x]) continue
           this.calculatePixel(y, w, x, rmin, dr, di, im, values, smooth, signs, zreal, zimag, supersampling)
         }
       } else {
         for (let x = 0; x < w; x++) {
+          if (this.tiaGpuUncertain && !this.tiaGpuUncertain[y * w + x]) continue
           this.calculatePixel(y, w, x, rmin, dr, di, im, values, smooth, signs, zreal, zimag, supersampling)
         }
       }

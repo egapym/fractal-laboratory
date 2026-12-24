@@ -562,6 +562,8 @@ export const renderCases = {
   'rotate-quarter': { type: 'custom', expression: 'rotate(z*z, -pi/2) + c', rotateView: true },
   'rotate-variable': { type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },
   'orbit-trap': { route: 'trap', type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
+  'tia-certified-shallow': { route: 'trap', trapMode: 'tia', certifiedTia: true, viewportSize: [377,440], maxIter: 128 },
+  'tia-certified-deep': { ...fixedBenchView(150,25,100), route: 'trap', trapMode: 'tia', certifiedTia: true, type: 'custom', expression: 'z^3+c', viewportSize: [377,440], maxIter: 64 },
   'orbit-trap-bitmap': { route: 'trap', bitmap: true },
   'sine-trap-bitmap': { route: 'trap', type: 'custom', preset: 'Sine', bitmap: true, optIn: true },
   'sine-trap-bitmap-ss4': { route: 'trap', type: 'custom', preset: 'Sine', bitmap: true, supersampling: 4, optIn: true },
@@ -871,6 +873,25 @@ async function createRenderer(variant, spec, settings, device) {
     const offset = BigInt(trial) << BigInt(task.precision - (spec.shiftBits ?? 16))
     const shift = ([x, y]) => [new fxp.FxP(x.bigInt + offset, x.scale), y]
     return { ...task, frameTopLeft: shift(task.frameTopLeft), frameBottomRight: shift(task.frameBottomRight) }
+  }
+  // TIAは旧製品ではGPU非対応。旧リビジョンについてGPU試作の近似値を計時せず、元のCPUタイル・配色を使う。
+  if (spec.certifiedTia) {
+    Object.assign(task,{trapSpec:{mode:'tia'},colorPatternId:'tia_triangle',patternCycles:4,inSetColor:[0,0,0],requiredPrecision:task.requiredPrecision??20})
+    const url=path('orbitTiaWebGPU.mjs'),module=device&&(await fetch(url,{method:'HEAD'})).ok?await import(url):null
+    const usesGpu=!!module?.canRenderTiaGpu(task)
+    const custom=settings.fractalType==='custom'||settings.fractalType==='julia-custom'||spec.deep
+    const Cpu=custom?(await import(path('mandelbrotCustom.mjs'))).MandelbrotCustom:(await import(path('mandelbrotFloat.mjs'))).MandelbrotFloat
+    const cpu=new Cpu({shouldStop:()=>false}),{OrbitTrapPalette,makeOrbitTrapColorFn}=await import(path('palette.js'))
+    const palette=new OrbitTrapPalette('tia','TIA',task.trapSpec,makeOrbitTrapColorFn('tia_triangle'),{inSetColor:task.inSetColor})
+    return {usesGpu,async render(){
+      if(usesGpu){const result=await module.renderTiaWebGPU(device,task);if(result.rgba.length!==width*height*4||!result.tiaDiagnostics.gpuColored)throw Error('TIA GPU not used');return}
+      const rgba=new Uint8ClampedArray(width*height*4)
+      for(let y=0;y<height;y+=16)for(let x=0;x<width;x+=16){
+        const w=Math.min(16,width-x),h=Math.min(16,height-y),r=await cpu.process({...task,w,h,xOffset:x,yOffset:y}),tile=new Uint8ClampedArray(w*h*4)
+        palette.renderPixels(tile,null,r.values,r.smooth,r.signs,null,false,r.zreal,r.zimag,r.otData)
+        for(let j=0;j<h;j++)rgba.set(tile.subarray(j*w*4,(j+1)*w*4),4*((y+j)*width+x))
+      }
+    },close(){}}
   }
   if (spec.deep && spec.route !== 'mandelbrot') {
     // 角の座標を先に Number へ丸めると表示範囲が消えるため、固定小数点で加減する。

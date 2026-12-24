@@ -21,6 +21,7 @@ import {
 } from './buddhaPalettes.mjs'
 import { compileIterationFunction, getIterationHistoryRequirements, MAX_DYNAMIC_HISTORY, getQuadraticOrbitVariant, isConvergenceIteration, stepIterationNumber, usesIterationHistory } from './customFunctionParser.mjs'
 import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
+import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { canPerturbOnGpu, canUseDeepOrbits, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
@@ -956,7 +957,7 @@ class Mandelbrot {
   _canUseCustomGpu() {
     const palette = this.paletteComponent?.palette
     return this.useGpu && ((this.fractalType === 'custom' && !palette?.requiresCpu) ||
-      (palette?.trapSpec && canUseDeepOrbits(this))) &&
+      (palette?.trapSpec && palette.trapSpec.mode !== 'tia' && canUseDeepOrbits(this))) &&
       this._customGpuFallbackJob !== this.jobId && this.mandelbrotCustomGpu?.available &&
       supportsCustomGpuView(this)
   }
@@ -969,7 +970,7 @@ class Mandelbrot {
     // 拡大時にタイル分割・GPU 切り替えで画素中心の下位桁が変わらないようにする。
     if (this.requiredPrecision > 27 && (this.fractalType === 'custom' || this.paletteComponent.palette.requiresCpu)) {
       this.precision = this.requiredPrecision + 48
-    } else if (this.useGpu && !this.paletteComponent.palette.colorsOrbitPeriod) {
+    } else if (this.useGpu && !this.paletteComponent.palette.colorsOrbitPeriod && this.paletteComponent.palette.trapSpec?.mode !== 'tia') {
       this.precision = Math.max(PRECISION_CONSTANTS.MIN_GPU_PRECISION, Math.ceil(this.requiredPrecision / 8) * 8)
     } else {
       this.precision = Math.max(PRECISION_CONSTANTS.MIN_CPU_PRECISION, this.requiredPrecision)
@@ -1079,7 +1080,7 @@ class Mandelbrot {
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
-    if (trapSpec?.mode === 'tia') return false
+    if (trapSpec?.mode === 'tia') return this.useGpu && this.orbitTrapGpu?.available && canRenderTiaGpu(this)
     const isSupportedOrbitTrapPalette = trapSpec && colorPatternId != null
     const hasSupportedTrap = trapSpec?.shape
     const supportedFractal = this.fractalType === 'mandelbrot' || this.fractalType === 'custom'
@@ -1427,9 +1428,17 @@ class Mandelbrot {
       patternColors,
       patternCycles,
       inSetColor,
+      borrowTiaWorker: trapSpec.mode === 'tia' ? () => {
+        for (const candidate of this.workers) {
+          const lease = candidate.borrowForPeriodRefinement?.()
+          if (lease) return lease
+        }
+        return null
+      } : undefined,
       onUpdate: (answer) => this.onGpuUpdate(answer),
     }
     this.activeGpuViewRevision = task.viewRevision
+    if (trapSpec.mode === 'tia') task.onProgress = gpuProgressReporter(this, task)
     this.orbitTrapGpu.process(task)
   }
 
@@ -1599,6 +1608,7 @@ class Mandelbrot {
 
     const screen = this.activeGpuScreen || this.offscreens[this.offscreens.length - 1]
     if (this.finalFrameOnly && !answer.isFinished) return
+    if (answer.tiaDiagnostics) this.progress?.setBackend(answer.tiaDiagnostics.corrected === answer.tiaDiagnostics.pixels ? 'CPU' : answer.tiaDiagnostics.corrected ? 'WebGPU + CPU' : 'WebGPU')
     if (answer.rgba) {
       screen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
       if (answer.isFinished) this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
@@ -1664,7 +1674,7 @@ class Mandelbrot {
       this.paletteComponent, this.iterationFunction, this.renderSupersampling,
     )
     const periodRotation = this.paletteComponent.palette.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
-    if ((periodRotation != null) !== (this._periodRotation != null)) this._updatePrecision()
+    if ((periodRotation != null) !== (this._periodRotation != null) || this.paletteComponent.palette.trapSpec?.mode === 'tia') this._updatePrecision()
     this._periodRotation = periodRotation
     this.canvasInteractionAt = canvasStatusRequestAt(this.zoom, canvasInteractionAt)
     this._skippedPixels = false
@@ -1759,6 +1769,8 @@ class JuliaRenderer {
     this.offscreens = null
     this.width = 0
     this.height = 0
+    this.interactivePreviewFrame = null
+    this.interactivePreviewTransform = null
 
     // Julia 側は極端な並列化が不要なので、メインより少ないワーカー数にする
     const workerCount = Math.max(2, navigator.hardwareConcurrency || 2)
@@ -1831,6 +1843,7 @@ class JuliaRenderer {
       : this.jobLevel < 1
         ? this.offscreens.length - 1
         : this.jobLevel - 1
+    this.interactivePreviewTransform = null
     for (let i = 0; i <= lastScreenNr; i++) {
       this.offscreens[i]?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
     }
@@ -1838,7 +1851,52 @@ class JuliaRenderer {
 
   /** キャンバス寸法変更後に呼ぶ */
   resized() {
+    this.interactivePreviewTransform = null
     this.initOffscreens()
+  }
+
+  // 次の正確なフレームを待つ間にも、連続する微小なスクロールを同じ基準画像から表示する。
+  // 完成画像が届くまで累積した変形を使い、最近傍の微小移動消失や逐次再サンプリングを避ける。
+  previewTransform(factor, tx, ty) {
+    const canvas = this.canvas
+    if (!canvas.width || !canvas.height || !(factor > 0 && Number.isFinite(factor)) ||
+      !Number.isFinite(tx) || !Number.isFinite(ty)) return
+    const frame = this.interactivePreviewFrame ??= document.createElement('canvas')
+    if (!this.interactivePreviewTransform || frame.width !== canvas.width || frame.height !== canvas.height) {
+      if (frame.width !== canvas.width) frame.width = canvas.width
+      if (frame.height !== canvas.height) frame.height = canvas.height
+      const frameContext = frame.getContext('2d')
+      frameContext.clearRect(0, 0, frame.width, frame.height)
+      frameContext.drawImage(canvas, 0, 0)
+      this.interactivePreviewTransform = { scale: 1, tx: 0, ty: 0 }
+    }
+
+    const previous = this.interactivePreviewTransform
+    const transform = {
+      scale: previous.scale * factor,
+      tx: factor * previous.tx + tx,
+      ty: factor * previous.ty + ty,
+    }
+    if (!(transform.scale > 0 && Number.isFinite(transform.scale)) ||
+      !Number.isFinite(transform.tx) || !Number.isFinite(transform.ty)) {
+      this.interactivePreviewTransform = null
+      return
+    }
+    this.interactivePreviewTransform = transform
+
+    const ctx = canvas.getContext('2d')
+    ctx.save()
+    // 縮小・パンで露出する領域にも元の画像を残し、黒画面を挟まない。
+    if (transform.tx > 0 || transform.ty > 0 ||
+      transform.tx + transform.scale * canvas.width < canvas.width ||
+      transform.ty + transform.scale * canvas.height < canvas.height) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.drawImage(frame, 0, 0)
+    }
+    ctx.setTransform(transform.scale, 0, 0, transform.scale, transform.tx, transform.ty)
+    ctx.imageSmoothingEnabled = true
+    ctx.drawImage(frame, 0, 0)
+    ctx.restore()
   }
 
   initOffscreens() {
@@ -1923,19 +1981,20 @@ class JuliaRenderer {
         (this.paletteComponent.palette.colorsOrbitPeriod &&
           this._periodGpuFallbackJob !== this.jobId &&
           (canRenderOrbitPeriodWebGPU(this) || canUseDeepOrbits(this))) ||
-        (this.paletteComponent.palette.trapSpec && canUseDeepOrbits(this))) &&
+        (this.paletteComponent.palette.trapSpec && this.paletteComponent.palette.trapSpec.mode !== 'tia' && canUseDeepOrbits(this))) &&
       this.juliaGpu?.available
     )
   }
 
   _canUseOrbitTrapGpu() {
-    if (this.requiredPrecision > 27 || this._orbitTrapGpuFallbackJob === this.jobId || !canUseGpuAtZoom(this)) return false
+    if (this._orbitTrapGpuFallbackJob === this.jobId || !canUseGpuAtZoom(this)) return false
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
-    if (trapSpec?.mode === 'tia') return false
+    if (trapSpec?.mode === 'tia') return this.useGpu && this.orbitTrapGpu?.available && canRenderTiaGpu(this)
     return (
       this.useGpu &&
+      this.requiredPrecision <= 27 &&
       (!usesIterationHistory(this.iterationFunction) || this.max_iter <= MAX_DYNAMIC_HISTORY) &&
       !!trapSpec &&
       colorPatternId != null &&
@@ -2099,8 +2158,16 @@ class JuliaRenderer {
       patternColors,
       patternCycles,
       inSetColor,
+      borrowTiaWorker: trapSpec.mode === 'tia' ? () => {
+        for (const candidate of this.workers) {
+          const lease = candidate.borrowForPeriodRefinement?.()
+          if (lease) return lease
+        }
+        return null
+      } : undefined,
       onUpdate: (answer) => this.onGpuUpdate(answer),
     }
+    if (trapSpec.mode === 'tia') task.onProgress = gpuProgressReporter(this, task)
     this.orbitTrapGpu.process(task)
   }
 
@@ -2192,6 +2259,7 @@ class JuliaRenderer {
     this.tasksLeft--
     if (this.progress) this.progress.update()
     if (this.tasksLeft === 0) {
+      this.interactivePreviewTransform = null
       if (answer.rgba) offscreen.renderRgba(undefined, !!answer.orbitPeriods)
       else offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
       this.startNextJob()
@@ -2228,7 +2296,9 @@ class JuliaRenderer {
 
     const offscreen = this.offscreens[this.offscreens.length - 1]
     if (!offscreen) return
+    this.interactivePreviewTransform = null
 
+    if (answer.tiaDiagnostics) this.progress?.setBackend(answer.tiaDiagnostics.corrected === answer.tiaDiagnostics.pixels ? 'CPU' : answer.tiaDiagnostics.corrected ? 'WebGPU + CPU' : 'WebGPU')
     if (answer.rgba) {
       offscreen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
       if (answer.isFinished) this.progress?.finish()
@@ -2248,6 +2318,8 @@ class JuliaRenderer {
 
   async render({ canvasInteractionAt } = {}) {
     if (!this.canvas.width || !this.canvas.height) return
+    // 手動座標・配色・リサイズなどは以前のジェスチャーの変形を引き継がない。
+    if (canvasInteractionAt == null) this.interactivePreviewTransform = null
     if (!this.offscreens || this.offscreens.length === 0) this.initOffscreens()
     this.jobId++
     this._updatePrecision()
@@ -5441,7 +5513,7 @@ function selectAnimationGpu(view, { analysis = false } = {}) {
   if (!view.useGpu || !supportsCustomGpuView(view)) return null
   if (!analysis && view._canUseOrbitTrapGpu()) return 'orbit'
   if (!analysis && view.paletteComponent.palette.requiresCpu) {
-    return view.paletteComponent.palette.trapSpec && canUseDeepOrbits(view) && view.mandelbrotCustomGpu.available ? 'direct' : null
+    return view.paletteComponent.palette.trapSpec && view.paletteComponent.palette.trapSpec.mode !== 'tia' && canUseDeepOrbits(view) && view.mandelbrotCustomGpu.available ? 'direct' : null
   }
   if (view.fractalType === 'mandelbrot') {
     return shouldUseDirectMandelbrotGpu(view) ? 'direct' : view.mandelbrotGpu.available ? 'perturbation' : null
@@ -7041,6 +7113,8 @@ function handleJuliaScroll(evt) {
   renderer.center = view.center.map(value => value.withScale(renderer.precision))
   if (detailEnabled) _renderDetailIndicator()
 
+  renderer.previewTransform(view.appliedFactor, (1 - view.appliedFactor) * mouseX,
+    (1 - view.appliedFactor) * mouseY)
   redrawJulia({ canvasInteractionAt: Date.now() })
   _refreshPinnedOrbits()
   // Julia キャンバスで軌道表示が有効かつ未固定なら、現在のマウス位置で描き直す
@@ -7098,12 +7172,8 @@ function _juliaDocMouseMove(evt) {
 
   renderer.center = [renderer.center[0].withScale(p).add(dxFx), renderer.center[1].withScale(p).add(dyFx)]
 
-  // すぐに見た目が追従するよう、先にキャンバスだけ平行移動する
-  const ctx = renderer.canvas.getContext('2d')
-  ctx.save()
-  ctx.translate(dx, dy)
-  ctx.drawImage(renderer.canvas, 0, 0)
-  ctx.restore()
+  // ホイールやピンチと同じ基準画像にパン変形も合成する。
+  renderer.previewTransform(1, dx, dy)
 
   juliaDragStart = [x, y]
   _juliaPinDragged = true
@@ -9501,11 +9571,7 @@ function initListeners() {
 
           renderer.center = [renderer.center[0].withScale(p).add(dxFx), renderer.center[1].withScale(p).add(dyFx)]
 
-          const ctx = renderer.canvas.getContext('2d')
-          ctx.save()
-          ctx.translate(dx, dy)
-          ctx.drawImage(renderer.canvas, 0, 0)
-          ctx.restore()
+          renderer.previewTransform(1, dx, dy)
 
           juliaDragStart = [x, y]
           _juliaPinDragged = true
@@ -9557,6 +9623,11 @@ function initListeners() {
           renderer.setZoom(view.zoom)
           renderer.center = view.center.map(value => value.withScale(renderer.precision))
 
+          // 中心の平行移動を先に行い、次に新しいピンチ中心まわりで拡大する。
+          const appliedFactor = view.appliedFactor
+          renderer.previewTransform(appliedFactor,
+            appliedFactor * dx + (1 - appliedFactor) * newCenterX,
+            appliedFactor * dy + (1 - appliedFactor) * newCenterY)
           redrawJulia({ canvasInteractionAt: Date.now() })
           _refreshActiveOrbitOverlays()
           juliaLastTouchDistance = newTouchDistance

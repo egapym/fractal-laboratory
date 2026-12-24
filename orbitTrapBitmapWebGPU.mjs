@@ -7,6 +7,7 @@
 import { isAutonomousStep, usesIterationHistory } from './customFunctionParser.mjs'
 import { historyDiskTest } from './customDeltaShader.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
+import { renderTiaWebGPU } from './orbitTiaWebGPU.mjs'
 import {
   COLOR_PATTERN, DEFAULT_ORBIT_TRAP_CYCLES, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, rgbToHsl,
 } from './palette.js'
@@ -157,7 +158,7 @@ export class OrbitTrapWebGPU {
   async _process(task) {
     try {
       const result = await this.render(task)
-      if (this.shouldStop()) {
+      if (this.shouldStop() || !result) {
         task.onUpdate?.({
           jobToken: task.jobToken,
           renderedPixels: task.w * task.h,
@@ -174,6 +175,7 @@ export class OrbitTrapWebGPU {
         renderedPixels: task.w * task.h,
         isFinished: true,
         gpuColored: true,
+        tiaDiagnostics: result.tiaDiagnostics,
       })
       return result
     } catch (error) {
@@ -196,6 +198,7 @@ export class OrbitTrapWebGPU {
     if (!device) throw new Error('WebGPU device is not available')
 
     const trapSpec = task.trapSpec
+    if(trapSpec.mode===TRAP_MODE.TIA) return renderTiaWebGPU(device,task,()=>this.currentTask!=null&&this.shouldStop())
 
     const orbitHistory = usesIterationHistory(task.iterationFunction)
     const iteration =
