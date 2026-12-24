@@ -84,7 +84,7 @@ export const TRAP_MODE = {
 
 const preparedTraps = new WeakMap()
 
-function prepareTrap(spec) {
+export function prepareTrap(spec) {
   const angle = spec.angle ?? 0
   const size = Math.abs(spec.size ?? 1)
   const width = spec.bitmapWidth ?? 0
@@ -114,7 +114,7 @@ function prepareTrap(spec) {
 }
 
 // GPU から選ばれた一点を読み戻す場合も、従来と同じ倍精度の UV 量子化を使う。
-function encodeTrapUV(u, v) {
+export function encodeTrapUV(u, v) {
   const uInt = Math.min(4095, Math.max(0, Math.round(u * 4095)))
   const vInt = Math.min(4095, Math.max(0, Math.round(v * 4095)))
   return -(uInt * 4096 + vInt + 1)

@@ -4,6 +4,7 @@ import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } 
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
 import { buildBla, canShareTrajectory, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
 import { FxP, toNumber } from './fxp.mjs'
+import { canRebase } from './rebasedPerturbation.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // 差分と画素間隔を CPU の倍精度で表現できる範囲。GPU は指数を別に保持する。
@@ -145,6 +146,7 @@ export class CustomDeepZoom {
       this.bufferedHistory = gpu && this.program.dynamic && task.maxIter > MAX_DYNAMIC_HISTORY
       this.historySize = this.program.dynamic && !this.bufferedHistory ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
       this.delta = makeDelta(this.program)
+      this.rebasable = gpu && canRebase(this.program, task.iterationFunction)
       this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
     } else if (
       !task.trapSpec &&
@@ -184,7 +186,7 @@ export class CustomDeepZoom {
 
   savePreparation(key, ref, bound) {
     if (this.stopped()) return
-    const weight = ref.orbit.length + (ref.steps?.length ?? 0) +
+    const weight = ref.orbit.length * (ref.orbit.fixed ? 1 + Math.ceil(this.precision / 512) : 1) + (ref.steps?.length ?? 0) +
       (ref.orbit.tests?.length ?? 0) + (ref.orbit.testParts?.length ?? 0) + Math.ceil(this.precision / 16)
     if (weight > preparationLimit) return
     const { preparations } = this
@@ -348,6 +350,12 @@ export class CustomDeepZoom {
       imag = this.number(initial[1])
     orbit?.push([real, imag])
     record?.(0, real, imag, initial)
+    // 始点との差と臨界点付近の中間値は、倍精度へ丸める前の軌道から求める。
+    const precise = orbit && this.rebasable ? [initial] : null
+    if (precise) {
+      orbit.fixed = precise
+      orbit.fixedC = frame.c
+    }
     if (fixedEscapes(initial[0], initial[1]))
       return escaped(0, real, imag, initial)
     for (; frame.n < this.task.maxIter; frame.n++) {
@@ -377,6 +385,7 @@ export class CustomDeepZoom {
       real = this.number(next[0])
       imag = this.number(next[1])
       orbit?.push([real, imag])
+      precise?.push(next)
       record?.(frame.n + 1, real, imag, next)
       if (Math.abs(real) >= limit || Math.abs(imag) >= limit) return overflow(frame.n)
       if (escapedPoint ?? fixedEscapes(next[0], next[1]))
@@ -390,6 +399,7 @@ export class CustomDeepZoom {
           for (let i = n; i < this.task.maxIter; i++) {
             if (!(i & 127) && this.stopped()) return inside
             orbit.push(orbit[i + 1 - period])
+            precise?.push(precise[i + 1 - period])
           }
           return inside
         }
@@ -400,6 +410,19 @@ export class CustomDeepZoom {
       }
     }
     return inside
+  }
+
+  // 脱出した参照を一反復だけ延ばす。脱出円のすぐ内側に残る画素が参照から離れるまで使う。
+  extendReference(orbit) {
+    const { fixed, fixedC } = orbit
+    if (fixed.length > this.task.maxIter) return false
+    const next = this.evaluate({ z: fixed.at(-1), c: fixedC, n: fixed.length - 1, history: [] })
+    const pair = next?.map((v) => this.number(v))
+    if (!pair || !(Math.hypot(...pair) < limit)) return false
+    orbit.tail ??= []
+    orbit.tail.push(pair)
+    fixed.push(next)
+    return true
   }
 
   // 選ばれなかった条件式は参照側の比較値がないので、通常の差分から計算する。

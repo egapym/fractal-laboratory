@@ -7,6 +7,7 @@ export function deltaShader(
   extended = false,
   resume = false,
   tiledHistory = 0,
+  rebased = false,
 ) {
   if (local)
     return `
@@ -17,6 +18,8 @@ export function deltaShader(
                    dot(inputs,vec4f(params[k+4u],params[k+5u],params[k+6u],params[k+7u])));
     }`
 
+  // 組み込みの超越関数は絶対誤差しか保証されない。長く続ける差分では専用の近似を使う。
+  const prefix = rebased ? 'fine_' : ''
   const indices = new Set(ops.filter((o) => o.kind === 'at').map((o) => o.a))
   const length = 1 + Math.max(-1, ...ops.filter((o) => o.kind === 'delay').map((o) => o.a))
   // 指数を変更しても過去の差分は保存時の指数から復元する。全履歴の積み直しは不要。
@@ -51,6 +54,8 @@ export function deltaShader(
     switch (kind) {
       case 'test':
         direct.push(`let v${i}=v${a};`)
+        // 参照を切り替えるカーネルでは、桁の足りない比較だけを別の演算へ分ける。
+        if (rebased) return `let v${i}=v${a}*scale;let d${i}=d${a};`
         return `let testIndex${i}=34u+2u*(n*${comparisons}u+${b}u);
           let part${i}=params[testIndex${i}];
           let shift${i}=clamp(params[testIndex${i}+1u]+exponent,-120.0,120.0);
@@ -63,7 +68,7 @@ export function deltaShader(
           let take${i}=v${a}+d${a}<0.0;
           let v${i}=select(v${no},v${yes},base${i});
           let change${i}=select(v${no},v${yes},take${i})-v${i};
-          if(change${i}!=0.0 && inv==0.0){uncertain=true;}
+          if(change${i}!=0.0 && ${rebased ? `abs(change${i})*scale>1024.0` : 'inv==0.0'}){uncertain=true;}
           let d${i}=select(d${no},d${yes},take${i})+change${i}*scale;`
       }
       case 'historyIndex':
@@ -104,15 +109,16 @@ export function deltaShader(
       case 'sinh':
       case 'cosh': {
         const sine = kind.endsWith('h') ? 'sinh' : 'sin'
-        const derivative = { sin: 'cos', cos: '-sin', sinh: 'cosh', cosh: 'sinh' }[kind]
+        const derivative = { sin: 'cos', cos: 'sin', sinh: 'cosh', cosh: 'sinh' }[kind]
+        const sign = kind === 'cos' ? '-' : ''
         const half = `(0.5*d${a}*inv)`
-        value = `${kind}(v${a})`
-        delta = `select(2.0*scale*${sine}(${half}),d${a},abs(${half})<0.0001)*${derivative}(v${a}+${half})`
+        value = `${prefix}${kind}(v${a})`
+        delta = `select(2.0*scale*${prefix}${sine}(${half}),d${a},abs(${half})<0.0001)*${sign}${prefix}${derivative}(v${a}+${half})`
         break
       }
       case 'exp':
-        value = `exp(v${a})`
-        delta = `v${i}*select((exp(d${a}*inv)-1.0)*scale,d${a}*(1.0+0.5*d${a}*inv),abs(d${a}*inv)<0.0005)`
+        value = `${prefix}exp(v${a})`
+        delta = `v${i}*select((${prefix}exp(d${a}*inv)-1.0)*scale,d${a}*(1.0+0.5*d${a}*inv),abs(d${a}*inv)<0.0005)`
         break
       case 'const':
         value = a.toExponential()
@@ -145,6 +151,12 @@ export function deltaShader(
   })
   return `
     ${storage.join('\n')}
+    ${rebased ? `
+    fn advance(z:vec2f,c:vec2f)->vec2f{
+      let v0=z.x;let v1=z.y;let v2=c.x;let v3=c.y;
+      ${direct.join('\n')}
+      return vec2f(v${output[0]},v${output[1]});
+    }` : ''}
     ${
       resume
         ? `
@@ -172,7 +184,7 @@ export function deltaShader(
     }
     fn diffFract(x:f32,d:f32,scale:f32,inv:f32)->f32{
       let next=x+d*inv;
-      if(d!=0.0 && min(min(x,1.0-x),abs(next-round(next)))<0.000001){uncertain=true;}
+      if(d!=0.0 && ${rebased ? 'floor(next)!=0.0 && scale>1024.0' : 'min(min(x,1.0-x),abs(next-round(next)))<0.000001'}){uncertain=true;}
       return d-floor(next)*scale;
     }
     fn magnitude(z:vec2f)->f32{

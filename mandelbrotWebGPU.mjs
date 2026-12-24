@@ -4,10 +4,14 @@
  */
 
 import * as fxp from './fxp.mjs'
+import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
+import { canPerturbOnGpu } from './customDeepZoom.mjs'
 import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
 import { smoothen, WorkerContext } from './workerContext.mjs'
 
 const USE_GPU = true
+// 一反復ずつ進めても、区間を飛ばす計算より速いことがある精度の上限。
+const SHORT_PRECISION = 64
 
 export class MandelbrotWebGPU {
   /**
@@ -97,6 +101,11 @@ export class MandelbrotWebGPU {
   }
 
   async calculate(w, h, skipTopLeft, task, onProgress) {
+    if (task.requiredPrecision > SHORT_PRECISION) {
+      const result = await this.calculateDeep(task, onProgress)
+      if (this.shouldStop()) return { error: 'Stopped' }
+      if (result) return result
+    }
     const scale = task.precision
     const bigScale = BigInt(scale)
     const rmin = task.frameTopLeft[0]
@@ -147,6 +156,12 @@ export class MandelbrotWebGPU {
           error: 'Stopped',
         }
       }
+    }
+    // 参照が脱出しない画角は一本の参照でほぼ描けるので、一反復の軽い従来の計算が速い。脱出する画角は参照の追加が続く。
+    if (task.requiredPrecision > 27 && task.requiredPrecision <= SHORT_PRECISION && this.referencePoints[0].iter !== 2) {
+      const result = await this.calculateDeep(task, onProgress)
+      if (this.shouldStop()) return { error: 'Stopped' }
+      if (result) return result
     }
     const ddr = cWidth / task.frameWidth
     const ddi = cHeight / task.frameHeight
@@ -396,6 +411,30 @@ export class MandelbrotWebGPU {
       this.lastFrameWidth = task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt
       this.lastFrameHeight = task.frameBottomRight[1].bigInt - task.frameTopLeft[1].bigInt
     }
+  }
+
+  /**
+   * 深いズームは任意の式と共通の摂動計算で描く。この計算は指数を分けて持つため、参照軌道が 0 の近くへ戻る
+   * 画角でも差分を失わず、参照点の追加も要らない。続けられないときは null を返し、従来の摂動計算に任せる。
+   */
+  async calculateDeep(task, onProgress) {
+    if (!canPerturbOnGpu({ ...task, fractalType: 'custom', iterationFunction: 'z^2 + c' })) return null
+    const result = await renderCustomDeepGpu(await this.devicePromise, {
+      ...task,
+      fractalType: 'custom',
+      iterationFunction: 'z^2 + c',
+      z0: [0, 0],
+      z0Real: 0,
+      z0Imag: 0,
+      z0Components: null,
+      juliaComponents: null,
+      // 滑らかな配色では、従来の摂動計算と同じ大きさで脱出を判定する。
+      escapeRadius: task.smooth ? Math.sqrt(BAILOUT_SMOOTH) : task.escapeRadius ?? 4,
+      finalOnly: false,
+    }, () => this.shouldStop(), onProgress)
+    if (this.shouldStop() || !result || result.customCpuFallback) return null
+    this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: task.w * task.h, isFinished: true })
+    return result
   }
 
   async perturbationPass(data) {

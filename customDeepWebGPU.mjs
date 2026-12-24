@@ -4,6 +4,8 @@ import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
+import { prepareRebase } from './rebasedPerturbation.mjs'
+import { dispatchSamples, rebasedShader, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -197,7 +199,7 @@ fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = false) {
+async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = false, rebased = null) {
   const { program, historySize, task } = deep
   const extended = task.requiredPrecision > 200
   let cache = pipelines.get(device)
@@ -207,7 +209,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const key = JSON.stringify(
-    fixed
+    rebased ? [task.iterationFunction, 'rebased', packed, !!rebased.bases.length] : fixed
       ? [fixed, packed, parallelSamples]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory],
   )
@@ -219,7 +221,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0 }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
       entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory),
@@ -251,10 +253,11 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       )
     : Infinity
   if (!available) throw new RangeError('Orbit history exceeds GPU buffer limit')
+  const longest = deep.rebasable ? Math.max(rowSize, dispatchSamples(deep) * stride / samples ** 2) : Infinity
   const rows = Math.min(
     h,
     Math.floor(
-      Math.min(524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, Math.max(rowSize, available * 16)) /
+      Math.min(524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, Math.max(rowSize, available * 16), longest) /
         rowSize,
     ),
   )
@@ -286,11 +289,24 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
     if (prefix) return { ...short, prefix: true }
     return task.requiredPrecision <= 95 ? checkedCandidate : null
   }
+  const primaryParameters = parameters(deep, reference)
+  // 折り返しのある二次式を 9 桁の固定小数点で計算できる倍率では、厳密な計算も同じくらい速い。
+  const exact = compactFixed && /fold|ship/.test(fixed.variant)
+  // 全画素が同じ区間に収まる場合を除き、参照の先頭へ戻せる式は一本の軌道で最後まで進める。
+  const rebased = deep.rebasable && !exact && !deep.insideReference && primaryParameters[13] !== task.maxIter
+    ? prepareRebase(deep, reference)
+    : null
+  if (stopped()) return null
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
-  const primary = await selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
-  let pipeline = primary
+  const selectPrimary = () => selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
+  const rebasePipeline = rebased && await pipelineFor(device, deep, packed, null, null, false, rebased)
+  let primary = rebased ? null : await selectPrimary()
+  let pipeline = rebasePipeline ?? primary
   const renderer = new MandelbrotCustom({ shouldStop: stopped })
-  renderer.iterate = (x, y) => deep.sample(x, y)
+  // 不連続な枝を選んだ後の差分には画素の間隔が残らないので、分岐を含む式は固定小数点で補う。
+  const jumps = deep.program?.ops?.some(({ kind }) => kind === 'choose' || kind === 'fract')
+  const repair = (x, y) => (jumps ? deep.direct(x, y) : deep.sample(x, y))
+  renderer.iterate = repair
   const values = new Int32Array(w * h),
     signs = new Int8Array(w * h)
   const smooth = task.smooth ? new Uint8ClampedArray(w * h) : null
@@ -309,7 +325,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
     const history = deep.bufferedHistory ? allocate(historyBytes * lanes, GPUBufferUsage.STORAGE) : null
     let refs, settings
     function upload(ref, axes, seed) {
-      const params = parameters(deep, ref)
+      const params = ref === reference && !seed ? primaryParameters.slice() : parameters(deep, ref)
       if (seed) {
         params[13] = seed.first
         params[26] = seed.error
@@ -330,7 +346,17 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       if (history) entries.push({ binding: 4, resource: { buffer: history } })
       return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
     }
-    let group = upload(reference)
+    function bindRebased(ref, data) {
+      const upload = uploadRebased(device, allocate, deep, ref, data)
+      settings = upload.settings
+      const entries = [...upload.entries, { binding: 1, resource: { buffer: output } }]
+      if (packed) entries.push({ binding: 3, resource: { buffer: retry } })
+      return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
+    }
+    const rebaseGroup = rebased && bindRebased(reference, rebased)
+    const rebaseSettings = settings
+    let rebasing = rebased ? 1 : 0
+    let group = rebaseGroup ?? upload(reference)
     let activeFixed = null
     async function switchToFixed(format = fixed) {
       pipeline = await pipelineFor(device, deep, packed, null, format)
@@ -366,7 +392,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       if (!packed) {
         let result = await compute(y, count)
         if (stopped()) return null
-        if (fixed && !activeFixed && result.some((v, i) => i % 4 === 0 && v < 0)) {
+        if (!rebased && fixed && !activeFixed && result.some((v, i) => i % 4 === 0 && v < 0)) {
           read.unmap()
           await switchToFixed()
           if (stopped()) return null
@@ -385,7 +411,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
           const iter = result[i],
             re = result[i + 1],
             im = result[i + 2]
-          if (iter < 0) return deep.sample(x, py + y)
+          if (iter < 0) return repair(x, py + y)
           if (result[i + 3] === -2) return [iter, 0, re, -im, true]
           if (result[i + 3] === -1) {
             const point = reference.orbit[iter - 4]
@@ -408,7 +434,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       // 未確定画素だけ別の参照軌道で再投入する。既に確定した画素は保持する。
       let indices = null
       // 中心付近の長い軌道が画面を代表しないときだけ、小さい投入で再計算の必要性を調べる。
-      if (checkedCandidate && count >= 32768 && reference.orbit.length >= task.maxIter / 2) {
+      if (!rebased && checkedCandidate && count >= 32768 && reference.orbit.length >= task.maxIter / 2) {
         const pilot = Uint32Array.from({ length: 64 }, (_, i) =>
           Math.floor((Math.floor(i / 8) + 0.5) * height / 8) * w + Math.floor((i % 8 + 0.5) * w / 8))
         const probe = await compute(y, pilot.length, pilot)
@@ -422,11 +448,12 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
           if (stopped()) return null
         } else device.queue.writeBuffer(settings, 31 * 4, new Float32Array([0]))
       }
-      let resumed = false
+      let resumed = false,
+        missing = 0
       for (let attempt = 0; ; attempt++) {
         const result = await compute(y, count, indices)
         if (stopped()) return null
-        let missing = 0
+        missing = 0
         // 全画面の結果から補正リストを作る場合も、入力の並びを途中で変えない。
         const request = indices
         for (let i = 0; i < count; i++) {
@@ -444,6 +471,35 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
         }
         read.unmap()
         if (!missing) break
+        if (rebasing) {
+          const previous = count
+          indices = indices.subarray(0, missing)
+          count = missing
+          attempt--
+          // 不連続な枝へ移る領域は、その領域の軌道を参照にすると同じカーネルで続けられる。
+          if (rebasing < 12 && missing * samples * samples >= 64 && (rebasing === 1 || missing < previous)) {
+            rebasing++
+            const pixel = indices[Math.floor(missing / 2)]
+            const x = pixel % w, py = y + Math.floor(pixel / w)
+            deep.addReference(x, py, true)
+            const other = deep.references.find((ref) => ref.x === x && ref.y === py)
+            const data = stopped() ? null : prepareRebase(deep, other)
+            if (stopped()) return null
+            if (data) {
+              pipeline = await pipelineFor(device, deep, packed, null, null, false, data)
+              if (stopped()) return null
+              group = bindRebased(other, data)
+              continue
+            }
+          }
+          rebasing = 0
+          if (missing * samples * samples < 4096) break
+          pipeline = primary ??= await selectPrimary()
+          if (stopped()) return null
+          settings = null
+          group = upload(reference)
+          continue
+        }
         // 省桁で保証できなかった画素は元の桁数へ戻す。
         if (activeFixed?.checked) {
           await switchToFixed()
@@ -503,35 +559,41 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
         }
         if (missing > Math.max(4096 / (samples * samples), (height * w) / 4) && !task.finalOnly)
           return { customCpuFallback: true }
-        for (let i = 0; i < missing; i++) {
-          if (!(i & 127) && stopped()) return null
-          const pixel = indices[i]
-          const x = pixel % w,
-            py = y + Math.floor(pixel / w)
-          renderer.calculatePixel(
-            0,
-            1,
-            0,
-            x,
-            1,
-            1,
-            py,
-            values.subarray(y * w + pixel),
-            smooth?.subarray(y * w + pixel),
-            signs.subarray(y * w + pixel),
-            scratch,
-            scratch,
-            task.supersampling,
-          )
-        }
         break
+      }
+      if (stopped()) return null
+      for (let i = 0; i < missing; i++) {
+        if (!(i & 127) && stopped()) return null
+        const pixel = indices[i]
+        const x = pixel % w,
+          py = y + Math.floor(pixel / w)
+        renderer.calculatePixel(
+          0,
+          1,
+          0,
+          x,
+          1,
+          1,
+          py,
+          values.subarray(y * w + pixel),
+          smooth?.subarray(y * w + pixel),
+          signs.subarray(y * w + pixel),
+          scratch,
+          scratch,
+          task.supersampling,
+        )
       }
       // 未確定画素は再投入または CPU 補完まで数えない。
       onProgress?.('pixels', (y + height) * w, w * h)
       if ((indices || activeFixed?.checked) && y + rows < h) {
         activeFixed = null
-        pipeline = primary
-        group = upload(reference)
+        rebasing = rebased ? 1 : 0
+        pipeline = rebasePipeline ?? primary
+        if (rebased) {
+          group = rebaseGroup
+          settings = rebaseSettings
+          device.queue.writeBuffer(settings, 31 * 4, new Float32Array([0]))
+        } else group = upload(reference)
       }
     }
     completed = true

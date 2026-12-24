@@ -1,0 +1,1187 @@
+{
+  "baseline": "8800a1e",
+  "environment": {
+    "cpu": "Apple M5",
+    "chrome": "Chrome/159.0.8154.113",
+    "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "isFallbackAdapter": false
+    },
+    "os": "macOS arm64",
+    "node": "v26.15.1"
+  },
+  "benchmark": {
+    "command": "node test/renderPerformanceBenchmark.mjs --baseline 8800a1e --backend native",
+    "unit": "ms, median",
+    "cases": {
+      "boundary-mandel-6": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 7.8,
+          "gpuMs": 5.31,
+          "firstWallMs": 37.8
+        },
+        "after": {
+          "wallMs": 6.9,
+          "gpuMs": 4.54,
+          "firstWallMs": 22.5
+        }
+      },
+      "boundary-mandel-50": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 10000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 26.1,
+          "gpuMs": 24.38,
+          "firstWallMs": 41.8
+        },
+        "after": {
+          "wallMs": 15.4,
+          "gpuMs": 8.49,
+          "firstWallMs": 34.7
+        }
+      },
+      "boundary-ship-15": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 373.2,
+          "gpuMs": 368.58,
+          "firstWallMs": 302.8
+        },
+        "after": {
+          "wallMs": 15.9,
+          "gpuMs": 12.89,
+          "firstWallMs": 21.5
+        }
+      },
+      "boundary-cosine-15": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 45.6,
+          "gpuMs": 28.39,
+          "firstWallMs": 58
+        },
+        "after": {
+          "wallMs": 29.1,
+          "gpuMs": 13.04,
+          "firstWallMs": 44.3
+        }
+      },
+      "boundary-quartic-50": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 10000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 77.2,
+          "gpuMs": 51.13,
+          "firstWallMs": 91.4
+        },
+        "after": {
+          "wallMs": 54.7,
+          "gpuMs": 13.75,
+          "firstWallMs": 79.2
+        }
+      },
+      "boundary-cubic-6": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 21,
+          "gpuMs": 13.92,
+          "firstWallMs": 34.6
+        },
+        "after": {
+          "wallMs": 29.4,
+          "gpuMs": 17.46,
+          "firstWallMs": 40.8
+        }
+      },
+      "boundary-tangent-15": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 39.5,
+          "gpuMs": 28.57,
+          "firstWallMs": 56.4
+        },
+        "after": {
+          "wallMs": 69.6,
+          "gpuMs": 37.24,
+          "firstWallMs": 80.5
+        }
+      },
+      "mandelbrot": {
+        "width": 960,
+        "height": 540,
+        "maxIter": 384,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 8.3,
+          "gpuMs": 1.44,
+          "firstWallMs": 70.8
+        },
+        "after": {
+          "wallMs": 8.2,
+          "gpuMs": 3.24,
+          "firstWallMs": 61.8
+        }
+      },
+      "mandelbrot-direct": {
+        "width": 960,
+        "height": 540,
+        "maxIter": 384,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 3.3,
+          "gpuMs": 1.69,
+          "firstWallMs": 8.2
+        },
+        "after": {
+          "wallMs": 3.2,
+          "gpuMs": 1.62,
+          "firstWallMs": 14.2
+        }
+      },
+      "custom": {
+        "width": 960,
+        "height": 540,
+        "maxIter": 384,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 5.2,
+          "gpuMs": 3.5,
+          "firstWallMs": 10.9
+        },
+        "after": {
+          "wallMs": 5.1,
+          "gpuMs": 3.5,
+          "firstWallMs": 6.9
+        }
+      },
+      "julia": {
+        "width": 960,
+        "height": 540,
+        "maxIter": 384,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 4.7,
+          "gpuMs": 3.33,
+          "firstWallMs": 8.7
+        },
+        "after": {
+          "wallMs": 4.7,
+          "gpuMs": 3.35,
+          "firstWallMs": 8.4
+        }
+      },
+      "burning-ship": {
+        "width": 960,
+        "height": 540,
+        "maxIter": 384,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 3.4,
+          "gpuMs": 2.06,
+          "firstWallMs": 3.9
+        },
+        "after": {
+          "wallMs": 3.5,
+          "gpuMs": 2.03,
+          "firstWallMs": 9.4
+        }
+      },
+      "deep-sine": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.7,
+          "gpuMs": 0.01,
+          "firstWallMs": 8.9
+        },
+        "after": {
+          "wallMs": 0.8,
+          "gpuMs": 0.01,
+          "firstWallMs": 93.1
+        }
+      },
+      "deep-tricorn": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 1.3,
+          "gpuMs": 0.12,
+          "firstWallMs": 6.6
+        },
+        "after": {
+          "wallMs": 1.7,
+          "gpuMs": 0.48,
+          "firstWallMs": 86
+        }
+      },
+      "deep-burning-ship": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 2.6,
+          "gpuMs": 1.3,
+          "firstWallMs": 16
+        },
+        "after": {
+          "wallMs": 0.9,
+          "gpuMs": 0.14,
+          "firstWallMs": 7.6
+        }
+      },
+      "deep-pan-sine": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.6,
+          "gpuMs": 0.02,
+          "firstWallMs": 87.6
+        },
+        "after": {
+          "wallMs": 0.7,
+          "gpuMs": 0.02,
+          "firstWallMs": 126.6
+        }
+      },
+      "extreme-pan-sine": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.6,
+          "gpuMs": 0.02,
+          "firstWallMs": 165.7
+        },
+        "after": {
+          "wallMs": 0.6,
+          "gpuMs": 0.02,
+          "firstWallMs": 166
+        }
+      },
+      "deep-core-mandelbrot-control": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.9,
+          "gpuMs": 0.42,
+          "firstWallMs": 3.7
+        },
+        "after": {
+          "wallMs": 0.4,
+          "gpuMs": 0,
+          "firstWallMs": 6.3
+        }
+      },
+      "deep-fold-imag": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 2,
+          "gpuMs": 1.12,
+          "firstWallMs": 9.8
+        },
+        "after": {
+          "wallMs": 2,
+          "gpuMs": 1.08,
+          "firstWallMs": 6.6
+        }
+      },
+      "deep-fold-inside": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 2.3,
+          "gpuMs": 1.4,
+          "firstWallMs": 2.7
+        },
+        "after": {
+          "wallMs": 2.5,
+          "gpuMs": 1.51,
+          "firstWallMs": 2.6
+        }
+      },
+      "deep-fold-permalink": {
+        "width": 377,
+        "height": 440,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 26.5,
+          "gpuMs": 21.16,
+          "firstWallMs": 48.2
+        },
+        "after": {
+          "wallMs": 8.3,
+          "gpuMs": 5.54,
+          "firstWallMs": 15.8
+        }
+      },
+      "extreme-fold-permalink": {
+        "width": 377,
+        "height": 440,
+        "maxIter": 2000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 60.8,
+          "gpuMs": 53.83,
+          "firstWallMs": 81.5
+        },
+        "after": {
+          "wallMs": 8.7,
+          "gpuMs": 5.2,
+          "firstWallMs": 11.2
+        }
+      },
+      "deep-fold-precision-edge-a": {
+        "width": 835,
+        "height": 440,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 63.8,
+          "gpuMs": 54.13,
+          "firstWallMs": 70.9
+        },
+        "after": {
+          "wallMs": 11.4,
+          "gpuMs": 8.51,
+          "firstWallMs": 12.8
+        }
+      },
+      "deep-fold-precision-edge-b": {
+        "width": 835,
+        "height": 440,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 65.2,
+          "gpuMs": 56.14,
+          "firstWallMs": 64.2
+        },
+        "after": {
+          "wallMs": 11.7,
+          "gpuMs": 8.68,
+          "firstWallMs": 12.5
+        }
+      },
+      "deep-trap": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 1.3,
+          "gpuMs": 0.01,
+          "firstWallMs": 5.4
+        },
+        "after": {
+          "wallMs": 1.2,
+          "gpuMs": 0.14,
+          "firstWallMs": 13.4
+        }
+      },
+      "deep-trap-triangle": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.7,
+          "gpuMs": 0.01,
+          "firstWallMs": 71.1
+        },
+        "after": {
+          "wallMs": 1.2,
+          "gpuMs": 0.01,
+          "firstWallMs": 5.5
+        }
+      },
+      "deep-trap-parabola": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.5,
+          "gpuMs": 0,
+          "firstWallMs": 0.7
+        },
+        "after": {
+          "wallMs": 0.7,
+          "gpuMs": 0,
+          "firstWallMs": 0.6
+        }
+      },
+      "deep-trap-average-rotated-line": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.4,
+          "gpuMs": 0,
+          "firstWallMs": 0.6
+        },
+        "after": {
+          "wallMs": 0.4,
+          "gpuMs": 0,
+          "firstWallMs": 0.4
+        }
+      },
+      "deep-trap-average-bitmap": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 1.3,
+          "gpuMs": 0.02,
+          "firstWallMs": 35.6
+        },
+        "after": {
+          "wallMs": 1.3,
+          "gpuMs": 0.02,
+          "firstWallMs": 6
+        }
+      },
+      "deep-trap-tia-history": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.5,
+          "gpuMs": 0.01,
+          "firstWallMs": 1.6
+        },
+        "after": {
+          "wallMs": 0.5,
+          "gpuMs": 0.01,
+          "firstWallMs": 1.4
+        }
+      },
+      "deep-tail-period-sine": {
+        "width": 160,
+        "height": 120,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.8,
+          "gpuMs": 0.01,
+          "firstWallMs": 7.8
+        },
+        "after": {
+          "wallMs": 1.2,
+          "gpuMs": 0.23,
+          "firstWallMs": 185.3
+        }
+      },
+      "deep-tail-period-escaped": {
+        "width": 160,
+        "height": 120,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 1.3,
+          "gpuMs": 0.03,
+          "firstWallMs": 34.6
+        },
+        "after": {
+          "wallMs": 1.3,
+          "gpuMs": 0.03,
+          "firstWallMs": 4.3
+        }
+      },
+      "deep-orbit-radius-ring-85": {
+        "width": 192,
+        "height": 112,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 2.7,
+          "gpuMs": 1.88,
+          "firstWallMs": 18.6
+        },
+        "after": {
+          "wallMs": 2.2,
+          "gpuMs": 0.24,
+          "firstWallMs": 80.1
+        }
+      },
+      "deep-orbit-radius-period-85": {
+        "width": 192,
+        "height": 112,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 1.6,
+          "gpuMs": 0.69,
+          "firstWallMs": 20.9
+        },
+        "after": {
+          "wallMs": 3.1,
+          "gpuMs": 1.17,
+          "firstWallMs": 162.6
+        }
+      },
+      "deep-branch-trap": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.8,
+          "gpuMs": 0.01,
+          "firstWallMs": 32.7
+        },
+        "after": {
+          "wallMs": 3,
+          "gpuMs": 0.18,
+          "firstWallMs": 142.8
+        }
+      },
+      "deep-branch-period": {
+        "width": 160,
+        "height": 120,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.7,
+          "gpuMs": 0.01,
+          "firstWallMs": 27
+        },
+        "after": {
+          "wallMs": 2.5,
+          "gpuMs": 0.22,
+          "firstWallMs": 241.6
+        }
+      },
+      "deep-inside-ship": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.6,
+          "gpuMs": 0.01,
+          "firstWallMs": 4.3
+        },
+        "after": {
+          "wallMs": 0.5,
+          "gpuMs": 0.01,
+          "firstWallMs": 3.8
+        }
+      },
+      "deep-inside-sine": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 1000,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.5,
+          "gpuMs": 0.02,
+          "firstWallMs": 37.4
+        },
+        "after": {
+          "wallMs": 0.4,
+          "gpuMs": 0.02,
+          "firstWallMs": 5.6
+        }
+      },
+      "deep-history-branch": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.7,
+          "gpuMs": 0.31,
+          "firstWallMs": 5.7
+        },
+        "after": {
+          "wallMs": 0.8,
+          "gpuMs": 0.31,
+          "firstWallMs": 49.5
+        }
+      },
+      "deep-smooth-ss": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 4.6,
+          "gpuMs": 3.06,
+          "firstWallMs": 15.7
+        },
+        "after": {
+          "wallMs": 1.5,
+          "gpuMs": 0.86,
+          "firstWallMs": 81.9
+        }
+      },
+      "medium-branch": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 1.6,
+          "gpuMs": 1.01,
+          "firstWallMs": 4.9
+        },
+        "after": {
+          "wallMs": 2.6,
+          "gpuMs": 1.63,
+          "firstWallMs": 82
+        }
+      },
+      "medium-history": {
+        "width": 160,
+        "height": 90,
+        "maxIter": 256,
+        "rounds": 5,
+        "warmup": 1,
+        "before": {
+          "wallMs": 0.5,
+          "gpuMs": 0.01,
+          "firstWallMs": 3.6
+        },
+        "after": {
+          "wallMs": 0.5,
+          "gpuMs": 0.01,
+          "firstWallMs": 50.3
+        }
+      },
+      "boundary-cubic-15": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 2,
+        "warmup": 0,
+        "before": {
+          "wallMs": 6016.6,
+          "gpuMs": 18.42,
+          "firstWallMs": 5592.5
+        },
+        "after": {
+          "wallMs": 33.5,
+          "gpuMs": 12.4,
+          "firstWallMs": 33.5
+        }
+      },
+      "boundary-cubic-6-period": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 1,
+        "warmup": 0,
+        "before": {
+          "wallMs": 11633.7,
+          "gpuMs": 90.67,
+          "firstWallMs": 11633.7
+        },
+        "after": {
+          "wallMs": 73.3,
+          "gpuMs": 26.99,
+          "firstWallMs": 73.3
+        }
+      },
+      "boundary-mandel-15-trap": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 1,
+        "warmup": 0,
+        "before": {
+          "wallMs": 4507.1,
+          "gpuMs": 1591.76,
+          "firstWallMs": 4507.1
+        },
+        "after": {
+          "wallMs": 167.4,
+          "gpuMs": 15.9,
+          "firstWallMs": 167.4
+        }
+      },
+      "boundary-sinh2-15": {
+        "width": 640,
+        "height": 360,
+        "maxIter": 5000,
+        "rounds": 1,
+        "warmup": 0,
+        "before": {
+          "wallMs": 13310.8,
+          "gpuMs": 9.1,
+          "firstWallMs": 13310.8
+        },
+        "after": {
+          "wallMs": 51.7,
+          "gpuMs": 17.61,
+          "firstWallMs": 51.7
+        }
+      }
+    }
+  },
+  "notes": {
+    "boundary-cosine-15-period": "before: not finished within 140 s (single-thread CPU); after: 34.4 ms (gpu 23.3 ms), measured separately with the same formula, zoom and 640x360 canvas",
+    "boundary-cubic-15-trap": "before: stopped before completion (single-thread CPU); after: 10.1 ms (gpu 6.3 ms), measured separately with the same formula, zoom and 640x360 canvas"
+  },
+  "foldAccuracy": {
+    "description": "Smooth differs by more than 1, or iteration/sign differs, against the fixed-point direct calculation",
+    "cases": [
+      {
+        "name": "deep-fold-imag",
+        "w": 1012,
+        "h": 636,
+        "requiredPrecision": 39,
+        "samples": 3701,
+        "changed": 0,
+        "changedByMilliPixelShift": 0,
+        "maxSmoothDelta": 0
+      },
+      {
+        "name": "deep-fold-inside",
+        "w": 1012,
+        "h": 636,
+        "requiredPrecision": 42,
+        "samples": 1845,
+        "changed": 0,
+        "changedByMilliPixelShift": 0,
+        "maxSmoothDelta": 0
+      },
+      {
+        "name": "deep-burning-ship",
+        "w": 1024,
+        "h": 640,
+        "requiredPrecision": 73,
+        "samples": 1878,
+        "changed": 698,
+        "changedByMilliPixelShift": 816,
+        "maxSmoothDelta": 253
+      },
+      {
+        "name": "deep-fold-permalink",
+        "w": 377,
+        "h": 440,
+        "requiredPrecision": 84,
+        "samples": 2100,
+        "changed": 286,
+        "changedByMilliPixelShift": 619,
+        "maxSmoothDelta": 254
+      },
+      {
+        "name": "extreme-fold-permalink",
+        "w": 377,
+        "h": 440,
+        "requiredPrecision": 140,
+        "samples": 2100,
+        "changed": 334,
+        "changedByMilliPixelShift": 755,
+        "maxSmoothDelta": 249
+      },
+      {
+        "name": "deep-fold-precision-edge-a",
+        "w": 835,
+        "h": 440,
+        "requiredPrecision": 156,
+        "samples": 4651,
+        "changed": 320,
+        "changedByMilliPixelShift": 683,
+        "maxSmoothDelta": 254
+      },
+      {
+        "name": "deep-fold-precision-edge-b",
+        "w": 835,
+        "h": 440,
+        "requiredPrecision": 157,
+        "samples": 4651,
+        "changed": 245,
+        "changedByMilliPixelShift": 586,
+        "maxSmoothDelta": 254
+      }
+    ]
+  },
+  "kernelAccuracy": {
+    "description": "test/test.html?suite=rebased-deep-zoom, 32x20 views",
+    "cases": [
+      {
+        "name": "mandel-15",
+        "pixels": 640,
+        "changed": 45,
+        "changedByHalfMilliPixelShift": 376
+      },
+      {
+        "name": "mandel-50",
+        "pixels": 640,
+        "changed": 58,
+        "changedByHalfMilliPixelShift": 537
+      },
+      {
+        "name": "cubic-6",
+        "pixels": 640,
+        "changed": 67,
+        "changedByHalfMilliPixelShift": 345
+      },
+      {
+        "name": "cubic-15",
+        "pixels": 640,
+        "changed": 47,
+        "changedByHalfMilliPixelShift": 407
+      },
+      {
+        "name": "ship-15",
+        "pixels": 640,
+        "changed": 161,
+        "changedByHalfMilliPixelShift": 498
+      },
+      {
+        "name": "ship-50",
+        "pixels": 640,
+        "changed": 185,
+        "changedByHalfMilliPixelShift": 575
+      },
+      {
+        "name": "tricorn-6",
+        "pixels": 640,
+        "changed": 23,
+        "changedByHalfMilliPixelShift": 346
+      },
+      {
+        "name": "cosine-15",
+        "pixels": 640,
+        "changed": 91,
+        "changedByHalfMilliPixelShift": 433
+      },
+      {
+        "name": "tangent-15",
+        "pixels": 640,
+        "changed": 286,
+        "changedByHalfMilliPixelShift": 519
+      },
+      {
+        "name": "sinh2-15",
+        "pixels": 640,
+        "changed": 165,
+        "changedByHalfMilliPixelShift": 539
+      },
+      {
+        "name": "boxfold-15",
+        "pixels": 640,
+        "changed": 503,
+        "changedByHalfMilliPixelShift": 598
+      },
+      {
+        "name": "lambda-15",
+        "pixels": 640,
+        "changed": 462,
+        "changedByHalfMilliPixelShift": 573
+      },
+      {
+        "name": "quartic-50",
+        "pixels": 640,
+        "changed": 128,
+        "changedByHalfMilliPixelShift": 591
+      },
+      {
+        "name": "rational-15",
+        "pixels": 640,
+        "changed": 27,
+        "changedByHalfMilliPixelShift": 361
+      },
+      {
+        "name": "damping-15",
+        "pixels": 640,
+        "changed": 114,
+        "changedByHalfMilliPixelShift": 429
+      },
+      {
+        "name": "cubic-15 {\"supersampling\":2}",
+        "pixels": 640,
+        "changed": 111,
+        "changedByHalfMilliPixelShift": 535
+      },
+      {
+        "name": "ship-15 {\"smooth\":false}",
+        "pixels": 640,
+        "changed": 74,
+        "changedByHalfMilliPixelShift": 291
+      },
+      {
+        "name": "cubic-6 period",
+        "pixels": 640,
+        "changed": 0,
+        "changedByHalfMilliPixelShift": 0
+      },
+      {
+        "name": "tricorn-6 period",
+        "pixels": 640,
+        "changed": 0,
+        "changedByHalfMilliPixelShift": 0
+      },
+      {
+        "name": "cosine-15 period",
+        "pixels": 640,
+        "changed": 0,
+        "changedByHalfMilliPixelShift": 0
+      },
+      {
+        "name": "cubic-15 distance_average ring",
+        "pixels": 640,
+        "changed": 33,
+        "changedByHalfMilliPixelShift": 310
+      },
+      {
+        "name": "cubic-6 distance_closest point",
+        "pixels": 640,
+        "changed": 0,
+        "changedByHalfMilliPixelShift": 0
+      },
+      {
+        "name": "ship-15 distance_farthest parabola",
+        "pixels": 640,
+        "changed": 288,
+        "changedByHalfMilliPixelShift": 549
+      },
+      {
+        "name": "sinh2-15 capture_first point",
+        "pixels": 640,
+        "changed": 0,
+        "changedByHalfMilliPixelShift": 0
+      },
+      {
+        "name": "mandel-15 tia ",
+        "pixels": 640,
+        "changed": 8,
+        "changedByHalfMilliPixelShift": 82
+      },
+      {
+        "name": "Mandelbrot renderer mandel-15",
+        "pixels": 640,
+        "changed": 46,
+        "changedByHalfMilliPixelShift": 380
+      },
+      {
+        "name": "Mandelbrot renderer mandel-50",
+        "pixels": 640,
+        "changed": 60,
+        "changedByHalfMilliPixelShift": 537
+      }
+    ]
+  },
+  "julia": {
+    "description": "640x360, maxIter 1000, wall ms; after matches fixed-point evaluation at 150 random pixels per view",
+    "cases": {
+      "1e30": {
+        "quadratic": [
+          32.7,
+          7.9
+        ],
+        "cubic": [
+          6.8,
+          15.4
+        ],
+        "burningShip": [
+          72.5,
+          14.9
+        ],
+        "cosine": [
+          5,
+          8.4
+        ],
+        "sinhSquare": [
+          13.1,
+          13.5
+        ]
+      },
+      "1e100": {
+        "quadratic": [
+          13.9,
+          8.9
+        ],
+        "cubic": [
+          14.6,
+          10.1
+        ],
+        "burningShip": [
+          9.5,
+          8.1
+        ],
+        "cosine": [
+          59.2,
+          15.4
+        ],
+        "sinhSquare": [
+          27.7,
+          23.8
+        ]
+      }
+    }
+  },
+  "escapeRadius100": {
+    "formula": "cos(z) + c",
+    "zoom": "1e30",
+    "wallMs": [
+      18270,
+      240
+    ],
+    "cpuSamples": [
+      30034,
+      944
+    ]
+  },
+  "swiftShader": {
+    "description": "160x90, wall ms [before, after]",
+    "cases": {
+      "mandel30": [
+        35.6,
+        21.7
+      ],
+      "mandel15": [
+        33.8,
+        44.3
+      ],
+      "cubic30": [
+        28,
+        30.7
+      ],
+      "cubic15": [
+        506.7,
+        45.1
+      ],
+      "ship30": [
+        27.3,
+        31.3
+      ],
+      "ship15": [
+        173.8,
+        82.1
+      ],
+      "cosine30": [
+        23.6,
+        30.5
+      ],
+      "cosine15": [
+        71.3,
+        74.1
+      ]
+    }
+  },
+  "longOrbits": {
+    "description": "1280x720, maxIter 100000, wall ms with 3e10 / 3e12 operations per dispatch",
+    "mandel15": [
+      259.7,
+      73.1
+    ],
+    "cosine6": [
+      1432.2,
+      706.1
+    ],
+    "boxfold6": [
+      7554,
+      1088.8
+    ]
+  },
+  "tests": {
+    "node": {
+      "passed": 171,
+      "failed": 0
+    },
+    "browser": [
+      "gpu-rendering-diagnostics",
+      "rebased-deep-zoom",
+      "gpu-resources",
+      "cpu-worker",
+      "complex-iteration",
+      "julia-toggle",
+      "canvas-redraw&gpu=true",
+      "animation",
+      "buddhabrot-gpu-preview"
+    ],
+    "publishedBuild": {
+      "protectModules": 2,
+      "identicalCanvas": [
+        "boundary-cubic-15",
+        "boundary-ship-15",
+        "boundary-mandel-50",
+        "boundary-cosine-15"
+      ]
+    }
+  }
+}

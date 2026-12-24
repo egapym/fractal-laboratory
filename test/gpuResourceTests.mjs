@@ -10,6 +10,7 @@ import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 import * as fxp from '../fxp.mjs'
+import { withoutRebase } from './rebaseTestHelpers.mjs'
 import { checkPerturbationShaderParity, checkCustomShaderParity } from './shaderParityChecks.mjs'
 
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
@@ -725,9 +726,10 @@ async function run() {
     await checkMandelbrotReuse()
     await checkReferenceBoundaryAndFinalReadback()
     await checkPerturbationShaderParity(device)
-    await checkCustomDeepZoom(device)
+    // 転送量とビット単位の一致は、共通カーネルを使わない従来の計算の契約。共通カーネルは rebased-deep-zoom で検査する。
+    await withoutRebase(() => checkCustomDeepZoom(device))
     await checkDeepScratchReuse(device)
-    await checkDeepOrbitReadback(device)
+    await withoutRebase(() => checkDeepOrbitReadback(device))
     await checkCustomShaderParity(device)
     await checkOrbitTrapCapture(device)
     await device.queue.onSubmittedWorkDone()

@@ -10,7 +10,7 @@ import { CONVERGED_FLAG } from './sharedCalculations.mjs'
 export const DEFAULT_BITMAP_BACKGROUND_COLOR = '#002580'
 const DEFAULT_BITMAP_BACKGROUND_RGB = [0, 37, 128]
 
-function hexColorToRgb(hex, fallback = DEFAULT_BITMAP_BACKGROUND_RGB) {
+export function hexColorToRgb(hex, fallback = DEFAULT_BITMAP_BACKGROUND_RGB) {
   const color = String(hex ?? '').trim()
   const match = /^#?([0-9a-fA-F]{6})$/.exec(color)
   if (!match) return fallback

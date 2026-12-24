@@ -5,6 +5,7 @@ import { compileIterationFunction } from './customFunctionParser.mjs'
 import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
+import { renderRebasedOrbits } from './rebasedOrbitGpu.mjs'
 import { bitmapTrapVisit, calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { orbitPeriodLimit, periodSharingRadius, renderOrbitPeriod, REPEATS, SHORT_ORBIT_PERIOD } from './orbitPeriod.mjs'
 import { createOrbitTrapSupersampler } from './palette.js'
@@ -298,6 +299,11 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const ref = deep.references[0]
   const period = task.periodRotation != null
   const fullReference = ref?.result[0] === 2 && ref.orbit.length === task.maxIter + 1
+  // 一本の参照で描ける式は、点を読み戻さずに GPU で集計する。
+  if (allowCompact && ref && task.requiredPrecision <= MAX_DELTA_BITS && !stopped()) {
+    const result = await renderRebasedOrbits(device, deep, task, stopped, onProgress)
+    if (result || stopped()) return result
+  }
   // 深い画角でも固定の旧しきい値より、周期・配色が変わらないと確認した幅を優先する。
   // 実際の差分が旧しきい値をわずかに超えただけで、全画面の軌道を再送しない。
   const periodRadius = allowCompact && period && fullReference &&

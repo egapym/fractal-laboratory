@@ -8,6 +8,7 @@ import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { ORBIT_PERIOD_CPU_PIXEL, renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { periodRefinementReasons, renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
 import { encodeSettings } from '../settingsState.mjs'
+import { withoutRebase } from './rebaseTestHelpers.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 const result = document.getElementById('result')
@@ -19,7 +20,10 @@ const common = {
   fractalType: 'custom', z0Real: 0, z0Imag: 0,
 }
 
-async function checkDeepZoom(device, name) {
+// 同じ標本の直接計算は、共通カーネルと従来の計算の照合で共用する。
+const directSamples = new Map()
+
+async function checkDeepZoom(device, name, fallback = false) {
   const spec = renderCases[name]
   const ship = name === 'deep-burning-ship'
   const [w, h] = spec.viewportSize ?? (ship ? [1024, 640] : [1012, 636])
@@ -37,11 +41,12 @@ async function checkDeepZoom(device, name) {
         prefixSteps = Math.max(prefixSteps, data[13])
       return writeBuffer.call(this, buffer, offset, data, ...rest)
     }
-    gpu = await renderCustomDeepGpu(device, task, stopped)
+    const render = () => renderCustomDeepGpu(device, task, stopped)
+    gpu = await (fallback ? withoutRebase(render) : render())
   } finally {
     if (edge) device.queue.writeBuffer = writeBuffer
   }
-  if (edge && prefixSteps < 600) throw new Error(name + ': did not resume the checked GPU kernel')
+  if (edge && fallback && prefixSteps < 600) throw new Error(name + ': did not resume the checked GPU kernel')
   if (gpu?.customCpuFallback || gpu?.values?.length !== w * h || gpu.values.includes(0))
     throw new Error(name + ': missing GPU frame or pixels')
 
@@ -53,23 +58,43 @@ async function checkDeepZoom(device, name) {
     }
   }
   for (let i = 0; i < w * h; i += spec.viewportSize ? 79 : 349) points.push(i)
-  const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
   const cpu = new MandelbrotCustom({ shouldStop: stopped })
-  const expected = cpu.renderDeepSamples({ ...task, w: points.length, h: 1 }, i =>
-    deep.direct(points[i] % w, Math.floor(points[i] / w)))
+  // shift は横方向のずれで、単位は 1/1000 画素。
+  function direct(shift) {
+    const offset = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) * BigInt(shift) / BigInt(1000 * w)
+    const move = ([x, y]) => [new FxP(x.bigInt + offset, x.scale), y]
+    const deep = new CustomDeepZoom({ ...task, directOnly: true,
+      frameTopLeft: move(task.frameTopLeft), frameBottomRight: move(task.frameBottomRight) }, stopped)
+    return cpu.renderDeepSamples({ ...task, w: points.length, h: 1 }, i =>
+      deep.direct(points[i] % w, Math.floor(points[i] / w)))
+  }
+  const expected = directSamples.get(name) ?? direct(0)
+  directSamples.set(name, expected)
+  // 9 桁の固定小数点で計算できる倍率と従来の計算は、直接計算と一致する。共通カーネルは単精度の差分なので、
+  // 境界に接する画素では丸めが結果に届く。画面を 1/1000 画素ずらした変化より小さいことを確かめる。
+  const exact = fallback || task.requiredPrecision <= 54
+  const jitter = exact ? null : direct(1)
   let inside = 0
   let maxSmoothDelta = 0
+  let changed = 0
+  let allowed = 0
   for (const [i, pixel] of points.entries()) {
     if (expected.values[i] === 2) inside++
     const delta = Math.abs(expected.smooth[i] - gpu.smooth[pixel])
     maxSmoothDelta = Math.max(delta, maxSmoothDelta)
-    if (expected.values[i] !== gpu.values[pixel] || expected.signs[i] !== gpu.signs[pixel] || !(delta <= 1)) {
+    const same = expected.values[i] === gpu.values[pixel] && expected.signs[i] === gpu.signs[pixel] && delta <= 1
+    if (!same) changed++
+    if (jitter && (expected.values[i] !== jitter.values[i] || expected.signs[i] !== jitter.signs[i] ||
+      Math.abs(expected.smooth[i] - jitter.smooth[i]) > 1)) allowed++
+    if (exact && !same) {
       throw new Error(`${name} at (${pixel % w}, ${Math.floor(pixel / w)}): CPU/GPU iterations ` +
         `${expected.values[i]}/${gpu.values[pixel]}, signs ${expected.signs[i]}/${gpu.signs[pixel]}, Smooth Δ${delta}`)
     }
   }
+  if (!exact && changed > allowed) throw new Error(`${name}: ${changed} changed samples, 1/1000 pixel shift changes ${allowed}`)
   if (name === 'deep-fold-inside' && inside < points.length * 0.9) throw new Error('Expected a mostly bounded frame')
-  return { name, w, h, requiredPrecision: task.requiredPrecision, samples: points.length, inside, maxSmoothDelta, prefixSteps }
+  return { name, fallback, w, h, requiredPrecision: task.requiredPrecision, samples: points.length, inside, maxSmoothDelta,
+    changed, allowed, prefixSteps }
 }
 
 // 中心の移動前後を直接計算と比較する。相殺を含む式の正解には整数係数を直接指定する。
@@ -324,12 +349,13 @@ async function check(group, run) {
 try {
   for (const name of views) {
     await check(report.deep, () => checkDeepZoom(device, name))
+    await check(report.deep, () => checkDeepZoom(device, name, true))
   }
   await check(report.deep, () => checkInsideBounds(device))
-  await check(report.deep, () => checkSharedOrbitRadius(device))
+  await check(report.deep, () => withoutRebase(() => checkSharedOrbitRadius(device)))
   if (!adapter.info.isFallbackAdapter && !/swiftshader/i.test(adapter.info.architecture)) {
-    await check(report.deep, () => checkScaledQuadratic(device))
-    await check(report.deep, () => checkExponentBla(device))
+    await check(report.deep, () => withoutRebase(() => checkScaledQuadratic(device)))
+    await check(report.deep, () => withoutRebase(() => checkExponentBla(device)))
   }
   for (const expr of ['sin(z) + c', 'cos(z) + c', 'tan(z)^2 + c', 'exp((z^2*Im(z))) + c']) {
     await check(report.period, () => checkPeriod(device, expr))

@@ -569,6 +569,10 @@ and browser information. Use `--list` to find the opt-in `formula-*` cases for
 the special-function presets.
 
 CPU rendering regressions: `node --test test/cpuRenderingTests.mjs test/customDeepZoomTests.mjs`.
+Rebased deep zoom tables and trap summaries: `node --test test/rebasedPerturbationTests.mjs`.
+Open `test/test.html?suite=rebased-deep-zoom` to compare the shared WebGPU kernel with fixed-point evaluation
+for normal colors, Orbit Period and Orbit Trap; `&case=NAME` selects matching views. Boundary views allow at most the
+change caused by shifting the direct calculation by 1/2000 pixel, plus 1% of the pixels.
 The `gpu-resources` suite compares custom deep zooms against per-sample fixed-point evaluation, including Smooth, supersampling and composited RGBA pixels.
 Initial View domain and Fixed Samples regressions: `node test/buddhabrotSamplingTests.mjs`.
 Open `test/test.html?suite=buddhabrot-adaptive-sampling` to verify on CPU Workers and

@@ -1,0 +1,173 @@
+import { CustomDeepZoom } from '../customDeepZoom.mjs'
+import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
+import { renderDeepOrbits } from '../customOrbitGpu.mjs'
+import { FxP } from '../fxp.mjs'
+import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
+import { WorkerContext } from '../workerContext.mjs'
+
+// 小さい相似形の中心を写す画角。名前、式、初期値、小数部の桁数、中心の整数、倍率の指数、中心の周期の順。
+const views = [
+  ['mandel-15', 'z^2 + c', 0, 167, '30807005024791583738653590703651550221959224780375', '-117911956464491921749814954214718363251025253246136', 32.3, 88],
+  ['mandel-50', 'z^2 + c', 0, 388, '103819401555377995862434912253618576452696974065992611725309332570703982285062433341673666779425833808475233693981990', '-397362507212761168606116072039317070876563331456114771295076701914585837832366502199926490587228906238791887108578766', 99.02, 281],
+  ['cubic-6', 'z^3 + c', 0, 96, '-20745189805129287347946490317', '-77398438022394577986061604465', 10.91, 45],
+  ['cubic-15', 'z^3 + c', 0, 142, '-1459814888440968264563860632279491594980086', '-5446432890834134435029734052873789961934303', 24.86, 101],
+  ['ship-15', '(|Re(z)| - i*|Im(z)|)^2 + c', 0, 174, '20394742478776279580272421283605076387453592635262109', '-29482407263933114141456956926991940315440235470686925', 34.41, 95],
+  ['ship-50', '(|Re(z)| - i*|Im(z)|)^2 + c', 0, 414, '36034390885536897871810168056047628292161767740382710289642216720006782515752189342925583177769595348594212342184673681537665', '-52090904736881126285316922142111352180187324301917465408417581833934507808416288511151428397507856907343764729897430822736185', 106.83, 302],
+  ['tricorn-6', 'conj(z)^2 + c', 0, 104, '13940478739718676247384789214840', '-20684928877557014098069161709953', 13.39, 43],
+  ['cosine-15', 'cos(z) + c', 0, 159, '500205943658828251909375907422880631299962663890', '-972374328960894756799865138887802622069964515173', 29.88, 84],
+  ['tangent-15', 'tan(z)^2 + c', 0, 160, '1190118186729861079129439169230315465849212828319', '503750576240952829435083049287913529185962861003', 30.33, 90],
+  ['sinh2-15', 'sinh(z*z) + c', 0, 194, '-26403134168495332055072248508718794761111750109712162453897', '31396099262986451748243209192214903629169226282636572577865', 40.53, 94],
+  ['boxfold-15', 'boxFold(z^2, 1)^2 + c', 0, 157, '150075654593694822016877516613174408536603988085', '88445185952092597386572540115261032522798613354', 29.37, 84],
+  ['lambda-15', 'c*(z+1/z)', 1, 165, '-25947367442423957972589790362735526674668918801060', '25784552380809572959696039217351567589791255085624', 31.64, 86],
+  ['quartic-50', 'z^4 + 0.3*z^2 + c', 0, 401, '3349289679430743124263211546560030876730334149955576093606310096618021444696948310285694526282088887825148795414530090854', '-3960624379287653356036488638085378212972553818892796261748945711372037295791595010704497944324842517579289086723200628689', 102.95, 264],
+  ['rational-15', 'z*z + 0.5/c', 0, 164, '28121364343137580604798344364488085892406232612314', '-7987980837303923725435940103696735730122381189441', 31.48, 93],
+  ['damping-15', 'z*z + c/(1+abs2(z))', 0, 165, '-5054037580255512210044811167909915814346971334767', '39342930069293261702024106927487304104127696786306', 31.76, 101],
+]
+const w = 32, h = 20
+const stopped = () => false
+const result = document.getElementById('result')
+const assert = (condition, message) => { if (!condition) throw new Error(message) }
+
+function frame([, iterationFunction, z0, bits, re, im, depth, period], options = {}) {
+  const zoom = BigInt(Math.round(10 ** (depth % 1) * 1000)) * 10n ** BigInt(Math.floor(depth))
+  const half = (2000n << BigInt(bits)) / zoom
+  // 中心の点そのものは対称で特別な軌道になるので、少しずらす。
+  const x = BigInt(re) + half * 137n / 1000n, y = BigInt(im) + half * 71n / 1000n
+  const corner = (sign) => [new FxP(x + sign * half, bits), new FxP(y + sign * half * BigInt(h) / BigInt(w), bits)]
+  return { w, h, frameWidth: w, frameHeight: h, xOffset: 0, yOffset: 0, frameTopLeft: corner(-1n), frameBottomRight: corner(1n),
+    precision: bits, requiredPrecision: bits - 48, iterationFunction, fractalType: 'custom', z0: [z0, 0], z0Real: z0, z0Imag: 0,
+    juliaRe: 0, juliaIm: 0, maxIter: Math.max(1000, 20 * period), escapeRadius: 4, smooth: true, supersampling: 0,
+    skipTopLeft: false, readEscapeZ: false, finalOnly: false, ...options }
+}
+
+// 画面を横に shift/10000 画素ずらした、固定小数点の直接計算。
+function shifted(task, shift) {
+  const offset = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) * BigInt(shift) / BigInt(10000 * w)
+  const move = ([x, y]) => [new FxP(x.bigInt + offset, x.scale), y]
+  return { ...task, directOnly: true, frameTopLeft: move(task.frameTopLeft), frameBottomRight: move(task.frameBottomRight) }
+}
+
+// 単精度の差分は、境界に接する画素の結果をわずかに変える。直接計算の画面を 1/2000 画素ずらした変化を超えないことを確かめる。
+function compare(name, expected, jitter, actual, differs) {
+  let changed = 0, allowed = 0
+  const count = w * h
+  for (let i = 0; i < count; i++) {
+    if (differs(expected, actual, i)) changed++
+    if (differs(expected, jitter, i)) allowed++
+  }
+  assert(changed <= allowed + count * 0.01, `${name}: ${changed} changed pixels, 1/2000 pixel shift changes ${allowed}`)
+  return { name, changed, allowed }
+}
+
+const colorDiffers = (a, b, i) =>
+  a.values[i] !== b.values[i] || a.signs[i] !== b.signs[i] || (!!a.smooth && Math.abs(a.smooth[i] - b.smooth[i]) > 1)
+
+async function counted(device, run) {
+  let submissions = 0
+  const submit = device.queue.submit
+  device.queue.submit = function (...args) {
+    submissions++
+    return submit.apply(this, args)
+  }
+  try {
+    return [await run(), submissions]
+  } finally {
+    delete device.queue.submit
+  }
+}
+
+async function checkColors(device, view, options) {
+  const task = frame(view, options), name = view[0] + (options ? ' ' + JSON.stringify(options) : '')
+  const [actual, submissions] = await counted(device, () => renderCustomDeepGpu(device, task, stopped))
+  assert(submissions > 0 && actual && !actual.customCpuFallback && actual.values?.length === w * h, name + ': missing GPU frame')
+  assert(new Set(actual.values).size > 8, name + ': flat image')
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const direct = (shift) => {
+    const moved = shifted(task, shift), deep = new CustomDeepZoom(moved, stopped)
+    return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
+  }
+  return compare(name, direct(0), direct(5), actual, colorDiffers)
+}
+
+async function checkOrbits(device, view, mode) {
+  const task = frame(view, mode), period = mode.periodRotation != null
+  const name = view[0] + ' ' + (period ? 'period' : `${mode.trapSpec.mode} ${mode.trapSpec.shape ?? ''}`)
+  const [actual, submissions] = await counted(device, () => renderDeepOrbits(device, task, stopped))
+  assert(submissions > 0 && actual?.[period ? 'rgba' : 'otData'], name + ': missing GPU frame')
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const expected = await cpu.process(shifted(task, 0)), jitter = await cpu.process(shifted(task, 5))
+  return compare(name, expected, jitter, actual, period
+    ? (a, b, i) => a.orbitPeriods[i] !== b.orbitPeriods[i]
+    : (a, b, i) => !(Math.abs(a.otData[i] - b.otData[i]) <= 1e-3 * Math.max(1, Math.abs(a.otData[i]))))
+}
+
+// 通常 Mandelbrot の専用レンダラーも、深いズームでは同じカーネルで描く。
+async function checkMandelbrot(device, view) {
+  let actual
+  const renderer = new MandelbrotWebGPU({ onGpuUpdate(answer) { if (answer.isFinished) actual = answer } }, new WorkerContext(),
+    (error) => { throw new Error(error) }, { devicePromise: Promise.resolve(device) })
+  const task = { ...frame(view), fractalType: 'mandelbrot', jobToken: 'a', jobId: 'a', paramHash: 'a' }
+  await renderer.process(task)
+  assert(actual?.values && new Set(actual.values).size > 8, view[0] + ': flat Mandelbrot image')
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const direct = (shift) => {
+    const moved = shifted({ ...task, fractalType: 'custom', escapeRadius: Math.sqrt(128) }, shift)
+    const deep = new CustomDeepZoom(moved, stopped)
+    return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
+  }
+  const row = compare('Mandelbrot renderer ' + view[0], direct(0), direct(5), actual, colorDiffers)
+  // 途中で止めた描画は、古い画像を完成として通知しない。
+  actual = null
+  const running = renderer.process({ ...task, jobToken: 'b', jobId: 'b' })
+  renderer.newTask = null
+  await running
+  assert(!actual, 'Stopped Mandelbrot frame returned an image')
+  renderer.mandelbrotPipeline.dispose()
+  return row
+}
+
+const adapter = await navigator.gpu?.requestAdapter()
+if (!adapter) throw new Error('WebGPU unavailable')
+const device = await adapter.requestDevice()
+const errors = []
+device.addEventListener('uncapturederror', (event) => errors.push(event.error.message))
+const only = new URLSearchParams(location.search).get('case')
+const find = (name) => views.find((view) => view[0] === name)
+const rows = []
+async function check(name, run) {
+  if (only && !name.includes(only)) return
+  rows.push(await run())
+  result.textContent = 'Running…\n' + rows.map((row) => JSON.stringify(row)).join('\n')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+try {
+  for (const view of views) await check('colors ' + view[0], () => checkColors(device, view))
+  await check('colors supersampling', () => checkColors(device, find('cubic-15'), { supersampling: 2 }))
+  await check('colors plain', () => checkColors(device, find('ship-15'), { smooth: false }))
+  for (const name of ['cubic-6', 'tricorn-6', 'cosine-15'])
+    await check('period ' + name, () => checkOrbits(device, find(name), { periodRotation: 0, showPeriodLabels: true }))
+  const trap = { size: 0.5, angle: 0.3 }
+  for (const [name, trapSpec] of [
+    ['cubic-15', { ...trap, mode: 'distance_average', shape: 'ring' }],
+    ['cubic-6', { ...trap, mode: 'distance_closest', shape: 'point' }],
+    ['ship-15', { ...trap, mode: 'distance_farthest', shape: 'parabola' }],
+    ['sinh2-15', { ...trap, mode: 'capture_first', shape: 'point', threshold: 0.7 }],
+    ['mandel-15', { mode: 'tia' }],
+  ]) await check('trap ' + name, () => checkOrbits(device, find(name), { trapSpec }))
+  for (const name of ['mandel-15', 'mandel-50']) await check('renderer ' + name, () => checkMandelbrot(device, find(name)))
+  // 参照を替えても進まない画角で、再投入を続けない。
+  await check('retries', async () => {
+    const task = frame(find('cubic-6'), { z0: [4, 0], z0Real: 4 })
+    const [, submissions] = await counted(device, () => renderCustomDeepGpu(device, task, stopped))
+    assert(submissions <= 6, 'Unbounded GPU reference retries: ' + submissions)
+    assert(await renderCustomDeepGpu(device, task, () => true) === null, 'Stopped deep frame returned an image')
+    return { name: 'retries', submissions }
+  })
+  await device.queue.onSubmittedWorkDone()
+  assert(!errors.length, errors.join('\n'))
+  result.textContent = 'PASS: rebased deep zoom kernel (' + adapter.info.architecture + ')\n' + rows.map((row) => JSON.stringify(row)).join('\n')
+} finally {
+  device.destroy()
+}
