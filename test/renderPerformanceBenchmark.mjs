@@ -3,12 +3,13 @@ import { constants } from 'node:fs'
 import { access, copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { cpus, tmpdir } from 'node:os'
+import { cpus, release, tmpdir, totalmem, version } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { renderCases } from './renderPerformanceBrowser.mjs'
+import { bestConditions, compareBest, withBestLedger } from './renderPerformanceBest.mjs'
 
 const exec = promisify(execFile)
 const repo = fileURLToPath(new URL('../', import.meta.url))
@@ -19,6 +20,9 @@ const backends = ['cpu', 'native', 'swift']
 function parseOptions() {
   const { values } = parseArgs({ options: {
     baseline: { type: 'string' },
+    target: { type: 'string' },
+    'best-file': { type: 'string' },
+    'no-record': { type: 'boolean' },
     'baseline-snapshot': { type: 'string' },
     'save-baseline': { type: 'string' },
     backend: { type: 'string', default: 'native' },
@@ -34,10 +38,12 @@ function parseOptions() {
   } })
   if (values.help) {
     console.log(
-      'node test/renderPerformanceBenchmark.mjs [--baseline REV | --baseline-snapshot DIR] [--backend cpu|native|swift|all]\n' +
-      '  [--cases NAME,NAME] [--workload N] [--max-iter N] [--rounds N] [--warmup N] [--timeout SECONDS] [--json] [--list]\n' +
+      'node test/renderPerformanceBenchmark.mjs [--baseline REV | --baseline-snapshot DIR] [--target REV] [--backend cpu|native|swift|all]\n' +
+      '  [--cases NAME,NAME] [--workload N] [--max-iter N] [--rounds N] [--warmup N] [--timeout SECONDS] [--best-file PATH] [--no-record] [--json] [--list]\n' +
       'node test/renderPerformanceBenchmark.mjs --save-baseline DIR\n' +
-      'Defaults: HEAD, native, non-opt-in cases, 7 measured pairs, 2 warmup pairs, 600 seconds per backend.\n' +
+      'Defaults: HEAD → working tree, native, non-opt-in cases, 7 measured pairs, 2 warmup pairs, 600 seconds per backend.\n' +
+      '--target REV: compare an archived commit instead of the working tree (HEAD for the pre-change version).\n' +
+      '--best-file PATH: defaults to local/render-performance-best.json (ignored by Git). --no-record only reads it.\n' +
       '--workload 1–16 (default 1): multiplies pixel count or Buddhabrot samples per render.\n' +
       'Set CHROME_BIN to override Chrome/Chromium discovery.',
     )
@@ -49,6 +55,9 @@ function parseOptions() {
   }
   if ([values.baseline, values['baseline-snapshot'], values['save-baseline']].filter((value) => value !== undefined).length > 1) {
     throw new Error('Choose one of --baseline, --baseline-snapshot, or --save-baseline')
+  }
+  if (values['save-baseline'] !== undefined && values.target !== undefined) {
+    throw new Error('--save-baseline saves the working tree; do not combine it with --target')
   }
   if (values.backend !== 'all' && !backends.includes(values.backend)) throw new Error('Unknown backend: ' + values.backend)
   const cases = values.cases
@@ -66,6 +75,9 @@ function parseOptions() {
   }
   return {
     baseline: values.baseline ?? 'HEAD',
+    target: values.target,
+    bestFile: values['best-file'] === undefined ? join(repo, 'local', 'render-performance-best.json') : resolve(values['best-file']),
+    recordBest: !values['no-record'],
     baselineSnapshot: values['baseline-snapshot'],
     saveBaseline: values['save-baseline'],
     backends: values.backend === 'all' ? backends : [values.backend],
@@ -113,7 +125,21 @@ async function snapshotWorkingTree(destination) {
   }
 }
 
-async function snapshot(directory, options) {
+async function commitRevision(revision) {
+  const head = (await git('rev-parse', '--verify', '--end-of-options', revision + '^{commit}')).trim()
+  return { kind: 'commit', head, dirty: false }
+}
+
+async function archiveRevision(directory, label, revision) {
+  const destination = join(directory, label)
+  const archive = join(directory, label + '.tar')
+  await mkdir(destination)
+  // Git の作業ツリーやインデックスを変更せず、確定版を別ディレクトリに展開する。
+  await git('archive', '--format=tar', '--output=' + archive, revision.head)
+  await exec('tar', ['-xf', archive, '-C', destination])
+}
+
+async function snapshot(directory, options, workingTree) {
   const before = join(directory, 'before')
   const after = join(directory, 'after')
   let baseline
@@ -124,17 +150,16 @@ async function snapshot(directory, options) {
     baseline = { kind: 'snapshot', head: metadata.head, dirty: metadata.dirty }
     await cp(source, before, { recursive: true })
   } else {
-    const head = (await git('rev-parse', '--verify', '--end-of-options', options.baseline + '^{commit}')).trim()
-    baseline = { kind: 'commit', head, dirty: false }
-    await mkdir(before)
-    // Git の作業ツリーやインデックスを変更せず、基準版を別ディレクトリに展開する。
-    const archive = join(directory, 'before.tar')
-    await git('archive', '--format=tar', '--output=' + archive, head)
-    await exec('tar', ['-xf', archive, '-C', before])
+    baseline = await commitRevision(options.baseline)
+    await archiveRevision(directory, 'before', baseline)
   }
-  await snapshotWorkingTree(after)
+  const target = options.target !== undefined
+    ? await commitRevision(options.target)
+    : { kind: workingTree.dirty ? 'working-tree' : 'commit', ...workingTree }
+  if (target.kind === 'commit') await archiveRevision(directory, 'after', target)
+  else await snapshotWorkingTree(after)
   await copyFile(browserModule, join(directory, 'benchmark.mjs'))
-  return baseline
+  return { baseline, target }
 }
 
 async function serve(directory) {
@@ -297,6 +322,7 @@ async function main() {
   if (!options) return
   const head = (await git('rev-parse', 'HEAD')).trim()
   const dirty = Boolean((await git('status', '--porcelain')).trim())
+  const workingTree = { head, dirty }
   if (options.saveBaseline) {
     const destination = resolve(options.saveBaseline)
     await mkdir(destination)
@@ -317,7 +343,7 @@ async function main() {
   process.once('SIGINT', abort)
   let server
   try {
-    const baseline = await snapshot(directory, options)
+    const { baseline, target } = await snapshot(directory, options, workingTree)
     server = await serve(directory)
     const origin = 'http://127.0.0.1:' + server.address().port
     const results = []
@@ -333,27 +359,68 @@ async function main() {
       }
       results.push(measured)
     }
+    interruption.signal.throwIfAborted()
+    const processors = cpus()
+    const machine = {
+      platform: process.platform, arch: process.arch, cpu: processors[0]?.model,
+      logicalCores: processors.length, memoryBytes: totalmem(), osRelease: release(),
+      osVersion: version(), node: process.version,
+    }
+    await withBestLedger(options.bestFile, options.recordBest, ledger => {
+      interruption.signal.throwIfAborted()
+      let changed = false
+      for (const measurement of results) {
+        for (const row of measurement.results) {
+          const conditions = bestConditions(machine, measurement, row, renderCases[row.name], options)
+          row.best = compareBest(ledger, conditions, row, { before: baseline, after: target }, { record: options.recordBest })
+          changed ||= row.best.changed
+        }
+      }
+      return changed
+    }, interruption.signal)
     if (options.json) {
-      const machine = { platform: process.platform, arch: process.arch, cpu: cpus()[0]?.model }
-      console.log(JSON.stringify({ baseline, workingTree: { head, dirty }, options, machine, results }, null, 2))
+      console.log(JSON.stringify({ baseline, target, workingTree, options, machine, results }, null, 2))
     } else {
       const format = (measurement) => measurement
         ? measurement.beforeMs.toFixed(2) + ' → ' + measurement.afterMs.toFixed(2) + ' ms' +
           (measurement.changePercent === null ? '' : ' (' + measurement.changePercent.toFixed(1) + '%)')
         : '—'
-      const baselineLabel = baseline.head.slice(0, 12) + (baseline.kind === 'snapshot' ? ' (snapshot)' : '')
-      console.log('Baseline ' + baselineLabel + ' → working tree at ' + head.slice(0, 12) + (dirty ? ' (modified)' : ''))
+      const short = revision => revision.head.slice(0, 12) +
+        (revision.kind === 'snapshot' ? ' (snapshot)' : revision.kind === 'working-tree' ? ' (working tree)' : '') +
+        (revision.dirty ? ' (modified)' : '')
+      const formatScore = (entry, unit) => entry ? entry.value.toFixed(2) + unit + ' @' + entry.shortHash : '—'
+      const formatDifference = (value, unit) => {
+        const signed = number => (number >= 0 ? '+' : '') + number.toFixed(2)
+        return value.changePercent == null ? '—' : signed(value.difference) + unit + ' (' + signed(value.changePercent) + '%)'
+      }
+      const metricUnits = { wallMs: ' ms', gpuMs: ' ms', samplesPerSecond: '/s' }
+      const metricNames = { wallMs: 'completion', gpuMs: 'compute', samplesPerSecond: 'Samples/s' }
+      const throughput = metric => metric?.before.value != null && metric.after.value != null
+        ? metric.before.value.toFixed(2) + ' → ' + metric.after.value.toFixed(2) : '—'
+      console.log('Baseline ' + short(baseline) + ' → target ' + short(target))
       console.log('Workload ' + options.workload + '×')
+      console.log('Best scores: ' + options.bestFile + (options.recordBest ? '' : ' (read-only)'))
+      console.log('Δ vs previous best (negative ms / positive Samples/s is better); modified trees and snapshots are not recorded.')
       for (const { backend, chrome, adapter, results: rows } of results) {
         console.log(backend + ' · ' + chrome + (adapter ? ' · ' + adapter.vendor + ' ' + adapter.architecture : ''))
-        console.table(rows.map(({ name, settings, wall, gpu }) => ({
+        console.table(rows.map(({ name, settings, wall, gpu, quality, best }) => ({
           case: name,
           maxIter: settings.maxIter,
           resolution: `${settings.width}×${settings.height}`,
           ...(settings.samples ? { samples: settings.samples } : {}),
           completion: format(wall),
           compute: format(gpu),
+          ...(settings.samples ? { 'Samples/s': throughput(best.metrics.samplesPerSecond) } : {}),
+          quality: best.blocked ?? quality.status,
         })))
+        console.table(rows.flatMap(({ name, best }) => Object.entries(best.metrics).map(([metric, score]) => ({
+          case: name,
+          metric: metricNames[metric],
+          'previous best': formatScore(score.previous, metricUnits[metric]),
+          'Δ baseline': formatDifference(score.before, metricUnits[metric]),
+          'Δ target': formatDifference(score.after, metricUnits[metric]),
+          'new best': score.recorded ? formatScore(score.best, metricUnits[metric]) + ' [' + score.recorded + ']' : '—',
+        }))))
       }
     }
   } finally {

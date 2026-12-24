@@ -467,6 +467,61 @@ node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/bef
 the executable is outside the usual Chrome or Chromium installation locations.
 The browser and adapter type are verified before reporting each GPU run.
 
+
+Use `--target REV` to measure the specified committed revision instead of the
+working tree. Both sides are extracted with `git archive` using the current
+benchmark harness; there is no checkout, reset, or change to the index.
+For example, even while the working tree has edits:
+
+```sh
+# Measure the pre-change commit (both sides are HEAD).
+node test/renderPerformanceBenchmark.mjs --target HEAD --backend native --cases mandelbrot-direct,buddhabrot
+# Compare two committed revisions.
+node test/renderPerformanceBenchmark.mjs --baseline 65c64c9 --target HEAD --backend native --cases mandelbrot-direct,buddhabrot
+# Compare the current working tree to HEAD, without updating best scores.
+node test/renderPerformanceBenchmark.mjs --baseline HEAD --backend native --cases mandelbrot-direct,buddhabrot --no-record
+```
+
+Each successful comparison also reports the previous best completion time, GPU
+compute time (when timestamp queries are available), and for Buddhabrot the
+median Samples/s. Lower times and higher throughput are better. The second
+table shows the old best, its 12-character commit hash, each measured median's
+absolute and percentage difference from that old score, and any new best.
+The first comparison for a condition has no previous best. Older timing-only
+JSON reports under `docs/benchmarks` are not imported without output fingerprints.
+Full commit hashes, raw measurements, quality results and both revisions are available with
+`--json`.
+
+Best scores are saved automatically in the Git-ignored
+`local/render-performance-best.json`; use `--best-file PATH` for a separate
+record or `--no-record` to read without updating it. Each case is keyed by
+machine, OS, Node/Chrome version, adapter/backend, timestamp support, exact
+formula/view (including fixed-point integers), workload, resolution, iteration
+limit, seed, other case settings, warmup and measured pair counts. Different
+conditions create separate records rather than overwriting previous ones.
+The best is the fastest observed matched-run median, not a guarantee against
+timing variation; use multiple measured pairs for meaningful records.
+
+Only an actual archived commit can set a best score; a clean working tree is
+measured from its immutable HEAD. Modified working trees and saved snapshots
+can still be timed and compared, but cannot be recorded under a commit hash.
+The committed comparison side can establish or update its own record even
+when the other side is modified. Before updating, the harness requires exact
+matching renderer output fingerprints: RGBA and period labels where returned,
+otherwise the raw iteration/smooth/sign/escape/Orbit Trap channels; for
+Buddhabrot, seeded RGB density, or the ordered projected visits of the deep
+trajectory cases. Fingerprinting is outside the measured time; deep
+trajectory verification uses a separate run of the same seeded samples.
+Output mismatches, unavailable comparisons, changed recorded fingerprints or
+failed runs cannot replace a best score. Timings are still shown for a successful
+run with an output mismatch. In particular, time-dependent CPU Buddhabrot
+chunk boundaries can change Float32 summation by a few ULPs without changing
+the displayed RGBA; those cases are deliberately not recorded. This is a
+conservative equivalence check on renderer output, not a substitute for the
+separate CPU/GPU image and precision regressions. For an intentional change in output, use a new
+`--best-file` rather than replacing past records. Saved snapshots and older
+revisions still need to be compatible with the current harness.
+
 Deep zoom cases are opt-in. They default to a zoom of `1e45` and 256
 iterations unless the case specifies its own view or limit. Check the settings
 in `--json` for the exact workload. The two deep Buddhabrot cases measure

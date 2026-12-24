@@ -638,7 +638,7 @@ function settingsFor(spec, cpu, workload, maxIter) {
 async function createGpu(backend) {
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter) throw new Error('WebGPU adapter unavailable for ' + backend)
-  const { vendor, architecture, isFallbackAdapter } = adapter.info
+  const { vendor, architecture, device: adapterDevice, description, isFallbackAdapter } = adapter.info
   const swift = architecture.toLowerCase().includes('swiftshader')
   if (backend === 'swift' && !swift) throw new Error('Expected SwiftShader, got ' + vendor + ' ' + architecture)
   if (backend === 'native' && (swift || isFallbackAdapter)) {
@@ -646,7 +646,7 @@ async function createGpu(backend) {
   }
   const timestamps = adapter.features.has('timestamp-query')
   const device = await adapter.requestDevice({ requiredFeatures: timestamps ? ['timestamp-query'] : [] })
-  return { adapter: { vendor, architecture, isFallbackAdapter }, device, timestamps }
+  return { adapter: { vendor, architecture, device: adapterDevice, description, isFallbackAdapter }, device, timestamps }
 }
 
 function createTimer(gpu) {
@@ -655,8 +655,8 @@ function createTimer(gpu) {
       device: gpu?.device,
       async measure(render) {
         const start = performance.now()
-        await render()
-        return { wallMs: performance.now() - start, gpuMs: null }
+        const output = await render()
+        return { wallMs: performance.now() - start, gpuMs: null, output }
       },
       close() {},
     }
@@ -698,9 +698,9 @@ function createTimer(gpu) {
     async measure(render, usesGpu) {
       count = 0
       const start = performance.now()
-      await render()
+      const output = await render()
       const wallMs = performance.now() - start
-      if (!usesGpu) return { wallMs, gpuMs: null }
+      if (!usesGpu) return { wallMs, gpuMs: null, output }
       if (count === 0) throw new Error('No WebGPU compute pass was submitted')
 
       // タイムスタンプの読み戻しは測定対象の完了時間に含めない。
@@ -714,7 +714,7 @@ function createTimer(gpu) {
         const values = new BigUint64Array(staging.getMappedRange(0, size))
         let nanoseconds = 0n
         for (let i = 0; i < values.length; i += 2) nanoseconds += values[i + 1] - values[i]
-        return { wallMs, gpuMs: Number(nanoseconds) / 1e6 }
+        return { wallMs, gpuMs: Number(nanoseconds) / 1e6, output }
       } finally {
         staging.unmap()
       }
@@ -736,7 +736,8 @@ async function createBuddhabrot(path, settings, device) {
     return {
       render: () => new Promise((resolve, reject) => {
         const jobId = 'benchmark-' + ++serial
-        let hasDensity = false
+        const chunks = []
+        let completedSamples = 0
         worker.onerror = (event) => reject(new Error(event.message))
         worker.onmessage = ({ data }) => {
           if (data.type === 'error' || (data.type === 'compile' && !data.ok)) {
@@ -744,10 +745,11 @@ async function createBuddhabrot(path, settings, device) {
             return
           }
           if (data.jobId !== jobId) return
-          if (data.type === 'chunk') hasDensity = true
+          if (data.type === 'chunk') chunks.push(data.chunk)
+          if (data.type === 'progress') completedSamples = data.done
           if (data.type === 'done') {
-            if (hasDensity) resolve()
-            else reject(new Error('Buddhabrot worker completed without density'))
+            if (chunks.length && completedSamples === settings.samples) resolve({ chunks })
+            else reject(new Error('Buddhabrot worker completed without the requested density/sample count'))
           }
         }
         worker.postMessage({ ...settings, paletteStops: palette, renderDelay: 0, cmd: 'start', jobId })
@@ -770,6 +772,7 @@ async function createBuddhabrot(path, settings, device) {
       }
       if (processedSamples !== settings.samples) throw new Error('WebGPU did not process the requested sample count')
       if (!renderer.densityR?.length) throw new Error('Buddhabrot did not return a density buffer')
+      return { densityR: renderer.densityR, densityG: renderer.densityG, densityB: renderer.densityB }
     },
     close() {
       if (renderer.dispose) renderer.dispose()
@@ -787,7 +790,7 @@ async function createDeepBuddhabrot(path, settings, device, spec) {
   const value = bigInt => ({ bigInt: String(bigInt), scale })
   const fixedView = { center: (spec.fixedCenter ?? [unit, 0n]).map(value), zoom: value(spec.fixedZoom ?? 10n ** 45n * unit) }
   const prepare = async () => {
-    const trace = createDeepTrajectory({ ...settings, fixedView }, getBuddhabrotProjection(settings.iterationFunction))
+    const trace = createDeepTrajectory({ ...settings, fixedView }, getBuddhabrotProjection(settings.iterationFunction, settings.fractalType))
     const batch = device && await trace.prepareGpu(device, () => false)
     if (device && !batch) throw new Error('Missing WebGPU trajectory batch')
     return [trace, batch]
@@ -799,28 +802,56 @@ async function createDeepBuddhabrot(path, settings, device, spec) {
   }
   const points = new Int32Array(2 * (settings.maxIter + 1))
   const shared = spec.coldTrajectory ? null : await prepare()
-  return {
-    async render() {
-      const [trace, batch] = shared ?? await prepare()
-      try {
-        let hits = 0, accepted = 0
-        for (let start = 0; start < settings.samples;) {
-          const count = Math.min(settings.samples - start, batch?.capacity ?? settings.samples)
-          const project = batch && await batch.compute(count, i => random(start + i))
-          for (let i = 0; i < count; i++) {
-            let length = project?.(points, i)
-            if (length == null) length = trace(points, ...random(start + i))
-            else accepted++
-            hits += length
+  const render = async (verify = false) => {
+    const [trace, batch] = shared ?? await prepare()
+    const chunk = verify ? new Int32Array(65536) : null
+    let used = 0
+    const hashes = []
+    async function flush() {
+      hashes.push(await digest(chunk.subarray(0, used)))
+      used = 0
+    }
+    try {
+      let hits = 0, accepted = 0
+      for (let start = 0; start < settings.samples;) {
+        const count = Math.min(settings.samples - start, batch?.capacity ?? settings.samples)
+        const project = batch && await batch.compute(count, i => random(start + i))
+        for (let i = 0; i < count; i++) {
+          let length = project?.(points, i)
+          if (length == null) length = trace(points, ...random(start + i))
+          else accepted++
+          hits += length
+          if (verify) {
+            if (!Number.isSafeInteger(length) || length < 0 || 2 * length > points.length) {
+              throw new Error('Invalid projected orbit length')
+            }
+            // 標本番号順に訪問数・座標を含める。全軌道を一度に保存せず一定容量に分割する。
+            if (used === chunk.length) await flush()
+            chunk[used++] = length
+            for (let offset = 0; offset < 2 * length;) {
+              if (used === chunk.length) await flush()
+              const take = Math.min(chunk.length - used, 2 * length - offset)
+              chunk.set(points.subarray(offset, offset + take), used)
+              used += take
+              offset += take
+            }
           }
-          start += count
         }
-        if (spec.mixedTrajectories ? hits <= 0 : hits !== (spec.rejected ? 0 : settings.samples * settings.maxIter) || (device && !accepted))
-          throw new Error('Missing projected samples')
-      } finally {
-        if (!shared) batch?.dispose()
+        start += count
       }
-    },
+      if (spec.mixedTrajectories ? hits <= 0 : hits !== (spec.rejected ? 0 : settings.samples * settings.maxIter) || (device && !accepted))
+        throw new Error('Missing projected samples')
+      if (verify) {
+        if (used) await flush()
+        return { orbitFingerprint: await digestText(hashes) }
+      }
+    } finally {
+      if (!shared) batch?.dispose()
+    }
+  }
+  return {
+    render: () => render(),
+    verify: () => render(true),
     close: () => shared?.[1]?.dispose(),
   }
 }
@@ -884,13 +915,14 @@ async function createRenderer(variant, spec, settings, device) {
     const cpu=new Cpu({shouldStop:()=>false}),{OrbitTrapPalette,makeOrbitTrapColorFn}=await import(path('palette.js'))
     const palette=new OrbitTrapPalette('tia','TIA',task.trapSpec,makeOrbitTrapColorFn('tia_triangle'),{inSetColor:task.inSetColor})
     return {usesGpu,async render(){
-      if(usesGpu){const result=await module.renderTiaWebGPU(device,task);if(result.rgba.length!==width*height*4||!result.tiaDiagnostics.gpuColored)throw Error('TIA GPU not used');return}
+      if(usesGpu){const result=await module.renderTiaWebGPU(device,task);if(result.rgba.length!==width*height*4||!result.tiaDiagnostics.gpuColored)throw Error('TIA GPU not used');return result}
       const rgba=new Uint8ClampedArray(width*height*4)
       for(let y=0;y<height;y+=16)for(let x=0;x<width;x+=16){
         const w=Math.min(16,width-x),h=Math.min(16,height-y),r=await cpu.process({...task,w,h,xOffset:x,yOffset:y}),tile=new Uint8ClampedArray(w*h*4)
         palette.renderPixels(tile,null,r.values,r.smooth,r.signs,null,false,r.zreal,r.zimag,r.otData)
         for(let j=0;j<h;j++)rgba.set(tile.subarray(j*w*4,(j+1)*w*4),4*((y+j)*width+x))
       }
+      return { rgba }
     },close(){}}
   }
   if (spec.deep && spec.route !== 'mandelbrot') {
@@ -924,6 +956,7 @@ async function createRenderer(variant, spec, settings, device) {
           : await cpu.process(spec.directOnly ? { ...frame, directOnly: true } : frame)
         const channel = spec.route === 'period' ? 'orbitPeriods' : spec.route === 'trap' ? 'otData' : 'values'
         if (result?.[channel]?.length !== width * height) throw new Error('Missing deep render channel: ' + channel)
+        return result
       },
       close() {},
     }
@@ -948,13 +981,14 @@ async function createRenderer(variant, spec, settings, device) {
         if (result?.rgba?.length !== width * height * 4 || result.orbitPeriods?.length !== expectedPeriods) {
           throw new Error('Orbit Period did not return the requested frame')
         }
+        return result
       },
       close() {},
     }
   }
   if (!device) {
     const ctx = { shouldStop: () => false }
-    const renderer = settings.fractalType === 'custom'
+    const renderer = settings.fractalType.includes('custom')
       ? new (await import(path('mandelbrotCustom.mjs'))).MandelbrotCustom(ctx)
       : new (await import(path('mandelbrotFloat.mjs'))).MandelbrotFloat(ctx)
     return {
@@ -963,6 +997,7 @@ async function createRenderer(variant, spec, settings, device) {
         if (result?.values?.length !== width * height || (task.trapSpec && !result.otData)) {
           throw new Error('CPU renderer did not return the requested frame')
         }
+        return result
       },
       close() {},
     }
@@ -974,9 +1009,11 @@ async function createRenderer(variant, spec, settings, device) {
     const renderer = new OrbitTrapWebGPU(null, options)
     return {
       async render() {
-        if ((await renderer.render(task)).rgba?.length !== width * height * 4) {
+        const result = await renderer.render(task)
+        if (result.rgba?.length !== width * height * 4) {
           throw new Error('Orbit Trap did not return the requested frame')
         }
+        return result
       },
       close() {
         renderer._destroyOutputResources()
@@ -1002,6 +1039,7 @@ async function createRenderer(variant, spec, settings, device) {
         if (result?.error || result?.values?.length !== width * height) {
           throw new Error(result?.error ?? 'Mandelbrot did not return the requested WebGPU frame')
         }
+        return result
       },
       close: () => renderer.mandelbrotPipeline.dispose(),
     }
@@ -1016,9 +1054,62 @@ async function createRenderer(variant, spec, settings, device) {
       if (result?.error || result?.values?.length !== width * height || !renderer.pipeline.pipeline) {
         throw new Error(result?.error ?? 'Custom renderer did not return the requested WebGPU frame')
       }
+      return result
     },
     close: () => renderer.pipeline.dispose(),
   }
+}
+
+// 計時外で最終RGBAまたは配色に必要な出力を比較する。許容誤差で画質の退行を隠さない。
+// 中間データの表現が変わっても色が同じ場合はあり得るが、厳密一致を確認できなければ記録対象外。
+async function digest(data) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+const digestText = value => digest(new TextEncoder().encode(JSON.stringify(value)))
+
+function workerDensity(chunks, { width, height }) {
+  const channels = ['r', 'g', 'b']
+  const density = channels.map(() => new Float32Array(width * height))
+  for (const chunk of chunks) {
+    const { x, y, w, h, indices } = chunk
+    if (![x, y, w, h].every(Number.isSafeInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 ||
+        x + w > width || y + h > height) throw new Error('Invalid density chunk bounds')
+    if (indices?.some(i => !Number.isSafeInteger(i) || i < 0 || i >= w * h ||
+        y * width + x + i >= width * height)) throw new Error('Invalid sparse density index')
+    for (const [c, key] of channels.entries()) {
+      const data = chunk[key]
+      if (!data || data.length !== (indices?.length || w * h)) throw new Error('Invalid density chunk')
+      if (indices?.length) {
+        for (let i = 0; i < indices.length; i++) density[c][y * width + x + indices[i]] += data[i]
+      } else {
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+          density[c][(y + j) * width + x + i] += data[j * w + i]
+        }
+      }
+    }
+  }
+  return { densityR: density[0], densityG: density[1], densityB: density[2] }
+}
+
+async function outputFingerprint(output, settings) {
+  if (!output) return null
+  if (output.orbitFingerprint) return output.orbitFingerprint
+  if (output.chunks) output = workerDensity(output.chunks, settings)
+  const size = settings.width * settings.height
+  if (settings.samples && !['densityR', 'densityG', 'densityB'].every(key => output[key]?.length === size)) return null
+  const keys = output.rgba
+    ? ['rgba', 'orbitPeriods']
+    : ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'orbitPeriods', 'densityR', 'densityG', 'densityB']
+  const channels = []
+  for (const key of keys) {
+    const data = output[key]
+    if (data == null) continue
+    if (!ArrayBuffer.isView(data) || data.length !== (key === 'rgba' ? size * 4 : size)) return null
+    channels.push([key, data.constructor.name, data.length, await digest(data)])
+  }
+  if (!channels.length) return null
+  return digestText(channels)
 }
 
 async function compareCase(name, config, timer) {
@@ -1045,18 +1136,43 @@ async function compareCase(name, config, timer) {
     }
     let first
     const samples = []
+    const qualityPairs = []
     const startWithAfter = Object.keys(renderCases).indexOf(name) % 2
     for (let trial = 0; trial < config.warmup + config.rounds; trial++) {
       const pair = {}
+      const quality = {}
       const firstIndex = (trial + startWithAfter) % 2
       for (const index of [firstIndex, 1 - firstIndex]) {
         const renderer = renderers[index]
-        pair[index === 0 ? 'before' : 'after'] = await timer.measure(renderer.render, renderer.usesGpu ?? true)
+        const variant = index === 0 ? 'before' : 'after'
+        const { output, ...timing } = await timer.measure(renderer.render, renderer.usesGpu ?? true)
+        pair[variant] = timing
+        if (!renderer.verify) quality[variant] = await outputFingerprint(output, settings)
       }
       if (trial === 0) first = pair
       if (trial >= config.warmup) samples.push(pair)
+      if (Object.keys(quality).length) qualityPairs.push(quality)
     }
-    return { name, settings, first, samples }
+    // 深部Buddhabrotは軌道列の記録で距離計算の計時を変えないよう、同じ固定乱数列で検証だけを追加実行。
+    if (renderers.every(renderer => renderer.verify)) {
+      const quality = {}
+      for (let i = 0; i < renderers.length; i++) {
+        const renderer = renderers[i]
+        const { output } = await timer.measure(renderer.verify, renderer.usesGpu ?? true)
+        quality[i === 0 ? 'before' : 'after'] = await outputFingerprint(output, settings)
+      }
+      qualityPairs.push(quality)
+    }
+    const missing = !qualityPairs.length || qualityPairs.some(pair => !pair.before || !pair.after)
+    const mismatch = settings.beforeIterationFunction !== undefined || qualityPairs.some(pair => pair.before !== pair.after)
+    const status = missing ? 'unverified' : mismatch ? 'mismatch' : 'match'
+    const quality = {
+      status,
+      compared: qualityPairs.length,
+      fingerprint: status === 'match' ? await digestText(qualityPairs.map(pair => pair.before)) : null,
+      ...(status === 'match' ? {} : { pairs: qualityPairs }),
+    }
+    return { name, settings, first, samples, quality }
   } catch (error) {
     throw new Error(name + ': ' + error.message, { cause: error })
   } finally {

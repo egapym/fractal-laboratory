@@ -24,6 +24,7 @@ const suites = [
   'paletteEditorTests.mjs',
   'randomIterationFunctionGeneratorTests.mjs',
   'rebasedPerturbationTests.mjs',
+  'renderPerformanceBestTests.mjs',
   'settingsStateTests.mjs',
   'siteLocalizationTests.mjs',
 ]
