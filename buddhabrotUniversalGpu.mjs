@@ -1060,7 +1060,10 @@ export function prepareUniversalJob(opts,randoms,{rawVisits=true,parallelZeta=tr
   }
   const historyUsed=program.used.some(x=>x==='AT'||x==='DELAY'),historyRing=historyUsed&&!program.historyFull
   const historySlots=historyUsed?(historyRing?Math.min(maxIter+1,program.historyDelay+1):maxIter+1):0
-  return {opts,precision,constants,samples:randoms.map(sample),sample,program,julia,convergence:!!parsed.seed,projection,variant,rawVisits,historySlots,historyRing,projectionTable}
+  const extent=opts.samplingRadius?math.abs(math.literal(opts.samplingRadius))+2n:null
+  const inputMagnitude=[math.abs(source[0])+(extent??half),math.abs(source[1])+(extent??vertical),...cFixed.map(math.abs),...initial.map(math.abs)].reduce((a,b)=>a>b?a:b,0n)
+  const inputLimbs=Math.ceil(inputMagnitude.toString(2).length/16)
+  return {opts,precision,constants,samples:randoms.map(sample),sample,program,julia,convergence:!!parsed.seed,projection,variant,rawVisits,historySlots,historyRing,projectionTable,inputLimbs}
 }
 
 function packB(target,offset,value,limbs) {
@@ -1098,6 +1101,186 @@ function releaseBuffer(device,buffer){
   while(pool.bytes>POOL_BYTES){const old=pool.buffers.shift();pool.bytes-=old.size;old.destroy()}
 }
 
+// 共有読み取り専用定数の桁と、標本毎の可変整数アリーナの桁を独立にする。
+// 固定点Pは変更しない。作業桁の不足は既存のstatus=2で同じ標本を広いアリーナへ再投入する。
+function compactStorageShader(code){
+  if(!code.includes('index*STRIDE')||!code.includes('let n=data[a];header(dst,n,data[a+1u]);'))throw Error('Compact storage shader layout mismatch')
+  return code.replace('index*STRIDE','index*(data[23]>>1u)')
+    .replaceAll('(data[15]+4u*lane)*STRIDE','(data[15]+4u*lane)*(data[23]>>1u)')
+    .replaceAll('inputOffset+STRIDE','inputOffset+(data[23]>>1u)')
+    .replaceAll('inputOffset+2u*STRIDE','inputOffset+2u*(data[23]>>1u)')
+    .replaceAll('inputOffset+3u*STRIDE','inputOffset+3u*(data[23]>>1u)')
+    .replaceAll('data[23]!=0u','(data[23]&1u)!=0u')
+    .replace('let n=data[a];header(dst,n,data[a+1u]);','let n=data[a];if(n>L){fail(2u);header(dst,0u,0u);return;}header(dst,n,data[a+1u]);')
+    .replace('let n=max(alen(a),alen(b));var carry=0u;','let n=max(alen(a),alen(b));if(n>L){fail(2u);return r;}var carry=0u;')
+    .replace('let r=allocB();var borrow=0u;header(r,alen(a),0u);','let r=allocB();if(alen(a)>L){fail(2u);return r;}var borrow=0u;header(r,alen(a),0u);')
+    .replace('if(w>=alen(a)){return r;}header(r,alen(a)-w,signB(a));','if(w>=alen(a)){return r;}if(alen(a)-w>L){fail(2u);return r;}header(r,alen(a)-w,signB(a));')
+    .replace('header(product,n,signB(a)^negative);','if(n>L){fail(2u);sp=mark;return out;}header(product,n,signB(a)^negative);')
+}
+const COMPACT_STORAGE_OPS=new Set('CONST ITERCONST SCALE COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 BOXFOLD QUAD JLT JLE JEQ JITER JMP JVALID RET FLOORABS DIVSMALL FAIL'.split(' '))
+function compactWorkingLimbs(job){
+  if(job.compactWorking!==undefined)return job.compactWorking
+  const {program}=job
+  if(job.precision<256||!job.projection.identity||!job.projectionTable||job.historySlots||job.convergence||program.usesIndex||program.used.some(n=>!COMPACT_STORAGE_OPS.has(n)))return job.compactWorking=0
+  const cap=Math.max(16,2*job.inputLimbs+8)
+  if(cap*2>preferredLimbs(job))return job.compactWorking=0
+  const fits=v=>Math.ceil((v<0n?-v:v).toString(2).length/16)<=cap
+  for(let i=0;i<program.words.length;i+=5){
+    const op=program.words[i],a=program.words[i+2]
+    if(op===OP.CONST&&!fits(job.constants[a]))return job.compactWorking=0
+    if(op===OP.ITERCONST&&!job.constants.slice(a,a+2*job.opts.maxIter).every(fits))return job.compactWorking=0
+  }
+  return job.compactWorking=cap
+}
+
+// 固定点Pが384以上で、生整数が符号付き192bit未満なら積の切下げ値は厳密に0または-1。
+// 有界な純粋演算をu32レジスタだけで処理する。範囲外はstatus=2で多倍長VMに再投入。
+const SMALL_OPS=new Set('CONST ITERCONST SCALE COPY TUPLE REAL IMAG NEG ADD SUB MUL SQUARE CONJ FOLD ABS2 DIVSMALL RET JLT JLE JEQ JITER JMP'.split(' '))
+function compileSmallJob(job){
+  if(job.smallProgram!==undefined)return job.smallProgram
+  const {program}=job
+  if(job.precision<384||!job.projection.identity||!job.projectionTable||job.historySlots||job.convergence||program.usesIndex||program.memoCount||job.inputLimbs>12||job.constants[24]<=(1n<<193n)||job.constants[4]<=(1n<<193n)||program.used.some(n=>!SMALL_OPS.has(n))||program.words.length>40*5)return job.smallProgram=null
+  const words=program.words,code=[];let emitted=0,maxPath=0,paths=0
+  const fits=value=>Math.ceil((value<0n?-value:value).toString(2).length/16)<=12
+  for(let i=0;i<words.length;i+=5){
+    const [op,,a,b,flags]=words.slice(i,i+5)
+    if(op===OP.CONST&&!fits(job.constants[a]))return job.smallProgram=null
+    if(op===OP.ITERCONST&&!job.constants.slice(a,a+2*job.opts.maxIter).every(fits))return job.smallProgram=null
+    if(op===OP.SCALE){const n=flags&2?job.opts.maxIter:1;for(let k=0;k<n;k++){const shift=job.constants[b+2*k+1];if(shift<=-32n||shift>=32n)return job.smallProgram=null}}
+  }
+  function path(pc,regs,count,depth){
+    while(pc<words.length/5){
+      if(++emitted>56||++count>20||depth>4)throw Error('small path limit')
+      const [opcode,dst,a,b,flags]=words.slice(pc*5,pc*5+5),name=opcodeNames[opcode]
+      const get=r=>{const v=regs.get(r);if(!v)throw Error('small undefined value');return v}
+      if(name==='RET'){paths++;maxPath=Math.max(count,maxPath);code.push('return '+get(a)+';');return}
+      if(name==='JMP'){if(flags<=pc)throw Error('small loop');pc=flags;continue}
+      if(['JLT','JLE','JEQ','JITER'].includes(name)){
+        if(flags<=pc)throw Error('small loop')
+        const test=name==='JITER'?`data[ca(${a}u+iteration)]!=0u`:`icmp(${get(a)}.x,${get(b)}.x)${name==='JLT'?'<':name==='JLE'?'<=':'=='}0`
+        code.push('if('+test+'){');path(flags,new Map(regs),count,depth+1);code.push('}else{');path(pc+1,new Map(regs),count,depth+1);code.push('}');return
+      }
+      let expr
+      if(name==='CONST')expr=`scalar(load(ca(${a}u)))`
+      else if(name==='ITERCONST')expr=`C(load(ca(${a}u+2u*iteration)),load(ca(${a}u+2u*iteration+1u)))`
+      else if(name==='SCALE')expr=`cscale(${get(a)},${b}u+select(0u,2u*iteration,${(flags&2)!==0}))`
+      else if(name==='COPY')expr=get(a)
+      else if(name==='TUPLE')expr=`C(${get(a)}.x,${get(b)}.x)`
+      else if(name==='REAL'||name==='IMAG')expr=`scalar(${get(a)}.${name==='REAL'?'x':'y'})`
+      else if(name==='NEG')expr=`cneg(${get(a)})`
+      else if(name==='ADD'||name==='SUB'||name==='MUL')expr=`c${name.toLowerCase()}(${get(a)},${get(b)})`
+      else if(name==='SQUARE')expr=`cmul(${get(a)},${get(a)})`
+      else if(name==='CONJ')expr=`C(${get(a)}.x,ineg(${get(a)}.y))`
+      else if(name==='FOLD')expr=`C(iabs(${get(a)}.x),iabs(${get(a)}.y))`
+      else if(name==='ABS2')expr='scalar(izero())'
+      else if(name==='DIVSMALL')expr=`cdivSmall(${get(a)},${b}u,${(flags&2)!==0})`
+      else throw Error('small op')
+      const id='v'+emitted;code.push('let '+id+'='+expr+';if(fault!=0u){return scalar(izero());}');regs.set(dst,id);pc++
+    }
+    throw Error('small no return')
+  }
+  try{path(program.step,new Map([[0,'z0'],[1,'c0']]),0,0)}catch{return job.smallProgram=null}
+  if(paths>8)return job.smallProgram=null
+  return job.smallProgram={source:'fn calc(z0:C,c0:C)->C{'+code.join('\n')+'\nreturn scalar(izero());}',paths,emitted,maxPath}
+}
+const SMALL_MEM_WORDS=14
+function smallShader(compiled,iterations,workgroupSize){
+  return /* wgsl */`
+@group(0) @binding(0) var<storage,read> prog:array<u32>;
+@group(0) @binding(1) var<storage,read> data:array<u32>;
+@group(0) @binding(2) var<storage,read_write> mem:array<u32>;
+@group(0) @binding(3) var<storage,read_write> outputData:array<u32>;
+@group(0) @binding(4) var<storage,read_write> state:array<u32>;
+@group(0) @binding(5) var<storage,read_write> completed:array<atomic<u32>>;
+struct I { w:array<u32,6>, sign:u32 }
+struct C { x:I, y:I }
+var<private> fault:u32;var<private> iteration:u32;var<private> lane:u32;var<private> s:u32;var<private> base:u32;var<private> stride:u32;
+fn izero()->I{var r:I;return r;}
+fn scalar(a:I)->C{return C(a,izero());}
+fn ca(index:u32)->u32{return ${HEADER}u+index*(data[23]>>1u);}
+fn iz(a:I)->bool{return (a.w[0]|a.w[1]|a.w[2]|a.w[3]|a.w[4]|a.w[5])==0u;}
+fn norm(a:I)->I{var r=a;if(iz(r)){r.sign=0u;}return r;}
+fn ineg(a:I)->I{var r=a;if(!iz(r)){r.sign^=1u;}return r;}
+fn iabs(a:I)->I{var r=a;r.sign=0u;return r;}
+fn load(a:u32)->I{
+  var r:I;let n=data[a];if(n>12u){fault=2u;return r;}r.sign=data[a+1u];
+  for(var j=0u;j<n;j++){r.w[j/2u]|=data[a+2u+j]<<(16u*(j%2u));}return norm(r);
+}
+fn icmpAbs(a:I,b:I)->i32{for(var j=6u;j>0u;j--){let x=a.w[j-1u];let y=b.w[j-1u];if(x!=y){return select(-1,1,x>y);}}return 0;}
+fn icmp(a:I,b:I)->i32{if(a.sign!=b.sign){return select(1,-1,a.sign!=0u);}return icmpAbs(a,b)*select(1,-1,a.sign!=0u);}
+fn cmpData(a:I,index:u32)->i32{let offset=ca(index);if(data[offset]>12u){return select(-1,1,data[offset+1u]!=0u);}return icmp(a,load(offset));}
+fn iaddAbs(a:I,b:I,sign:u32)->I{var carry=0u;let t0=a.w[0]+b.w[0];let u0=t0+carry;carry=u32(t0<a.w[0]||u0<t0);let t1=a.w[1]+b.w[1];let u1=t1+carry;carry=u32(t1<a.w[1]||u1<t1);let t2=a.w[2]+b.w[2];let u2=t2+carry;carry=u32(t2<a.w[2]||u2<t2);let t3=a.w[3]+b.w[3];let u3=t3+carry;carry=u32(t3<a.w[3]||u3<t3);let t4=a.w[4]+b.w[4];let u4=t4+carry;carry=u32(t4<a.w[4]||u4<t4);let t5=a.w[5]+b.w[5];let u5=t5+carry;carry=u32(t5<a.w[5]||u5<t5);if(carry!=0u){fault=2u;}return norm(I(array<u32,6>(u0,u1,u2,u3,u4,u5),sign));}
+fn isubAbs(a:I,b:I,sign:u32)->I{var borrow=0u;let t0=a.w[0]-b.w[0];let u0=t0-borrow;borrow=u32(a.w[0]<b.w[0]||t0<borrow);let t1=a.w[1]-b.w[1];let u1=t1-borrow;borrow=u32(a.w[1]<b.w[1]||t1<borrow);let t2=a.w[2]-b.w[2];let u2=t2-borrow;borrow=u32(a.w[2]<b.w[2]||t2<borrow);let t3=a.w[3]-b.w[3];let u3=t3-borrow;borrow=u32(a.w[3]<b.w[3]||t3<borrow);let t4=a.w[4]-b.w[4];let u4=t4-borrow;borrow=u32(a.w[4]<b.w[4]||t4<borrow);let t5=a.w[5]-b.w[5];let u5=t5-borrow;borrow=u32(a.w[5]<b.w[5]||t5<borrow);return norm(I(array<u32,6>(u0,u1,u2,u3,u4,u5),sign));}
+fn iadd(a:I,b:I)->I{if(iz(a)){return b;}if(iz(b)){return a;}if(a.sign==b.sign){return iaddAbs(a,b,a.sign);}if(icmpAbs(a,b)>=0){return isubAbs(a,b,a.sign);}return isubAbs(b,a,b.sign);}
+fn isub(a:I,b:I)->I{return iadd(a,ineg(b));}
+fn imulF(a:I,b:I)->I{var r:I;if(a.sign!=b.sign&&!iz(a)&&!iz(b)){r.w[0]=1u;r.sign=1u;}return r;}
+fn cadd(a:C,b:C)->C{return C(iadd(a.x,b.x),iadd(a.y,b.y));}
+fn csub(a:C,b:C)->C{return C(isub(a.x,b.x),isub(a.y,b.y));}
+fn cneg(a:C)->C{return C(ineg(a.x),ineg(a.y));}
+fn cmul(a:C,b:C)->C{return C(isub(imulF(a.x,b.x),imulF(a.y,b.y)),iadd(imulF(a.x,b.y),imulF(a.y,b.x)));}
+fn idivSmall(a:I,d:u32)->I{if(d==0u){fault=2u;return izero();}var rem=0u;let x5=a.w[5];let h5=(rem<<16u)|(x5>>16u);let q5=h5/d;rem=h5-q5*d;let l5=(rem<<16u)|(x5&65535u);let t5=l5/d;rem=l5-t5*d;let v5=(q5<<16u)|t5;let x4=a.w[4];let h4=(rem<<16u)|(x4>>16u);let q4=h4/d;rem=h4-q4*d;let l4=(rem<<16u)|(x4&65535u);let t4=l4/d;rem=l4-t4*d;let v4=(q4<<16u)|t4;let x3=a.w[3];let h3=(rem<<16u)|(x3>>16u);let q3=h3/d;rem=h3-q3*d;let l3=(rem<<16u)|(x3&65535u);let t3=l3/d;rem=l3-t3*d;let v3=(q3<<16u)|t3;let x2=a.w[2];let h2=(rem<<16u)|(x2>>16u);let q2=h2/d;rem=h2-q2*d;let l2=(rem<<16u)|(x2&65535u);let t2=l2/d;rem=l2-t2*d;let v2=(q2<<16u)|t2;let x1=a.w[1];let h1=(rem<<16u)|(x1>>16u);let q1=h1/d;rem=h1-q1*d;let l1=(rem<<16u)|(x1&65535u);let t1=l1/d;rem=l1-t1*d;let v1=(q1<<16u)|t1;let x0=a.w[0];let h0=(rem<<16u)|(x0>>16u);let q0=h0/d;rem=h0-q0*d;let l0=(rem<<16u)|(x0&65535u);let t0=l0/d;rem=l0-t0*d;let v0=(q0<<16u)|t0;return norm(I(array<u32,6>(v0,v1,v2,v3,v4,v5),a.sign));}
+fn cdivSmall(a:C,d:u32,negative:bool)->C{let r=C(idivSmall(a.x,d),idivSmall(a.y,d));if(negative){return cneg(r);}return r;}
+fn low(a:u32)->u32{var result=0u;let n=data[a];if(n>0u){result=data[a+2u];}if(n>1u){result|=data[a+3u]<<16u;}return result;}
+fn iscale(a:I,factor:u32,negative:u32,shift:i32)->I{
+  if(factor==0u||iz(a)){return izero();}if(factor==1u&&shift==0){return selectSmallSign(a,negative);}
+  if(shift<= -32||shift>=32){fault=2u;return izero();}var carry=0u;
+let lo0=(a.w[0]&65535u)*factor+carry;let hi0=(a.w[0]>>16u)*factor+(lo0>>16u);let p0=(lo0&65535u)|(hi0<<16u);carry=hi0>>16u;
+let lo1=(a.w[1]&65535u)*factor+carry;let hi1=(a.w[1]>>16u)*factor+(lo1>>16u);let p1=(lo1&65535u)|(hi1<<16u);carry=hi1>>16u;
+let lo2=(a.w[2]&65535u)*factor+carry;let hi2=(a.w[2]>>16u)*factor+(lo2>>16u);let p2=(lo2&65535u)|(hi2<<16u);carry=hi2>>16u;
+let lo3=(a.w[3]&65535u)*factor+carry;let hi3=(a.w[3]>>16u)*factor+(lo3>>16u);let p3=(lo3&65535u)|(hi3<<16u);carry=hi3>>16u;
+let lo4=(a.w[4]&65535u)*factor+carry;let hi4=(a.w[4]>>16u)*factor+(lo4>>16u);let p4=(lo4&65535u)|(hi4<<16u);carry=hi4>>16u;
+let lo5=(a.w[5]&65535u)*factor+carry;let hi5=(a.w[5]>>16u)*factor+(lo5>>16u);let p5=(lo5&65535u)|(hi5<<16u);carry=hi5>>16u;
+  let p6=carry;let sign=a.sign^negative;
+  if(shift==0){if(p6!=0u){fault=2u;return izero();}return norm(I(array<u32,6>(p0,p1,p2,p3,p4,p5),sign));}
+  if(shift>0){let t=u32(shift);if((p6>>t)!=0u){fault=2u;return izero();}
+    let r=I(array<u32,6>((p0>>t)|(p1<<(32u-t)),(p1>>t)|(p2<<(32u-t)),(p2>>t)|(p3<<(32u-t)),(p3>>t)|(p4<<(32u-t)),(p4>>t)|(p5<<(32u-t)),(p5>>t)|(p6<<(32u-t))),sign);
+    if(sign!=0u&&(p0&((1u<<t)-1u))!=0u){var one:I;one.w[0]=1u;return iaddAbs(r,one,1u);}return norm(r);
+  }
+  let t=u32(-shift);if(p6!=0u||(p5>>(32u-t))!=0u){fault=2u;return izero();}
+  return norm(I(array<u32,6>(p0<<t,(p1<<t)|(p0>>(32u-t)),(p2<<t)|(p1>>(32u-t)),(p3<<t)|(p2>>(32u-t)),(p4<<t)|(p3>>(32u-t)),(p5<<t)|(p4>>(32u-t))),sign));
+}
+fn selectSmallSign(a:I,negative:u32)->I{if(negative!=0u){return ineg(a);}return a;}
+fn cscale(a:C,index:u32)->C{let f=ca(index);let e=ca(index+1u);let shift=i32(low(e))*select(1,-1,data[e+1u]!=0u);return C(iscale(a.x,low(f),data[f+1u],shift),iscale(a.y,low(f),data[f+1u],shift));}
+${compiled.source}
+fn boundary(a:I,offset:u32,k:u32,descending:bool)->bool{let order=cmpData(a,offset+k-1u);return select(order>=0,order<=0,descending);}
+fn pixel(a:I,offset:u32,length:u32,descending:bool,previous:i32)->i32{
+  var lo=0u;var hi=length;
+  if(previous>=0&&u32(previous)<length){let p=u32(previous);if(p>0u&&!boundary(a,offset,p,descending)){
+    hi=p;if(p==1u||boundary(a,offset,p-1u,descending)){return i32(p-1u);}hi=p-1u;
+  }else{lo=p;if(p+1u>=length||!boundary(a,offset,p+1u,descending)){return previous;}lo=p+1u;if(lo+1u>=length||!boundary(a,offset,lo+1u,descending)){return i32(lo);}lo++;}}
+  while(lo+1u<hi){let mid=(lo+hi)/2u;if(boundary(a,offset,mid,descending)){lo=mid;}else{hi=mid;}}return i32(lo);
+}
+fn project(z:C,previous:vec2i)->vec2i{var x=-1;var y=-1;
+  if(cmpData(z.x,13u)>=0&&cmpData(z.x,14u)<=0){x=pixel(z.x,data[20],data[2],false,previous.x);}
+  if(cmpData(z.y,15u)>=0&&cmpData(z.y,16u)<=0){y=pixel(z.y,data[20]+data[2]-1u,data[3],true,previous.y);}return vec2i(x,y);
+}
+fn pointWords()->u32{return select(2u,2u+2u*stride,data[17]!=0u);}
+fn storeOut(k:u32,a:I){var n=12u;while(n>0u&&((a.w[(n-1u)/2u]>>(16u*((n-1u)%2u)))&65535u)==0u){n--;}
+  outputData[k]=n;outputData[k+1u]=a.sign;for(var j=0u;j<n;j++){outputData[k+2u+j]=(a.w[j/2u]>>(16u*(j%2u)))&65535u;}}
+fn visit(z:C){let n=outputData[base+2u];let k=base+4u+n*pointWords();var previous=vec2i(-1,-1);
+  if(n>0u){let prev=k-pointWords();previous=vec2i(bitcast<i32>(outputData[prev]),bitcast<i32>(outputData[prev+1u]));}
+  let v=project(z,previous);outputData[k]=bitcast<u32>(v.x);outputData[k+1u]=bitcast<u32>(v.y);
+  if(data[17]!=0u){storeOut(k+2u,z.x);storeOut(k+2u+stride,z.y);}outputData[base+2u]=n+1u;
+}
+fn saveI(a:I,offset:u32){for(var j=0u;j<6u;j++){mem[(offset+j)*data[14]+lane]=a.w[j];}mem[(offset+6u)*data[14]+lane]=a.sign;}
+fn loadI(offset:u32)->I{var r:I;for(var j=0u;j<6u;j++){r.w[j]=mem[(offset+j)*data[14]+lane];}r.sign=mem[(offset+6u)*data[14]+lane];return r;}
+fn finish(){state[s]=4u;state[s+2u]=iteration;atomicAdd(&completed[0],1u);outputData[base]=fault;outputData[base+1u]=u32(fault==0u&&data[4]!=0u);outputData[base+3u]=0u;}
+@compute @workgroup_size(${workgroupSize})
+fn main(@builtin(global_invocation_id) id:vec3u){lane=id.x;if(lane>=data[14]){return;}
+  stride=data[22u]+2u;s=lane*${STATE_WORDS}u;base=lane*(4u+(data[1]+1u)*pointWords());
+  if(state[s]==4u){return;}fault=0u;iteration=state[s+2u];
+  let inputOffset=ca(data[15]+4u*lane);let step=data[23]>>1u;let c=C(load(inputOffset),load(inputOffset+step));var z:C;
+  if(state[s]==0u){z=C(load(inputOffset+2u*step),load(inputOffset+3u*step));if(fault!=0u){finish();return;}if(data[5]!=0u){visit(z);}state[s]=1u;}
+  else{z=C(loadI(0u),loadI(7u));}
+  if(fault!=0u){finish();return;}
+  for(var k=0u;k<${iterations}u;k++){
+    if(iteration>=data[1]){finish();return;}
+    z=calc(z,c);if(fault!=0u){finish();return;}visit(z);if(fault!=0u){finish();return;}iteration++;
+  }
+  saveI(z.x,0u);saveI(z.y,7u);state[s+2u]=iteration;
+}`
+}
+
 const MAX_PIPELINES=48
 async function getDynamicStages(device,job,limbs,execution={}){
   const {precision,program}=job,workgroupSize=execution.workgroupSize??32
@@ -1117,19 +1300,23 @@ async function getDynamicStages(device,job,limbs,execution={}){
     }
     const layout=dynamicLayouts.get(device)
     const bindLayout=layout.bindLayout
-    const compiled=await Promise.all(dynamicGroups(program,fuseControl).map(async ([name,ops])=>{
+    const small=execution.smallConfiguration?compileSmallJob(job):null
+    const smallIterations=Math.max(1,Math.min(256,execution.smallIterations??64))
+    const groups=small?[['SMALL',[]]]:dynamicGroups(program,fuseControl)
+    const compiled=await Promise.all(groups.map(async ([name,ops])=>{
       ops=ops.slice().sort()
       const steps=['BASIC','CONTROL_BASIC'].includes(name)?workBudget:1
       const runtimePrecision=execution.runtimePrecision!==false&&!['ZSUM_TERMS','ZSUM_REDUCE','ZTAIL'].includes(name)
-      const stageKey=['stage',runtimePrecision?'runtime':precision,runtimePrecision?'runtime':limbs,name,...ops,steps,execution.divisionDigits??8,execution.tailChunk??4,workgroupSize,Number(interleaved)].join(':')
+      const stageKey=['stage',runtimePrecision?'runtime':precision,runtimePrecision?'runtime':limbs,name,...ops,steps,execution.divisionDigits??8,execution.tailChunk??4,workgroupSize,Number(interleaved),...(execution.compactConfiguration?['compact-storage']:[]),...(small?[smallIterations,small.source]:[])].join(':')
       let future=cache.get(stageKey)
       execution.onPipeline?.({name,reused:!!future})
       if(future)cache.delete(stageKey)
       else{
         future=(async()=>{
-          const shader=device.createShaderModule({code:dynamicShader(precision,limbs,name,ops,steps,execution.divisionDigits??8,execution.tailChunk??4,workgroupSize,interleaved,runtimePrecision),label:'Universal resumable GPU '+name})
+          const source=small?smallShader(small,smallIterations,workgroupSize):dynamicShader(precision,limbs,name,ops,steps,execution.divisionDigits??8,execution.tailChunk??4,workgroupSize,interleaved,runtimePrecision)
+          const shader=device.createShaderModule({code:!small&&execution.compactConfiguration?compactStorageShader(source):source,label:'Universal resumable GPU '+name})
           const info=await shader.getCompilationInfo()
-          if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+          if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.lineNum+':'+m.linePos+': '+m.message).join('\n'))
           return device.createComputePipelineAsync({layout:layout.layout,compute:{module:shader,entryPoint:'main'}})
         })()
       }
@@ -1145,18 +1332,21 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
   const workgroupSize=execution.workgroupSize??32
   const dynamic=split==='dynamic',reserved=dynamic?RESUME_SLOTS:0,workers=dynamic&&program.used.includes('ZSUM')?(execution.zetaWorkers??16):0
   const stride=limbs+2,pointStride=job.rawVisits?2+2*stride:2,outputStride=4+(opts.maxIter+1)*pointStride
-  const configuration=new Uint32Array(HEADER+(constants.length+indices.length*4)*stride)
+  const compactConfiguration=dynamic&&execution.compactStorage===true&&compactWorkingLimbs(job)>0&&limbs<preferredLimbs(job)
+  const smallConfiguration=compactConfiguration&&execution.smallRegisters===true&&!!compileSmallJob(job)
+  const dataLimbs=compactConfiguration?preferredLimbs(job):limbs,dataStride=dataLimbs+2
+  const configuration=new Uint32Array(HEADER+(constants.length+indices.length*4)*dataStride)
   configuration.set([program.registers,opts.maxIter,opts.width,opts.height,Number(opts.mode==='antibuddha'),Number(julia),Number(convergence),
-    program.step,program.seed,program.residual,program.tolerance,program.binding,workers,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing),job.projectionTable,precision,limbs,Number(program.usesIndex)])
+    program.step,program.seed,program.residual,program.tolerance,program.binding,workers,Number(projection.identity),indices.length,constants.length,reserved,Number(job.rawVisits),job.historySlots,Number(job.historyRing),job.projectionTable,precision,limbs,Number(program.usesIndex)+(compactConfiguration?dataStride*2:0)])
   // 同じ画角の画素境界と式定数を各バッチでBigIntから再パックしない。
   let packed=packedConstants.get(constants)
-  if(!packed||packed.limbs!==limbs){
-    const words=new Uint32Array(constants.length*stride)
-    constants.forEach((v,i)=>packB(words,i*stride,v,limbs))
-    packed={limbs,words};packedConstants.set(constants,packed)
+  if(!packed||packed.limbs!==dataLimbs){
+    const words=new Uint32Array(constants.length*dataStride)
+    constants.forEach((v,i)=>packB(words,i*dataStride,v,dataLimbs))
+    packed={limbs:dataLimbs,words};packedConstants.set(constants,packed)
   }
   configuration.set(packed.words,HEADER)
-  indices.forEach((index,i)=>samples[index].forEach((v,j)=>packB(configuration,HEADER+(constants.length+i*4+j)*stride,v,limbs)))
+  indices.forEach((index,i)=>samples[index].forEach((v,j)=>packB(configuration,HEADER+(constants.length+i*4+j)*dataStride,v,dataLimbs)))
   let cache=pipelines.get(device)
   if(!cache)pipelines.set(device,cache=new Map())
   const key=[precision,limbs,...program.used].join(':')
@@ -1164,14 +1354,14 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
     if(!cache.has(key)){
       const shader=device.createShaderModule({code,label:'Universal fixed-point GPU prototype'})
       const info=await shader.getCompilationInfo()
-      if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+      if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.lineNum+':'+m.linePos+': '+m.message).join('\n'))
       cache.set(key,device.createComputePipelineAsync({layout,compute:{module:shader,entryPoint:'main'}}))
     }
     return cache.get(key)
   }
   let pipeline,commands,stages,bindLayout,commandStride
   if(dynamic){
-    ;({bindLayout,stages}=await getDynamicStages(device,job,limbs,execution))
+    ;({bindLayout,stages}=await getDynamicStages(device,job,limbs,{...execution,compactConfiguration,smallConfiguration}))
   }else if(split){
     if(convergence)throw Error('Split prototype: convergence scheduling not implemented')
     commands=splitCommands(program,opts)
@@ -1185,7 +1375,7 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
       // 分割試作のレイアウトはジョブごとに構成するため、pipelineはジョブ内で共有する。
       const shader=device.createShaderModule({code:splitShader(precision,limbs,name),label:'Universal GPU stage '+name})
       const info=await shader.getCompilationInfo()
-      if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.message).join('\n'))
+      if(info.messages.some(m=>m.type==='error'))throw Error(info.messages.map(m=>m.lineNum+':'+m.linePos+': '+m.message).join('\n'))
       stages.set(name,await device.createComputePipelineAsync({layout,compute:{module:shader,entryPoint:'main'}}))
     }
     commandStride=Math.max(16,device.limits.minUniformBufferOffsetAlignment)
@@ -1205,7 +1395,7 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
   try {
     const upload=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST
     const p=allocate(program.words.byteLength,upload),d=allocate(configuration.byteLength,upload)
-    const m=allocate(indices.length*((program.registers+job.historySlots)*2+SCRATCH_SLOTS+reserved+workers*ZETA_WORK_SLOTS)*stride*4,GPUBufferUsage.STORAGE,true)
+    const m=allocate(indices.length*(smallConfiguration?SMALL_MEM_WORDS:((program.registers+job.historySlots)*2+SCRATCH_SLOTS+reserved+workers*ZETA_WORK_SLOTS)*stride)*4,GPUBufferUsage.STORAGE,true)
     const out=allocate(indices.length*outputStride*4,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC,true)
     const read=allocate(out.size,GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ)
     device.queue.writeBuffer(p,0,program.words);device.queue.writeBuffer(d,0,configuration)
@@ -1291,14 +1481,14 @@ async function runBatch(device,job,indices,limbs,split,execution={}) {
 
 // 一標本全履歴がアドレス可能な場合は、標本を連続したメモリーページに分割する。
 // バッファ上限を超えることとlimb不足を区別し、桁不足だけを容量を増やして再投入する。
-export function universalPageCapacity(device,job,limbs,split,requested=8,maxPageBytes=Infinity,zetaWorkers=16){
+export function universalPageCapacity(device,job,limbs,split,requested=8,maxPageBytes=Infinity,zetaWorkers=16,dataLimbs=limbs,small=false){
   const stride=limbs+2,cap=Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize,0x80000000*4,maxPageBytes)
-  const constantBytes=(HEADER+job.constants.length*stride)*4,pointWords=job.rawVisits?2+2*stride:2
+  const dataStride=dataLimbs+2,constantBytes=(HEADER+job.constants.length*dataStride)*4,pointWords=job.rawVisits?2+2*stride:2
   const workers=split==='dynamic'&&job.program.used.includes('ZSUM')?zetaWorkers:0
-  const memoryBytes=((job.program.registers+job.historySlots)*2+SCRATCH_SLOTS+(split==='dynamic'?RESUME_SLOTS:0)+workers*ZETA_WORK_SLOTS)*stride*4
+  const memoryBytes=small?SMALL_MEM_WORDS*4:((job.program.registers+job.historySlots)*2+SCRATCH_SLOTS+(split==='dynamic'?RESUME_SLOTS:0)+workers*ZETA_WORK_SLOTS)*stride*4
   const outputBytes=(4+(job.opts.maxIter+1)*pointWords)*4
   const capacity=Math.max(0,Math.min(requested,device.limits.maxComputeWorkgroupsPerDimension*8,workers?Math.floor(device.limits.maxComputeWorkgroupsPerDimension*32/workers):Infinity,
-    Math.floor((cap-constantBytes)/(4*stride*4)),Math.floor(cap/memoryBytes),Math.floor(cap/outputBytes),Math.floor(cap/(STATE_WORDS*4))))
+    Math.floor((cap-constantBytes)/(4*dataStride*4)),Math.floor(cap/memoryBytes),Math.floor(cap/outputBytes),Math.floor(cap/(STATE_WORDS*4))))
   return {capacity,memoryBytes,outputBytes,constantBytes,cap}
 }
 
@@ -1314,12 +1504,13 @@ export async function executeUniversalJob(device,job,{initialLimbs,maxRetries=In
   for(const v of [execution.stepsPerDispatch??32,execution.divisionDigits??8,execution.chunkSweeps??16,execution.zetaWorkers??16,execution.tailChunk??4,execution.workgroupSize??32,batchSize]){
     if(!Number.isSafeInteger(v)||v<1||v>65536)throw new RangeError('Invalid GPU scheduling budget')
   }
-  let limbs=Math.max(2,initialLimbs??preferredLimbs(job))
+  const compact=split==='dynamic'&&execution.compactStorage===true?compactWorkingLimbs(job):0
+  let limbs=Math.max(2,initialLimbs??(compact||preferredLimbs(job)))
   const standardLimbs=Math.ceil((3*job.precision+128)/16)
   let pending=job.samples.map((_,i)=>i),results=Array(pending.length),attempts=0,rounds=[],unresolved=[],pages=[]
   for(let r=0;r<=maxRetries&&pending.length;r++,limbs=initialLimbs===undefined&&limbs<standardLimbs?standardLimbs:limbs*2){
     const next=[];let at=0
-    const page=universalPageCapacity(device,job,limbs,split,batchSize,execution.maxPageBytes,execution.zetaWorkers)
+    const page=universalPageCapacity(device,job,limbs,split,batchSize,execution.maxPageBytes,execution.zetaWorkers,compact&&limbs<preferredLimbs(job)?preferredLimbs(job):limbs,!!(compact&&limbs<preferredLimbs(job)&&execution.smallRegisters&&compileSmallJob(job)))
     if(page.capacity<1){
       unresolved.push(...pending.map(index=>({index,status:5})));pending=[];break
     }
@@ -1340,10 +1531,34 @@ export async function executeUniversalJob(device,job,{initialLimbs,maxRetries=In
 
 function serviceOptions(job){
   const heavy=job.historySlots>0||job.program.used.some(n=>['ZSUM','ZTAIL','EXP','LOG','LOG10','SQRT','ATANSQRT','SIN','COS','TAN','SINH','COSH','TANH','POWER','MULDIV','DIVINT','ABS','ARG'].includes(n))
-  return {split:'dynamic',batchSize:heavy?32:512,chunkSweeps:4,targetSliceMs:heavy?12:16,
+  const compact=!heavy&&job.opts.maxIter>=64&&compactWorkingLimbs(job)>0&&(!Number.isFinite(job.opts.samples)||job.opts.continuous||job.opts.samples*job.opts.maxIter>=500000)
+  return {split:'dynamic',batchSize:heavy?32:compact?2048:512,compactStorage:compact,smallRegisters:compact&&!!compileSmallJob(job),chunkSweeps:4,targetSliceMs:heavy?12:16,
     fuseControl:heavy||job.opts.continuous||!Number.isFinite(job.opts.samples)||job.opts.samples*job.opts.maxIter>100000,
     interleaved:!heavy,workgroupSize:heavy?8:32,maxPageBytes:48*1024**2}
 }
+// 実用経路は従来カーネルを先に温め、別桁配置の初回コンパイルがCPU補正の停止につながらないようにする。
+function initialWorkingLimbs(job,execution){return execution.compactStorage?compactWorkingLimbs(job)||preferredLimbs(job):preferredLimbs(job)}
+function readyExecution(device,job,execution){
+  if(!execution.compactStorage)return execution
+  if(job.compactReadyDevice!==device)return {...execution,compactStorage:false,smallRegisters:false,batchSize:512}
+  return {...execution,smallRegisters:execution.smallRegisters&&job.smallReady===true}
+}
+async function warmExecution(device,job,execution){
+  const base=readyExecution(device,job,execution);const limbs=initialWorkingLimbs(job,base)
+  await getDynamicStages(device,job,limbs,{...base,compactConfiguration:!!base.compactStorage,smallConfiguration:!!base.smallRegisters})
+  if(!execution.compactStorage||job.compactReadyDevice===device)return
+  if(job.compactWarmDevice!==device){
+    job.compactWarmDevice=device
+    job.compactWarm=getDynamicStages(device,job,initialWorkingLimbs(job,execution),{...execution,compactConfiguration:true,smallConfiguration:!!execution.smallRegisters})
+      .then(()=>{job.compactReadyDevice=device;job.smallReady=!!execution.smallRegisters},async()=>{
+        if(!execution.smallRegisters)return
+        await getDynamicStages(device,job,initialWorkingLimbs(job,execution),{...execution,compactConfiguration:true,smallConfiguration:false})
+        job.compactReadyDevice=device;job.smallReady=false
+      }).catch(()=>{})
+  }
+  let timer;await Promise.race([job.compactWarm,new Promise(resolve=>{timer=setTimeout(resolve,20)})]).finally(()=>clearTimeout(timer))
+}
+
 // 64個以上の重い超越関数を逐次評価することが静的に判明するフォームは、高精度の実用経路から外す。
 /* 動的な上限や少数のフォームを一律除外しない。CPU契約・検証用の汎用VMはそのまま。 */
 function expensiveLiteralLoop(parsed){
@@ -1374,8 +1589,8 @@ export function practicalUniversalAdmission(device,job){
   const parsed=getParsedIteration(job.opts.iterationFunction||'z^2+c')
   if(/complex(?:Factorial|Zeta)/.test(JSON.stringify(parsed)))return {eligible:false,reason:'special-function'}
   if(job.precision>=384&&expensiveLiteralLoop(parsed))return {eligible:false,reason:'expensive-literal-loop'}
-  const limbs=preferredLimbs(job),execution=serviceOptions(job)
-  const page=universalPageCapacity(device,job,limbs,'dynamic',execution.batchSize,execution.maxPageBytes)
+  const execution=serviceOptions(job),limbs=initialWorkingLimbs(job,execution)
+  const page=universalPageCapacity(device,job,limbs,'dynamic',execution.batchSize,execution.maxPageBytes,16,execution.compactStorage?preferredLimbs(job):limbs,execution.smallRegisters)
   const historyBytes=job.historySlots*2*(limbs+2)*4
   if(historyBytes>1024**2)return {eligible:false,reason:'history-memory',historyBytes}
   if(page.capacity<16)return {eligible:false,reason:'page-capacity',capacity:page.capacity}
@@ -1387,11 +1602,11 @@ function localUniversalExecutor(device,job,execution,stopped){
   execution={...execution,chunkSweeps:job.precision<=2048?16:8,maxChunkSweeps:32}
   let active=null,closed=false
   return {
-    async warm(){if(closed||stopped())return {ready:false};await getDynamicStages(device,job,preferredLimbs(job),execution);return {ready:!closed&&!stopped()}},
+    async warm(){if(closed||stopped())return {ready:false};await warmExecution(device,job,execution);return {ready:!closed&&!stopped()}},
     compute(coordinates,allowWait){
       if(closed||stopped()||active)return Promise.resolve({results:[]})
       const run={cancelled:false};active=run
-      const result=executeUniversalJob(device,{...job,samples:coordinates.map(job.sample)},{...execution,cancelled:()=>closed||run.cancelled||stopped()})
+      const result=executeUniversalJob(device,{...job,samples:coordinates.map(job.sample)},{...readyExecution(device,job,execution),cancelled:()=>closed||run.cancelled||stopped()})
         .finally(()=>{if(active===run)active=null})
       result.admission=Promise.resolve(!!allowWait)
       return result
@@ -1407,12 +1622,12 @@ export function prepareExperimentalUniversalGpu(device,opts,primary,stopped,conn
   const job=prepareUniversalJob(opts,[],{rawVisits:false})
   if(automatic&&!practicalUniversalAdmission(device,job).eligible)return primary
   const execution=serviceOptions(job),requested=execution.batchSize
-  const limbs=preferredLimbs(job)
-  const cap=universalPageCapacity(device,job,limbs,'dynamic',requested,48*1024**2).capacity
+  const limbs=initialWorkingLimbs(job,execution)
+  const cap=universalPageCapacity(device,job,limbs,'dynamic',requested,48*1024**2,16,execution.compactStorage?preferredLimbs(job):limbs,execution.smallRegisters).capacity
   if(cap<1)return primary
   // 共有キューの直列待ちを避ける価値がある密な基本命令の仕事だけ、既にあるWorkerのGPUDeviceで並行補正。
   // 固定倍率/式名でなく、実測CPU一ページ費用と未確定率を用いる。疎/重い仕事は共有の適応補正を維持。
-  const useLocal=automatic&&(localAutomatic??(cpuFallbackRatio>=0.5&&remainingCpuMs>=1500&&cap>=128&&cpuMsPerSample*cap>=40&&job.program.used.every(n=>SIMPLE_OPS.has(n))))
+  const useLocal=automatic&&(localAutomatic??(!execution.compactStorage&&cpuFallbackRatio>=0.5&&remainingCpuMs>=1500&&cap>=128&&cpuMsPerSample*cap>=40&&job.program.used.every(n=>SIMPLE_OPS.has(n))))
   const capacity=automatic?(primary?.capacity??cap):Math.min(primary?.capacity??cap,cap)
   const trialPoints=new Int32Array(2*(opts.maxIter+1))
   let disposed=false,unavailable=false,remote,connected=false,slowBatches=0
@@ -1642,7 +1857,8 @@ async function runService(){
       if(first.client.closed||first.cancelled)continue
       const group=first.client.group,requests=[first]
       let size=first.coordinates.length
-      const pageLimit=first.client.group.job?serviceOptions(first.client.group.job).batchSize:512
+      const options=first.client.group.job?serviceOptions(first.client.group.job):null
+      const pageLimit=options&&(!options.compactStorage||first.client.group.job.compactReadyDevice)?options.batchSize:512
       const maxGroup=Math.max(size,Math.min(pageLimit,Math.floor(48*1024**2/(8*(first.opts.maxIter+1)))))
       for(let i=0;i<serviceQueue.length;){
         const req=serviceQueue[i]
@@ -1655,7 +1871,7 @@ async function runService(){
         const device=await getServiceDevice()
         const job=group.job??(group.job=prepareUniversalJob(first.opts,[],{rawVisits:false}))
         const prepared={...job,samples:requests.flatMap(req=>req.coordinates.map(job.sample))}
-        const result=await executeUniversalJob(device,prepared,{...serviceOptions(job),reuseBuffers:true,cancelled:()=>requests.every(r=>r.client.closed||r.cancelled)})
+        const result=await executeUniversalJob(device,prepared,{...readyExecution(device,job,serviceOptions(job)),reuseBuffers:true,cancelled:()=>requests.every(r=>r.client.closed||r.cancelled)})
         let offset=0
         for(const req of requests){
           const results=result.results.slice(offset,offset+req.coordinates.length)
@@ -1690,7 +1906,7 @@ export function serveUniversalPort(port,jobId){
         const job=group.job??(group.job=prepareUniversalJob(data.opts,[],{rawVisits:false}))
         const admission=practicalUniversalAdmission(device,job)
         if(!admission.eligible)return false
-        await getDynamicStages(device,job,preferredLimbs(job),serviceOptions(job))
+        await warmExecution(device,job,serviceOptions(job))
         return true
       })()
       group.warm.then(ready=>{if(!client.closed)port.postMessage({id:data.id,ready})},

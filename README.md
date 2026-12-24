@@ -438,7 +438,7 @@ GPU preview and universal GPU suites default to core regressions. Use
 `?suite=buddhabrot-gpu-preview&case=all` for all deep orbit models and
 `?suite=buddhabrot-universal-gpu&case=all` for all fixed-point oracle cases,
 including experimental special functions and histories. The index also links the
-separate admission, scheduling, product Worker and exact deep-zoom input checks.
+separate admission, scheduling, product Worker, compact integer capacity/overflow, and exact deep-zoom input checks (the latter checks both center and zoom).
 Run these detailed checks when changing the corresponding renderer. Benchmarks,
 legacy whole-preset parity and diagnostics are explicitly selected, not part of
 normal Node validation.

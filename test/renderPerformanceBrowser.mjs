@@ -4,17 +4,17 @@ const QUERY_CAPACITY = 2048
 
 // UI の倍率は入力文字列のまま保持する。Infinity は JSON で null になり、
 // 既定倍率に置き換わっても完了してしまうため、直列化前と Worker の実値で検証する。
-function benchmarkZoomFraction(value) {
+function benchmarkZoomFraction(value, signed = false) {
   if ((typeof value !== 'string' && typeof value !== 'number') ||
       (typeof value === 'number' && !Number.isFinite(value))) throw new RangeError('Invalid benchmark zoom')
   const text = String(value).trim()
-  const match = /^\+?(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(text)
+  const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(text)
   if (!match) throw new RangeError('Invalid benchmark zoom: ' + text)
-  const fraction = match[2] ?? match[3] ?? ''
-  const mantissa = BigInt((match[1] ?? '0') + fraction)
-  const exponent = Number(match[4] ?? 0) - fraction.length
+  const fraction = match[3] ?? match[4] ?? ''
+  const mantissa = BigInt((match[2] ?? '0') + fraction) * (match[1] === '-' ? -1n : 1n)
+  const exponent = Number(match[5] ?? 0) - fraction.length
   // 検査用の整数構築が無制限にならないようにする。製品側の倍率制限ではない。
-  if (mantissa <= 0n || !Number.isSafeInteger(exponent) || Math.abs(exponent) > 100000) {
+  if ((!signed && mantissa <= 0n) || !Number.isSafeInteger(exponent) || Math.abs(exponent) > 100000) {
     throw new RangeError('Invalid benchmark zoom: ' + text)
   }
   return { text, numerator: mantissa * 10n ** BigInt(Math.max(0, exponent)), denominator: 10n ** BigInt(Math.max(0, -exponent)) }
@@ -36,6 +36,27 @@ export function assertBenchmarkFixedZoom(fixed, requested) {
   const tolerance = numerator % denominator === 0n ? 0n : denominator
   if (actual <= 0n || error < -tolerance || error > tolerance) throw new Error('Worker fixed zoom differs from requested zoom ' + text)
   return text
+}
+
+// 画角の中心も倍率と同様に実Workerの固定点整数で照合する。UIのYは内部の虚部と符号が逆。
+export function assertBenchmarkFixedCenter(fixedCenter, requestedX, requestedY) {
+  if (!Array.isArray(fixedCenter) || fixedCenter.length !== 2) throw new RangeError('Missing Worker fixed center')
+  for (const [i, requested] of [requestedX, requestedY].entries()) {
+    const { numerator, denominator } = benchmarkZoomFraction(requested, true)
+    const { bigInt, scale } = fixedCenter[i] ?? {}
+    if (!Number.isSafeInteger(scale) || scale < 0 || scale > 100000 || bigInt == null) throw new RangeError('Invalid Worker fixed center')
+    const expected = (i ? -numerator : numerator) << BigInt(scale)
+    const actual = BigInt(bigInt) * denominator
+    if (actual - expected > denominator || expected - actual > denominator) throw new Error('Worker fixed center differs from requested center ' + requested)
+  }
+}
+
+// Permalinkの既存整数を直接比較する。スケールが違っても同じ有理数であることを確認する。
+export function assertBenchmarkFixedView(actual, expected) {
+  for (const [a,b] of [[actual?.zoom,expected?.zoom],...[0,1].map(i => [actual?.center?.[i],expected?.center?.[i]])]) {
+    if (!Number.isSafeInteger(a?.scale) || !Number.isSafeInteger(b?.scale) || a.scale < 0 || b.scale < 0 || a.scale > 100000 || b.scale > 100000 || a.bigInt == null || b.bigInt == null) throw new Error('Missing Worker fixed view')
+    if ((BigInt(a.bigInt) << BigInt(b.scale)) !== (BigInt(b.bigInt) << BigInt(a.scale))) throw new Error('Worker fixed view differs from permalink')
+  }
 }
 
 // 1174×936 のビューで Canvas Scale 50% にしたとき、UI が生成する原寸タスク。
