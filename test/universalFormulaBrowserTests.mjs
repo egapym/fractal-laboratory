@@ -1,0 +1,168 @@
+import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
+import { CustomDeepZoom } from '../customDeepZoom.mjs'
+import { renderDeepOrbits } from '../customOrbitGpu.mjs'
+import { deltaProgram } from '../customPerturbation.mjs'
+import { FxP } from '../fxp.mjs'
+import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { pairedFloatFunctions, pairedStep, splitPair } from '../pairedFloatWgsl.mjs'
+import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
+import { fixedFormula } from '../customFixedFormula.mjs'
+
+// 集合の境界にある画角。名前、式、初期値、倍率の指数（2 進）、中心の整数（小数部は指数 + 40 bit）、最大反復の順。
+const views = [
+  ["factorial", "0.5*(z+0.5)! + c", [0, 0], 45, '-70349129975343182582232796', '13388185126407625770457965', 1110],
+  ["argument", "z*z + 0.1*arg(Re(z+c) - i*Im(z+c)) + c", [0, 0], 45, '-29944227956955066658418103', '18725793326944477385251693', 1110],
+  ["modulo", "z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5*i)", [0, 0], 45, '-4779854761757839449316206', '23607861033666071588428653', 1110],
+  ["zAt", "z*z + c - 0.15*zAt(20)", [0, 0], 25, '-25615853927632956855', '-13055671436956401664', 750],
+  ["zDelay", "z*z + c + 0.2*zDelay(5)", [0, 0], 25, '-19031189165307705052', '-12607095824518142830', 750],
+  ["half angle", "exp((z^2 + z) / atanSqrt(c^3))", [1, -1], 45, '-47903042090888397066637898', '-29476281861986609985112357', 1110],
+  ["newton minibrot", "converge(z, (2/3)*z + (c - (2/3)*(c-1)*z)/(3*z^2+(c-1)), z^3+(c-1)*z-c, 1e-5)", [0, 0], 45, '45629277496188025875314395', '-24974448982711366967249189', 1110],
+  ["newton cube", "converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)", [0, 0], 45, '-50736020897841520618204599', '1999665640950983038224676', 1110],
+  ["newton weave", "converge(sin(2.6*Re(z+c)) + i*sin(2.6*Im(z+c)), (3/4)*z + 1/(4*z^3), z^4-1, 1e-5)", [0, 0], 45, '-21089738863857016282321482', '24123153717948416396361727', 1110],
+  ["rotating", "rotate(c,-n)*(z+1/z)", [1, 0], 25, '31099534344893347547', '13079943627358825910', 750],
+  ["power", "z^2.5 + c", [0, 0], 45, '-31727473960862986962431415', '-4082882837725386269711214', 1110],
+  ["square root", "sqrt(z^3) + c", [0, 0], 45, '-46943555872261677585755575', '14584408715520863191508114', 1110],
+  ["logarithm", "ln(z^2+1) + c*z^2", [1, 0], 45, '-21047402098984550021913454', '-42747622926134498557053221', 1110],
+  ["parameter power", "z^c + c", [0, 0], 45, '63453823934705480840436589', '36314948411837508314951094', 1110],
+]
+const stopped = () => false
+const result = document.getElementById('result')
+const assert = (condition, message) => { if (!condition) throw new Error(message) }
+
+// bits を省くと、元の画角の代わりに原点中心の 1 倍を使う。
+function frame(view, options = {}, shallow = false) {
+  const [, iterationFunction, z0, depth, re, im, maxIter] = view
+  // 深い画角は照合用の固定小数点計算が重いため、画素数を抑える。
+  const [w, h] = shallow ? [48, 27] : [20, 12], bits = shallow ? 100 : depth + 40, precision = Math.max(100, bits + 40)
+  const place = (value) => BigInt(value) << BigInt(precision - bits)
+  const [x, y] = shallow ? [0n, 0n] : [place(re), place(im)]
+  const half = (2n << BigInt(precision)) >> BigInt(shallow ? 0 : depth)
+  const corner = (sign) => [new FxP(x + sign * half, precision), new FxP(y + sign * half * BigInt(h) / BigInt(w), precision)]
+  return { w, h, frameWidth: w, frameHeight: h, xOffset: 0, yOffset: 0, frameTopLeft: corner(-1n), frameBottomRight: corner(1n),
+    precision, requiredPrecision: (shallow ? 0 : depth) + 14, iterationFunction, fractalType: 'custom', z0, z0Real: z0[0], z0Imag: z0[1],
+    juliaRe: 0, juliaIm: 0, maxIter: shallow ? 500 : maxIter, escapeRadius: 4, smooth: true, supersampling: 0,
+    skipTopLeft: false, readEscapeZ: iterationFunction.startsWith('converge'), finalOnly: false, ...options }
+}
+// 画面を横に shift/1000 画素ずらす。単精度の差分で許す変化の目安にする。
+function shifted(task, shift, options = { directOnly: true }) {
+  const offset = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) * BigInt(shift) / BigInt(1000 * task.w)
+  const move = ([x, y]) => [new FxP(x.bigInt + offset, x.scale), y]
+  return { ...task, ...options, frameTopLeft: move(task.frameTopLeft), frameBottomRight: move(task.frameBottomRight) }
+}
+function compare(name, expected, jitter, actual, differs) {
+  const count = expected.length ?? expected.values?.length ?? expected.orbitPeriods.length
+  let changed = 0, allowed = 0
+  for (let i = 0; i < count; i++) {
+    if (differs(expected, actual, i)) changed++
+    if (differs(expected, jitter, i)) allowed++
+  }
+  assert(changed <= 1.5 * allowed + count * 0.02, `${name}: ${changed} changed pixels, 1/1000 pixel shift changes ${allowed}`)
+  return { name, changed, allowed }
+}
+
+async function checkColors(device, view, options) {
+  const task = frame(view, options), name = view[0] + (options ? ' ' + JSON.stringify(options) : '')
+  const actual = await renderCustomDeepGpu(device, task, stopped)
+  assert(actual && !actual.customCpuFallback && actual.values?.length === task.w * task.h, name + ': missing GPU frame')
+  assert(new Set(actual.values).size > 5, name + ': flat image')
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const direct = (shift) => {
+    const moved = shifted(task, shift), deep = new CustomDeepZoom(moved, stopped)
+    return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
+  }
+  return compare(name, direct(0), direct(1), actual, (a, b, i) => a.values[i] !== b.values[i] || a.signs[i] !== b.signs[i])
+}
+
+// 浅い倍率の軌道モードは、CPU の倍精度と比べる。
+async function checkOrbits(device, view, mode) {
+  const task = frame(view, mode, true), period = mode.periodRotation != null, name = `${view[0]} ${period ? 'period' : 'tia'} 1x`
+  const actual = period ? await renderRebasedPeriod(device, task, stopped) : await renderDeepOrbits(device, task, stopped)
+  assert(actual?.[period ? 'rgba' : 'otData'], name + ': missing GPU frame')
+  const cpu = async (shift) => new MandelbrotCustom({ shouldStop: stopped }).process(shifted(task, shift, {}))
+  return compare(name, await cpu(0), await cpu(1), actual, period
+    ? (a, b, i) => a.orbitPeriods[i] !== b.orbitPeriods[i]
+    : (a, b, i) => a.values[i] >= 4 !== b.values[i] >= 4 || (a.values[i] >= 4 && !(Math.abs(a.otData[i] - b.otData[i]) <= 0.01)))
+}
+
+// 単精度 2 個の組が、シェーダーの最適化後も倍精度に近い桁を保つことを確かめる。
+async function checkPairs(device) {
+  const formulas = ['z*z + c/(1+abs2(z))', 'sin(z) + c', 'cosh(z*z) + c', 'exp((z^2 + z) / atanSqrt(c^3))', 'z^c + c', 'fract(z) + mod(c, 0.3)', '0.5*(z+0.5)! + c', 'zeta(z)+c']
+  const points = Array.from({ length: 64 }, (_, k) => [0.618034, 0.754877, 0.5698, 0.381966].map((r, i) => ((((k + 0.37) * r) % 1) - 0.5) * (i < 2 ? 4 : 3)))
+  const worst = {}
+  for (const formula of formulas) {
+    const module = device.createShaderModule({ code: `
+@group(0) @binding(0) var<storage,read> source:array<vec4f>;
+@group(0) @binding(1) var<storage,read_write> output:array<vec4f>;
+${pairedFloatFunctions}${pairedStep(deltaProgram(formula), 'step')}
+@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id:vec3u){
+  pairGuard=bitcast<u32>(source[${2 * points.length}].x);
+  output[id.x]=step(source[2u*id.x],source[2u*id.x+1u],1.0);
+}` })
+    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
+    const data = new Float32Array(points.length * 8 + 4)
+    data.set(points.flatMap((p) => p.flatMap(splitPair)))
+    const buffer = (size, usage) => device.createBuffer({ size, usage })
+    const source = buffer(data.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+    const output = buffer(points.length * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
+    const read = buffer(output.size, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST)
+    device.queue.writeBuffer(source, 0, data)
+    const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass()
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [source, output].map((b, binding) => ({ binding, resource: { buffer: b } })) }))
+    pass.dispatchWorkgroups(points.length)
+    pass.end()
+    encoder.copyBufferToBuffer(output, 0, read, 0, output.size)
+    device.queue.submit([encoder.finish()])
+    await read.mapAsync(GPUMapMode.READ)
+    const actual = new Float32Array(read.getMappedRange()), { evaluate } = fixedFormula(formula, 160)
+    let error = 0
+    points.forEach((p, k) => {
+      const [zr, zi, cr, ci] = p.map((v) => splitPair(v).reduce((sum, part) => sum + (BigInt(part * 2 ** 80) << 80n), 0n))
+      const exact = evaluate({ z: [zr, zi], c: [cr, ci], n: 1, history: [] }).map((v) => Number(v) / 2 ** 160)
+      const value = [actual[4 * k] + actual[4 * k + 1], actual[4 * k + 2] + actual[4 * k + 3]]
+      error = Math.max(error, Math.hypot(value[0] - exact[0], value[1] - exact[1]) / Math.max(1e-3, Math.hypot(...exact)))
+    })
+    for (const b of [source, output, read]) b.destroy()
+    assert(error < 1e-10, `Paired floats lost precision for ${formula}: ${error}`)
+    worst[formula] = Number(error.toExponential(1))
+  }
+  return { name: 'paired floats', worst }
+}
+
+const adapter = await navigator.gpu?.requestAdapter()
+if (!adapter) throw new Error('WebGPU unavailable')
+const device = await adapter.requestDevice()
+const errors = []
+device.addEventListener('uncapturederror', (event) => errors.push(event.error.message))
+const only = new URLSearchParams(location.search).get('case')
+const find = (name) => views.find((view) => view[0] === name)
+const rows = []
+async function check(name, run) {
+  if (only && !name.includes(only)) return
+  rows.push(await run())
+  result.textContent = 'Running…\n' + rows.map((row) => JSON.stringify(row)).join('\n')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+try {
+  await check('pairs', () => checkPairs(device))
+  for (const view of views) await check('colors ' + view[0], () => checkColors(device, view))
+  await check('colors supersampling', () => checkColors(device, find('square root'), { supersampling: 2 }))
+  const labels = { periodRotation: 0, showPeriodLabels: true }, tia = { trapSpec: { mode: 'tia' } }
+  const cubic = ['cubic', 'z^3 + c', [0, 0]], sine = ['sine', 'sin(z) + c', [0, 0]], tanh = ['tanh', 'tanh(z*z) + c', [0, 0]]
+  for (const view of [cubic, sine, tanh, find('power')]) {
+    await check('period ' + view[0], () => checkOrbits(device, view, labels))
+    await check('tia ' + view[0], () => checkOrbits(device, view, tia))
+  }
+  // 停止した描画は画像を返さない。
+  await check('stop', async () => {
+    for (const name of ['zDelay', 'square root', 'newton cube'])
+      assert(await renderCustomDeepGpu(device, frame(find(name)), () => true) === null, name + ': stopped frame returned an image')
+    return { name: 'stop' }
+  })
+  await device.queue.onSubmittedWorkDone()
+  assert(!errors.length, errors.join('\n'))
+  result.textContent = 'PASS: universal formulas (' + adapter.info.architecture + ')\n' + rows.map((row) => JSON.stringify(row)).join('\n')
+} finally {
+  device.destroy()
+}

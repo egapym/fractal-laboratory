@@ -1,6 +1,6 @@
 # カスタム関数の高速描画 引き継ぎメモ
 
-2026-12-24 第 40 追試。Orbit Trap TIAの厳密WebGPUを対称行・中心値算術・色認定で高速化する。
+2026-12-24 第 41 追試。共通カーネルを対数・べき・特殊関数・収束式と、全倍率の Orbit Period・TIA へ広げる。
 
 目標は、カスタム式でも通常 Mandelbrot に近い速度で、通常描画、Julia、Orbit Trap、Orbit Period、Buddhabrot とその派生モードを深い倍率まで使えるようにすること。速度を優先する。非発散領域の誤判定、未完了フレーム、CPU への意図しない切り替えは独立に検査し、Smooth や最終色の差も記録する。任意の式・座標・モードでの同速や完全一致は未達。
 
@@ -31,6 +31,70 @@
 ## 汎用多倍長GPU第7段階（固定点精度と可変容量の分離・厳密192bit命令層）
 
 基準 `8b776ca`。固定点精度・共有定数の全桁を維持し可変アリーナ容量だけを縮小、2,048試行への共同バッチを利用。P≥384かつ両生整数の絶対値が2¹⁹²未満の積は切下げ値0/−1に厳密等価なので、限定ASTの前進分岐/係数積/加減算/小除算をu32局所整数で実行、z保存は56バイト/標本。範囲外の標本は旧全桁VMで再計算。同一未確定IDの4096試行3交互対で10¹⁰⁰/10³⁵⁰倍分岐GPU100.15→24.15/51.85→11.45ms、3次86.45→23.30/49.35→12.40ms、固定点CPU軌道一致（3.7〜4.5倍）。全10 Workerの固定点中心・倍率を照合した実UIは10³⁵⁰倍16万試行2,493→1,347ms、Continuous73,379→241,194 Samples/s、10¹⁰⁰倍24万3次4,435→2,884ms。有限RGBA全一致、密度はFloat32加算順の差のみ。別同条件のクリティカルパスで最後のWorkerのCPU軌道2127→817ms（3273→1417試行）、GPUバッチ待24→43ms。元リンク300万全GPU・1秒表示・Stop維持、1倍RGBA一致。Node165、Metal全56条件156標本6,306訪問等を確認。疎な除算・短ループは従来、特殊/巨大履歴等の打ち切りを維持。非原点の大きな生整数、その他未対応命令、コンパイル待ち等の旧VM/CPUは必要で専用摂動の不要確定なし、完全GPUは未達。[設計書第14節](BUDDHABROT_GPU_UNIVERSAL_JA.md)。
+
+## 第 41 追試：共通カーネルを全関数・収束式・全倍率の軌道モードへ拡張（基準 `a5c517f`）
+
+- 全プリセットと一般的な自作式（67 式）について、境界画角を倍率ごとに自動探索し、実アプリで総当たり計測した。均一な画角の計測では見えなかった次の問題を確認し、個別の式ではなく共通カーネルの適用範囲を広げて解消した。
+  - `log`・`sqrt`・整数でないべき・`arg`・`mod`・`atanSqrt`・階乗を含む式は、深い倍率で**画像がほぼ全点誤っていた**（1e13 倍で 48〜96 / 96 標本）。局所一次モデルの後を単精度の絶対座標で続けていたため。
+  - Newton・Bessel などの `converge` は GPU で描けず、CPU でも 6 秒以内に終わらなかった。
+  - Orbit Period は必要精度 27〜48 bit で CPU に依存し、1e7 倍で 0.1〜2.4 秒かかった。TIA は境界画角では通常 Mandelbrot でも 2.5 秒以内に終わらなかった。第 40 追試の深い倍率の値は均一な画角のもの。
+- **演算列の拡張**（[customPerturbation.mjs](../customPerturbation.mjs) の `deltaProgram`）　実数演算に `logr`（ln|z|、0 では 0 と定める）、`angle`（偏角、負の実軸で 2π 跳ぶ）、`powr`（|z| の可変べき）を加え、対数・平方根・一般のべき・剰余・`atanSqrt` を任意の合成ごと展開する。`let`・`poly`・`sum`・`prod`・`series` は回数が定数なら展開し、階乗は Lanczos 近似、ゼータは 24 項の Euler–Maclaurin 展開と反射公式で表す。参照軌道の値は固定小数点の評価器が求め、展開式は差分の係数だけに使う。各反復で展開式と参照軌道の一致を調べ、近似の範囲を外れた参照は使わない。どちらの枝も同じ関数を表す分岐は `merge` とし、不連続として扱わない。従来の `perturbationProgram` で表せる式の演算列は変えていない。
+- **収束式**　初回だけ別の式を通した 1 点目を参照の先頭とする。残差も差分で求め、区間を飛ばす表では途中で収束する画素が出ない幅に制限する。
+- **組の精度**（[pairedFloatWgsl.mjs](../pairedFloatWgsl.mjs)）　単精度 2 個で約 48 bit の仮数を持つ演算。WGSL の加算は並べ替えられるため、素朴な実装は Metal で NaN になった。各演算の結果を実行時まで 0 と分からない値との XOR に通すと、相対誤差 1e-15 前後、時間は単精度の約 1.9 倍（z²+c、256 反復）だった。特殊関数が参照から離れた後の反復と、下の直接計算に使う。
+- **参照なしの直接計算**（[pairedDirectGpu.mjs](../pairedDirectGpu.mjs)）　反復番号や定数の遅延に依存する式は、参照の先頭へ戻れない。必要精度 46 bit 以下なら全画素を組の精度で直接反復する。
+- **Orbit Period**　倍率によらず共通カーネルを先に使う（[rebasedOrbitGpu.mjs](../rebasedOrbitGpu.mjs) の `renderRebasedPeriod`）。周期の約数は、縮み方から収束先を外挿した点で調べる。以前は収束の遅い点で約数の確認を飛ばし、周期 1 を 2 と判定することがあった。確定できない約 0.4% の画素だけを Worker で補う。
+- **TIA**　共通カーネルを先に使い、使えない式だけ第 39・40 追試の厳密計算（[orbitTiaWebGPU.mjs](../orbitTiaWebGPU.mjs)）へ回す。**CPU とのビット単位の一致は保証しなくなった**。戻す場合は [customDeepZoom.mjs](../customDeepZoom.mjs) の `canUseDeepOrbits` にある TIA の分岐を外す。
+- c だけで決まる部分式は標本ごとに一度だけ計算する（`zeta(c)+z` は 561 演算中 559）。参照の前計算でも同じ区別をし、同じ画角の再描画では表を再利用する。
+- 既存の不具合も直した。`fract` は 0 の足し算で桁合わせの基準がずれ、差分が 2⁻¹²⁰ より小さい倍率（約 1e36 倍以上）で誤っていた。微分が打ち消し合う点の三次展開は、差分商の刻みが小さすぎて三次の係数が丸め誤差に埋もれていた（`精度/4` → `精度/6` ビット）。
+
+### 性能（実アプリ）
+
+Apple M5 / Chrome 159.0.8154.113（Metal）、Canvas 754×880、境界画角。中心を 1/32 画素ずつずらした 3 回の中央値で、参照軌道の計算を含む。「超過」は通常配色 3 秒、軌道モード 2.5 秒の時間切れ。
+
+| 対象 | 条件数 | 中央値 | 時間切れ | 100ms 超 |
+| --- | ---: | ---: | ---: | ---: |
+| 通常配色 1e7 倍 | 60 | 26 → 27ms | 4 → 0 | 9 → 5 |
+| 通常配色 1e13 倍 | 55 | 29 → 33ms | 4 → 0 | 7 → 6 |
+| 通常配色 1e30 倍 | 45 | 37 → 38ms | 3 → 0 | 5 → 3 |
+| Orbit Period 1〜1e30 倍 | 89 | 202 → 45ms | 19 → 7 | 56 → 26 |
+| TIA 1〜1e30 倍（前後とも計測した分） | 14 | 超過 → 62ms | 8 → 0 | 13 → 4 |
+
+| 代表例 | 変更前 → 変更後 |
+| --- | ---: |
+| Newton（3 種）通常配色 1e13 倍 | 超過 → 27〜36ms |
+| Bessel 零点の Newton 1e7 / 1e13 倍 | 超過 → 423 / 908ms |
+| `z^(z/c)+c` 1e7 倍 | 超過 → 178ms |
+| Orbit Period：Sine / tanh square / `c*sin(z)`、1e7 倍 | 779 / 2365 / 468ms → 47 / 93 / 30ms |
+| Orbit Period：`sqrt(z^3)+c` 1e13 倍 | 超過 → 32ms |
+| Orbit Period：Newton（3 種）1e13 / 1e30 倍 | 超過 → 30〜36ms（最終版で別に計測） |
+| TIA：通常 Mandelbrot 1 / 1e7 / 1e30 倍 | 47 / 288ms / 超過 → 29 / 47 / 49ms |
+| TIA：Sine 1 / 1e7 / 1e13 倍 | 1559 / 2054ms / 超過 → 44 / 72 / 115ms |
+| Julia（1 倍）：Sine の TIA、`z^2.5+c` の周期 | 1824 / 380ms → 37 / 44ms |
+
+- 以前から共通カーネルで描けた式の速度は変わらない。1e13 倍の中央値の差は、画像が誤っていた式が正しい計算に替わった分と計測の揺れで、同じ 5 式を交互に測ると差はない。公式 CLI の 44 ケースも、出力が変わる `boundary-cubic-6-period` 以外は一致した。
+- **遅くなる条件**　全画面が集合内のゼータ関数（`deep-core-zeta` など 160×90）は 0.5〜0.7ms から 0.8〜1.0ms。階乗と `z^2.5` は誤った画像の 16〜150ms から、正しい画像の 100〜180ms になる。
+
+### 画像
+
+- 320×180 の標本 96 点を固定小数点の直接計算と比べ、画面を 1/1000 画素ずらした変化と並べた。1e7〜1e100 倍の 207 条件中 199 条件が揺らぎの 1.5 倍 + 3 標本以内。Newton・Bessel は 0〜1 標本の差。
+- 残る 8 条件のうち 7 条件は、倍精度でも結果が定まらない式：`z*z/c*c`・`z*z+z/c`（初期値 −1）・`c/z^(c/z)` は反発する固定点か周期にちょうど乗り、`z*z+c+0.01*sin(n*z)` は 100 bit 以上を要する。CPU とも一致しない。もう 1 条件は `c*exp(z)` 1e7 倍で、主に ±2 回以内の差。
+- Orbit Period は 160×90・1 倍の全画素で、通常 Mandelbrot（共通カーネル）5 画素、Sine 4 画素の差（1/1000 画素の揺らぎは 12・7）。TIA は軌道値の差が 0.01 を超える画素が 0.1〜4%で、いずれも揺らぎより少ない。
+
+### 検証と再現
+
+- Node 184 件（新規 [deltaProgramTests.mjs](../test/deltaProgramTests.mjs)）。Chrome は新規 `test/test.html?suite=universal-formulas`（組の精度、14 式の画像、浅い周期と TIA、停止）のほか、`rebased-deep-zoom`、`gpu-resources`（`case=tia` を含む）、`gpu-rendering-diagnostics`、`complex-iteration`、`cpu-worker`、`julia-toggle`、`canvas-redraw`（GPU / CPU）、`animation`、`buddhabrot-gpu-preview` が合格。Orbit Period 比較ページは変更前と同じ結果。
+- 公開版を隔離した場所でビルドし、縮小後のバンドルで Newton、Bessel、`z^2.5`、対数、TIA、履歴式の描画を確認した。公開・デプロイは未実施。SwiftShader、Safari、実機モバイル、別の物理 GPU は未検証。
+- 総当たり計測と画像照合の道具は `local/formula-matrix-2026-12-24/`（Git 管理外）にある。`matrix/find.mjs` が境界画角の探索、`ui/driver.mjs` が実アプリの計測、`truth/truth.mjs`・`period.mjs`・`trap.mjs` が画像の照合。
+- CLI の浅い倍率の周期ケースは、製品と同じく共通カーネルを先に使う。Worker を毎回起動するため、実アプリより 20〜30ms 長く出る。境界画角 `boundary-power-13`、`boundary-logarithm-13`、`boundary-newton-13`、`boundary-bessel-13` を追加した。
+- [全条件の値](benchmarks/rendering-universal-formulas-2026-12-24.json)。
+
+### 残課題
+
+- 履歴式の深い Orbit Period・Orbit Trap・TIA は CPU に残る（`zDelay` の周期は 1e13 倍で時間切れ）。必要精度 46 bit を超える反復番号依存の式も、参照の追加と CPU 補正に頼る。
+- 分岐式の境界画角の周期（`iflt` 1e13 倍で約 1.4 秒）と、`tan(z)^2+c` の 1e13 倍の周期（時間切れ）。
+- 収束式の深い TIA・Orbit Trap。スーパーサンプリングありの収束式の周期。
+- ゼータ関数は虚部が約 32 を超えると、展開した項数では足りず従来の経路へ戻る。Bessel は 840 演算を毎反復計算する。z だけの解析関数なら、格子点ごとの局所展開を表にすると大きく減らせる見込み。
+- Buddhabrot / Anti-Buddhabrot の計算経路は変更していない（既存の回帰だけを確認）。
 
 ## 第 40 追試：TIA の48bit精度を維持した計算・対称行・色認定の高速化（第39追試の作業ツリーを基準）
 
@@ -1344,6 +1408,6 @@ done
 | 2 | 特殊関数・通常倍率 | [mandelbrotCustomWebGPU.mjs](../mandelbrotCustomWebGPU.mjs) の出力圧縮、[wgslCompiler.mjs](../wgslCompiler.mjs) の式生成。終点が必要な配色、大きい反復上限、収束式の SS を分けて検証する。Zeta の加算順を変えた試行は画素差が出たため不採用 |
 | 3 | 参照軌道からの離脱 | 自律的な式は [rebasedPerturbation.mjs](../rebasedPerturbation.mjs) の前計算と [rebasedPerturbationGpu.mjs](../rebasedPerturbationGpu.mjs) のカーネルで描く（第 38 追試）。履歴・特殊関数と、分岐で桁を失った画素は従来の経路に残る。[customDeepZoom.mjs](../customDeepZoom.mjs)、[customDeepWebGPU.mjs](../customDeepWebGPU.mjs)、[customQuadraticGpu.mjs](../customQuadraticGpu.mjs) で参照追加、固定小数点再計算、CPU 補正を区別する。949 bit は CPU 差分の境界。GPU は指数を分離するが、式・メモリ・反復数による制限が残る。二次式の固定小数点再計算は最大 273 小数ビットから余裕 48 ビットを引いた範囲に限る |
 | 4 | 自動生成の適用条件 | [customPerturbation.mjs](../customPerturbation.mjs) の `buildBla` は履歴や比較を含む式を除外する。[customLocalModel.mjs](../customLocalModel.mjs) の中心差分モデルは履歴式に使えない。GPU の深い倍率の式判定には最大 100,000 反復の条件もある。`medium-branch,medium-history,medium-zeta` で分岐・履歴・特殊関数を比較する |
-| 5 | 軌道を使うモード | 自律的な式の Orbit Trap・Orbit Period は [rebasedOrbitGpu.mjs](../rebasedOrbitGpu.mjs)、[rebasedTrap.mjs](../rebasedTrap.mjs)、[rebasedPeriod.mjs](../rebasedPeriod.mjs)。それ以外は [customOrbitGpu.mjs](../customOrbitGpu.mjs)、[orbitTrapBitmapWebGPU.mjs](../orbitTrapBitmapWebGPU.mjs)、[buddhabrotWebGPU.mjs](../buddhabrotWebGPU.mjs)。省略した途中点が配色や密度に必要か確認する。Buddhabrot の周期による早期終了と脱出情報の圧縮は前回の条件で有意な短縮がなく不採用 |
+| 5 | 軌道を使うモード | Orbit Period と TIA は全倍率、Orbit Trap は深い倍率で、自律的な式を [rebasedOrbitGpu.mjs](../rebasedOrbitGpu.mjs)、[rebasedTrap.mjs](../rebasedTrap.mjs)、[rebasedPeriod.mjs](../rebasedPeriod.mjs) で求める。それ以外は [customOrbitGpu.mjs](../customOrbitGpu.mjs)、[orbitTrapBitmapWebGPU.mjs](../orbitTrapBitmapWebGPU.mjs)、[buddhabrotWebGPU.mjs](../buddhabrotWebGPU.mjs)。省略した途中点が配色や密度に必要か確認する。Buddhabrot の周期による早期終了と脱出情報の圧縮は前回の条件で有意な短縮がなく不採用 |
 
 次回の記録には、対象式・座標・解像度・反復数・配色・SS、実際の経路、補正画素数、変更前後の中央値、画像差と未検証の環境を残す。

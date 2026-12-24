@@ -957,7 +957,7 @@ class Mandelbrot {
   _canUseCustomGpu() {
     const palette = this.paletteComponent?.palette
     return this.useGpu && ((this.fractalType === 'custom' && !palette?.requiresCpu) ||
-      (palette?.trapSpec && palette.trapSpec.mode !== 'tia' && canUseDeepOrbits(this))) &&
+      (palette?.trapSpec && canUseDeepOrbits(this))) &&
       this._customGpuFallbackJob !== this.jobId && this.mandelbrotCustomGpu?.available &&
       supportsCustomGpuView(this)
   }
@@ -1080,7 +1080,11 @@ class Mandelbrot {
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
-    if (trapSpec?.mode === 'tia') return this.useGpu && this.orbitTrapGpu?.available && canRenderTiaGpu(this)
+    if (trapSpec?.mode === 'tia') {
+      // 共通カーネルで描けない式と、描けなかったフレームだけを厳密計算へ回す。
+      return this.useGpu && this.orbitTrapGpu?.available && canRenderTiaGpu(this) &&
+        (this._customGpuFallbackJob === this.jobId || !canUseDeepOrbits(this))
+    }
     const isSupportedOrbitTrapPalette = trapSpec && colorPatternId != null
     const hasSupportedTrap = trapSpec?.shape
     const supportedFractal = this.fractalType === 'mandelbrot' || this.fractalType === 'custom'
@@ -1992,7 +1996,7 @@ class JuliaRenderer {
         (this.paletteComponent.palette.colorsOrbitPeriod &&
           this._periodGpuFallbackJob !== this.jobId &&
           (canRenderOrbitPeriodWebGPU(this) || canUseDeepOrbits(this))) ||
-        (this.paletteComponent.palette.trapSpec && this.paletteComponent.palette.trapSpec.mode !== 'tia' && canUseDeepOrbits(this))) &&
+        (this.paletteComponent.palette.trapSpec && canUseDeepOrbits(this))) &&
       this.juliaGpu?.available
     )
   }
@@ -2002,7 +2006,11 @@ class JuliaRenderer {
     const paletteObj = this.paletteComponent?.palette
     const trapSpec = paletteObj?.trapSpec
     const colorPatternId = _orbitTrapColorPatternId(paletteObj)
-    if (trapSpec?.mode === 'tia') return this.useGpu && this.orbitTrapGpu?.available && canRenderTiaGpu(this)
+    if (trapSpec?.mode === 'tia') {
+      // 共通カーネルで描けない式と、描けなかったフレームだけを厳密計算へ回す。
+      return this.useGpu && this.orbitTrapGpu?.available && canRenderTiaGpu(this) &&
+        (this._customGpuFallbackJob === this.jobId || !canUseDeepOrbits(this))
+    }
     return (
       this.useGpu &&
       this.requiredPrecision <= 27 &&
@@ -5524,7 +5532,7 @@ function selectAnimationGpu(view, { analysis = false } = {}) {
   if (!view.useGpu || !supportsCustomGpuView(view)) return null
   if (!analysis && view._canUseOrbitTrapGpu()) return 'orbit'
   if (!analysis && view.paletteComponent.palette.requiresCpu) {
-    return view.paletteComponent.palette.trapSpec && view.paletteComponent.palette.trapSpec.mode !== 'tia' && canUseDeepOrbits(view) && view.mandelbrotCustomGpu.available ? 'direct' : null
+    return view.paletteComponent.palette.trapSpec && canUseDeepOrbits(view) && view.mandelbrotCustomGpu.available ? 'direct' : null
   }
   if (view.fractalType === 'mandelbrot') {
     return shouldUseDirectMandelbrotGpu(view) ? 'direct' : view.mandelbrotGpu.available ? 'perturbation' : null

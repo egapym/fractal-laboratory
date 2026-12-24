@@ -1,0 +1,5630 @@
+{
+ "date": "2026-12-24",
+ "baseline": "a5c517f",
+ "environment": "Apple M5 / macOS / Chrome 159.0.8154.113 (Metal) / Node.js 26.15.1",
+ "notes": [
+  "ui は実アプリ（Canvas 754×880）の描画完了までの時間。中心を 1/32 画素ずつずらして 3 回測った中央値で、参照軌道の計算を含む。null は時間切れ（通常配色 3 秒、軌道モード 2.5 秒）。",
+  "images は 320×180 の画面の 96（1e100 倍は 48）標本について、反復数を固定小数点の直接計算と比べた数。jitter は直接計算の画面を 1/1000 画素ずらしたときに変わる標本数。",
+  "z*z/c*c、z*z+z/c（初期値 -1）、c/z^(c/z) は反発する固定点・周期にちょうど乗り、z*z+c+0.01*sin(n*z) は 100 bit 以上を要するため、倍精度でも結果が定まらない。"
+ ],
+ "ui": {
+  "normal 1e7": {
+   "0:Mandelbrot@1e7": {
+    "before": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 2960
+    },
+    "after": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 2960
+    }
+   },
+   "1:Burning Ship@1e7": {
+    "before": {
+     "warmMs": 79,
+     "backend": "WebGPU",
+     "colors": 4513
+    },
+    "after": {
+     "warmMs": 77,
+     "backend": "WebGPU",
+     "colors": 4513
+    }
+   },
+   "2:Tricorn@1e7": {
+    "before": {
+     "warmMs": 22,
+     "backend": "WebGPU",
+     "colors": 4144
+    },
+    "after": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 4144
+    }
+   },
+   "3:Sine@1e7": {
+    "before": {
+     "warmMs": 29,
+     "backend": "WebGPU",
+     "colors": 3627
+    },
+    "after": {
+     "warmMs": 27,
+     "backend": "WebGPU",
+     "colors": 3627
+    }
+   },
+   "4:Cosine@1e7": {
+    "before": {
+     "warmMs": 49,
+     "backend": "WebGPU",
+     "colors": 1820
+    },
+    "after": {
+     "warmMs": 49,
+     "backend": "WebGPU",
+     "colors": 1820
+    }
+   },
+   "5:Tangent@1e7": {
+    "before": {
+     "warmMs": 180,
+     "backend": "WebGPU",
+     "colors": 2717
+    },
+    "after": {
+     "warmMs": 179,
+     "backend": "WebGPU",
+     "colors": 2717
+    }
+   },
+   "6:Exponential@1e7": {
+    "before": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 3955
+    },
+    "after": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 3955
+    }
+   },
+   "7:Factorial@1e7": {
+    "before": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 411
+    },
+    "after": {
+     "warmMs": 168,
+     "backend": "WebGPU",
+     "colors": 2981
+    }
+   },
+   "8:sinh stretch@1e7": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 1535
+    },
+    "after": {
+     "warmMs": 9,
+     "backend": "WebGPU",
+     "colors": 1535
+    }
+   },
+   "9:cosh arch@1e7": {
+    "before": {
+     "warmMs": 20,
+     "backend": "WebGPU",
+     "colors": 3211
+    },
+    "after": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 3211
+    }
+   },
+   "10:tanh square@1e7": {
+    "before": {
+     "warmMs": 88,
+     "backend": "WebGPU",
+     "colors": 2633
+    },
+    "after": {
+     "warmMs": 86,
+     "backend": "WebGPU",
+     "colors": 2633
+    }
+   },
+   "11:argument drift@1e7": {
+    "before": {
+     "warmMs": 40,
+     "backend": "WebGPU",
+     "colors": 3455
+    },
+    "after": {
+     "warmMs": 35,
+     "backend": "WebGPU",
+     "colors": 4198
+    }
+   },
+   "12:abs2 damping@1e7": {
+    "before": {
+     "warmMs": 26,
+     "backend": "WebGPU",
+     "colors": 4526
+    },
+    "after": {
+     "warmMs": 26,
+     "backend": "WebGPU",
+     "colors": 4526
+    }
+   },
+   "13:z^2 rotated 90°@1e7": {
+    "before": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 3396
+    },
+    "after": {
+     "warmMs": 36,
+     "backend": "WebGPU",
+     "colors": 3396
+    }
+   },
+   "14:Quartic Fold Mirror@1e7": {
+    "before": {
+     "warmMs": 29,
+     "backend": "WebGPU",
+     "colors": 4445
+    },
+    "after": {
+     "warmMs": 29,
+     "backend": "WebGPU",
+     "colors": 4445
+    }
+   },
+   "15:Quartic Box Fold@1e7": {
+    "before": {
+     "warmMs": 18,
+     "backend": "WebGPU",
+     "colors": 4097
+    },
+    "after": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 4097
+    }
+   },
+   "17:mod lattice@1e7": {
+    "before": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 1072
+    },
+    "after": {
+     "warmMs": 11,
+     "backend": "WebGPU",
+     "colors": 1192
+    }
+   },
+   "18:iteration ripple@1e7": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 411
+    }
+   },
+   "19:zAt feedback@1e7": {
+    "before": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 4131
+    },
+    "after": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 4120
+    }
+   },
+   "20:zDelay feedback@1e7": {
+    "before": {
+     "warmMs": 56,
+     "backend": "WebGPU",
+     "colors": 2807
+    },
+    "after": {
+     "warmMs": 56,
+     "backend": "WebGPU",
+     "colors": 2806
+    }
+   },
+   "21:atan half-angle root@1e7": {
+    "before": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 603
+    },
+    "after": {
+     "warmMs": 41,
+     "backend": "WebGPU",
+     "colors": 2451
+    }
+   },
+   "23:Newton · Mandelbrot Copy@1e7": {
+    "before": {
+     "warmMs": 1068,
+     "backend": "CPU FALLBACK",
+     "colors": 67
+    },
+    "after": {
+     "warmMs": 27,
+     "backend": "WebGPU",
+     "colors": 68
+    }
+   },
+   "24:Newton · Cube Roots of Unity@1e7": {
+    "before": {
+     "warmMs": 309,
+     "backend": "CPU FALLBACK",
+     "colors": 42
+    },
+    "after": {
+     "warmMs": 31,
+     "backend": "WebGPU",
+     "colors": 45
+    }
+   },
+   "25:Newton · Square Weave@1e7": {
+    "before": {
+     "warmMs": 548,
+     "backend": "CPU FALLBACK",
+     "colors": 74
+    },
+    "after": {
+     "warmMs": 31,
+     "backend": "WebGPU",
+     "colors": 75
+    }
+   },
+   "26:Newton · Bessel Zeros@1e7": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 423,
+     "backend": "WebGPU",
+     "colors": 91
+    }
+   },
+   "27:Newton · Zeta Zeros@1e7": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 52,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "28:(Re(z) - i*|Im(z)|)^2 + c@1e7": {
+    "before": {
+     "warmMs": 35,
+     "backend": "WebGPU",
+     "colors": 3043
+    },
+    "after": {
+     "warmMs": 41,
+     "backend": "WebGPU",
+     "colors": 3043
+    }
+   },
+   "29:(|Re(z)| - i*|Im(z)|) * conj(c) + c@1e7": {
+    "before": {
+     "warmMs": 10,
+     "backend": "WebGPU",
+     "colors": 399
+    },
+    "after": {
+     "warmMs": 10,
+     "backend": "WebGPU",
+     "colors": 399
+    }
+   },
+   "30:conj(z) * sin(z) + c@1e7": {
+    "before": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 601
+    },
+    "after": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 601
+    }
+   },
+   "31:sin(z) * (1 + |z|) + c@1e7": {
+    "before": {
+     "warmMs": 10,
+     "backend": "WebGPU",
+     "colors": 734
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 734
+    }
+   },
+   "32:z^(z/c) + c@1e7": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 178,
+     "backend": "WebGPU",
+     "colors": 1012
+    }
+   },
+   "34:c*(z+1/z)@1e7": {
+    "before": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 3601
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 3601
+    }
+   },
+   "35:z*z / c*c@1e7": {
+    "before": {
+     "warmMs": 22,
+     "backend": "WebGPU",
+     "colors": 507
+    },
+    "after": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 507
+    }
+   },
+   "36:z*z + 0.5/c@1e7": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 2988
+    },
+    "after": {
+     "warmMs": 26,
+     "backend": "WebGPU",
+     "colors": 2994
+    }
+   },
+   "37:z*z + z/c@1e7": {
+    "before": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 1913
+    },
+    "after": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 1913
+    }
+   },
+   "38:((z + (c^2)-1) / c^2)^2@1e7": {
+    "before": {
+     "warmMs": 42,
+     "backend": "WebGPU",
+     "colors": 2016
+    },
+    "after": {
+     "warmMs": 41,
+     "backend": "WebGPU",
+     "colors": 2015
+    }
+   },
+   "39:exp((z^2-1.00001*z)/c^3)@1e7": {
+    "before": {
+     "warmMs": 89,
+     "backend": "WebGPU",
+     "colors": 2476
+    },
+    "after": {
+     "warmMs": 89,
+     "backend": "WebGPU",
+     "colors": 2456
+    }
+   },
+   "40:c/z^(c/z)@1e7": {
+    "before": {
+     "warmMs": 130,
+     "backend": "WebGPU",
+     "colors": 747
+    },
+    "after": {
+     "warmMs": 406,
+     "backend": "WebGPU",
+     "colors": 1067
+    }
+   },
+   "41:(1/z)*(1/z) + z/c@1e7": {
+    "before": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 2411
+    },
+    "after": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 2411
+    }
+   },
+   "43:((1/z)/c)*(z+1/z)@1e7": {
+    "before": {
+     "warmMs": 46,
+     "backend": "WebGPU",
+     "colors": 3595
+    },
+    "after": {
+     "warmMs": 52,
+     "backend": "WebGPU",
+     "colors": 3595
+    }
+   },
+   "44:conj(c/z)^2 + z@1e7": {
+    "before": {
+     "warmMs": 20,
+     "backend": "WebGPU",
+     "colors": 8
+    },
+    "after": {
+     "warmMs": 20,
+     "backend": "WebGPU",
+     "colors": 8
+    }
+   },
+   "45:c^2*(z^2+1/(2*z^2))@1e7": {
+    "before": {
+     "warmMs": 11,
+     "backend": "WebGPU",
+     "colors": 2472
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 2472
+    }
+   },
+   "46:Nebula Dragon(Buddhabrot)@1e7": {
+    "before": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 1845
+    },
+    "after": {
+     "warmMs": 69,
+     "backend": "WebGPU",
+     "colors": 1837
+    }
+   },
+   "47:z^3 + c@1e7": {
+    "before": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 2421
+    },
+    "after": {
+     "warmMs": 9,
+     "backend": "WebGPU",
+     "colors": 2421
+    }
+   },
+   "48:z^4 + 0.3*z^2 + c@1e7": {
+    "before": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 1844
+    },
+    "after": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 1844
+    }
+   },
+   "49:z^2.5 + c@1e7": {
+    "before": {
+     "warmMs": 83,
+     "backend": "WebGPU",
+     "colors": 407
+    },
+    "after": {
+     "warmMs": 96,
+     "backend": "WebGPU",
+     "colors": 4359
+    }
+   },
+   "50:iflt(Re(z),0,z*z+c,z*z-c)@1e7": {
+    "before": {
+     "warmMs": 27,
+     "backend": "WebGPU",
+     "colors": 1407
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 1407
+    }
+   },
+   "51:z*z + c + 0.3*conj(z)@1e7": {
+    "before": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 4245
+    },
+    "after": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 4245
+    }
+   },
+   "52:z^2 + c + 0.2/z^2@1e7": {
+    "before": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 1323
+    },
+    "after": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 1323
+    }
+   },
+   "53:c*sin(z)@1e7": {
+    "before": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 3722
+    },
+    "after": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 3722
+    }
+   },
+   "54:c*exp(z)@1e7": {
+    "before": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 3577
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 3577
+    }
+   },
+   "55:c*cos(z) + 0.1*z^2@1e7": {
+    "before": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 2547
+    },
+    "after": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 2547
+    }
+   },
+   "56:z^2*exp(z) + c@1e7": {
+    "before": {
+     "warmMs": 10,
+     "backend": "WebGPU",
+     "colors": 1181
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 1181
+    }
+   },
+   "57:sqrt(z^3) + c@1e7": {
+    "before": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 2527
+    },
+    "after": {
+     "warmMs": 31,
+     "backend": "WebGPU",
+     "colors": 3815
+    }
+   },
+   "58:ln(z^2+1) + c*z^2@1e7": {
+    "before": {
+     "warmMs": 33,
+     "backend": "WebGPU",
+     "colors": 443
+    },
+    "after": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 531
+    }
+   },
+   "60:(z^2+c)/(1+0.1*z^2)@1e7": {
+    "before": {
+     "warmMs": 38,
+     "backend": "WebGPU",
+     "colors": 3073
+    },
+    "after": {
+     "warmMs": 38,
+     "backend": "WebGPU",
+     "colors": 3073
+    }
+   },
+   "61:z*z + c + 0.1*sin(3*z)@1e7": {
+    "before": {
+     "warmMs": 10,
+     "backend": "WebGPU",
+     "colors": 809
+    },
+    "after": {
+     "warmMs": 9,
+     "backend": "WebGPU",
+     "colors": 809
+    }
+   },
+   "62:(z^2 + c)^2 + 0.5*c@1e7": {
+    "before": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 4154
+    },
+    "after": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 4154
+    }
+   },
+   "63:boxFold(z,1)*2 + c@1e7": {
+    "before": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 2010
+    },
+    "after": {
+     "warmMs": 17,
+     "backend": "WebGPU",
+     "colors": 2010
+    }
+   },
+   "65:z^c + c@1e7": {
+    "before": {
+     "warmMs": 34,
+     "backend": "WebGPU",
+     "colors": 907
+    },
+    "after": {
+     "warmMs": 28,
+     "backend": "WebGPU",
+     "colors": 3189
+    }
+   }
+  },
+  "normal 1e13": {
+   "0:Mandelbrot@1e13": {
+    "before": {
+     "warmMs": 29,
+     "backend": "WebGPU",
+     "colors": 2812
+    },
+    "after": {
+     "warmMs": 26,
+     "backend": "WebGPU",
+     "colors": 2812
+    }
+   },
+   "1:Burning Ship@1e13": {
+    "before": {
+     "warmMs": 38,
+     "backend": "WebGPU",
+     "colors": 11853
+    },
+    "after": {
+     "warmMs": 41,
+     "backend": "WebGPU",
+     "colors": 11853
+    }
+   },
+   "2:Tricorn@1e13": {
+    "before": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 5658
+    },
+    "after": {
+     "warmMs": 48,
+     "backend": "WebGPU",
+     "colors": 5658
+    }
+   },
+   "3:Sine@1e13": {
+    "before": {
+     "warmMs": 58,
+     "backend": "WebGPU",
+     "colors": 6066
+    },
+    "after": {
+     "warmMs": 58,
+     "backend": "WebGPU",
+     "colors": 6066
+    }
+   },
+   "4:Cosine@1e13": {
+    "before": {
+     "warmMs": 51,
+     "backend": "WebGPU",
+     "colors": 2028
+    },
+    "after": {
+     "warmMs": 46,
+     "backend": "WebGPU",
+     "colors": 2028
+    }
+   },
+   "5:Tangent@1e13": {
+    "before": {
+     "warmMs": 247,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 242,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "6:Exponential@1e13": {
+    "before": {
+     "warmMs": 52,
+     "backend": "WebGPU",
+     "colors": 2365
+    },
+    "after": {
+     "warmMs": 53,
+     "backend": "WebGPU",
+     "colors": 2365
+    }
+   },
+   "7:Factorial@1e13": {
+    "before": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 7
+    },
+    "after": {
+     "warmMs": 110,
+     "backend": "WebGPU",
+     "colors": 2726
+    }
+   },
+   "8:sinh stretch@1e13": {
+    "before": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 1444
+    },
+    "after": {
+     "warmMs": 11,
+     "backend": "WebGPU",
+     "colors": 1444
+    }
+   },
+   "9:cosh arch@1e13": {
+    "before": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 4791
+    },
+    "after": {
+     "warmMs": 29,
+     "backend": "WebGPU",
+     "colors": 4791
+    }
+   },
+   "10:tanh square@1e13": {
+    "before": {
+     "warmMs": 155,
+     "backend": "WebGPU",
+     "colors": 8667
+    },
+    "after": {
+     "warmMs": 161,
+     "backend": "WebGPU",
+     "colors": 8667
+    }
+   },
+   "11:argument drift@1e13": {
+    "before": {
+     "warmMs": 38,
+     "backend": "WebGPU",
+     "colors": 19
+    },
+    "after": {
+     "warmMs": 43,
+     "backend": "WebGPU",
+     "colors": 12339
+    }
+   },
+   "12:abs2 damping@1e13": {
+    "before": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 12678
+    },
+    "after": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 12678
+    }
+   },
+   "13:z^2 rotated 90°@1e13": {
+    "before": {
+     "warmMs": 51,
+     "backend": "WebGPU",
+     "colors": 5819
+    },
+    "after": {
+     "warmMs": 42,
+     "backend": "WebGPU",
+     "colors": 5819
+    }
+   },
+   "14:Quartic Fold Mirror@1e13": {
+    "before": {
+     "warmMs": 46,
+     "backend": "WebGPU",
+     "colors": 10899
+    },
+    "after": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 10899
+    }
+   },
+   "15:Quartic Box Fold@1e13": {
+    "before": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 4036
+    },
+    "after": {
+     "warmMs": 18,
+     "backend": "WebGPU",
+     "colors": 4036
+    }
+   },
+   "17:mod lattice@1e13": {
+    "before": {
+     "warmMs": 11,
+     "backend": "WebGPU",
+     "colors": 12
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 756
+    }
+   },
+   "19:zAt feedback@1e13": {
+    "before": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 4375
+    },
+    "after": {
+     "warmMs": 51,
+     "backend": "WebGPU",
+     "colors": 4375
+    }
+   },
+   "20:zDelay feedback@1e13": {
+    "before": {
+     "warmMs": 79,
+     "backend": "WebGPU",
+     "colors": 3297
+    },
+    "after": {
+     "warmMs": 76,
+     "backend": "WebGPU",
+     "colors": 3297
+    }
+   },
+   "21:atan half-angle root@1e13": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 11
+    },
+    "after": {
+     "warmMs": 97,
+     "backend": "WebGPU",
+     "colors": 2527
+    }
+   },
+   "23:Newton · Mandelbrot Copy@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 27,
+     "backend": "WebGPU",
+     "colors": 59
+    }
+   },
+   "24:Newton · Cube Roots of Unity@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 28,
+     "backend": "WebGPU",
+     "colors": 40
+    }
+   },
+   "25:Newton · Square Weave@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 36,
+     "backend": "WebGPU",
+     "colors": 71
+    }
+   },
+   "26:Newton · Bessel Zeros@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 908,
+     "backend": "WebGPU",
+     "colors": 112
+    }
+   },
+   "28:(Re(z) - i*|Im(z)|)^2 + c@1e13": {
+    "before": {
+     "warmMs": 25,
+     "backend": "WebGPU",
+     "colors": 3207
+    },
+    "after": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 3207
+    }
+   },
+   "29:(|Re(z)| - i*|Im(z)|) * conj(c) + c@1e13": {
+    "before": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 536
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 536
+    }
+   },
+   "30:conj(z) * sin(z) + c@1e13": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 492
+    },
+    "after": {
+     "warmMs": 11,
+     "backend": "WebGPU",
+     "colors": 492
+    }
+   },
+   "31:sin(z) * (1 + |z|) + c@1e13": {
+    "before": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 745
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 745
+    }
+   },
+   "32:z^(z/c) + c@1e13": {
+    "before": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 13
+    },
+    "after": {
+     "warmMs": 175,
+     "backend": "WebGPU",
+     "colors": 686
+    }
+   },
+   "34:c*(z+1/z)@1e13": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 3760
+    },
+    "after": {
+     "warmMs": 33,
+     "backend": "WebGPU",
+     "colors": 3760
+    }
+   },
+   "35:z*z / c*c@1e13": {
+    "before": {
+     "warmMs": 41,
+     "backend": "WebGPU",
+     "colors": 243
+    },
+    "after": {
+     "warmMs": 41,
+     "backend": "WebGPU",
+     "colors": 243
+    }
+   },
+   "36:z*z + 0.5/c@1e13": {
+    "before": {
+     "warmMs": 22,
+     "backend": "WebGPU",
+     "colors": 2628
+    },
+    "after": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 2646
+    }
+   },
+   "37:z*z + z/c@1e13": {
+    "before": {
+     "warmMs": 29,
+     "backend": "WebGPU",
+     "colors": 2200
+    },
+    "after": {
+     "warmMs": 29,
+     "backend": "WebGPU",
+     "colors": 2200
+    }
+   },
+   "38:((z + (c^2)-1) / c^2)^2@1e13": {
+    "before": {
+     "warmMs": 42,
+     "backend": "WebGPU",
+     "colors": 293
+    },
+    "after": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 293
+    }
+   },
+   "39:exp((z^2-1.00001*z)/c^3)@1e13": {
+    "before": {
+     "warmMs": 74,
+     "backend": "WebGPU",
+     "colors": 2078
+    },
+    "after": {
+     "warmMs": 59,
+     "backend": "WebGPU",
+     "colors": 2062
+    }
+   },
+   "41:(1/z)*(1/z) + z/c@1e13": {
+    "before": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 3938
+    },
+    "after": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 3938
+    }
+   },
+   "43:((1/z)/c)*(z+1/z)@1e13": {
+    "before": {
+     "warmMs": 79,
+     "backend": "WebGPU",
+     "colors": 4681
+    },
+    "after": {
+     "warmMs": 82,
+     "backend": "WebGPU",
+     "colors": 4681
+    }
+   },
+   "45:c^2*(z^2+1/(2*z^2))@1e13": {
+    "before": {
+     "warmMs": 10,
+     "backend": "WebGPU",
+     "colors": 2470
+    },
+    "after": {
+     "warmMs": 10,
+     "backend": "WebGPU",
+     "colors": 2470
+    }
+   },
+   "47:z^3 + c@1e13": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 2964
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 2964
+    }
+   },
+   "48:z^4 + 0.3*z^2 + c@1e13": {
+    "before": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 2974
+    },
+    "after": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 2974
+    }
+   },
+   "49:z^2.5 + c@1e13": {
+    "before": {
+     "warmMs": 152,
+     "backend": "WebGPU",
+     "colors": 12
+    },
+    "after": {
+     "warmMs": 181,
+     "backend": "WebGPU",
+     "colors": 12537
+    }
+   },
+   "50:iflt(Re(z),0,z*z+c,z*z-c)@1e13": {
+    "before": {
+     "warmMs": 22,
+     "backend": "WebGPU",
+     "colors": 2470
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 2470
+    }
+   },
+   "51:z*z + c + 0.3*conj(z)@1e13": {
+    "before": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 3759
+    },
+    "after": {
+     "warmMs": 26,
+     "backend": "WebGPU",
+     "colors": 3759
+    }
+   },
+   "52:z^2 + c + 0.2/z^2@1e13": {
+    "before": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 903
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 903
+    }
+   },
+   "53:c*sin(z)@1e13": {
+    "before": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 3806
+    },
+    "after": {
+     "warmMs": 42,
+     "backend": "WebGPU",
+     "colors": 3806
+    }
+   },
+   "54:c*exp(z)@1e13": {
+    "before": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 3135
+    },
+    "after": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 3135
+    }
+   },
+   "55:c*cos(z) + 0.1*z^2@1e13": {
+    "before": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 2805
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 2805
+    }
+   },
+   "56:z^2*exp(z) + c@1e13": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 872
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 872
+    }
+   },
+   "57:sqrt(z^3) + c@1e13": {
+    "before": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 12
+    },
+    "after": {
+     "warmMs": 28,
+     "backend": "WebGPU",
+     "colors": 3792
+    }
+   },
+   "58:ln(z^2+1) + c*z^2@1e13": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 4
+    },
+    "after": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 350
+    }
+   },
+   "60:(z^2+c)/(1+0.1*z^2)@1e13": {
+    "before": {
+     "warmMs": 36,
+     "backend": "WebGPU",
+     "colors": 5881
+    },
+    "after": {
+     "warmMs": 40,
+     "backend": "WebGPU",
+     "colors": 5881
+    }
+   },
+   "61:z*z + c + 0.1*sin(3*z)@1e13": {
+    "before": {
+     "warmMs": 11,
+     "backend": "WebGPU",
+     "colors": 614
+    },
+    "after": {
+     "warmMs": 11,
+     "backend": "WebGPU",
+     "colors": 614
+    }
+   },
+   "62:(z^2 + c)^2 + 0.5*c@1e13": {
+    "before": {
+     "warmMs": 53,
+     "backend": "WebGPU",
+     "colors": 4433
+    },
+    "after": {
+     "warmMs": 53,
+     "backend": "WebGPU",
+     "colors": 4433
+    }
+   },
+   "63:boxFold(z,1)*2 + c@1e13": {
+    "before": {
+     "warmMs": 18,
+     "backend": "WebGPU",
+     "colors": 1983
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 1983
+    }
+   },
+   "65:z^c + c@1e13": {
+    "before": {
+     "warmMs": 67,
+     "backend": "WebGPU",
+     "colors": 10
+    },
+    "after": {
+     "warmMs": 43,
+     "backend": "WebGPU",
+     "colors": 2846
+    }
+   }
+  },
+  "normal 1e30": {
+   "0:Mandelbrot@1e30": {
+    "before": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 38,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "1:Burning Ship@1e30": {
+    "before": {
+     "warmMs": 49,
+     "backend": "WebGPU",
+     "colors": 36593
+    },
+    "after": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 36593
+    }
+   },
+   "2:Tricorn@1e30": {
+    "before": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "6:Exponential@1e30": {
+    "before": {
+     "warmMs": 75,
+     "backend": "WebGPU",
+     "colors": 3648
+    },
+    "after": {
+     "warmMs": 67,
+     "backend": "WebGPU",
+     "colors": 3648
+    }
+   },
+   "8:sinh stretch@1e30": {
+    "before": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 746
+    },
+    "after": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 746
+    }
+   },
+   "9:cosh arch@1e30": {
+    "before": {
+     "warmMs": 61,
+     "backend": "WebGPU",
+     "colors": 25621
+    },
+    "after": {
+     "warmMs": 68,
+     "backend": "WebGPU",
+     "colors": 25621
+    }
+   },
+   "12:abs2 damping@1e30": {
+    "before": {
+     "warmMs": 37,
+     "backend": "WebGPU",
+     "colors": 23939
+    },
+    "after": {
+     "warmMs": 35,
+     "backend": "WebGPU",
+     "colors": 23939
+    }
+   },
+   "13:z^2 rotated 90°@1e30": {
+    "before": {
+     "warmMs": 57,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 48,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "14:Quartic Fold Mirror@1e30": {
+    "before": {
+     "warmMs": 65,
+     "backend": "WebGPU",
+     "colors": 24917
+    },
+    "after": {
+     "warmMs": 65,
+     "backend": "WebGPU",
+     "colors": 24917
+    }
+   },
+   "15:Quartic Box Fold@1e30": {
+    "before": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 4089
+    },
+    "after": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 4089
+    }
+   },
+   "17:mod lattice@1e30": {
+    "before": {
+     "warmMs": 17,
+     "backend": "WebGPU",
+     "colors": 14
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 564
+    }
+   },
+   "19:zAt feedback@1e30": {
+    "before": {
+     "warmMs": 70,
+     "backend": "WebGPU",
+     "colors": 1868
+    },
+    "after": {
+     "warmMs": 70,
+     "backend": "WebGPU",
+     "colors": 1868
+    }
+   },
+   "20:zDelay feedback@1e30": {
+    "before": {
+     "warmMs": 144,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 144,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "21:atan half-angle root@1e30": {
+    "before": {
+     "warmMs": 35,
+     "backend": "WebGPU",
+     "colors": 12
+    },
+    "after": {
+     "warmMs": 77,
+     "backend": "WebGPU",
+     "colors": 2579
+    }
+   },
+   "23:Newton · Mandelbrot Copy@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 29,
+     "backend": "WebGPU",
+     "colors": 59
+    }
+   },
+   "24:Newton · Cube Roots of Unity@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 43
+    }
+   },
+   "25:Newton · Square Weave@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 38,
+     "backend": "WebGPU",
+     "colors": 74
+    }
+   },
+   "28:(Re(z) - i*|Im(z)|)^2 + c@1e30": {
+    "before": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 3413
+    },
+    "after": {
+     "warmMs": 26,
+     "backend": "WebGPU",
+     "colors": 3413
+    }
+   },
+   "29:(|Re(z)| - i*|Im(z)|) * conj(c) + c@1e30": {
+    "before": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 572
+    },
+    "after": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 572
+    }
+   },
+   "30:conj(z) * sin(z) + c@1e30": {
+    "before": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 720
+    },
+    "after": {
+     "warmMs": 18,
+     "backend": "WebGPU",
+     "colors": 720
+    }
+   },
+   "32:z^(z/c) + c@1e30": {
+    "before": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 9
+    },
+    "after": {
+     "warmMs": 741,
+     "backend": "WebGPU",
+     "colors": 1291
+    }
+   },
+   "34:c*(z+1/z)@1e30": {
+    "before": {
+     "warmMs": 17,
+     "backend": "WebGPU",
+     "colors": 3674
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 3674
+    }
+   },
+   "35:z*z / c*c@1e30": {
+    "before": {
+     "warmMs": 66,
+     "backend": "WebGPU",
+     "colors": 509
+    },
+    "after": {
+     "warmMs": 64,
+     "backend": "WebGPU",
+     "colors": 509
+    }
+   },
+   "36:z*z + 0.5/c@1e30": {
+    "before": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 85
+    },
+    "after": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 85
+    }
+   },
+   "37:z*z + z/c@1e30": {
+    "before": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 2417
+    },
+    "after": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 2417
+    }
+   },
+   "38:((z + (c^2)-1) / c^2)^2@1e30": {
+    "before": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 11
+    },
+    "after": {
+     "warmMs": 35,
+     "backend": "WebGPU",
+     "colors": 11
+    }
+   },
+   "39:exp((z^2-1.00001*z)/c^3)@1e30": {
+    "before": {
+     "warmMs": 1375,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 1213,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "41:(1/z)*(1/z) + z/c@1e30": {
+    "before": {
+     "warmMs": 28,
+     "backend": "WebGPU",
+     "colors": 3728
+    },
+    "after": {
+     "warmMs": 27,
+     "backend": "WebGPU",
+     "colors": 3728
+    }
+   },
+   "43:((1/z)/c)*(z+1/z)@1e30": {
+    "before": {
+     "warmMs": 75,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 73,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "45:c^2*(z^2+1/(2*z^2))@1e30": {
+    "before": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 2636
+    },
+    "after": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 2636
+    }
+   },
+   "47:z^3 + c@1e30": {
+    "before": {
+     "warmMs": 20,
+     "backend": "WebGPU",
+     "colors": 2598
+    },
+    "after": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 2598
+    }
+   },
+   "48:z^4 + 0.3*z^2 + c@1e30": {
+    "before": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 3057
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 3057
+    }
+   },
+   "50:iflt(Re(z),0,z*z+c,z*z-c)@1e30": {
+    "before": {
+     "warmMs": 31,
+     "backend": "WebGPU",
+     "colors": 2267
+    },
+    "after": {
+     "warmMs": 32,
+     "backend": "WebGPU",
+     "colors": 2267
+    }
+   },
+   "51:z*z + c + 0.3*conj(z)@1e30": {
+    "before": {
+     "warmMs": 52,
+     "backend": "WebGPU",
+     "colors": 2659
+    },
+    "after": {
+     "warmMs": 51,
+     "backend": "WebGPU",
+     "colors": 2659
+    }
+   },
+   "52:z^2 + c + 0.2/z^2@1e30": {
+    "before": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 1582
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 1582
+    }
+   },
+   "53:c*sin(z)@1e30": {
+    "before": {
+     "warmMs": 37,
+     "backend": "WebGPU",
+     "colors": 3741
+    },
+    "after": {
+     "warmMs": 44,
+     "backend": "WebGPU",
+     "colors": 3741
+    }
+   },
+   "54:c*exp(z)@1e30": {
+    "before": {
+     "warmMs": 51,
+     "backend": "WebGPU",
+     "colors": 3756
+    },
+    "after": {
+     "warmMs": 41,
+     "backend": "WebGPU",
+     "colors": 3756
+    }
+   },
+   "55:c*cos(z) + 0.1*z^2@1e30": {
+    "before": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 2080
+    },
+    "after": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 2080
+    }
+   },
+   "56:z^2*exp(z) + c@1e30": {
+    "before": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 1135
+    },
+    "after": {
+     "warmMs": 17,
+     "backend": "WebGPU",
+     "colors": 1135
+    }
+   },
+   "57:sqrt(z^3) + c@1e30": {
+    "before": {
+     "warmMs": 34,
+     "backend": "WebGPU",
+     "colors": 14
+    },
+    "after": {
+     "warmMs": 46,
+     "backend": "WebGPU",
+     "colors": 3945
+    }
+   },
+   "58:ln(z^2+1) + c*z^2@1e30": {
+    "before": {
+     "warmMs": 28,
+     "backend": "WebGPU",
+     "colors": 5
+    },
+    "after": {
+     "warmMs": 61,
+     "backend": "WebGPU",
+     "colors": 91
+    }
+   },
+   "60:(z^2+c)/(1+0.1*z^2)@1e30": {
+    "before": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "61:z*z + c + 0.1*sin(3*z)@1e30": {
+    "before": {
+     "warmMs": 20,
+     "backend": "WebGPU",
+     "colors": 966
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 966
+    }
+   },
+   "62:(z^2 + c)^2 + 0.5*c@1e30": {
+    "before": {
+     "warmMs": 38,
+     "backend": "WebGPU",
+     "colors": 256
+    },
+    "after": {
+     "warmMs": 50,
+     "backend": "WebGPU",
+     "colors": 256
+    }
+   },
+   "63:boxFold(z,1)*2 + c@1e30": {
+    "before": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 2066
+    },
+    "after": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 2066
+    }
+   }
+  },
+  "period": {
+   "0:Mandelbrot@1e0": {
+    "before": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 507
+    },
+    "after": {
+     "warmMs": 27,
+     "backend": "WebGPU",
+     "colors": 495
+    }
+   },
+   "0:Mandelbrot@1e7": {
+    "before": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 42,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "0:Mandelbrot@1e13": {
+    "before": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "0:Mandelbrot@1e30": {
+    "before": {
+     "warmMs": 40,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 40,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "1:Burning Ship@1e0": {
+    "before": {
+     "warmMs": 49,
+     "backend": "WebGPU",
+     "colors": 567
+    },
+    "after": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 572
+    }
+   },
+   "1:Burning Ship@1e7": {
+    "before": {
+     "warmMs": 128,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 43,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "1:Burning Ship@1e13": {
+    "before": {
+     "warmMs": 36,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 36,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "1:Burning Ship@1e30": {
+    "before": {
+     "warmMs": 49,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 48,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "3:Sine@1e0": {
+    "before": {
+     "warmMs": 73,
+     "backend": "WebGPU",
+     "colors": 175
+    },
+    "after": {
+     "warmMs": 58,
+     "backend": "WebGPU",
+     "colors": 175
+    }
+   },
+   "3:Sine@1e7": {
+    "before": {
+     "warmMs": 779,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "3:Sine@1e13": {
+    "before": {
+     "warmMs": 59,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 61,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "5:Tangent@1e0": {
+    "before": {
+     "warmMs": 98,
+     "backend": "WebGPU",
+     "colors": 730
+    },
+    "after": {
+     "warmMs": 87,
+     "backend": "WebGPU",
+     "colors": 752
+    }
+   },
+   "5:Tangent@1e7": {
+    "before": {
+     "warmMs": 2306,
+     "backend": "WebGPU",
+     "colors": 891
+    },
+    "after": {
+     "warmMs": 274,
+     "backend": "WebGPU",
+     "colors": 799
+    }
+   },
+   "5:Tangent@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    }
+   },
+   "7:Factorial@1e0": {
+    "before": {
+     "warmMs": 959,
+     "backend": "WebGPU",
+     "colors": 249
+    },
+    "after": {
+     "warmMs": 317,
+     "backend": "WebGPU",
+     "colors": 249
+    }
+   },
+   "7:Factorial@1e7": {
+    "before": {
+     "warmMs": 792,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 210,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "7:Factorial@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 131,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "10:tanh square@1e0": {
+    "before": {
+     "warmMs": 627,
+     "backend": "WebGPU",
+     "colors": 1146
+    },
+    "after": {
+     "warmMs": 159,
+     "backend": "WebGPU",
+     "colors": 1111
+    }
+   },
+   "10:tanh square@1e7": {
+    "before": {
+     "warmMs": 2365,
+     "backend": "WebGPU",
+     "colors": 6
+    },
+    "after": {
+     "warmMs": 93,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "10:tanh square@1e13": {
+    "before": {
+     "warmMs": 187,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 190,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "11:argument drift@1e0": {
+    "before": {
+     "warmMs": 202,
+     "backend": "WebGPU",
+     "colors": 725
+    },
+    "after": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 723
+    }
+   },
+   "11:argument drift@1e7": {
+    "before": {
+     "warmMs": 2011,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "11:argument drift@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 44,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "16:fract tiling@1e0": {
+    "before": {
+     "warmMs": 946,
+     "backend": "WebGPU",
+     "colors": 3
+    },
+    "after": {
+     "warmMs": 31,
+     "backend": "WebGPU",
+     "colors": 3
+    }
+   },
+   "17:mod lattice@1e0": {
+    "before": {
+     "warmMs": 137,
+     "backend": "WebGPU",
+     "colors": 1169
+    },
+    "after": {
+     "warmMs": 43,
+     "backend": "WebGPU",
+     "colors": 1165
+    }
+   },
+   "17:mod lattice@1e7": {
+    "before": {
+     "warmMs": 84,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "17:mod lattice@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 9,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "17:mod lattice@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "18:iteration ripple@1e0": {
+    "before": {
+     "warmMs": 27,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 26,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "18:iteration ripple@1e7": {
+    "before": {
+     "warmMs": 460,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 432,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "20:zDelay feedback@1e0": {
+    "before": {
+     "warmMs": 201,
+     "backend": "WebGPU",
+     "colors": 280
+    },
+    "after": {
+     "warmMs": 199,
+     "backend": "WebGPU",
+     "colors": 280
+    }
+   },
+   "20:zDelay feedback@1e7": {
+    "before": {
+     "warmMs": 1980,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 1861,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "20:zDelay feedback@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    }
+   },
+   "20:zDelay feedback@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    }
+   },
+   "23:Newton · Mandelbrot Copy@1e0": {
+    "before": {
+     "warmMs": 137,
+     "backend": "WebGPU",
+     "colors": 45
+    },
+    "after": {
+     "warmMs": 131,
+     "backend": "WebGPU",
+     "colors": 45
+    }
+   },
+   "23:Newton · Mandelbrot Copy@1e7": {
+    "before": {
+     "warmMs": 1113,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 1117,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "23:Newton · Mandelbrot Copy@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    }
+   },
+   "23:Newton · Mandelbrot Copy@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    }
+   },
+   "24:Newton · Cube Roots of Unity@1e0": {
+    "before": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 19,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "24:Newton · Cube Roots of Unity@1e7": {
+    "before": {
+     "warmMs": 350,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 326,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "24:Newton · Cube Roots of Unity@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    }
+   },
+   "24:Newton · Cube Roots of Unity@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    }
+   },
+   "30:conj(z) * sin(z) + c@1e0": {
+    "before": {
+     "warmMs": 235,
+     "backend": "WebGPU",
+     "colors": 337
+    },
+    "after": {
+     "warmMs": 46,
+     "backend": "WebGPU",
+     "colors": 337
+    }
+   },
+   "30:conj(z) * sin(z) + c@1e7": {
+    "before": {
+     "warmMs": 162,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 17,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "30:conj(z) * sin(z) + c@1e13": {
+    "before": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "30:conj(z) * sin(z) + c@1e30": {
+    "before": {
+     "warmMs": 18,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "37:z*z + z/c@1e0": {
+    "before": {
+     "warmMs": 412,
+     "backend": "WebGPU",
+     "colors": 64
+    },
+    "after": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 142
+    }
+   },
+   "37:z*z + z/c@1e7": {
+    "before": {
+     "warmMs": 284,
+     "backend": "WebGPU",
+     "colors": 3
+    },
+    "after": {
+     "warmMs": 80,
+     "backend": "WebGPU",
+     "colors": 3
+    }
+   },
+   "37:z*z + z/c@1e13": {
+    "before": {
+     "warmMs": 34,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 42,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "37:z*z + z/c@1e30": {
+    "before": {
+     "warmMs": 57,
+     "backend": "WebGPU",
+     "colors": 3
+    },
+    "after": {
+     "warmMs": 58,
+     "backend": "WebGPU",
+     "colors": 3
+    }
+   },
+   "41:(1/z)*(1/z) + z/c@1e0": {
+    "before": {
+     "warmMs": 309,
+     "backend": "WebGPU",
+     "colors": 480
+    },
+    "after": {
+     "warmMs": 63,
+     "backend": "WebGPU",
+     "colors": 522
+    }
+   },
+   "41:(1/z)*(1/z) + z/c@1e7": {
+    "before": {
+     "warmMs": 198,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 21,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "41:(1/z)*(1/z) + z/c@1e13": {
+    "before": {
+     "warmMs": 22,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 23,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "41:(1/z)*(1/z) + z/c@1e30": {
+    "before": {
+     "warmMs": 28,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "43:((1/z)/c)*(z+1/z)@1e0": {
+    "before": {
+     "warmMs": 1044,
+     "backend": "WebGPU",
+     "colors": 321
+    },
+    "after": {
+     "warmMs": 156,
+     "backend": "WebGPU",
+     "colors": 317
+    }
+   },
+   "43:((1/z)/c)*(z+1/z)@1e7": {
+    "before": {
+     "warmMs": 1478,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 50,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "43:((1/z)/c)*(z+1/z)@1e13": {
+    "before": {
+     "warmMs": 82,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 85,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "43:((1/z)/c)*(z+1/z)@1e30": {
+    "before": {
+     "warmMs": 75,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 74,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "47:z^3 + c@1e0": {
+    "before": {
+     "warmMs": 92,
+     "backend": "WebGPU",
+     "colors": 493
+    },
+    "after": {
+     "warmMs": 33,
+     "backend": "WebGPU",
+     "colors": 492
+    }
+   },
+   "47:z^3 + c@1e7": {
+    "before": {
+     "warmMs": 99,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "47:z^3 + c@1e13": {
+    "before": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 15,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "47:z^3 + c@1e30": {
+    "before": {
+     "warmMs": 17,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 34,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "49:z^2.5 + c@1e0": {
+    "before": {
+     "warmMs": 336,
+     "backend": "WebGPU",
+     "colors": 537
+    },
+    "after": {
+     "warmMs": 89,
+     "backend": "WebGPU",
+     "colors": 525
+    }
+   },
+   "49:z^2.5 + c@1e7": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 120,
+     "backend": "WebGPU",
+     "colors": 3
+    }
+   },
+   "49:z^2.5 + c@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 212,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "50:iflt(Re(z),0,z*z+c,z*z-c)@1e0": {
+    "before": {
+     "warmMs": 43,
+     "backend": "WebGPU",
+     "colors": 456
+    },
+    "after": {
+     "warmMs": 22,
+     "backend": "WebGPU",
+     "colors": 456
+    }
+   },
+   "50:iflt(Re(z),0,z*z+c,z*z-c)@1e7": {
+    "before": {
+     "warmMs": 110,
+     "backend": "WebGPU",
+     "colors": 3
+    },
+    "after": {
+     "warmMs": 118,
+     "backend": "WebGPU",
+     "colors": 3
+    }
+   },
+   "50:iflt(Re(z),0,z*z+c,z*z-c)@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 1418,
+     "backend": "WebGPU",
+     "colors": 307
+    }
+   },
+   "50:iflt(Re(z),0,z*z+c,z*z-c)@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 1553,
+     "backend": "WebGPU",
+     "colors": 429
+    }
+   },
+   "53:c*sin(z)@1e0": {
+    "before": {
+     "warmMs": 667,
+     "backend": "WebGPU",
+     "colors": 591
+    },
+    "after": {
+     "warmMs": 56,
+     "backend": "WebGPU",
+     "colors": 586
+    }
+   },
+   "53:c*sin(z)@1e7": {
+    "before": {
+     "warmMs": 468,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 30,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "53:c*sin(z)@1e13": {
+    "before": {
+     "warmMs": 22,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 35,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "53:c*sin(z)@1e30": {
+    "before": {
+     "warmMs": 28,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 36,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "57:sqrt(z^3) + c@1e0": {
+    "before": {
+     "warmMs": 603,
+     "backend": "WebGPU",
+     "colors": 497
+    },
+    "after": {
+     "warmMs": 102,
+     "backend": "WebGPU",
+     "colors": 497
+    }
+   },
+   "57:sqrt(z^3) + c@1e7": {
+    "before": {
+     "warmMs": 869,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 31,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "57:sqrt(z^3) + c@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 32,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "57:sqrt(z^3) + c@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 39,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "58:ln(z^2+1) + c*z^2@1e0": {
+    "before": {
+     "warmMs": 45,
+     "backend": "WebGPU",
+     "colors": 57
+    },
+    "after": {
+     "warmMs": 24,
+     "backend": "WebGPU",
+     "colors": 57
+    }
+   },
+   "58:ln(z^2+1) + c*z^2@1e7": {
+    "before": {
+     "warmMs": 173,
+     "backend": "WebGPU",
+     "colors": 53
+    },
+    "after": {
+     "warmMs": 37,
+     "backend": "WebGPU",
+     "colors": 53
+    }
+   },
+   "58:ln(z^2+1) + c*z^2@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 40,
+     "backend": "WebGPU",
+     "colors": 53
+    }
+   },
+   "58:ln(z^2+1) + c*z^2@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "CPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 57
+    }
+   },
+   "61:z*z + c + 0.1*sin(3*z)@1e0": {
+    "before": {
+     "warmMs": 130,
+     "backend": "WebGPU",
+     "colors": 388
+    },
+    "after": {
+     "warmMs": 52,
+     "backend": "WebGPU",
+     "colors": 388
+    }
+   },
+   "61:z*z + c + 0.1*sin(3*z)@1e7": {
+    "before": {
+     "warmMs": 169,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "61:z*z + c + 0.1*sin(3*z)@1e13": {
+    "before": {
+     "warmMs": 9,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 12,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "61:z*z + c + 0.1*sin(3*z)@1e30": {
+    "before": {
+     "warmMs": 14,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 17,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "63:boxFold(z,1)*2 + c@1e0": {
+    "before": {
+     "warmMs": 1319,
+     "backend": "WebGPU",
+     "colors": 4
+    },
+    "after": {
+     "warmMs": 28,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "63:boxFold(z,1)*2 + c@1e7": {
+    "before": {
+     "warmMs": 263,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   },
+   "63:boxFold(z,1)*2 + c@1e13": {
+    "before": {
+     "warmMs": 13,
+     "backend": "WebGPU",
+     "colors": 1
+    },
+    "after": {
+     "warmMs": 22,
+     "backend": "WebGPU",
+     "colors": 1
+    }
+   },
+   "63:boxFold(z,1)*2 + c@1e30": {
+    "before": {
+     "warmMs": 17,
+     "backend": "WebGPU",
+     "colors": 2
+    },
+    "after": {
+     "warmMs": 16,
+     "backend": "WebGPU",
+     "colors": 2
+    }
+   }
+  },
+  "tia": {
+   "0:Mandelbrot@1e0": {
+    "before": {
+     "warmMs": 47,
+     "backend": "WebGPU + CPU",
+     "colors": 511
+    },
+    "after": {
+     "warmMs": 44,
+     "backend": "WebGPU",
+     "colors": 511
+    }
+   },
+   "0:Mandelbrot@1e7": {
+    "before": {
+     "warmMs": 288,
+     "backend": "CPU",
+     "colors": 59
+    },
+    "after": {
+     "warmMs": 47,
+     "backend": "WebGPU",
+     "colors": 61
+    }
+   },
+   "0:Mandelbrot@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 43,
+     "backend": "WebGPU",
+     "colors": 66
+    }
+   },
+   "0:Mandelbrot@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 49,
+     "backend": "WebGPU",
+     "colors": 32
+    }
+   },
+   "1:Burning Ship@1e0": {
+    "before": {
+     "warmMs": 118,
+     "backend": "WebGPU + CPU",
+     "colors": 511
+    },
+    "after": {
+     "warmMs": 31,
+     "backend": "WebGPU",
+     "colors": 511
+    }
+   },
+   "1:Burning Ship@1e7": {
+    "before": {
+     "warmMs": 464,
+     "backend": "CPU",
+     "colors": 193
+    },
+    "after": {
+     "warmMs": 62,
+     "backend": "WebGPU",
+     "colors": 188
+    }
+   },
+   "1:Burning Ship@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 58,
+     "backend": "WebGPU",
+     "colors": 120
+    }
+   },
+   "1:Burning Ship@1e30": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 75,
+     "backend": "WebGPU",
+     "colors": 90
+    }
+   },
+   "3:Sine@1e0": {
+    "before": {
+     "warmMs": 1559,
+     "backend": "WebGPU + CPU",
+     "colors": 511
+    },
+    "after": {
+     "warmMs": 44,
+     "backend": "WebGPU",
+     "colors": 511
+    }
+   },
+   "3:Sine@1e7": {
+    "before": {
+     "warmMs": 2054,
+     "backend": "CPU",
+     "colors": 112
+    },
+    "after": {
+     "warmMs": 72,
+     "backend": "WebGPU",
+     "colors": 110
+    }
+   },
+   "3:Sine@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 115,
+     "backend": "WebGPU",
+     "colors": 50
+    }
+   },
+   "5:Tangent@1e0": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 109,
+     "backend": "WebGPU",
+     "colors": 511
+    }
+   },
+   "5:Tangent@1e7": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 229,
+     "backend": "WebGPU",
+     "colors": 139
+    }
+   },
+   "5:Tangent@1e13": {
+    "before": {
+     "warmMs": null,
+     "backend": "WebGPU",
+     "colors": null
+    },
+    "after": {
+     "warmMs": 301,
+     "backend": "WebGPU",
+     "colors": 90
+    }
+   }
+  }
+ },
+ "images": {
+  "before": [
+   {
+    "formula": "z^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 84,
+    "samples": 96,
+    "jitter": 86
+   },
+   {
+    "formula": "conj(z)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 10,
+    "changed": 13,
+    "samples": 96,
+    "jitter": 15
+   },
+   {
+    "formula": "sin(z) + c",
+    "zoom": "1e13",
+    "gpuMs": 12,
+    "changed": 10,
+    "samples": 96,
+    "jitter": 11
+   },
+   {
+    "formula": "cos(z) + c",
+    "zoom": "1e13",
+    "gpuMs": 12,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "tan(z)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 74,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "exp((z^2*Im(z))) + c",
+    "zoom": "1e13",
+    "gpuMs": 10,
+    "changed": 93,
+    "samples": 96,
+    "jitter": 82
+   },
+   {
+    "formula": "0.5*(z+0.5)! + c",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 96,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "sinh(z*z) + c",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "cosh(z*z) + c",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 59,
+    "samples": 96,
+    "jitter": 53
+   },
+   {
+    "formula": "tanh(z*z) + c",
+    "zoom": "1e13",
+    "gpuMs": 37,
+    "changed": 67,
+    "samples": 96,
+    "jitter": 67
+   },
+   {
+    "formula": "z*z + 0.1*arg(Re(z+c) - i*Im(z+c))",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 96,
+    "samples": 96,
+    "jitter": 29
+   },
+   {
+    "formula": "z*z + c/(1+abs2(z))",
+    "zoom": "1e13",
+    "gpuMs": 6,
+    "changed": 83,
+    "samples": 96,
+    "jitter": 84
+   },
+   {
+    "formula": "rotate(z*z, pi/2) + c",
+    "zoom": "1e13",
+    "gpuMs": 9,
+    "changed": 9,
+    "samples": 96,
+    "jitter": 8
+   },
+   {
+    "formula": "conj(fold(z^2))^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 72,
+    "samples": 96,
+    "jitter": 67
+   },
+   {
+    "formula": "boxFold(z^2, 1)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 63,
+    "samples": 96,
+    "jitter": 68
+   },
+   {
+    "formula": "z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 96,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + c - 0.15*zAt(20)",
+    "zoom": "1e13",
+    "gpuMs": 10,
+    "changed": 24,
+    "samples": 96,
+    "jitter": 28
+   },
+   {
+    "formula": "z*z + c + 0.2*zDelay(5)",
+    "zoom": "1e13",
+    "gpuMs": 29,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "exp((z^2 + z) / atanSqrt(c^3))",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 96,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "converge(z, (2/3)*z + (c - (2/3)*(",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0,
+    "note": "fallback"
+   },
+   {
+    "formula": "converge(z+c, (2/3)*z + 1/(3*z^2),",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0,
+    "note": "fallback"
+   },
+   {
+    "formula": "converge(sin(2.6*Re(z+c)) + i*sin(",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0,
+    "note": "fallback"
+   },
+   {
+    "formula": "j(x) = iflt(abs2(x),64,series(k,-x",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0,
+    "note": "fallback"
+   },
+   {
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 9,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|) * conj(c) +",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 7
+   },
+   {
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "sin(z) * (1 + |z|) + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z^(z/c) + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 96,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "c*(z+1/z)",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 39,
+    "samples": 96,
+    "jitter": 43
+   },
+   {
+    "formula": "z*z / c*c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 45,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + z/c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 88,
+    "samples": 96,
+    "jitter": 71
+   },
+   {
+    "formula": "((z + (c^2)-1) / c^2)^2",
+    "zoom": "1e13",
+    "gpuMs": 16,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e13",
+    "gpuMs": 14,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 37,
+    "samples": 96,
+    "jitter": 35
+   },
+   {
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e13",
+    "gpuMs": 15,
+    "changed": 3,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 23,
+    "samples": 96,
+    "jitter": 32
+   },
+   {
+    "formula": "z^3 + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 3,
+    "samples": 96,
+    "jitter": 7
+   },
+   {
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 80,
+    "samples": 96,
+    "jitter": 74
+   },
+   {
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + c + 0.3*conj(z)",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "c*sin(z)",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 37,
+    "samples": 96,
+    "jitter": 36
+   },
+   {
+    "formula": "c*exp(z)",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "c*cos(z) + 0.1*z^2",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 6,
+    "samples": 96,
+    "jitter": 8
+   },
+   {
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 96,
+    "samples": 96,
+    "jitter": 57
+   },
+   {
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 96,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(z^2+c)/(1+0.1*z^2)",
+    "zoom": "1e13",
+    "gpuMs": 11,
+    "changed": 6,
+    "samples": 96,
+    "jitter": 6
+   },
+   {
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(z^2 + c)^2 + 0.5*c",
+    "zoom": "1e13",
+    "gpuMs": 16,
+    "changed": 7,
+    "samples": 96,
+    "jitter": 8
+   },
+   {
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 74,
+    "samples": 96,
+    "jitter": 74
+   },
+   {
+    "formula": "z^c + c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 96,
+    "samples": 96,
+    "jitter": 1
+   }
+  ],
+  "after": [
+   {
+    "formula": "z^2 + c",
+    "zoom": "1e7",
+    "gpuMs": 9,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|)^2 + c",
+    "zoom": "1e7",
+    "gpuMs": 27,
+    "changed": 54,
+    "samples": 96,
+    "jitter": 87
+   },
+   {
+    "formula": "conj(z)^2 + c",
+    "zoom": "1e7",
+    "gpuMs": 9,
+    "changed": 16,
+    "samples": 96,
+    "jitter": 22
+   },
+   {
+    "formula": "sin(z) + c",
+    "zoom": "1e7",
+    "gpuMs": 5,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "cos(z) + c",
+    "zoom": "1e7",
+    "gpuMs": 6,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "tan(z)^2 + c",
+    "zoom": "1e7",
+    "gpuMs": 19,
+    "changed": 4,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "exp((z^2*Im(z))) + c",
+    "zoom": "1e7",
+    "gpuMs": 7,
+    "changed": 77,
+    "samples": 96,
+    "jitter": 67
+   },
+   {
+    "formula": "0.5*(z+0.5)! + c",
+    "zoom": "1e7",
+    "gpuMs": 18,
+    "changed": 41,
+    "samples": 96,
+    "jitter": 31
+   },
+   {
+    "formula": "sinh(z*z) + c",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "cosh(z*z) + c",
+    "zoom": "1e7",
+    "gpuMs": 6,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "tanh(z*z) + c",
+    "zoom": "1e7",
+    "gpuMs": 8,
+    "changed": 87,
+    "samples": 96,
+    "jitter": 59
+   },
+   {
+    "formula": "z*z + 0.1*arg(Re(z+c) - i*Im(z+c))",
+    "zoom": "1e7",
+    "gpuMs": 4,
+    "changed": 11,
+    "samples": 96,
+    "jitter": 12
+   },
+   {
+    "formula": "z*z + c/(1+abs2(z))",
+    "zoom": "1e7",
+    "gpuMs": 3,
+    "changed": 78,
+    "samples": 96,
+    "jitter": 81
+   },
+   {
+    "formula": "rotate(z*z, pi/2) + c",
+    "zoom": "1e7",
+    "gpuMs": 9,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "conj(fold(z^2))^2 + c",
+    "zoom": "1e7",
+    "gpuMs": 7,
+    "changed": 50,
+    "samples": 96,
+    "jitter": 49
+   },
+   {
+    "formula": "boxFold(z^2, 1)^2 + c",
+    "zoom": "1e7",
+    "gpuMs": 5,
+    "changed": 63,
+    "samples": 96,
+    "jitter": 64
+   },
+   {
+    "formula": "z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z*z + c + 0.01*sin(n*z)",
+    "zoom": "1e7",
+    "gpuMs": 7,
+    "changed": 91,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + c - 0.15*zAt(20)",
+    "zoom": "1e7",
+    "gpuMs": 5,
+    "changed": 4,
+    "samples": 96,
+    "jitter": 10
+   },
+   {
+    "formula": "z*z + c + 0.2*zDelay(5)",
+    "zoom": "1e7",
+    "gpuMs": 15,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "exp((z^2 + z) / atanSqrt(c^3))",
+    "zoom": "1e7",
+    "gpuMs": 5,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(z, (2/3)*z + (c - (2/3)*(",
+    "zoom": "1e7",
+    "gpuMs": 5,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(z+c, (2/3)*z + 1/(3*z^2),",
+    "zoom": "1e7",
+    "gpuMs": 4,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(sin(2.6*Re(z+c)) + i*sin(",
+    "zoom": "1e7",
+    "gpuMs": 4,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "j(x) = iflt(abs2(x),64,series(k,-x",
+    "zoom": "1e7",
+    "gpuMs": 38,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "slope(s) = (zeta(s+0.002)-zeta(s-0",
+    "zoom": "1e7",
+    "gpuMs": 16,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e7",
+    "gpuMs": 9,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|) * conj(c) +",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "sin(z) * (1 + |z|) + c",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z^(z/c) + c",
+    "zoom": "1e7",
+    "gpuMs": 20,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "c*(z+1/z)",
+    "zoom": "1e7",
+    "gpuMs": 4,
+    "changed": 33,
+    "samples": 96,
+    "jitter": 38
+   },
+   {
+    "formula": "z*z / c*c",
+    "zoom": "1e7",
+    "gpuMs": 8,
+    "changed": 48,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e7",
+    "gpuMs": 3,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "z*z + z/c",
+    "zoom": "1e7",
+    "gpuMs": 6,
+    "changed": 85,
+    "samples": 96,
+    "jitter": 67
+   },
+   {
+    "formula": "((z + (c^2)-1) / c^2)^2",
+    "zoom": "1e7",
+    "gpuMs": 5,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e7",
+    "gpuMs": 18,
+    "changed": 4,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "c/z^(c/z)",
+    "zoom": "1e7",
+    "gpuMs": 59,
+    "changed": 6,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e7",
+    "gpuMs": 3,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e7",
+    "gpuMs": 6,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "conj(c/z)^2 + z",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 16,
+    "samples": 96,
+    "jitter": 21
+   },
+   {
+    "formula": "rotate(c,-n)*(z+1/z)",
+    "zoom": "1e7",
+    "gpuMs": 7,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z^3 + c",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z^2.5 + c",
+    "zoom": "1e7",
+    "gpuMs": 10,
+    "changed": 61,
+    "samples": 96,
+    "jitter": 60
+   },
+   {
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z*z + c + 0.3*conj(z)",
+    "zoom": "1e7",
+    "gpuMs": 5,
+    "changed": 50,
+    "samples": 96,
+    "jitter": 43
+   },
+   {
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e7",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "c*sin(z)",
+    "zoom": "1e7",
+    "gpuMs": 4,
+    "changed": 20,
+    "samples": 96,
+    "jitter": 27
+   },
+   {
+    "formula": "c*exp(z)",
+    "zoom": "1e7",
+    "gpuMs": 6,
+    "changed": 9,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "c*cos(z) + 0.1*z^2",
+    "zoom": "1e7",
+    "gpuMs": 3,
+    "changed": 4,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e7",
+    "gpuMs": 6,
+    "changed": 80,
+    "samples": 96,
+    "jitter": 83
+   },
+   {
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e7",
+    "gpuMs": 10,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(z^2+c)/(1+0.1*z^2)",
+    "zoom": "1e7",
+    "gpuMs": 9,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e7",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(z^2 + c)^2 + 0.5*c",
+    "zoom": "1e7",
+    "gpuMs": 8,
+    "changed": 4,
+    "samples": 96,
+    "jitter": 12
+   },
+   {
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e7",
+    "gpuMs": 4,
+    "changed": 65,
+    "samples": 96,
+    "jitter": 67
+   },
+   {
+    "formula": "z^c + c",
+    "zoom": "1e7",
+    "gpuMs": 8,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 6,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 84,
+    "samples": 96,
+    "jitter": 86
+   },
+   {
+    "formula": "conj(z)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 6,
+    "changed": 13,
+    "samples": 96,
+    "jitter": 15
+   },
+   {
+    "formula": "sin(z) + c",
+    "zoom": "1e13",
+    "gpuMs": 10,
+    "changed": 10,
+    "samples": 96,
+    "jitter": 11
+   },
+   {
+    "formula": "cos(z) + c",
+    "zoom": "1e13",
+    "gpuMs": 7,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "tan(z)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 32,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "exp((z^2*Im(z))) + c",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 93,
+    "samples": 96,
+    "jitter": 82
+   },
+   {
+    "formula": "0.5*(z+0.5)! + c",
+    "zoom": "1e13",
+    "gpuMs": 11,
+    "changed": 5,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "sinh(z*z) + c",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "cosh(z*z) + c",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 59,
+    "samples": 96,
+    "jitter": 53
+   },
+   {
+    "formula": "tanh(z*z) + c",
+    "zoom": "1e13",
+    "gpuMs": 16,
+    "changed": 67,
+    "samples": 96,
+    "jitter": 67
+   },
+   {
+    "formula": "z*z + 0.1*arg(Re(z+c) - i*Im(z+c))",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 32,
+    "samples": 96,
+    "jitter": 29
+   },
+   {
+    "formula": "z*z + c/(1+abs2(z))",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 83,
+    "samples": 96,
+    "jitter": 84
+   },
+   {
+    "formula": "rotate(z*z, pi/2) + c",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 9,
+    "samples": 96,
+    "jitter": 8
+   },
+   {
+    "formula": "conj(fold(z^2))^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 72,
+    "samples": 96,
+    "jitter": 67
+   },
+   {
+    "formula": "boxFold(z^2, 1)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 63,
+    "samples": 96,
+    "jitter": 68
+   },
+   {
+    "formula": "z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + c - 0.15*zAt(20)",
+    "zoom": "1e13",
+    "gpuMs": 10,
+    "changed": 24,
+    "samples": 96,
+    "jitter": 28
+   },
+   {
+    "formula": "z*z + c + 0.2*zDelay(5)",
+    "zoom": "1e13",
+    "gpuMs": 19,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "exp((z^2 + z) / atanSqrt(c^3))",
+    "zoom": "1e13",
+    "gpuMs": 11,
+    "changed": 4,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "converge(z, (2/3)*z + (c - (2/3)*(",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(z+c, (2/3)*z + 1/(3*z^2),",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(sin(2.6*Re(z+c)) + i*sin(",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "j(x) = iflt(abs2(x),64,series(k,-x",
+    "zoom": "1e13",
+    "gpuMs": 90,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|) * conj(c) +",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 7
+   },
+   {
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "sin(z) * (1 + |z|) + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z^(z/c) + c",
+    "zoom": "1e13",
+    "gpuMs": 13,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "c*(z+1/z)",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 39,
+    "samples": 96,
+    "jitter": 43
+   },
+   {
+    "formula": "z*z / c*c",
+    "zoom": "1e13",
+    "gpuMs": 7,
+    "changed": 45,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + z/c",
+    "zoom": "1e13",
+    "gpuMs": 6,
+    "changed": 88,
+    "samples": 96,
+    "jitter": 71
+   },
+   {
+    "formula": "((z + (c^2)-1) / c^2)^2",
+    "zoom": "1e13",
+    "gpuMs": 6,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e13",
+    "gpuMs": 13,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 37,
+    "samples": 96,
+    "jitter": 35
+   },
+   {
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e13",
+    "gpuMs": 11,
+    "changed": 3,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 23,
+    "samples": 96,
+    "jitter": 32
+   },
+   {
+    "formula": "z^3 + c",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 3,
+    "samples": 96,
+    "jitter": 7
+   },
+   {
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z^2.5 + c",
+    "zoom": "1e13",
+    "gpuMs": 14,
+    "changed": 77,
+    "samples": 96,
+    "jitter": 74
+   },
+   {
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + c + 0.3*conj(z)",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "c*sin(z)",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 37,
+    "samples": 96,
+    "jitter": 36
+   },
+   {
+    "formula": "c*exp(z)",
+    "zoom": "1e13",
+    "gpuMs": 4,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "c*cos(z) + 0.1*z^2",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 6,
+    "samples": 96,
+    "jitter": 8
+   },
+   {
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e13",
+    "gpuMs": 3,
+    "changed": 54,
+    "samples": 96,
+    "jitter": 57
+   },
+   {
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e13",
+    "gpuMs": 8,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(z^2+c)/(1+0.1*z^2)",
+    "zoom": "1e13",
+    "gpuMs": 9,
+    "changed": 6,
+    "samples": 96,
+    "jitter": 6
+   },
+   {
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e13",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(z^2 + c)^2 + 0.5*c",
+    "zoom": "1e13",
+    "gpuMs": 6,
+    "changed": 7,
+    "samples": 96,
+    "jitter": 8
+   },
+   {
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e13",
+    "gpuMs": 1,
+    "changed": 74,
+    "samples": 96,
+    "jitter": 74
+   },
+   {
+    "formula": "z^c + c",
+    "zoom": "1e13",
+    "gpuMs": 5,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z^2 + c",
+    "zoom": "1e30",
+    "gpuMs": 9,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|)^2 + c",
+    "zoom": "1e30",
+    "gpuMs": 10,
+    "changed": 79,
+    "samples": 96,
+    "jitter": 85
+   },
+   {
+    "formula": "conj(z)^2 + c",
+    "zoom": "1e30",
+    "gpuMs": 12,
+    "changed": 24,
+    "samples": 96,
+    "jitter": 34
+   },
+   {
+    "formula": "exp((z^2*Im(z))) + c",
+    "zoom": "1e30",
+    "gpuMs": 14,
+    "changed": 92,
+    "samples": 96,
+    "jitter": 79
+   },
+   {
+    "formula": "sinh(z*z) + c",
+    "zoom": "1e30",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "cosh(z*z) + c",
+    "zoom": "1e30",
+    "gpuMs": 19,
+    "changed": 59,
+    "samples": 96,
+    "jitter": 50
+   },
+   {
+    "formula": "z*z + c/(1+abs2(z))",
+    "zoom": "1e30",
+    "gpuMs": 10,
+    "changed": 24,
+    "samples": 96,
+    "jitter": 26
+   },
+   {
+    "formula": "rotate(z*z, pi/2) + c",
+    "zoom": "1e30",
+    "gpuMs": 15,
+    "changed": 22,
+    "samples": 96,
+    "jitter": 22
+   },
+   {
+    "formula": "conj(fold(z^2))^2 + c",
+    "zoom": "1e30",
+    "gpuMs": 9,
+    "changed": 72,
+    "samples": 96,
+    "jitter": 78
+   },
+   {
+    "formula": "boxFold(z^2, 1)^2 + c",
+    "zoom": "1e30",
+    "gpuMs": 2,
+    "changed": 76,
+    "samples": 96,
+    "jitter": 79
+   },
+   {
+    "formula": "z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5",
+    "zoom": "1e30",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + c - 0.15*zAt(20)",
+    "zoom": "1e30",
+    "gpuMs": 14,
+    "changed": 7,
+    "samples": 96,
+    "jitter": 11
+   },
+   {
+    "formula": "z*z + c + 0.2*zDelay(5)",
+    "zoom": "1e30",
+    "gpuMs": 32,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "exp((z^2 + z) / atanSqrt(c^3))",
+    "zoom": "1e30",
+    "gpuMs": 14,
+    "changed": 6,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "converge(z, (2/3)*z + (c - (2/3)*(",
+    "zoom": "1e30",
+    "gpuMs": 4,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(z+c, (2/3)*z + 1/(3*z^2),",
+    "zoom": "1e30",
+    "gpuMs": 3,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(sin(2.6*Re(z+c)) + i*sin(",
+    "zoom": "1e30",
+    "gpuMs": 4,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e30",
+    "gpuMs": 9,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|) * conj(c) +",
+    "zoom": "1e30",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e30",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z^(z/c) + c",
+    "zoom": "1e30",
+    "gpuMs": 92,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "c*(z+1/z)",
+    "zoom": "1e30",
+    "gpuMs": 4,
+    "changed": 45,
+    "samples": 96,
+    "jitter": 49
+   },
+   {
+    "formula": "z*z / c*c",
+    "zoom": "1e30",
+    "gpuMs": 13,
+    "changed": 45,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e30",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + z/c",
+    "zoom": "1e30",
+    "gpuMs": 5,
+    "changed": 86,
+    "samples": 96,
+    "jitter": 57
+   },
+   {
+    "formula": "((z + (c^2)-1) / c^2)^2",
+    "zoom": "1e30",
+    "gpuMs": 3,
+    "changed": 3,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "exp((z^2-1.00001*z)/c^3)",
+    "zoom": "1e30",
+    "gpuMs": 124,
+    "changed": 5,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e30",
+    "gpuMs": 4,
+    "changed": 27,
+    "samples": 96,
+    "jitter": 27
+   },
+   {
+    "formula": "((1/z)/c)*(z+1/z)",
+    "zoom": "1e30",
+    "gpuMs": 12,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e30",
+    "gpuMs": 1,
+    "changed": 13,
+    "samples": 96,
+    "jitter": 19
+   },
+   {
+    "formula": "z^3 + c",
+    "zoom": "1e30",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e30",
+    "gpuMs": 3,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e30",
+    "gpuMs": 7,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z*z + c + 0.3*conj(z)",
+    "zoom": "1e30",
+    "gpuMs": 11,
+    "changed": 20,
+    "samples": 96,
+    "jitter": 15
+   },
+   {
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e30",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "c*sin(z)",
+    "zoom": "1e30",
+    "gpuMs": 5,
+    "changed": 28,
+    "samples": 96,
+    "jitter": 26
+   },
+   {
+    "formula": "c*exp(z)",
+    "zoom": "1e30",
+    "gpuMs": 7,
+    "changed": 7,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "c*cos(z) + 0.1*z^2",
+    "zoom": "1e30",
+    "gpuMs": 3,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e30",
+    "gpuMs": 3,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "sqrt(z^3) + c",
+    "zoom": "1e30",
+    "gpuMs": 7,
+    "changed": 70,
+    "samples": 96,
+    "jitter": 74
+   },
+   {
+    "formula": "ln(z^2+1) + c*z^2",
+    "zoom": "1e30",
+    "gpuMs": 34,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(z^2+c)/(1+0.1*z^2)",
+    "zoom": "1e30",
+    "gpuMs": 6,
+    "changed": 5,
+    "samples": 96,
+    "jitter": 6
+   },
+   {
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e30",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "(z^2 + c)^2 + 0.5*c",
+    "zoom": "1e30",
+    "gpuMs": 7,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e30",
+    "gpuMs": 2,
+    "changed": 70,
+    "samples": 96,
+    "jitter": 69
+   },
+   {
+    "formula": "z^2 + c",
+    "zoom": "1e50",
+    "gpuMs": 8,
+    "changed": 6,
+    "samples": 96,
+    "jitter": 9
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|)^2 + c",
+    "zoom": "1e50",
+    "gpuMs": 6,
+    "changed": 80,
+    "samples": 96,
+    "jitter": 81
+   },
+   {
+    "formula": "conj(z)^2 + c",
+    "zoom": "1e50",
+    "gpuMs": 7,
+    "changed": 12,
+    "samples": 96,
+    "jitter": 16
+   },
+   {
+    "formula": "sinh(z*z) + c",
+    "zoom": "1e50",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z*z + c/(1+abs2(z))",
+    "zoom": "1e50",
+    "gpuMs": 14,
+    "changed": 74,
+    "samples": 96,
+    "jitter": 73
+   },
+   {
+    "formula": "conj(fold(z^2))^2 + c",
+    "zoom": "1e50",
+    "gpuMs": 8,
+    "changed": 91,
+    "samples": 96,
+    "jitter": 90
+   },
+   {
+    "formula": "boxFold(z^2, 1)^2 + c",
+    "zoom": "1e50",
+    "gpuMs": 2,
+    "changed": 59,
+    "samples": 96,
+    "jitter": 64
+   },
+   {
+    "formula": "z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5",
+    "zoom": "1e50",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + c - 0.15*zAt(20)",
+    "zoom": "1e50",
+    "gpuMs": 15,
+    "changed": 23,
+    "samples": 96,
+    "jitter": 23
+   },
+   {
+    "formula": "z*z + c + 0.2*zDelay(5)",
+    "zoom": "1e50",
+    "gpuMs": 34,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(z, (2/3)*z + (c - (2/3)*(",
+    "zoom": "1e50",
+    "gpuMs": 5,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(z+c, (2/3)*z + 1/(3*z^2),",
+    "zoom": "1e50",
+    "gpuMs": 4,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "converge(sin(2.6*Re(z+c)) + i*sin(",
+    "zoom": "1e50",
+    "gpuMs": 3,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e50",
+    "gpuMs": 8,
+    "changed": 2,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|) * conj(c) +",
+    "zoom": "1e50",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e50",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "c*(z+1/z)",
+    "zoom": "1e50",
+    "gpuMs": 4,
+    "changed": 24,
+    "samples": 96,
+    "jitter": 26
+   },
+   {
+    "formula": "z*z / c*c",
+    "zoom": "1e50",
+    "gpuMs": 21,
+    "changed": 45,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e50",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 1
+   },
+   {
+    "formula": "z*z + z/c",
+    "zoom": "1e50",
+    "gpuMs": 7,
+    "changed": 87,
+    "samples": 96,
+    "jitter": 73
+   },
+   {
+    "formula": "(1/z)*(1/z) + z/c",
+    "zoom": "1e50",
+    "gpuMs": 2,
+    "changed": 34,
+    "samples": 96,
+    "jitter": 36
+   },
+   {
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e50",
+    "gpuMs": 1,
+    "changed": 11,
+    "samples": 96,
+    "jitter": 17
+   },
+   {
+    "formula": "z^3 + c",
+    "zoom": "1e50",
+    "gpuMs": 2,
+    "changed": 3,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e50",
+    "gpuMs": 2,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 2
+   },
+   {
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e50",
+    "gpuMs": 5,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "z*z + c + 0.3*conj(z)",
+    "zoom": "1e50",
+    "gpuMs": 7,
+    "changed": 46,
+    "samples": 96,
+    "jitter": 43
+   },
+   {
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e50",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "c*cos(z) + 0.1*z^2",
+    "zoom": "1e50",
+    "gpuMs": 3,
+    "changed": 6,
+    "samples": 96,
+    "jitter": 9
+   },
+   {
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e50",
+    "gpuMs": 3,
+    "changed": 1,
+    "samples": 96,
+    "jitter": 3
+   },
+   {
+    "formula": "z*z + c + 0.1*sin(3*z)",
+    "zoom": "1e50",
+    "gpuMs": 3,
+    "changed": 0,
+    "samples": 96,
+    "jitter": 0
+   },
+   {
+    "formula": "(z^2 + c)^2 + 0.5*c",
+    "zoom": "1e50",
+    "gpuMs": 9,
+    "changed": 3,
+    "samples": 96,
+    "jitter": 4
+   },
+   {
+    "formula": "boxFold(z,1)*2 + c",
+    "zoom": "1e50",
+    "gpuMs": 5,
+    "changed": 71,
+    "samples": 96,
+    "jitter": 74
+   },
+   {
+    "formula": "(|Re(z)| - i*|Im(z)|)^2 + c",
+    "zoom": "1e100",
+    "gpuMs": 9,
+    "changed": 45,
+    "samples": 48,
+    "jitter": 48
+   },
+   {
+    "formula": "sinh(z*z) + c",
+    "zoom": "1e100",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 48,
+    "jitter": 0
+   },
+   {
+    "formula": "boxFold(z^2, 1)^2 + c",
+    "zoom": "1e100",
+    "gpuMs": 3,
+    "changed": 33,
+    "samples": 48,
+    "jitter": 36
+   },
+   {
+    "formula": "z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5",
+    "zoom": "1e100",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 48,
+    "jitter": 0
+   },
+   {
+    "formula": "(Re(z) - i*|Im(z)|)^2 + c",
+    "zoom": "1e100",
+    "gpuMs": 11,
+    "changed": 1,
+    "samples": 48,
+    "jitter": 0
+   },
+   {
+    "formula": "conj(z) * sin(z) + c",
+    "zoom": "1e100",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 48,
+    "jitter": 0
+   },
+   {
+    "formula": "c*(z+1/z)",
+    "zoom": "1e100",
+    "gpuMs": 4,
+    "changed": 18,
+    "samples": 48,
+    "jitter": 21
+   },
+   {
+    "formula": "z*z + 0.5/c",
+    "zoom": "1e100",
+    "gpuMs": 5,
+    "changed": 3,
+    "samples": 48,
+    "jitter": 5
+   },
+   {
+    "formula": "z*z + z/c",
+    "zoom": "1e100",
+    "gpuMs": 11,
+    "changed": 36,
+    "samples": 48,
+    "jitter": 20
+   },
+   {
+    "formula": "c^2*(z^2+1/(2*z^2))",
+    "zoom": "1e100",
+    "gpuMs": 1,
+    "changed": 14,
+    "samples": 48,
+    "jitter": 15
+   },
+   {
+    "formula": "z^3 + c",
+    "zoom": "1e100",
+    "gpuMs": 1,
+    "changed": 0,
+    "samples": 48,
+    "jitter": 1
+   },
+   {
+    "formula": "z^4 + 0.3*z^2 + c",
+    "zoom": "1e100",
+    "gpuMs": 2,
+    "changed": 2,
+    "samples": 48,
+    "jitter": 1
+   },
+   {
+    "formula": "iflt(Re(z),0,z*z+c,z*z-c)",
+    "zoom": "1e100",
+    "gpuMs": 9,
+    "changed": 0,
+    "samples": 48,
+    "jitter": 0
+   },
+   {
+    "formula": "z^2 + c + 0.2/z^2",
+    "zoom": "1e100",
+    "gpuMs": 2,
+    "changed": 0,
+    "samples": 48,
+    "jitter": 0
+   },
+   {
+    "formula": "z^2*exp(z) + c",
+    "zoom": "1e100",
+    "gpuMs": 2,
+    "changed": 3,
+    "samples": 48,
+    "jitter": 2
+   }
+  ]
+ },
+ "cli": [
+  {
+   "name": "mandelbrot",
+   "beforeMs": 5.299999952316284,
+   "afterMs": 5.700000047683716,
+   "gpuBeforeMs": 1.308131,
+   "gpuAfterMs": 1.317984,
+   "output": "match"
+  },
+  {
+   "name": "mandelbrot-direct",
+   "beforeMs": 2.799999952316284,
+   "afterMs": 2.799999952316284,
+   "gpuBeforeMs": 1.66069,
+   "gpuAfterMs": 1.643191,
+   "output": "match"
+  },
+  {
+   "name": "julia",
+   "beforeMs": 4.700000047683716,
+   "afterMs": 4.599999904632568,
+   "gpuBeforeMs": 3.371555,
+   "gpuAfterMs": 3.361139,
+   "output": "match"
+  },
+  {
+   "name": "burning-ship",
+   "beforeMs": 3.5,
+   "afterMs": 3.299999952316284,
+   "gpuBeforeMs": 2.086811,
+   "gpuAfterMs": 2.048063,
+   "output": "match"
+  },
+  {
+   "name": "custom",
+   "beforeMs": 3.299999952316284,
+   "afterMs": 3.3999998569488525,
+   "gpuBeforeMs": 1.810028,
+   "gpuAfterMs": 1.784237,
+   "output": "match"
+  },
+  {
+   "name": "sine-direct",
+   "beforeMs": 2.5,
+   "afterMs": 2.5999999046325684,
+   "gpuBeforeMs": 1.482746,
+   "gpuAfterMs": 1.577869,
+   "output": "match"
+  },
+  {
+   "name": "exponential-direct",
+   "beforeMs": 4.3999998569488525,
+   "afterMs": 4.300000190734863,
+   "gpuBeforeMs": 3.302357,
+   "gpuAfterMs": 3.232068,
+   "output": "match"
+  },
+  {
+   "name": "orbit-trap",
+   "beforeMs": 1.0999999046325684,
+   "afterMs": 1.0999999046325684,
+   "gpuBeforeMs": 0.551616,
+   "gpuAfterMs": 0.565576,
+   "output": "match"
+  },
+  {
+   "name": "sine-trap-bitmap",
+   "beforeMs": 10.200000047683716,
+   "afterMs": 10.200000047683716,
+   "gpuBeforeMs": 9.787142,
+   "gpuAfterMs": 9.845224,
+   "output": "match"
+  },
+  {
+   "name": "orbit-period-labels",
+   "beforeMs": 16.5,
+   "afterMs": 16.600000143051147,
+   "gpuBeforeMs": 14.120119,
+   "gpuAfterMs": 14.113909,
+   "output": "match"
+  },
+  {
+   "name": "custom-period-labels",
+   "beforeMs": 123.40000009536743,
+   "afterMs": 123.60000014305115,
+   "gpuBeforeMs": 12.056273,
+   "gpuAfterMs": 12.130481,
+   "output": "match"
+  },
+  {
+   "name": "cosine-period-labels",
+   "beforeMs": 244.70000004768372,
+   "afterMs": 247.90000009536743,
+   "gpuBeforeMs": 16.161294,
+   "gpuAfterMs": 16.707327,
+   "output": "match"
+  },
+  {
+   "name": "history-lag-direct",
+   "beforeMs": 3.299999952316284,
+   "afterMs": 3.799999952316284,
+   "gpuBeforeMs": 1.827931,
+   "gpuAfterMs": 2.347172,
+   "output": "match"
+  },
+  {
+   "name": "formula-zeta",
+   "beforeMs": 4.800000190734863,
+   "afterMs": 4.700000047683716,
+   "gpuBeforeMs": 3.30845,
+   "gpuAfterMs": 3.307116,
+   "output": "match"
+  },
+  {
+   "name": "newton",
+   "beforeMs": 2.5,
+   "afterMs": 2.3999998569488525,
+   "gpuBeforeMs": 0.505742,
+   "gpuAfterMs": 0.415161,
+   "output": "match"
+  },
+  {
+   "name": "buddhabrot",
+   "beforeMs": 1.9000000953674316,
+   "afterMs": 1.7999999523162842,
+   "gpuBeforeMs": 0.486325,
+   "gpuAfterMs": 0.41366,
+   "output": "match"
+  },
+  {
+   "name": "anti-buddhabrot",
+   "beforeMs": 2.0999999046325684,
+   "afterMs": 2.200000047683716,
+   "gpuBeforeMs": 0.696697,
+   "gpuAfterMs": 0.699282,
+   "output": "match"
+  },
+  {
+   "name": "boundary-mandel-6",
+   "beforeMs": 6,
+   "afterMs": 6,
+   "gpuBeforeMs": 4.268642,
+   "gpuAfterMs": 4.200021,
+   "output": "match"
+  },
+  {
+   "name": "boundary-mandel-50",
+   "beforeMs": 24.5,
+   "afterMs": 27.5,
+   "gpuBeforeMs": 17.786645,
+   "gpuAfterMs": 20.765725,
+   "output": "match"
+  },
+  {
+   "name": "boundary-cubic-6",
+   "beforeMs": 22.399999856948853,
+   "afterMs": 22.799999952316284,
+   "gpuBeforeMs": 13.470045,
+   "gpuAfterMs": 13.406295,
+   "output": "match"
+  },
+  {
+   "name": "boundary-cubic-15",
+   "beforeMs": 5.3999998569488525,
+   "afterMs": 5.3999998569488525,
+   "gpuBeforeMs": 3.495155,
+   "gpuAfterMs": 3.494239,
+   "output": "match"
+  },
+  {
+   "name": "boundary-ship-15",
+   "beforeMs": 15.099999904632568,
+   "afterMs": 15.399999856948853,
+   "gpuBeforeMs": 12.607391,
+   "gpuAfterMs": 12.62464,
+   "output": "match"
+  },
+  {
+   "name": "boundary-cosine-15",
+   "beforeMs": 16.40000009536743,
+   "afterMs": 15.800000190734863,
+   "gpuBeforeMs": 7.343763,
+   "gpuAfterMs": 7.335431,
+   "output": "match"
+  },
+  {
+   "name": "boundary-tangent-15",
+   "beforeMs": 52.90000009536743,
+   "afterMs": 53.5,
+   "gpuBeforeMs": 30.416703,
+   "gpuAfterMs": 30.526576,
+   "output": "match"
+  },
+  {
+   "name": "boundary-sinh2-15",
+   "beforeMs": 14.700000047683716,
+   "afterMs": 14.700000047683716,
+   "gpuBeforeMs": 7.733132,
+   "gpuAfterMs": 7.72059,
+   "output": "match"
+  },
+  {
+   "name": "boundary-quartic-50",
+   "beforeMs": 36.09999990463257,
+   "afterMs": 36,
+   "gpuBeforeMs": 8.782449,
+   "gpuAfterMs": 8.35708,
+   "output": "match"
+  },
+  {
+   "name": "boundary-cubic-6-period",
+   "beforeMs": 34.39999985694885,
+   "afterMs": 29,
+   "gpuBeforeMs": 17.512275,
+   "gpuAfterMs": 17.672647,
+   "output": "mismatch"
+  },
+  {
+   "name": "boundary-cosine-15-period",
+   "beforeMs": 32,
+   "afterMs": 31.899999856948853,
+   "gpuBeforeMs": 23.433143,
+   "gpuAfterMs": 23.111563,
+   "output": "match"
+  },
+  {
+   "name": "boundary-cubic-15-trap",
+   "beforeMs": 7,
+   "afterMs": 7.199999809265137,
+   "gpuBeforeMs": 3.947981,
+   "gpuAfterMs": 3.958981,
+   "output": "match"
+  },
+  {
+   "name": "boundary-mandel-15-trap",
+   "beforeMs": 8.900000095367432,
+   "afterMs": 9.200000047683716,
+   "gpuBeforeMs": 6.071033,
+   "gpuAfterMs": 6.104032,
+   "output": "match"
+  },
+  {
+   "name": "deep-fold-inside",
+   "beforeMs": 2.299999952316284,
+   "afterMs": 2.1000001430511475,
+   "gpuBeforeMs": 1.235814,
+   "gpuAfterMs": 1.224857,
+   "output": "match"
+  },
+  {
+   "name": "deep-burning-ship",
+   "beforeMs": 0.7999999523162842,
+   "afterMs": 0.5,
+   "gpuBeforeMs": 0.153998,
+   "gpuAfterMs": 0.155164,
+   "output": "match"
+  },
+  {
+   "name": "extreme-fold-permalink",
+   "beforeMs": 9.199999809265137,
+   "afterMs": 6.900000095367432,
+   "gpuBeforeMs": 6.046449,
+   "gpuAfterMs": 6.018367,
+   "output": "match"
+  },
+  {
+   "name": "medium-history",
+   "beforeMs": 0.40000009536743164,
+   "afterMs": 0.5,
+   "gpuBeforeMs": 0.005749,
+   "gpuAfterMs": 0.005583,
+   "output": "match"
+  },
+  {
+   "name": "medium-zeta",
+   "beforeMs": 0.7000000476837158,
+   "afterMs": 0.7999999523162842,
+   "gpuBeforeMs": 0.027208,
+   "gpuAfterMs": 0.154289,
+   "output": "match"
+  },
+  {
+   "name": "deep-core-zeta",
+   "beforeMs": 0.7000000476837158,
+   "afterMs": 1,
+   "gpuBeforeMs": 0.005875,
+   "gpuAfterMs": 0.316328,
+   "output": "match"
+  },
+  {
+   "name": "deep-invariant-zeta",
+   "beforeMs": 0.5,
+   "afterMs": 0.9000000953674316,
+   "gpuBeforeMs": 0.016042,
+   "gpuAfterMs": 0.419536,
+   "output": "match"
+  },
+  {
+   "name": "deep-prep-dependent-zeta-cold",
+   "beforeMs": 44,
+   "afterMs": 27.5,
+   "gpuBeforeMs": 0.016542,
+   "gpuAfterMs": 0.914444,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-zeta-precision",
+   "beforeMs": 82.60000014305115,
+   "afterMs": 37.200000047683716,
+   "gpuBeforeMs": 0.035915,
+   "gpuAfterMs": 0.271996,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-gamma-precision",
+   "beforeMs": 35.700000047683716,
+   "afterMs": 8.099999904632568,
+   "gpuBeforeMs": 0.039124,
+   "gpuAfterMs": 0.071916,
+   "output": "match"
+  },
+  {
+   "name": "deep-special-sqrt-julia-cold",
+   "beforeMs": 20.899999856948853,
+   "afterMs": 20.899999856948853,
+   "gpuBeforeMs": 0.016249,
+   "gpuAfterMs": 0.016166,
+   "output": "match"
+  },
+  {
+   "name": "deep-history-trap",
+   "beforeMs": 0.7000000476837158,
+   "afterMs": 0.8000001907348633,
+   "gpuBeforeMs": 0.006459,
+   "gpuAfterMs": 0.008541,
+   "output": "match"
+  },
+  {
+   "name": "deep-buddha-quadratic-permalink",
+   "beforeMs": 2.799999952316284,
+   "afterMs": 2.700000047683716,
+   "gpuBeforeMs": 1.570517,
+   "gpuAfterMs": 1.578975,
+   "output": "match"
+  }
+ ]
+}

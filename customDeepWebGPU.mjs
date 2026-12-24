@@ -4,7 +4,8 @@ import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
-import { prepareRebase } from './rebasedPerturbation.mjs'
+import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
+import { canRebase, prepareRebase } from './rebasedPerturbation.mjs'
 import { dispatchSamples, rebasedShader, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
@@ -221,7 +222,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0 }) : fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, extra: rebased.seed?.length }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
       entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory),
@@ -233,6 +234,9 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
 }
 
 export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
+  // 参照の先頭へ戻れない式は、組の精度に収まる倍率なら参照なしで直接描く。
+  const paired = !task.readEscapeZ && canRenderPaired(task)
+  if (paired && !canRebase(paired, task.iterationFunction)) return renderPairedDirect(device, task, paired, stopped, onProgress)
   const deep = new CustomDeepZoom(task, stopped, true, undefined, true)
   const reference = deep.insideReference ?? deep.references[0]
   if (stopped()) return null
@@ -297,6 +301,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
     ? prepareRebase(deep, reference)
     : null
   if (stopped()) return null
+  // 収束式の演算列は共通カーネルだけで使う。前計算できない画角は局所モデルで描く。
+  if (deep.program?.converge && !rebased) return renderCustomDeepGpu(device, { ...task, localOnly: true }, stopped, onProgress)
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
   const selectPrimary = () => selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
   const rebasePipeline = rebased && await pipelineFor(device, deep, packed, null, null, false, rebased)
@@ -304,7 +310,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   let pipeline = rebasePipeline ?? primary
   const renderer = new MandelbrotCustom({ shouldStop: stopped })
   // 不連続な枝を選んだ後の差分には画素の間隔が残らないので、分岐を含む式は固定小数点で補う。
-  const jumps = deep.program?.ops?.some(({ kind }) => kind === 'choose' || kind === 'fract')
+  const jumps = deep.program?.ops?.some(({ kind }) => kind === 'choose' || kind === 'fract' || kind === 'angle')
   const repair = (x, y) => (jumps ? deep.direct(x, y) : deep.sample(x, y))
   renderer.iterate = repair
   const values = new Int32Array(w * h),

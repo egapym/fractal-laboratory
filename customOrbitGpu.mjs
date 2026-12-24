@@ -304,6 +304,8 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
     const result = await renderRebasedOrbits(device, deep, task, stopped, onProgress)
     if (result || stopped()) return result
   }
+  // 全反復を使う TIA は、途中の点を読み戻す代わりに厳密計算の経路へ戻す。
+  if (allowCompact && deep.rebasable && task.trapSpec?.mode === TRAP_MODE.TIA) return { customCpuFallback: true }
   // 深い画角でも固定の旧しきい値より、周期・配色が変わらないと確認した幅を優先する。
   // 実際の差分が旧しきい値をわずかに超えただけで、全画面の軌道を再送しない。
   const periodRadius = allowCompact && period && fullReference &&

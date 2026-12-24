@@ -14,6 +14,40 @@ export function perturbationProgram(formula) {
   return lastProgram
 }
 
+// 対数・偏角・一般のべきや収束式も含む演算列。共通の深いズーム用カーネルと倍精度の差分計算で使う。
+// 収束式では step に加え、初回の seed と収束判定の residual を別の演算列で持つ。
+let lastRichFormula
+let lastRichProgram
+export function deltaProgram(formula) {
+  const basic = perturbationProgram(formula)
+  if (basic) return basic
+  if (formula !== lastRichFormula) {
+    const { seed, step, residual, tolerance, binding } = getParsedIteration(formula)
+    const plainDivision = seed !== undefined && binding !== undefined
+    const parse = (code) => parseExprFromString(code)
+    const rich = (code, bound) => lower(parse(code), { plainDivision: plainDivision || /\bform/.test(code), bound })
+    let program = null
+    if (seed === undefined) program = rich(step)
+    else {
+      const limit = constantMagnitude(parse(tolerance))
+      program = limit > 0 ? rich(step, binding === undefined ? null : [binding, parse(residual)]) : null
+      const parts = program && [rich(seed), rich(residual)]
+      if (!parts?.every((part) => part && !part.history && !part.ops.some(({ kind }) => kind === 'index'))) program = null
+      else program.converge = { seed: parts[0], residual: parts[1], tolerance: limit }
+    }
+    lastRichFormula = formula
+    lastRichProgram = program
+  }
+  return lastRichProgram
+}
+
+// 収束の許容値が定数の場合だけ、参照側の余裕を反復前に求められる。
+function constantMagnitude(node) {
+  if (node.type === 'number') return Math.abs(Number(node.value))
+  if (node.type === 'tuple' && node.items.every((v) => v.type === 'number')) return Math.hypot(...node.items.map((v) => Number(v.value)))
+  return 0
+}
+
 // 反復番号だけで決まる添字には画素別の境界判定が不要。
 export function spatialHistoryIndex(node) {
   if (node.type === 'ident') return ['cReal', 'cImag', 'zReal', 'zImag', 'z', 'c'].includes(node.name)
@@ -156,11 +190,48 @@ export function boundedInputLimit(deep, ref, radius) {
   return Math.min(1e8, radius * 2 ** Math.min(120, deep.exponent) / 2) / peak
 }
 
-function lower(tree) {
+// rich を渡すと、対数・偏角・べきと、回数が定数の級数も実数の演算へ展開する。
+const RICH_LIMIT = 2048
+// ゼータ関数の和の項数。虚部がこの倍程度までなら、差分の係数に f32 の桁が残る。
+const ZETA_TERMS = 24
+// GSL specfunc/gamma.c の Lanczos 係数（g = 7）と、DLMF 25.2.9 のベルヌーイ補正 B₂ₖ/(2k)!。
+const LANCZOS = [
+  0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+  12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
+]
+const BERNOULLI = [1 / 12, -1 / 720, 1 / 30240, -1 / 1209600, 1 / 47900160, -691 / 1307674368000]
+function lower(tree, rich = null) {
   const ops = []
+  const locals = new Map()
   let comparisons = 0
-  const op = (kind, a, b) => ops.push({ kind, a, b }) + 3
-  const constant = (value) => op('const', value)
+  // 定数だけで決まる中間値。0 の判定に使う。
+  const known = []
+  let expanded = 0
+  const op = (kind, a, b) => {
+    const x = known[a], y = known[b]
+    const value = kind === 'const' ? a : x === undefined || y === undefined ? undefined
+      : kind === '+' ? x + y : kind === '-' ? x - y : kind === '*' ? x * y : kind === '/' && y ? x / y : kind === 'max' ? Math.max(x, y) : undefined
+    if (rich && kind !== 'const') {
+      // 展開した級数の係数は倍精度で先にまとめる。式に直接書かれた分岐の境界は丸めないよう、整数だけを畳み込む。
+      if (value !== undefined && (expanded || (Number.isSafeInteger(value) && Number.isSafeInteger(x) && Number.isSafeInteger(y)))) return constant(value)
+      if (kind === '*' && (x === 0 || y === 0)) return constant(0)
+      if (kind === '*' && x === 1) return b
+      if ((kind === '*' || kind === '/') && y === 1) return a
+      if ((kind === '+' || kind === '-') && y === 0) return a
+      if (kind === '+' && x === 0) return b
+      if (kind === '/' && x === 0) return constant(0)
+    }
+    const i = ops.push({ kind, a, b }) + 3
+    known[i] = value
+    return i
+  }
+  const constants = new Map()
+  const constant = (value) => {
+    if (!rich) return op('const', value)
+    const key = Object.is(value, -0) ? 0 : value
+    if (!constants.has(key)) constants.set(key, op('const', key))
+    return constants.get(key)
+  }
   const zero = constant(0)
   const one = constant(1)
   const plus = (a, b) => op('+', a, b)
@@ -171,8 +242,24 @@ function lower(tree) {
   function product([x, y], [u, v]) {
     return [sub(mul(x, u), mul(y, v)), plus(mul(x, v), mul(y, u))]
   }
+  // 級数の係数にある定数の除算は、逆数を掛ける形にまとめる。
+  function reciprocal([x, y], floor) {
+    const [u, v] = [known[x], known[y]]
+    if (!expanded || u === undefined || v === undefined) return null
+    const size = Math.max(u * u + v * v, floor)
+    return size > 0 ? [constant(u / size), constant(-v / size)] : null
+  }
   function divide(a, [x, y]) {
+    const inverse = reciprocal([x, y], 1e-12)
+    if (inverse) return product(a, inverse)
     const denominator = op('max', square([x, y]), constant(1e-12))
+    return product(a, [x, sub(zero, y)]).map((i) => op('/', i, denominator))
+  }
+  // 収束式の除算は分母の下限を設けない。
+  function plainDivide(a, [x, y]) {
+    const inverse = reciprocal([x, y], 0)
+    if (inverse) return product(a, inverse)
+    const denominator = square([x, y])
     return product(a, [x, sub(zero, y)]).map((i) => op('/', i, denominator))
   }
   function power(base, n) {
@@ -193,8 +280,121 @@ function lower(tree) {
     if (cosine) return [mul(cos, ch), mul(sin, hyperbolic ? sh : sub(zero, sh))]
     return hyperbolic ? [mul(cos, sh), mul(sin, ch)] : [mul(sin, ch), mul(cos, sh)]
   }
+  // z^w は |z|^Re(w)·exp(-Im(w)·arg z) と偏角に分ける。0 のべきは 0 とする。
+  // logr は ln|z|（0 では 0 と定める）、angle は偏角、powr は |z| の実数べき。
+  const isZero = (i) => known[i] === 0
+  const logarithm = ([x, y]) => [op('logr', x, y), op('angle', x, y)]
+  function rotated(radius, angle) {
+    return [mul(radius, op('cos', angle)), mul(radius, op('sin', angle))]
+  }
+  function generalPower(base, [re, im]) {
+    const [size, angle] = logarithm(base)
+    const radius = op('powr', size, re)
+    if (isZero(im)) return rotated(radius, mul(re, angle))
+    return rotated(mul(radius, op('exp', sub(zero, mul(im, angle)))), plus(mul(re, angle), mul(im, size)))
+  }
+  const scaled = (k, value) => value.map((v) => mul(constant(k), v))
+  const complexExp = ([x, y]) => rotated(op('exp', x), y)
+  const complexSine = ([x, y]) => trig([x, y], false, false)
+  // どちらの枝も同じ関数を表す分岐。境界をまたいでも値は跳ばないので、参照と同じ枝の差分を使う。
+  const merge = (test, yes, no) => yes.map((v, i) => op('merge', test, [v, no[i]]))
+  // 参照軌道の値は固定小数点の評価器が求める。ここでの近似は差分の係数だけに使われる。
+  // z! は Lanczos 近似。左半平面では z! = πz / (sin(πz)·(-z)!) を使う。
+  let special = false
+  function factorial(z) {
+    special = true
+    const left = plus(z[0], constant(0.5))
+    const w = merge(left, z.map((v) => sub(zero, v)), z)
+    let sum = [constant(LANCZOS[0]), zero]
+    for (let k = 1; k < LANCZOS.length; k++) {
+      sum = plainDivide([constant(LANCZOS[k]), zero], [plus(w[0], constant(k)), w[1]]).map((v, i) => plus(sum[i], v))
+    }
+    const t = [plus(w[0], constant(7.5)), w[1]]
+    const exponent = product([plus(w[0], constant(0.5)), w[1]], logarithm(t)).map((v, i) => sub(v, t[i]))
+    const value = scaled(Math.sqrt(2 * Math.PI), product(complexExp(exponent), sum))
+    const turn = scaled(Math.PI, z)
+    return merge(left, plainDivide(turn, product(complexSine(turn), value)), value)
+  }
+  // 右半平面は Euler–Maclaurin 展開、左半平面は反射公式。
+  function zeta(s) {
+    special = true
+    const left = s[0], reflected = [sub(one, s[0]), sub(zero, s[1])]
+    const w = merge(left, reflected, s)
+    const term = (k) => complexExp(scaled(-Math.log(k), w))
+    let sum = [one, zero]
+    for (let k = 2; k < ZETA_TERMS; k++) sum = term(k).map((v, i) => plus(sum[i], v))
+    const n = constant(1 / ZETA_TERMS)
+    let rising = [mul(w[0], n), mul(w[1], n)], correction = [zero, zero]
+    BERNOULLI.forEach((coefficient, k) => {
+      correction = scaled(coefficient, rising).map((v, i) => plus(correction[i], v))
+      const step = (j) => [mul(plus(w[0], constant(2 * k + j)), n), mul(w[1], n)]
+      if (k + 1 < BERNOULLI.length) rising = product(product(rising, step(1)), step(2))
+    })
+    const tail = plainDivide([constant(ZETA_TERMS), zero], [sub(w[0], one), w[1]])
+    const factor = [plus(plus(constant(0.5), tail[0]), correction[0]), plus(tail[1], correction[1])]
+    const value = product(term(ZETA_TERMS), factor).map((v, i) => plus(sum[i], v))
+    const phase = product(complexExp(scaled(Math.log(2 * Math.PI), s)), complexSine(scaled(Math.PI / 2, s)))
+    const mirror = scaled(1 / Math.PI, product(product(phase, factorial(s.map((v) => sub(zero, v)))), value))
+    return merge(left, mirror, value)
+  }
+  const integerValue = (t) => {
+    const value = t?.type === 'tuple' && t.items[1]?.value === '0' ? t.items[0] : t
+    return value?.type === 'number' && Number.isInteger(Number(value.value)) ? Number(value.value) : null
+  }
+  // 局所変数・多項式・回数が定数の総和、総積、級数は、固定した演算の並びに展開できる。
+  function form(name, args) {
+    expanded++
+    const result = expandForm(name, args)
+    expanded--
+    return result
+  }
+  function expandForm(name, args) {
+    const bound = (slot, value, body) => {
+      const previous = locals.get(slot)
+      locals.set(slot, value)
+      const result = visit(body)
+      locals.set(slot, previous)
+      return result
+    }
+    if (name === 'let') {
+      const value = visit(args[1])
+      return Array.isArray(value) ? bound(Number(args[0].items[0].value), value, args[2]) : null
+    }
+    if (name === 'poly') {
+      const [x, ...rest] = args.slice(1).map(visit)
+      if (![x, ...rest].every(Array.isArray)) return null
+      return rest.reduceRight((sum, value) => (sum ? product(sum, x).map((v, i) => plus(v, value[i])) : value), null)
+    }
+    const slot = Number(args[0].items[0].value)
+    const real = (k) => [constant(k), zero]
+    if (name === 'sum' || name === 'prod') {
+      const first = integerValue(args[1]), last = integerValue(args[2])
+      if (first === null || last === null || last - first > 64) return null
+      let total = name === 'sum' ? [zero, zero] : [one, zero]
+      for (let k = first; k <= last; k++) {
+        const value = ops.length < RICH_LIMIT ? bound(slot, real(k), args[3]) : null
+        if (!Array.isArray(value)) return null
+        total = name === 'sum' ? total.map((v, i) => plus(v, value[i])) : product(total, value)
+      }
+      return total
+    }
+    if (name === 'series') {
+      const x = visit(args[1]), count = integerValue(args[2])
+      if (!Array.isArray(x) || count === null || count > 64) return null
+      let term = [one, zero], total = term
+      for (let k = 1; k <= count; k++) {
+        const value = ops.length < RICH_LIMIT ? bound(slot, real(k), args[3]) : null
+        if (!Array.isArray(value)) return null
+        term = product(product(term, x), value)
+        total = total.map((v, i) => plus(v, term[i]))
+      }
+      return total
+    }
+    return null
+  }
   function visit(t) {
     if (t.type === 'number') return constant(Number(t.value))
+    if (t.type === 'ident' && t.name.startsWith('formlocal')) return locals.get(Number(t.name.slice(9))) ?? null
     if (t.type === 'ident' && t.name === 'iterIndex') return op('index')
     if (t.type === 'ident' && t.name === 'Math.PI') return constant(Math.PI)
     if (t.type === 'ident' && t.name === 'Math.E') return constant(Math.E)
@@ -235,6 +435,7 @@ function lower(tree) {
       const test = op('test', sub(lhs[0], rhs[0]), comparisons++)
       return yes.map((v, i) => op('choose', test, [v, no[i]]))
     }
+    if (rich && t.name.startsWith('form')) return form(t.name.slice(4), t.args)
     const a = visit(t.args[0])
     if (['Math.sin', 'Math.cos', 'Math.exp', 'Math.sinh', 'Math.cosh'].includes(t.name) && Number.isInteger(a))
       return op(t.name.slice(5), a)
@@ -273,8 +474,34 @@ function lower(tree) {
         return a[1] === zero || (ops[a[1] - 4]?.kind === 'const' && ops[a[1] - 4].a === 0)
           ? abs(a[0])
           : op('hypot', a[0], a[1])
-      case 'complexPower':
-        return power(a, Number(t.args[1].value))
+      case 'complexPower': {
+        const direct = t.args[1].type === 'number' ? power(a, Number(t.args[1].value)) : null
+        if (direct || !rich) return direct
+        let w = visit(t.args[1])
+        if (Number.isInteger(w)) w = [w, zero]
+        return Array.isArray(w) ? generalPower(a, w) : null
+      }
+    }
+    if (rich) {
+      switch (t.name) {
+        case 'complexLog':
+          return logarithm(a)
+        case 'complexLog10':
+          return logarithm(a).map((v) => mul(v, constant(Math.LOG10E)))
+        case 'complexArg':
+          return op('angle', a[0], a[1])
+        case 'complexFactorial':
+          return factorial(a)
+        case 'complexZeta':
+          return zeta(a)
+        case 'complexSqrt':
+          return generalPower(a, [constant(0.5), zero])
+        case 'complexAtanSqrt': {
+          // 偏角の代わりに atan(y/x) を使う。左半平面では z を反転したときの偏角と等しい。
+          const left = op('test', a[0], 0)
+          return generalPower(a.map((v) => op('choose', left, [sub(zero, v), v])), [constant(0.5), zero])
+        }
+      }
     }
     if (!t.args[1]) return null
     const b = visit(t.args[1])
@@ -291,7 +518,11 @@ function lower(tree) {
       case 'complexMultiply':
         return product(a, b)
       case 'complexDivide':
-        return divide(a, b)
+        return rich?.plainDivision ? plainDivide(a, b) : divide(a, b)
+      case 'convergenceDivide':
+        return rich ? plainDivide(a, b) : null
+      case 'complexMod':
+        return rich ? a.map((v, i) => (isZero(b[i]) ? zero : mul(b[i], op('fract', op('/', v, b[i]))))) : null
       case 'complexBoxFold': {
         const r = abs(b[0])
         return a.map((v) => sub(sub(abs(plus(v, r)), abs(sub(v, r))), v))
@@ -300,8 +531,19 @@ function lower(tree) {
         return null
     }
   }
-  const output = visit(tree)
-  if (!Array.isArray(output) || ops.length > 512) return null
+  if (rich?.bound) {
+    const value = visit(rich.bound[1])
+    if (!Array.isArray(value)) return null
+    locals.set(rich.bound[0], value)
+  }
+  let output = visit(tree)
+  if (!Array.isArray(output) || ops.length > (rich ? RICH_LIMIT : 512)) return null
+  if (rich) {
+    output = compact(ops, output)
+    // 展開した比較は固定小数点の評価器と番号が対応しないので、演算列の順に振り直す。
+    comparisons = 0
+    for (const item of ops) if (item.kind === 'test') item.b = comparisons++
+  }
   const dynamic = ops.some((o) => o.kind === 'lookup' || o.kind === 'lag')
   const history = dynamic || ops.some((o) => o.kind === 'at' || o.kind === 'delay')
   // z² + g(c) なら g の差分は反復中に変わらない。履歴・反復番号への依存を除外する。
@@ -319,7 +561,7 @@ function lower(tree) {
     const children = node.args ?? node.items ?? [node.arg, node.left, node.right]
     return children.every((child) => !child || quadraticTerm(child) === 0) ? 0 : NaN
   }
-  const parameterQuadratic = !history && quadraticTerm(tree) === 1
+  const parameterQuadratic = !rich && !history && quadraticTerm(tree) === 1
   // 固定小数点 GPU で定数項の各桁を整数倍できる形だけを認識する。他の g(c) は従来どおり。
   let parameterMultiple = 0
   if (parameterQuadratic && ['complexAdd', 'complexSubtract'].includes(tree.name)) {
@@ -335,11 +577,78 @@ function lower(tree) {
       }
     }
   }
-  const disk = history && !comparisons ? historyBound(tree) : null
+  // 級数の展開は、単精度の絶対座標で続けると桁が大きく落ちる。
+  special ||= !!rich && /"form/.test(JSON.stringify(tree))
+  const disk = !rich && history && !comparisons ? historyBound(tree) : null
   // 分母、折り返し、履歴や座標に依存する添字は従来の標本別判定に任せる。
-  const branchBound = !history && comparisons > 0 && ops.length <= 128 &&
+  const branchBound = !rich && !history && comparisons > 0 && ops.length <= 128 &&
     ops.every(({ kind }) => ['const', 'index', '+', '-', '*', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'test', 'choose'].includes(kind))
-  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk, branchBound }
+  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk, branchBound, ...(rich ? { rich: true, special } : {}) }
+}
+
+// 展開で生じた定数だけの演算と重複、使われない演算を除く。
+function compact(ops, output) {
+  const kept = [], renamed = [0, 1, 2, 3], known = new Map()
+  const fold = { '+': (x, y) => x + y, '-': (x, y) => x - y, '*': (x, y) => x * y }
+  for (const { kind, a, b } of ops) {
+    const add = (op) => {
+      const key = JSON.stringify([op.kind, Object.is(op.a, -0) ? '-0' : op.a, op.b])
+      if (!known.has(key)) known.set(key, kept.push(op) + 3)
+      return known.get(key)
+    }
+    if (['const', 'index', 'at', 'delay'].includes(kind)) {
+      renamed.push(add({ kind, a, b }))
+      continue
+    }
+    const pair = ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr'].includes(kind)
+    const picks = kind === 'choose' || kind === 'merge'
+    const x = renamed[a], y = pair ? renamed[b] : picks ? b.map((v) => renamed[v]) : b
+    const p = kept[x - 4], q = pair ? kept[y - 4] : null
+    const value = (node) => (node?.kind === 'const' ? node.a : null)
+    let same = null
+    if (fold[kind] && value(p) !== null && value(q) !== null) {
+      const exact = fold[kind](p.a, q.a)
+      // 丸めが生じる畳み込みは、固定小数点の参照値とずれるため行わない。
+      if (Number.isSafeInteger(exact) && Number.isSafeInteger(p.a) && Number.isSafeInteger(q.a)) same = add({ kind: 'const', a: exact })
+    }
+    if (same === null && kind === '*') {
+      if (value(p) === 0 || value(q) === 0) same = add({ kind: 'const', a: 0 })
+      else if (value(p) === 1) same = y
+      else if (value(q) === 1) same = x
+    }
+    if (same === null && (kind === '+' || kind === '-') && value(q) === 0) same = x
+    if (same === null && kind === '+' && value(p) === 0) same = y
+    renamed.push(same ?? add({ kind, a: x, b: y }))
+  }
+  // 出力から逆にたどり、必要な演算だけに番号を付け直す。
+  const used = new Set(output.map((i) => renamed[i]).filter((i) => i > 3))
+  const inputs = ({ kind, a, b }) => {
+    if (kind === 'const' || kind === 'index' || kind === 'at' || kind === 'delay') return []
+    if (kind === 'choose' || kind === 'merge') return [a, ...b]
+    // べきの底が 0 かどうかは、対数の入力から調べる。
+    return ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr', 'historyIndex'].includes(kind) ? [a, b] : [a]
+  }
+  for (let i = kept.length - 1; i >= 0; i--) if (used.has(i + 4)) for (const v of inputs(kept[i])) if (v > 3) used.add(v)
+  const final = [0, 1, 2, 3], result = []
+  kept.forEach((op, i) => {
+    if (!used.has(i + 4)) {
+      final.push(-1)
+      return
+    }
+    const next = { ...op }
+    const from = inputs(op)
+    if (op.kind === 'choose' || op.kind === 'merge') {
+      next.a = final[op.a]
+      next.b = op.b.map((v) => final[v])
+    } else if (from.length) {
+      next.a = final[op.a]
+      if (from.length > 1) next.b = final[op.b]
+    }
+    final.push(result.push(next) + 3)
+  })
+  const mapped = output.map((i) => final[renamed[i]])
+  ops.splice(0, ops.length, ...result)
+  return mapped
 }
 
 // 参照値と有限差分を同じ演算列で伝播。積の差分には二次項も残す。
@@ -370,6 +679,12 @@ export function makeDelta({ ops, output, history }) {
           const next = (v[a] === 0 ? d[a] : v[a] + d[a]) < 0 ? b[0] : b[1]
           v[i] = v[base]
           d[i] = base === next ? d[base] : v[next] - v[base] + d[next]
+          break
+        }
+        case 'merge': {
+          const from = v[a] < 0 ? b[0] : b[1]
+          v[i] = v[from]
+          d[i] = d[from]
           break
         }
         case 'historyIndex': {
@@ -468,10 +783,46 @@ export function makeDelta({ ops, output, history }) {
           v[i] = v[a] / v[b]
           d[i] = (d[a] - v[i] * d[b]) / (v[b] + d[b])
           break
+        case 'logr':
+          ;[v[i], d[i]] = logDelta(v[a], v[b], d[a], d[b])
+          break
+        case 'angle':
+          ;[v[i], d[i]] = angleDelta(v[a], v[b], d[a], d[b])
+          break
+        case 'powr': {
+          const { a: p, b: q } = ops[a - 4]
+          const base = v[p] || v[q], next = v[p] + d[p] || v[q] + d[q]
+          const change = (v[b] + d[b]) * d[a] + d[b] * v[a]
+          v[i] = base ? Math.exp(v[b] * v[a]) : Number(v[b] === 0)
+          d[i] = !next ? Number(v[b] + d[b] === 0) - v[i] : base ? v[i] * Math.expm1(change) : Math.exp(change) - v[i]
+          break
+        }
       }
     }
     return [d[output[0]], d[output[1]]]
   }
+}
+
+// ln|z| とその差。|z|=0 の対数は 0 と定め、べきの計算側で底が 0 の場合を分ける。
+function logDelta(x, y, dx, dy) {
+  const size = x * x + y * y, u = x + dx, w = y + dy
+  const next = u * u + w * w
+  const value = size ? Math.log(size) / 2 : 0
+  if (!size) return [0, next ? Math.log(next) / 2 : 0]
+  if (!next) return [value, -value]
+  const change = (dx * (x + u) + dy * (y + w)) / size
+  return [value, (Math.abs(change) < 0.5 ? Math.log1p(change) : Math.log(next / size)) / 2]
+}
+
+// 偏角は (-π, π] に取る。負の実軸をまたぐと 2π 跳ぶ。
+function angleDelta(x, y, dx, dy) {
+  const value = y === 0 ? (x < 0 ? Math.PI : 0) : Math.atan2(y, x)
+  const u = x + dx, w = y + dy
+  if (!x && !y) return [0, w === 0 ? (u < 0 ? Math.PI : 0) : Math.atan2(w, u)]
+  const turn = Math.atan2(x * dy - y * dx, x * u + y * w)
+  const sum = value + turn
+  const jump = Math.abs(sum) > 2 && sum < 0 !== w < 0 ? -2 * Math.PI * Math.sign(sum) : 0
+  return [value, turn + jump]
 }
 
 function diffAbs(x, d) {
@@ -505,8 +856,8 @@ function makeJacobian({ ops, output: [re, im] }, guarded = false) {
         gradients[g] = gradients[g + 1] = gradients[g + 2] = gradients[g + 3] = 0
         continue
       }
-      // 分岐がある区間は固定小数点で求めた比較結果を毎回使う。
-      if (kind === 'test') return null
+      // 分岐がある区間は固定小数点で求めた比較結果を毎回使う。対数・偏角・べきは共通カーネルだけで区間をまとめる。
+      if (kind === 'test' || kind === 'merge' || kind === 'logr' || kind === 'angle' || kind === 'powr') return null
       let value,
         dx,
         dy = 0,

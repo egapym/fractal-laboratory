@@ -374,6 +374,18 @@ export const renderCases = {
   'boundary-quartic-50': { ...BOUNDARY, type: 'custom', expression: 'z^4 + 0.3*z^2 + c', maxIter: 10000, shiftBits: 357,
     fixedCenter: ['53588634870891889988211384744960494027685346399289217497700961545888343115151172964571112420513422205204921537644833155450', '-63369990068602453696583818209366051407560861102284740187983131381952596732665520171271967109197480281267308616900575235464'], fixedScale: 405,
     fixedZoom: '736333717236238158157564663735002841988864266236838743130688176836278750713346300331032631778537862909610661294372893231153152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' },
+  'boundary-power-13': { ...BOUNDARY, type: 'custom', expression: 'z^2.5 + c', maxIter: 1110, shiftBits: 58,
+    fixedCenter: ['-2129194735103095514695582928975580', '-273997629084847016521517160426935'], fixedScale: 111,
+    fixedZoom: '91343852333181432387730302044767688728495783936' },
+  'boundary-logarithm-13': { ...BOUNDARY, type: 'custom', expression: 'ln(z^2+1) + c*z^2', maxIter: 1110, shiftBits: 58, z0: [1,0],
+    fixedCenter: ['-1412467245014068705521786985082295', '-2868744413273242109373480820090003'], fixedScale: 111,
+    fixedZoom: '91343852333181432387730302044767688728495783936' },
+  'boundary-newton-13': { ...BOUNDARY, type: 'custom', preset: 'Newton · Cube Roots of Unity', maxIter: 1110, shiftBits: 58,
+    fixedCenter: ['-3404836726334404500720288348878556', '134195289544052351378526621475986'], fixedScale: 111,
+    fixedZoom: '91343852333181432387730302044767688728495783936' },
+  'boundary-bessel-13': { ...BOUNDARY, type: 'custom', preset: 'Newton · Bessel Zeros', maxIter: 1110, shiftBits: 58,
+    fixedCenter: ['10829616041923940277195276102551844', '-212801999035580212448478498764508'], fixedScale: 111,
+    fixedZoom: '91343852333181432387730302044767688728495783936' },
   'boundary-cubic-6-period': { ...BOUNDARY, type: 'custom', route: 'period', expression: 'z^3 + c', maxIter: 5000, shiftBits: 51,
     fixedCenter: ['-165961518438912513417276657683', '-619187504178057012494281421087'], fixedScale: 99,
     fixedZoom: '51878600814340288256252578680012800000000' },
@@ -966,7 +978,10 @@ async function createRenderer(variant, spec, settings, device) {
     const gpuModule = device && (await fetch(url, { method: 'HEAD' })).ok ? await import(url) : null
     const usesGpu = !!gpuModule && (settings.fractalType === 'mandelbrot' || !!gpuModule.canRenderOrbitPeriodWebGPU)
     const showPeriodLabels = spec.labels !== false
-    const periodTask = { ...task, periodRotation: 0, showPeriodLabels }
+    const periodTask = { ...task, requiredPrecision: task.requiredPrecision ?? 20, periodRotation: 0, showPeriodLabels }
+    // 製品と同じく、共通カーネルで判定できる式は先にそちらを使う。関数がない旧版は従来の判定だけを計測する。
+    const orbitModule = usesGpu ? await import(path('rebasedOrbitGpu.mjs')).catch(() => null) : null
+    const shared = orbitModule?.canClassifyPeriod?.(periodTask) ? orbitModule : null
     const ctx = { shouldStop: () => false }
     const cpu = usesGpu ? null : settings.fractalType.includes('custom')
       ? new (await import(path('mandelbrotCustom.mjs'))).MandelbrotCustom(ctx)
@@ -975,7 +990,7 @@ async function createRenderer(variant, spec, settings, device) {
       usesGpu,
       async render() {
         const result = usesGpu
-          ? await gpuModule.renderOrbitPeriodWebGPU(device, periodTask)
+          ? await shared?.renderRebasedPeriod(device, periodTask, () => false) ?? await gpuModule.renderOrbitPeriodWebGPU(device, periodTask)
           : await cpu.process(periodTask)
         const expectedPeriods = showPeriodLabels ? width * height : undefined
         if (result?.rgba?.length !== width * height * 4 || result.orbitPeriods?.length !== expectedPeriods) {

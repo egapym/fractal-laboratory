@@ -12,7 +12,7 @@ const NEAR = 2 ** -13
 const POINT_NOISE = 2 ** -20
 
 // 返り値は 0 が脱出、1 が周期なし、p+1 が周期 p。色の表の添字と一致する。
-export const periodShader = (limit) => `
+export const periodShader = (limit, held = false) => `
 const PERIODS=${limit}u;
 const TAIL=${REPEATS * limit}u;
 // 参照の座標、参照の下位の桁と差分の和。二つの和は f64 に近い桁を持つ。
@@ -34,6 +34,7 @@ fn periodStart(z:vec2f){
 fn slopes(z:vec2f,c:vec2f)->mat2x2f{
   // 差分を極端に小さくすると、二次以上の項は丸めより小さくなる。
   let none=vec2f(0.0);
+  ${held ? 'heldShift=0.0;' : ''}
   let x=delta(z,c,vec2f(1.0,0.0),none,0x1p60,0x1p-60,0u,0.0);
   let y=delta(z,c,vec2f(0.0,1.0),none,0x1p60,0x1p-60,0u,0.0);
   return mat2x2f(x,y);
@@ -101,17 +102,39 @@ fn settle(start:vec2f,c:vec2f,gap:vec2f,candidate:u32,first:u32,limit:u32)->u32{
     if(!(radius<0.9999)){return 0u;}
     change=matrixSize(next-matrix);
     matrix=next;
-    if(turn>0u && change<4e-6*(1.0+size)){
-      var y=z;
+    // 収束が遅い軌道では、微分の変化が残りの縮みに影響しない大きさになった時点で判定する。
+    let slow=turn>=24u;
+    if(slow && !(change<0.05*(1.0-radius))){return 0u;}
+    if(slow || (turn>0u && change<4e-6*(1.0+size))){
+      // 現在の点はまだ収束先から離れている。縮み方から収束先を外挿し、そこで短い周期を調べる。
+      // 符号を変えながら近づく軌道を、二倍の周期と取り違えない。
+      var goal=z;
+      if(!rough){
+        let g=mat2x2f(1.0,0.0,0.0,1.0)-matrix;
+        let area=determinant(g);
+        var gap=v.xy*power(i32(max(v.z,-120.0)));
+        for(var i=0u;area!=0.0 && i<4u;i++){
+          let shift=vec2f(g[1].y*gap.x-g[1].x*gap.y,g[0].x*gap.y-g[0].y*gap.x)/area;
+          // 遠くへ外挿した点は、別の周期に引き込まれることがある。
+          if(!(dot(shift,shift)<0.01)){goal=z;break;}
+          goal+=shift;
+          var next=goal;
+          for(var j=0u;j<period;j++){next=advance(next,c);}
+          gap=next-goal;
+        }
+      }
+      var y=goal;
       var shorter=period;
       for(var i=1u;2u*i<=period;i++){
         y=advance(y,c);
-        if(period%i==0u && length(y-z)<${NEAR}){
+        if(period%i==0u && length(y-goal)<${NEAR}){
           shorter=i;
           break;
         }
       }
       if(shorter==period){break;}
+      y=z;
+      for(var i=0u;i<shorter;i++){y=advance(y,c);}
       let measured=length(y-z);
       rough=measured<16.0*${POINT_NOISE};
       v=fitVector(vec3f(select(y-z,vec2f(16.0*${POINT_NOISE}),rough),0.0));
@@ -121,10 +144,6 @@ fn settle(start:vec2f,c:vec2f,gap:vec2f,candidate:u32,first:u32,limit:u32)->u32{
       matrix=mat2x2f(0.0,0.0,0.0,0.0);
       turn=0u;
       continue;
-    }
-    if(turn>=24u){
-      if(change<0.05*(1.0-radius)){break;}
-      return 0u;
     }
   }
   // 微分のずれが残りの周回で積み重なる量。

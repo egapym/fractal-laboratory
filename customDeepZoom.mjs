@@ -2,7 +2,7 @@ import { fixedFormula } from './customFixedFormula.mjs'
 import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
-import { buildBla, canShareTrajectory, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
+import { buildBla, canShareTrajectory, deltaProgram, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
 import { FxP, toNumber } from './fxp.mjs'
 import { canRebase } from './rebasedPerturbation.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
@@ -21,7 +21,7 @@ export function needsCustomDeepZoom(task, gpu = false) {
     (!gpu || (!task.trapSpec && task.periodRotation == null)) &&
     task.requiredPrecision > (gpu ? 27 : 54) &&
     // 画素間隔がまだ f32 の分解能を超えるときは、特殊関数も含め直接シェーダーを使う。
-    (!gpu || task.requiredPrecision > 30 || !!perturbationProgram(task.iterationFunction)) &&
+    (!gpu || task.requiredPrecision > 30 || !!deltaProgram(task.iterationFunction)) &&
     (!task.frameTopLeft ||
       Math.abs(task.frameBottomRight[0].subtract(task.frameTopLeft[0]).toNumber()) / task.frameWidth <= 2 ** -20)
   )
@@ -33,13 +33,19 @@ export function canUseDeepOrbits(view) {
   const period = palette?.colorsOrbitPeriod || view.periodRotation != null
   const trap = palette?.trapSpec ?? view.trapSpec
   if (!period && !trap) return false
+  // TIA は共通カーネルが軌道を最後まで集計するので、倍率の下限を設けない。使えない式は厳密計算の経路に任せる。
+  if (!period && trap.mode === 'tia') {
+    const program = deltaProgram(view.iterationFunction)
+    return !!program && !program.converge && canRebase(program, view.iterationFunction) &&
+      view.requiredPrecision <= MAX_DELTA_BITS && (view.max_iter ?? view.maxIter) <= 100000 && Number.isFinite(view.escapeRadius ?? 4)
+  }
   if (!(view.requiredPrecision > (period ? 48 : 27))) return false
   return supportsDeepFormula(view)
 }
 
 function supportsDeepFormula(view) {
   const limit = view.max_iter ?? view.maxIter
-  const program = perturbationProgram(view.iterationFunction)
+  const program = deltaProgram(view.iterationFunction)
   return (
     view.requiredPrecision <= MAX_DELTA_BITS &&
     limit <= 100000 &&
@@ -139,7 +145,7 @@ export class CustomDeepZoom {
       !task.trapSpec &&
       task.requiredPrecision <= MAX_DELTA_BITS &&
       task.maxIter <= 100000
-        ? perturbationProgram(task.iterationFunction)
+        ? this.selectProgram(gpu)
         : null
     if (this.program) {
       // 長い履歴はシェーダーの private 配列から共有バッファへ切り替える。
@@ -168,6 +174,15 @@ export class CustomDeepZoom {
         this.program = localProgram
       }
     }
+  }
+
+  // 対数・べき・収束式の演算列は、参照の先頭へ戻せる場合だけ使う。それ以外は局所モデルに任せる。
+  selectProgram(gpu) {
+    const formula = this.task.iterationFunction
+    const program = deltaProgram(formula)
+    if (!program?.rich) return program
+    if (this.task.localOnly || (program.converge && (!gpu || this.task.recordOrbit))) return null
+    return canRebase(program, formula) ? program : null
   }
 
   preparationKey(x, y, kind) {
@@ -203,7 +218,7 @@ export class CustomDeepZoom {
   nearbyInside(key, bound) {
     const { task, program } = this
     if (
-      this.exponent == null || this.mask || task.recordOrbit || task.readEscapeZ || task.convergenceSupersampling ||
+      this.exponent == null || this.mask || program.converge || task.recordOrbit || task.readEscapeZ || task.convergenceSupersampling ||
       task.requiredPrecision < 48 || task.maxIter < 128 || program.history || program.comparisons ||
       program.ops.some((op) => op.kind === 'const' && Math.abs(op.a) > 64)
     ) return null
@@ -328,7 +343,8 @@ export class CustomDeepZoom {
       // 分岐の左右が f32 で同じ数になる場合も、差を先に固定小数点で求めれば向きが残る。
       orbit.tests = []
       orbit.testParts = []
-      frame.recordTest = (slot, value) => {
+      // 展開した演算列の比較は番号が評価器と異なるので、参照値から求める。
+      if (!this.program.rich) frame.recordTest = (slot, value) => {
         orbit.tests[frame.n] ??= []
         orbit.tests[frame.n][slot] = this.number(value)
         if (this.exponent == null) return
@@ -441,7 +457,7 @@ export class CustomDeepZoom {
     const result = this.direct(x, y, orbit, record)
     const c = this.frame(x, y).c.map((v) => this.number(v))
     const bla =
-      this.task.recordOrbit || supplemental
+      this.task.recordOrbit || supplemental || this.program.converge
         ? null
         : buildBla(this.program, orbit, c, this.blaBound(), this.bailout)
     const reference = { x, y, c, orbit, bla, result }
@@ -461,7 +477,7 @@ export class CustomDeepZoom {
   }
 
   sample(x, y) {
-    if (!this.program || this.extended) return this.direct(x, y)
+    if (!this.program || this.extended || this.program.converge) return this.direct(x, y)
     for (const reference of this.references) {
       const result = this.perturb(reference, x, y)
       if (result) return result

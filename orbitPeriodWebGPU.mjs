@@ -857,18 +857,19 @@ function writeFloat(target, offset, value) {
   target[offset] = value
 }
 
-async function refineOnCpu(
-  task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop, borrowWorker, limit = navigator.hardwareConcurrency || 4,
-  onProgress,
+// アルファ値に ORBIT_PERIOD_CPU_PIXEL を持つ画素だけを Worker で求め直す。
+export async function refineOnCpu(
+  task, rgba, orbitPeriods, markedRows, markedPixels, shouldStop, borrowWorker = () => null, limit = navigator.hardwareConcurrency || 4,
+  onProgress, batch,
 ) {
   const { w, h } = task
   const samples = Math.max(1, task.supersampling || 1)
   // GPU で短周期を除いた後の画素は長い反復が多いため、少数でもワーカーに分散する。
   const specialized = getPeriodFunction(task.iterationFunction)
-  const pixelsPerWorker = specialized ? 3000 : 12_000
+  const pixelsPerWorker = batch ?? (specialized ? 3000 : 12_000)
   const workerCount = Math.min(h, limit, Math.ceil((markedPixels * samples ** 2) / pixelsPerWorker))
   // 密度を目安に小分けし、各ワーカーが計算を終えた順に次の帯を受け取る。
-  const slices = workerCount * (specialized ? 8 : 3)
+  const slices = workerCount * (specialized || batch ? 8 : 3)
   const bounds = [markedRows.findIndex((count) => count > 0)]
   const last = markedRows.findLastIndex((count) => count > 0) + 1
   let count = 0

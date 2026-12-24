@@ -87,6 +87,13 @@
           the image. Positive imaginary values are above the real axis. Enter a magnification in
           <strong>Zoom</strong>, such as <code>4.70e3</code>, and select <strong>Apply Coordinates</strong>.
           Enable <strong>Grid</strong> to see the axes and tick marks.</p>
+        <h3>Deep zoom limits</h3>
+        <p>Deep zoom is available for Mandelbrot, custom formulas, Julia, Orbit Trap, Orbit Period and Buddhabrot.
+          CPU rendering has no fixed zoom limit for standard Mandelbrot (default starting value, Orbit Trap off),
+          custom formulas, or Julia. For these modes, the theoretical WebGPU zoom limit is about
+          10<sup>5,050,440</sup>× at a canvas width of 1,920 px.</p>
+        <p>Actual limits depend on the formula, rendering mode, and available resources.
+          Rendering may switch to the CPU for complex formulas or high-precision calculations.</p>
       </section>
 
       <section aria-labelledby="julia-sets">

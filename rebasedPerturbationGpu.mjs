@@ -1,9 +1,10 @@
-import { deltaShader } from './customDeltaShader.mjs'
+import { deltaShader, isRichKind, parameterOnly, richFunctions } from './customDeltaShader.mjs'
 import { TRAP_MODE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
 import { FIRST_LEVEL, NEVER } from './rebasedPerturbation.mjs'
 import { periodShader } from './rebasedPeriod.mjs'
 import { trapShader } from './rebasedTrap.mjs'
+import { pairedFloatFunctions, pairedStep } from './pairedFloatWgsl.mjs'
 
 // 仮数と指数を分けた差分演算。参照側の中間値は CPU の固定小数点から渡すため、
 // 0 や折り返しに極端に近い点でも、相対的な桁と左右の判定を保つ。
@@ -48,6 +49,9 @@ function extendedDelta({ ops, output }) {
           if(from${i}!=take${i} && gap${i}.y>f32(10-e)){uncertain=true;}
           if(from${i}!=take${i}){y${i}=plus(y${i},select(minus(gap${i}),gap${i},from${i}));}`
       }
+      case 'merge':
+        delta = `select(${D(b[1])},${D(b[0])},${V(a)}.x<0.0)`
+        break
       case 'hypot':
         delta = `rootDelta(${V(a)},${V(b)},${D(a)},${D(b)},${V(i)})`
         break
@@ -57,6 +61,17 @@ function extendedDelta({ ops, output }) {
       case 'exp':
         delta = `times(${V(i)},growth(${D(a)}))`
         break
+      case 'logr':
+        delta = `logDelta(${V(a)},${V(b)},${D(a)},${D(b)})`
+        break
+      case 'angle':
+        delta = `angleDelta(${V(a)},${V(b)},${D(a)},${D(b)},${V(i)},e)`
+        break
+      case 'powr': {
+        const { a: p, b: q } = ops[a - 4]
+        delta = `powerDelta(${V(p)},${V(q)},${D(p)},${D(q)},${V(i)},plus(times(plus(${V(b)},${D(b)}),${D(a)}),times(${D(b)},${V(a)})),plus(${V(b)},${D(b)}))`
+        break
+      }
       default: {
         // 和積公式の前半を共通化し、残りは参照側の正弦・余弦だけで表す。
         const hyperbolic = kind.endsWith('h')
@@ -91,10 +106,17 @@ function extendedAdvance({ ops, output }) {
       abs: () => `vec2f(abs(${V(a)}.x),${V(a)}.y)`,
       max: () => `select(${V(b)},${V(a)},plus(${V(a)},minus(${V(b)})).x>0.0)`,
       test: () => V(a),
+      merge: () => `select(${V(b[1])},${V(b[0])},${V(a)}.x<0.0)`,
       choose: () => `select(${V(b[1])},${V(b[0])},${V(a)}.x<0.0)`,
       hypot: () => `rootDelta(vec2f(0.0,NEVER),vec2f(0.0,NEVER),${V(a)},${V(b)},vec2f(0.0,NEVER))`,
       fract: () => `fit(vec2f(fract(plain(${V(a)})),0.0))`,
       exp: () => `raise(${V(a)})`,
+      logr: () => `logSize(${V(a)},${V(b)})`,
+      angle: () => `fit(vec2f(wideAngle(${V(a)},${V(b)}),0.0))`,
+      powr: () => {
+        const { a: p, b: q } = ops[a - 4]
+        return `powerDelta(vec2f(0.0,NEVER),vec2f(0.0,NEVER),${V(p)},${V(q)},vec2f(0.0,NEVER),times(${V(a)},${V(b)}),${V(b)})`
+      },
       sin: () => wave(false),
       cos: () => wave(true),
       sinh: () => wave(false),
@@ -103,10 +125,6 @@ function extendedAdvance({ ops, output }) {
     return `let x${i}=${value};`
   })
   return `
-fn raise(v:vec2f)->vec2f{
-  let k=plain(v)*1.4426950408889634;
-  return fit(vec2f(exp2(fract(k)),floor(k)));
-}
 fn wide(v:vec2f,hyperbolic:bool,even:bool)->vec2f{
   let x=plain(v);
   if(!hyperbolic){return fit(vec2f(select(fine_sin(x),fine_cos(x),even),0.0));}
@@ -190,7 +208,9 @@ fn fractDelta(x:vec2f,rest:vec2f,d:vec2f,e:i32)->vec2f{
   let kept=select(part,d,whole==0.0 || whole==-1.0);
   if(plus(x,kept).x<0.0){turn=1.0;}
   if(plus(kept,minus(rest)).x>=0.0){turn=-1.0;}
-  if(turn!=0.0 && e>10){uncertain=true;}
+  // 0 を足すと桁合わせの基準が 2^0 になり、極小の差分の指数が変わってしまう。
+  if(turn==0.0){return kept;}
+  if(e>10){uncertain=true;}
   return plus(kept,vec2f(turn,0.0));
 }
 fn rootDelta(a:vec2f,b:vec2f,da:vec2f,db:vec2f,r:vec2f)->vec2f{
@@ -239,6 +259,64 @@ fn expandedDelta(at:u32,d:vec2f,dc:vec2f,e:i32,ec:i32)->vec4f{
   return vec4f(fit(vec2f(sum.x,top)),fit(vec2f(sum.y,top)));
 }`
 
+// 対数・偏角・べきの差分。底が参照で 0 の点と、差分が参照より大きい点は、全体の値から直接求める。
+const richExtended = `
+fn raise(v:vec2f)->vec2f{
+  let k=plain(v)*1.4426950408889634;
+  if(k< -4e6){return vec2f(0.0,NEVER);}
+  return fit(vec2f(exp2(fract(k)),floor(k)));
+}
+fn logOf(v:vec2f)->f32{return rich_log(v.x)+v.y*0.6931471805599453;}
+fn sizeOf(a:vec2f,b:vec2f)->vec2f{return plus(times(a,a),times(b,b));}
+fn logSize(a:vec2f,b:vec2f)->vec2f{
+  let size=sizeOf(a,b);
+  if(size.y<=NEVER){return vec2f(0.0,NEVER);}
+  return fit(vec2f(0.5*logOf(size),0.0));
+}
+fn logDelta(a:vec2f,b:vec2f,da:vec2f,db:vec2f)->vec2f{
+  let na=plus(a,da);let nb=plus(b,db);
+  let size=sizeOf(a,b);let next=sizeOf(na,nb);
+  if(size.y<=NEVER || next.y<=NEVER){return plus(logSize(na,nb),minus(logSize(a,b)));}
+  let change=over(plus(times(da,plus(a,na)),times(db,plus(b,nb))),size);
+  if(change.y < -12.0){return times(change,vec2f(1.0-0.5*plain(change),-1.0));}
+  let t=plain(change);
+  if(t>-0.29 && t<0.41){return fit(vec2f(0.5*rich_log1p(t),0.0));}
+  return fit(vec2f(0.5*(rich_log(next.x)-rich_log(size.x)+(next.y-size.y)*0.6931471805599453),0.0));
+}
+fn wideAngle(x:vec2f,y:vec2f)->f32{
+  let top=max(x.y,y.y);
+  if(top<=NEVER){return 0.0;}
+  return rich_atan2(y.x*power(i32(max(y.y-top,-120.0))),x.x*power(i32(max(x.y-top,-120.0))));
+}
+fn angleDelta(a:vec2f,b:vec2f,da:vec2f,db:vec2f,value:vec2f,e:i32)->vec2f{
+  let na=plus(a,da);let nb=plus(b,db);
+  if(max(a.y,b.y)<=NEVER){return fit(vec2f(wideAngle(na,nb),0.0));}
+  let side=plus(times(a,db),minus(times(b,da)));
+  let along=plus(times(a,na),times(b,nb));
+  var turn=over(side,along);
+  if(along.x<=0.0 || turn.y>= -12.0){turn=fit(vec2f(wideAngle(along,side),0.0));}
+  let sum=plain(value)+plain(turn);
+  if(abs(sum)>2.0 && (sum<0.0)!=(nb.x<0.0)){
+    if(e>10){uncertain=true;}
+    turn=plus(turn,vec2f(-sign(sum)*1.5707963267948966,2.0));
+  }
+  return turn;
+}
+fn powerDelta(a:vec2f,b:vec2f,da:vec2f,db:vec2f,value:vec2f,change:vec2f,e:vec2f)->vec2f{
+  let na=plus(a,da);let nb=plus(b,db);
+  if(max(na.y,nb.y)<=NEVER){return plus(select(vec2f(0.0,NEVER),vec2f(1.0,0.0),e.y<=NEVER),minus(value));}
+  if(max(a.y,b.y)<=NEVER){return plus(raise(change),minus(value));}
+  if(change.y < -12.0){return times(value,times(change,vec2f(1.0+0.5*plain(change),0.0)));}
+  let t=plain(change);
+  if(abs(t)<0.35){return times(value,fit(vec2f(rich_expm1(t),0.0)));}
+  return times(value,plus(raise(change),vec2f(-1.0,0.0)));
+}`
+const wideExponential = `
+fn raise(v:vec2f)->vec2f{
+  let k=plain(v)*1.4426950408889634;
+  return fit(vec2f(exp2(fract(k)),floor(k)));
+}`
+
 // 差分がこの大きさに達した点は、参照と共有できる桁がほとんど残っていない。
 const FREE_EXPONENT = -4
 // 描画条件の後に配色の設定、区間の位置を続ける。
@@ -249,12 +327,37 @@ const COLOR_PARAMETERS = 34
 const DISPATCH_OPERATIONS = 3e12
 export const dispatchSamples = ({ task, program }) => DISPATCH_OPERATIONS / (task.maxIter * program.ops.length)
 
+// 参照から離れた後の計算。桁落ちの大きい級数を含む式は、単精度 2 個の組で倍精度相当の桁を保つ。
+const pairedAdvance = (program, converge) => `
+${pairedFloatFunctions}
+${pairedStep(program, 'pairAdvance')}
+${converge ? pairedStep(converge.residual, 'pairResidual') : ''}
+var<private> zLow:vec2f;
+var<private> parameterPair:vec4f;
+fn widened(high:vec2f,low:vec2f)->vec4f{return vec4f(pSum(high.x,low.x),pSum(high.y,low.y));}
+fn separate(high:vec2f,low:vec2f)->vec2f{
+  let pair=widened(high,low);
+  zLow=pair.yw;
+  return pair.xz;
+}`
+
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
 export function rebasedShader(program, { hasTable, trap = null, period = 0, extra = 0 }) {
   const stride = trap ? 4 : 3
+  const { converge } = program
+  // 収束式は初回だけ別の式を使う。参照の先頭は、その式を通した 1 点目になる。
+  const home = converge ? 1 : 0
   const tia = trap?.mode === TRAP_MODE.TIA
   const levels = COLOR_PARAMETERS + extra
+  const rich = [program, converge?.residual].some((part) => part?.ops.some(({ kind }) => isRichKind(kind)))
+  const direct = program.special ? pairedAdvance(program, converge) : null
+  // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
+  const held = parameterOnly(program)
+  // 残差は参照の値に差分を足して求め、許容値の近くでも画素間の桁を保つ。
+  const settled = (value) => (converge ? `
+      {let rest=${value};
+      if(dot(rest,rest)<=${(converge.tolerance ** 2).toExponential()}){return vec4f(f32(n+4u),point,-2.0);}}` : '')
   // 確定した周期は、脱出や最大反復の結果と区別できる組にして返す。
   const follow = (z, high, low, plain) => (period ? `
       let found=follow(${z},${high},${low},${plain},parameter,n,limit);
@@ -268,16 +371,20 @@ export function rebasedShader(program, { hasTable, trap = null, period = 0, extr
   const finish = period ? 'return vec4f(2.0,f32(tailPeriod()),0.0,0.0);' : 'return vec4f(2,0,0,0);'
   return `
 ${deltaShader(program, 0, false, false, 0, true)}
+${rich && !program.ops.some(({ kind }) => isRichKind(kind)) ? richFunctions : ''}
+${converge ? deltaShader(converge.residual, 0, false, false, 0, true, 'Residual') : ''}
+${direct ?? ''}
 @group(0) @binding(0) var<storage,read> orbit:array<vec4f>;
 @group(0) @binding(4) var<storage,read> table:array<vec4f>;
 var<private> uncertain:bool;
 fn power(k:i32)->f32{return bitcast<f32>(u32(clamp(k,-127,127)+127)<<23u);}
 ${fineFunctions}
 ${extendedHelpers}
+${rich ? richExtended : tia ? wideExponential : ''}
 ${extendedDelta(program)}
 ${tia ? extendedAdvance(program) : ''}
-${trap ? trapShader(trap, COLOR_PARAMETERS) : period ? periodShader(period) : ''}
-${period || tia ? `fn lowDigits(m:u32)->vec2f{
+${trap ? trapShader(trap, COLOR_PARAMETERS) : period ? periodShader(period, !!held) : ''}
+${period || tia || direct ? `fn lowDigits(m:u32)->vec2f{
   let pair=table[u32(params[17])+(m>>1u)];
   return select(pair.xy,pair.zw,(m&1u)==1u);
 }` : ''}
@@ -304,18 +411,25 @@ fn trace(index:u32,subIndex:u32)->vec4f{
   let failed=vec4f(-1.0);
   let first=orbit[0].xy+d*power(-e);
   if(dot(first,first)>=bailout*0.99999){return failed;}
-  var m=0u;
-  var n=0u;
+  var m=${home}u;
+  var n=${home}u;
+  ${converge ? `d=vec2f(params[${COLOR_PARAMETERS}],params[${COLOR_PARAMETERS + 2}])*d.x+vec2f(params[${COLOR_PARAMETERS + 1}],params[${COLOR_PARAMETERS + 3}])*d.y
+    +vec2f(params[${COLOR_PARAMETERS + 4}],params[${COLOR_PARAMETERS + 6}])*dc.x+vec2f(params[${COLOR_PARAMETERS + 5}],params[${COLOR_PARAMETERS + 7}])*dc.y;` : ''}
   // 参照から離れた後は、差分の桁を保つ利点がない。絶対座標で進め、始点に近づいたときだけ差分へ戻す。
   let parameter=c+dc*power(-ec);
+  ${held ? 'holdParameter(c,parameter,dc,power(min(ec,100)),select(power(-ec),0.0,ec>126));' : ''}
+  ${direct ? `pairGuard=bitcast<u32>(params[22]);
+  parameterPair=widened(c,vec2f(params[18],params[19])+dc*power(-ec));` : ''}
   var apart=false;
   var z=vec2f(0.0);
   ${trap || period ? '' : 'var saved=vec3f(-1e30);var visits=0u;'}
   ${trap ? 'trapStart();' : period ? 'periodStart(first);' : ''}
   loop{
-    if(apart){
+    if(apart){${converge ? '\n      let point=z;' : ''}${settled(direct ? 'pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz' : 'advanceResidual(z,parameter)')}
       ${tia ? 'before=z;' : ''}
-      z=advance(z,parameter);
+      ${direct ? `let wide=pairAdvance(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,f32(n));
+      z=wide.xz;
+      zLow=wide.yw;` : 'z=advance(z,parameter);'}
       n++;
       ${tia ? 'fromC=z-parameter;' : ''}
       let q=dot(z,z);
@@ -324,10 +438,10 @@ fn trace(index:u32,subIndex:u32)->vec4f{
       if(!(q<3e38)){return failed;}
       if(q>bailout){return vec4f(f32(n+3u),z,q);}${follow('z', 'z', 'vec2f(0.0)', 'true')}
       if(n>=limit){break;}
-      d=z-orbit[0].xy;
+      d=z-orbit[${home}].xy${direct ? `+(zLow-lowDigits(${home}u))` : ''};
       if(max(abs(d.x),abs(d.y))<0.015625){
         apart=false;
-        m=0u;
+        m=${home}u;
         e=0;${cycle('vec3f(d,0.0)')}
       }
       continue;
@@ -342,7 +456,18 @@ fn trace(index:u32,subIndex:u32)->vec4f{
       let next=select(min(e-shift,ec+60),e-shift,still);
       d*=power(next-e);
       e=next;
-    }
+    }${converge ? `
+    {
+      let point=orbit[m].xy+d*power(-e);
+      let pair=table[u32(params[23])+(m>>1u)];${settled(`select(pair.xy,pair.zw,(m&1u)==1u)+
+        deltaResidual(orbit[m].xy,c,d,dc*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,0.0)*power(-e)`)}
+      // 参照が先に収束した点では、続きを絶対座標で求める。
+      if(m>=last){
+        apart=true;
+        z=${direct ? 'separate(orbit[m].xy,lowDigits(m)+d*power(-e))' : 'point'};
+        continue;
+      }
+    }` : ''}
     ${hasTable ? `
     if(m>0u && ((m-1u)&${(1 << FIRST_LEVEL) - 1}u)==0u){
       let size=select(log2(max(abs(d.x),abs(d.y)))+0.5-f32(e),NEVER,shift== -127);
@@ -380,6 +505,7 @@ fn trace(index:u32,subIndex:u32)->vec4f{
       ${tia ? 'before=here.xy+d*power(-e);' : ''}
       let at=u32(abs(here.w));
       if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
+        ${held ? 'heldShift=power(e-ec);' : ''}
         d=delta(here.xy,c,d,dc*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,0.0);
       }else{
         var pair:vec4f;
@@ -412,7 +538,7 @@ fn trace(index:u32,subIndex:u32)->vec4f{
       }${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
       if(peakExponent(d)-e>=${FREE_EXPONENT}){
         apart=true;
-        z=select(point,sign(d)*1e-30,point==vec2f(0.0));
+        z=${direct ? 'separate(reach,lowDigits(m)+d*power(-e))' : 'select(point,sign(d)*1e-30,point==vec2f(0.0))'};
         if(n>=limit){break;}
         continue;
       }
@@ -420,7 +546,7 @@ fn trace(index:u32,subIndex:u32)->vec4f{
     if(n>=limit){break;}
     // 始点からの距離が参照との差より短くなったら、参照の先頭からの差分に置き換える。
     let gap=i32(orbit[m].z)+e;
-    let ended=m>=last;
+    let ended=${converge ? 'false' : 'm>=last'};
     if(gap<3+peakExponent(d) || ended){
       let pair=table[m>>1u];
       let near=select(pair.xy,pair.zw,(m&1u)==1u);
@@ -430,7 +556,7 @@ fn trace(index:u32,subIndex:u32)->vec4f{
           // 参照が尽きた時点で差分がまだ小さいと、始点からの距離に足した桁が残らない。
           if(gap>8+peakExponent(d)){return failed;}
           d=moved;
-          m=0u;${cycle('vec3f(d,f32(e))')}
+          m=${home}u;${cycle('vec3f(d,f32(e))')}
         }
       }else if(ended){return failed;}
     }
@@ -479,11 +605,12 @@ function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
   )
   params.set(colors, COLOR_PARAMETERS)
   params.set(data.bases, levels)
+  params[23] = data.residuals ?? 0
   return params
 }
 
 // 参照軌道、設定、区間の表を送る。結果と再投入の一覧は呼び出し側が用意する。
-export function uploadRebased(device, allocate, deep, reference, data, colors) {
+export function uploadRebased(device, allocate, deep, reference, data, colors = data.seed) {
   const step = deep.span.map((v, i) => toNumber(v, deep.precision - data.exponent) / deep.size[i])
   const params = rebasedParameters(deep, reference, data, step, colors)
   const [points, settings, table] = [data.points, params, data.table].map((values) => {

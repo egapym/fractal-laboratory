@@ -14,6 +14,7 @@ import { renderDeepOrbits } from './customOrbitGpu.mjs'
 import { canUseDeepOrbits, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
+import { canClassifyPeriod, renderConvergedPeriod, renderRebasedPeriod } from './rebasedOrbitGpu.mjs'
 
 // ============================================================================
 // 定数
@@ -195,7 +196,33 @@ export class MandelbrotCustomWebGPU {
     await this.running
   }
 
+  // Worker は、通常描画に使っていないものだけを補正のために借りる。
+  borrowWorker() {
+    for (const candidate of this.p?.workers ?? []) {
+      const lease = candidate.borrowForPeriodRefinement?.()
+      if (lease) return lease
+    }
+    return null
+  }
+
   async calculate(w, h, task, onProgress) {
+    // 周期の配色は、式と倍率によらず共通カーネルを先に試す。確定できない画素が多いときだけ従来の経路へ進む。
+    if (task.periodRotation != null && canClassifyPeriod(task)) {
+      try {
+        const stopped = () => this.shouldStop()
+        const device = await this.devicePromise
+        const result = isConvergenceIteration(task.iterationFunction)
+          ? await renderConvergedPeriod(device, task, stopped, () => this.borrowWorker(), onProgress)
+          : await renderRebasedPeriod(device, task, stopped, () => this.borrowWorker(), onProgress)
+        if (stopped()) return null
+        if (result) {
+          this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
+          return result
+        }
+      } catch (error) {
+        console.warn('Shared Orbit Period kernel failed:', error)
+      }
+    }
     const deepOrbit = canUseDeepOrbits(task)
     if (deepOrbit || needsCustomDeepZoom(task, true)) {
       try {
@@ -219,14 +246,8 @@ export class MandelbrotCustomWebGPU {
     if (task.periodRotation != null) {
       try {
         const stopped = () => task.jobToken !== this.newTask
-        const borrowWorker = () => {
-          for (const candidate of this.p?.workers ?? []) {
-            const lease = candidate.borrowForPeriodRefinement?.()
-            if (lease) return lease
-          }
-          return null
-        }
-        const result = await renderOrbitPeriodWebGPU(await this.devicePromise, task, stopped, borrowWorker, onProgress)
+        const result = await renderOrbitPeriodWebGPU(
+          await this.devicePromise, task, stopped, () => this.borrowWorker(), onProgress)
         if (result && !stopped()) {
           this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
         }

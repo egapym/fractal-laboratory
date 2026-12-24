@@ -288,7 +288,7 @@ test('履歴と局所モデルの差分上限は脱出・未完了・座標依�
     assert.equal(perturbationProgram(expr).disk, null, expr)
   }
   for (const expr of [formula, '0.5*z+0.125*zAt(n/2)+c', '0.3*zeta(z+2)+c']) {
-    const deep = new CustomDeepZoom(scene(expr, expr.includes('zeta') ? -0.3 : 0.1, 0.4), context.shouldStop, true)
+    const deep = new CustomDeepZoom({ ...scene(expr, expr.includes('zeta') ? -0.3 : 0.1, 0.4), localOnly: true }, context.shouldStop, true)
     const ref = deep.references[0]
     assert.ok(boundedInputLimit(deep, ref, 0.001) > Math.abs(deep.scaledStep[0]) * 8, expr)
     assert.equal(boundedInputLimit(deep, { ...ref, result: [4] }, 0.001), 0)
@@ -367,7 +367,7 @@ test('主参照は同じ固定座標で再利用し、BLAの幅や比較値の�
 })
 
 test('途中再開に依存する数値局所モデルを軌道色へ再利用しない', () => {
-  const task = scene('iflt(Re(z),0.25,0.5*z+c,0.1*zeta(z+2))', 0.25, 0)
+  const task = { ...scene('iflt(Re(z),0.25,0.5*z+c,0.1*zeta(z+2))', 0.25, 0), localOnly: true }
   const normal = new CustomDeepZoom(task, context.shouldStop, true)
   assert.ok(normal.program.local)
   assert.equal(normal.references[0].steps.length, 1)
@@ -446,13 +446,13 @@ test('深い収束域の境界では不完全なGPU局所モデルを採用し�
     w: 377, h: 440, frameWidth: 377, frameHeight: 440,
     frameTopLeft: [1710304419504946914650327n, -891288317083742499296119n].map(v => new FxP(v, 84)),
     frameBottomRight: [1710311893187795736833703n, -891279594483070133883161n].map(v => new FxP(v, 84)),
-    precision: 84, requiredPrecision: 36, maxIter: 1000,
+    precision: 84, requiredPrecision: 36, maxIter: 1000, localOnly: true,
   }
   assert.ok(needsCustomDeepZoom(task, true))
   const deep = new CustomDeepZoom(task, context.shouldStop, true)
   assert.equal(deep.allowResume, false)
   assert.equal(deep.references.length, 0)
-  const interior = new CustomDeepZoom(scene(newton, 0.71, 0.32), context.shouldStop, true)
+  const interior = new CustomDeepZoom({ ...scene(newton, 0.71, 0.32), localOnly: true }, context.shouldStop, true)
   assert.ok(interior.references[0]?.converged)
 })
 
@@ -818,7 +818,7 @@ test('GPU の継続計算を 72 ビットで止めず、固定小数点の各桁
 })
 
 test('特殊関数の参照が周期的なら 4096 反復を超えても局所モデルを使う', () => {
-  const task = { ...scene('z+arg(1+c)', 0, 0), maxIter: 5000 }
+  const task = { ...scene('z+arg(1+c)', 0, 0), maxIter: 5000, localOnly: true }
   const deep = new CustomDeepZoom(task, context.shouldStop, true)
   const reference = deep.references[0]
   assert.equal(reference.orbit.length, 5001)

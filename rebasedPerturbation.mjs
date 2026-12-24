@@ -2,7 +2,7 @@
 // 画素の軌道が参照の始点に近づいたら参照の先頭へ戻す（再基準化）ため、参照の追加や画素別の補正を減らせる。
 // 式の名前や形には依存せず、検証済みの実数演算列から微分・有効半径・高精度の中間値を求める。
 import { fixedMath } from './customFixedMath.mjs'
-import { isAutonomousIteration } from './customFunctionParser.mjs'
+import { isAutonomousIteration, isAutonomousStep } from './customFunctionParser.mjs'
 import { summarizeTrap, trapMargin, TRAP_TOLERANCE } from './rebasedTrap.mjs'
 
 // f32 の仮数より 2 ビット粗い相対誤差まで、二次以上の項を省略する。
@@ -24,15 +24,19 @@ export const NEVER = -(2 ** 22)
 
 const supported = new Set([
   'const', '+', '-', '*', '/', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'abs', 'max', 'hypot', 'fract', 'test', 'choose',
+  'logr', 'angle', 'powr', 'merge',
 ])
+// 特殊関数の展開で長くなった演算列は、シェーダーの大きさで制限する。
+const MAX_OPERATIONS = 160
+const MAX_RICH_OPERATIONS = 2048
 const eligible = new WeakMap()
 
 export function canRebase(program, formula) {
-  if (!program?.ops || program.history || program.ops.length > 160) return false
+  if (!program?.ops || program.history || program.ops.length > (program.rich ? MAX_RICH_OPERATIONS : MAX_OPERATIONS)) return false
   let result = eligible.get(program)
   if (result === undefined) {
     // max は分母の下限にだけ使う。右辺が定数でない形は差分式が異なる。
-    result = isAutonomousIteration(formula) && program.ops.every(({ kind, b }) =>
+    result = (program.converge ? isAutonomousStep(formula) : isAutonomousIteration(formula)) && program.ops.every(({ kind, b }) =>
       supported.has(kind) && (kind !== 'max' || program.ops[b - 4]?.kind === 'const'))
     eligible.set(program, result)
   }
@@ -47,6 +51,16 @@ function singularValues(m, o = 0) {
   return [Math.abs(p - q) / 2, (p + q) / 2]
 }
 
+const pairs = new Set(['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr'])
+function parameterOperations(ops) {
+  const fixed = [false, false, true, true]
+  for (const { kind, a, b } of ops) {
+    const inputs = kind === 'const' ? [] : kind === 'choose' || kind === 'merge' ? [a, ...b] : pairs.has(kind) ? [a, b] : [a]
+    fixed.push(inputs.every((i) => fixed[i]))
+  }
+  return fixed.slice(4)
+}
+
 // 前進モードの自動微分。二次の剰余、折り返しまでの距離、f32 での桁落ちも同じ順序で伝播する。
 function makeLinearizer({ ops, output }) {
   const size = ops.length + 4
@@ -57,7 +71,7 @@ function makeLinearizer({ ops, output }) {
   for (let i = 0; i < 4; i++) g[i * 5] = 1
   norm[0] = norm[1] = added[0] = added[1] = lost[0] = lost[1] = 1
   const rounding = ops.map(({ kind, a }) => (kind === 'const' && Math.fround(a) !== a ? Math.abs(a) : 0))
-  const out = { a: new Float64Array(4), b: new Float64Array(4), large: 0, bend: 0, limit: 0, radius: 0, mode: 0 }
+  const out = { a: new Float64Array(4), b: new Float64Array(4), large: 0, bend: 0, limit: 0, radius: 0, mode: 0, re: 0, im: 0 }
   let limit, folded
   // 折り返し・分岐の境界までの余裕を、z の差分だけで使える幅に直す。
   const guard = (i, distance, dc) => {
@@ -67,6 +81,10 @@ function makeLinearizer({ ops, output }) {
     // 引き算で桁が落ちた境界は、f32 に丸めた参照値では左右を決められない。
     if (distance < error[i] * 2 ** -12 && error[i] > 8 * distance) folded = true
   }
+  // c だけで決まる演算は、同じ参照の間は値も微分も変わらない。最初の一回だけ計算する。
+  const constant = [], variable = []
+  parameterOperations(ops).forEach((fixed, j) => (fixed ? constant : variable).push(j))
+  let known = null
   const pass = (zx, zy, cx, cy, dc, room) => {
     const spread = (i) => (norm[i] + h[i] * room) * room
     v[0] = zx
@@ -76,7 +94,17 @@ function makeLinearizer({ ops, output }) {
     for (let i = 0; i < 4; i++) error[i] = Math.abs(v[i])
     limit = Infinity
     folded = false
-    for (let j = 0; j < ops.length; j++) {
+    if (!(known?.cx === cx && known.cy === cy && known.dc === dc)) {
+      evaluate(constant, dc, spread)
+      known = { cx, cy, dc, limit, folded }
+    }
+    limit = known.limit
+    folded = known.folded
+    evaluate(variable, dc, spread)
+    return Math.hypot(h[output[0]], h[output[1]])
+  }
+  const evaluate = (indices, dc, spread) => {
+    for (const j of indices) {
       const { kind, a, b } = ops[j]
       const i = j + 4
       // 値、a と b の微分、二次の剰余、微分係数の丸め。
@@ -126,7 +154,8 @@ function makeLinearizer({ ops, output }) {
           guard(a, Math.abs(v[a]), dc)
           value = v[a]
           break
-        case 'choose': {
+        case 'choose':
+        case 'merge': {
           const from = v[a] < 0 ? b[0] : b[1]
           v[i] = v[from]
           h[i] = h[from]
@@ -154,6 +183,51 @@ function makeLinearizer({ ops, output }) {
           value = v[a] - Math.floor(v[a])
           guard(a, Math.min(value, 1 - value), dc)
           break
+        case 'logr':
+        case 'angle': {
+          two = true
+          const size = v[a] * v[a] + v[b] * v[b]
+          if (size === 0) {
+            value = limit = dx = 0
+            break
+          }
+          const x = v[a] / size, y = v[b] / size
+          if (kind === 'logr') {
+            value = Math.log(size) / 2
+            dx = x
+            dy = y
+          } else {
+            value = v[b] === 0 ? (v[a] < 0 ? Math.PI : 0) : Math.atan2(v[b], v[a])
+            dx = -y
+            dy = x
+            // 負の実軸をまたぐと 2π 跳ぶ。
+            if (v[a] < 0) guard(b, Math.abs(v[b]), dc)
+          }
+          bend = (norm[a] * norm[a] + norm[b] * norm[b]) / (2 * size)
+          growX = growY = Math.hypot(spread(a), spread(b)) / size
+          slip = (error[a] + error[b]) / size * (norm[a] + norm[b])
+          limit = Math.min(limit, Math.sqrt(size) / (4 * Math.hypot(norm[a], norm[b]) + 1e-300))
+          break
+        }
+        case 'powr': {
+          two = true
+          const { a: p, b: q } = ops[a - 4]
+          if (!v[p] && !v[q]) {
+            value = Number(v[b] === 0)
+            limit = dx = 0
+            break
+          }
+          value = Math.exp(v[a] * v[b])
+          dx = value * v[b]
+          dy = value * v[a]
+          const change = Math.abs(v[b]) * norm[a] + Math.abs(v[a]) * norm[b]
+          bend = value * (0.5 * change * change + norm[a] * norm[b])
+          growX = value * (Math.abs(v[b]) * (Math.abs(v[b]) * spread(a) + Math.abs(v[a]) * spread(b)) + spread(b))
+          growY = value * (Math.abs(v[a]) * (Math.abs(v[b]) * spread(a) + Math.abs(v[a]) * spread(b)) + spread(a))
+          slip = value * (Math.abs(v[b]) * error[a] + Math.abs(v[a]) * error[b]) * change
+          limit = Math.min(limit, 1 / (4 * change + 1e-300))
+          break
+        }
         default: {
           value = Math[kind](v[a])
           dx = kind === 'sin' ? Math.cos(v[a]) : kind === 'cos' ? -Math.sin(v[a]) :
@@ -174,7 +248,6 @@ function makeLinearizer({ ops, output }) {
       added[i] = px * added[a] + (two ? py * added[b] : 0)
       lost[i] = px * lost[a] + (two ? py * lost[b] : 0) + slip
     }
-    return Math.hypot(h[output[0]], h[output[1]])
   }
   return (zx, zy, cx, cy, dc) => {
     let bend = pass(zx, zy, cx, cy, dc, 0)
@@ -197,6 +270,8 @@ function makeLinearizer({ ops, output }) {
     out.large = large
     out.bend = bend
     out.limit = limit
+    out.re = v[re]
+    out.im = v[im]
     // 0: f32 で足りる。1: 中間値の指数と桁を保つ。2: 微分どうしが打ち消し合う。
     out.mode = sum > CANCELLATION * large ? 2 : folded || extra > CANCELLATION * large ? 1 : 0
     // f64 でも微分の相対精度が残らない点は、一次式で飛ばさない。
@@ -310,9 +385,23 @@ function makeRecorder({ ops }, precision) {
           value = v[a] < 0n ? v[b[0]] : v[b[1]]
           other = v[b[1]] - v[b[0]]
           break
+        case 'merge':
+          value = v[a] < 0n ? v[b[0]] : v[b[1]]
+          break
         case 'exp':
           value = f['Math.exp'](v[a])
           break
+        case 'logr':
+          value = v[a] || v[b] ? f.complexLog([v[a], v[b]])[0] : 0n
+          break
+        case 'angle':
+          value = f.complexArg([v[a], v[b]])
+          break
+        case 'powr': {
+          const { a: p, b: q } = ops[a - 4]
+          value = v[p] || v[q] ? f['Math.exp'](m.mul(v[a], v[b])) : v[b] ? 0n : m.unit
+          break
+        }
         case 'sin':
         case 'cos':
           value = f[`Math.${kind}`](v[a])
@@ -330,14 +419,15 @@ function makeRecorder({ ops }, precision) {
 }
 
 // 微分どうしが打ち消し合う点では、固定小数点の差分商から三次までの展開係数を求める。
-function makeExpansion(evaluate, precision, mask) {
-  const s = Math.floor(precision / 4), step = 1n << BigInt(precision - s)
+function makeExpansion(evaluate, precision, mask, iteration) {
+  // 刻みの三乗が評価器の丸めより十分大きく、二乗が f32 の桁より十分小さくなる幅にする。
+  const s = Math.floor(precision / 6), step = 1n << BigInt(precision - s)
   return (z, c, limit) => {
     const at = (x, y, u = 0, w = 0) => {
       const point = evaluate({
         z: [z[0] + step * BigInt(x), z[1] + step * BigInt(y)],
         c: [c[0] + step * BigInt(u), c[1] + step * BigInt(w)],
-        n: 0,
+        n: iteration,
         history: [],
       })
       if (!point) throw new RangeError('expansion')
@@ -408,20 +498,45 @@ function makeGrowth(parameterFixed) {
   }
 }
 
+// 同じ画角の再描画では、軌道と一緒に残した表をそのまま使う。
+const prepared = new WeakMap()
+export function prepareRebase(deep, reference, trap = null) {
+  const { task, span, size, mask, bailout } = deep
+  const key = JSON.stringify([task.iterationFunction, task.maxIter, ...span.map(String), size, mask, bailout, reference.c, trap,
+    task.supersampling || 0])
+  const last = prepared.get(reference.orbit)
+  if (last?.key === key && !deep.stopped()) return last.data
+  const data = buildRebase(deep, reference, trap)
+  if (data && !trap?.bitmapData) prepared.set(reference.orbit, { key, data })
+  return data
+}
+
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
-export function prepareRebase(deep, reference, trap = null) {
+function buildRebase(deep, reference, trap) {
   const { orbit, c } = reference
   const { fixed, fixedC } = orbit
   if (orbit.length < 2 || !(fixed?.length >= orbit.length)) return null
   const { program, mask, precision, task } = deep
-  const start = fixed[0], bailout = deep.bailout === Infinity ? 1e30 : deep.bailout
+  const { converge } = program
+  // 収束式では初回の seed を通した点が、同じ写像を繰り返す区間の先頭になる。
+  const home = converge ? 1 : 0
+  if (home && !(fixed.length > 1)) return null
+  const start = fixed[home], bailout = deep.bailout === Infinity ? 1e30 : deep.bailout
   // 画面の幅が 1 前後の仮数になる指数を選ぶ。以降は画素ごとに調整する。
   const exponent = -Math.max(...deep.span.map((v) => extended(v, precision)[1]))
   const parameterFixed = (mask & 3) === 3
   const logDc = parameterFixed ? NEVER : 1 - exponent
   const dc = logDc < -1000 ? 0 : 2 ** logDc
   const linearize = makeLinearizer(program), grow = makeGrowth(parameterFixed)
+  const measure = converge && makeLinearizer(converge.residual), residuals = []
+  let seed
+  if (converge) {
+    // 初回の式は画面全体で一次式とみなせる場合だけ使う。
+    const step = makeLinearizer(converge.seed)(...orbit[0], c[0], c[1], dc)
+    if (!(clampLog(step.limit) > 2 - exponent) || step.mode === 2) return null
+    seed = [...step.a, ...step.b]
+  }
   // 参照が脱出しても、隣の画素の差がこの倍率で 1 に届くまでは続きが要る。
   const separated = exponent + Math.log2(Math.max(...deep.size))
   const escape = Math.sqrt(bailout) * (1 - 2 ** -14)
@@ -441,7 +556,25 @@ export function prepareRebase(deep, reference, trap = null) {
     const size = Math.hypot(x, y)
     const ended = n >= last && (n >= task.maxIter || size > 1024 * escape || (size > 1.001 * escape && spread < -20))
     if (ended) break
+    let quiet = Infinity
+    if (converge) {
+      const { re, im, large, limit, bend } = measure(x, y, c[0], c[1], dc)
+      residuals.push(re, im)
+      // 区間の途中で収束する画素が出ない幅に抑える。
+      const room = Math.hypot(re, im) - 1.01 * converge.tolerance
+      quiet = n && room > 0 ? Math.min(limit, room / (2 * large + 1e-300), bend > 0 ? Math.sqrt(room / (4 * bend)) : Infinity) : 0
+      if (!n) {
+        grow(seed.slice(0, 4), seed.slice(4))
+        continue
+      }
+      if (n >= last) break
+    }
     const step = linearize(x, y, c[0], c[1], dc)
+    // 展開した特殊関数は項数を固定している。有効範囲の外に出た参照では、差分の係数も使えない。
+    if (program.special && n < last) {
+      const next = point(n + 1), size = Math.hypot(...next)
+      if (size < 1e6 && !(Math.hypot(step.re - next[0], step.im - next[1]) < 1e-5 * (1 + size + Math.hypot(x, y)))) return null
+    }
     const growth = grow(step.a, step.b)
     spread = growth.peak - exponent
     if (n >= last) {
@@ -458,7 +591,7 @@ export function prepareRebase(deep, reference, trap = null) {
     if (mode) {
       let record
       if (mode === 2) {
-        expansion ??= makeExpansion(deep.evaluate, precision, mask)
+        expansion ??= makeExpansion(deep.evaluate, precision, mask, home)
         try {
           record = expansion(fixed[n], fixedC, step.limit)
         } catch (error) {
@@ -485,7 +618,7 @@ export function prepareRebase(deep, reference, trap = null) {
       steps.e.push(
         normalize(steps.m, k * 8, 0),
         normalize(steps.m, k * 8 + 4, 0),
-        room > 0 ? clampLog(Math.min(step.radius, room / (step.large + 1e-300))) : NEVER,
+        room > 0 ? clampLog(Math.min(step.radius, quiet, room / (step.large + 1e-300))) : NEVER,
       )
     }
   }
@@ -496,7 +629,8 @@ export function prepareRebase(deep, reference, trap = null) {
   // 始点との差、下位の桁、記録、各段の区間を一つのバッファにまとめる。
   const stride = summaries ? 4 : 3
   const low = extraBase + extra.length / 4
-  let size = low + extraBase
+  const residualBase = low + extraBase
+  let size = residualBase + Math.ceil(residuals.length / 4)
   const bases = levels.map(({ length }) => {
     const at = size
     size += length * stride
@@ -506,6 +640,7 @@ export function prepareRebase(deep, reference, trap = null) {
   const table = new Float32Array(size * 4)
   table.set(near)
   table.set(extra, extraBase * 4)
+  table.set(residuals, residualBase * 4)
   // f32 の軌道に足すと f64 相当になる下位の桁。周期の判定にだけ使う。
   for (let n = 0; n <= last; n++) {
     const [x, y] = point(n)
@@ -520,5 +655,5 @@ export function prepareRebase(deep, reference, trap = null) {
       if (summary) for (let k = 0; k < 5; k++) table[at + 11 + k] = summary[i * 5 + k]
     }
   })
-  return { points: new Float32Array(points), table, bases, low, stride, exponent, last, records }
+  return { points: new Float32Array(points), table, bases, low, stride, exponent, last, records, ...(converge && { seed, residuals: residualBase }) }
 }

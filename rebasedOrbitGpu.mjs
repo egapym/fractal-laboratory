@@ -1,11 +1,16 @@
 // Orbit Trap と Orbit Period を、通常配色と同じ再基準化カーネルで最後まで GPU 上で求める。
 // 全反復の点を読み戻さず、画素ごとに集計した値だけを転送する。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
+import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
+import { CustomDeepZoom, MAX_DELTA_BITS, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
+import { deltaProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
-import { orbitPeriodLimit, renderOrbitPeriod } from './orbitPeriod.mjs'
+import { ORBIT_PERIOD_CPU_PIXEL, orbitPeriodLimit } from './orbitPeriod.mjs'
+import { canRenderOrbitPeriodWebGPU, refineOnCpu } from './orbitPeriodWebGPU.mjs'
 import { hexColorToRgb, orbitPeriodRgb } from './palette.js'
 import { UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
-import { prepareRebase } from './rebasedPerturbation.mjs'
+import { canRebase, prepareRebase } from './rebasedPerturbation.mjs'
 import { dispatchSamples, rebasedShader, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
@@ -112,8 +117,56 @@ async function pipelineFor(device, deep, hasTable, trap, period, image) {
   return pipeline
 }
 
+// 周期判定は倍率によらず同じカーネルで行える。浅い画角では参照からすぐ離れ、単精度の反復と
+// 縮小写像の外挿で判定する。確かめられない画素だけを CPU の倍精度へ回す。
+export function canClassifyPeriod(view) {
+  const formula = view.fractalType === 'mandelbrot' || view.fractalType === 'julia' ? 'z^2 + c' : view.iterationFunction
+  // 通常の二次式は、48 bit 整数の専用計算が全画素を GPU だけで確定できる。
+  const julia = view.fractalType === 'julia' || view.fractalType === 'julia-custom'
+  if (!julia && getQuadraticOrbitVariant(formula) === 'mandelbrot' && canRenderOrbitPeriodWebGPU({ max_iter: view.maxIter, ...view })) return false
+  const program = deltaProgram(formula)
+  return !!program && canRebase(program, formula) && view.requiredPrecision <= MAX_DELTA_BITS &&
+    (view.max_iter ?? view.maxIter) <= 100000 && (view.escapeRadius ?? 4) > 0 &&
+    // 収束式の通常倍率は、既存の判定で足りる。
+    (!program.converge || view.requiredPrecision > 30)
+}
+
+// 収束した画素に周期はない。収束式は通常配色と同じ描画で全画素の収束を調べ、残った画素だけを CPU で判定する。
+export async function renderConvergedPeriod(device, task, stopped, borrowWorker, onProgress) {
+  const { w, h } = task, samples = task.supersampling || 1
+  // 標本ごとに判定が分かれる画素は、色の平均が必要になる。
+  if (samples > 1) return null
+  const frame = await renderCustomDeepGpu(device, { ...task, periodRotation: null, trapSpec: null, readEscapeZ: true }, stopped, onProgress)
+  if (stopped() || !frame?.values) return null
+  const rgba = new Uint8ClampedArray(w * h * 4), packed = new Uint32Array(rgba.buffer)
+  const [r, g, b] = orbitPeriodRgb(0, task.periodRotation, task.periodStyle)
+  const color = (r | (g << 8) | (b << 16) | 0xff000000) >>> 0
+  const marks = new Uint32Array(h)
+  let missing = 0
+  for (let i = 0; i < packed.length; i++) {
+    if (frame.values[i] >= 4) packed[i] = color
+    else {
+      packed[i] = ORBIT_PERIOD_CPU_PIXEL << 24
+      marks[Math.floor(i / w)]++
+      missing++
+    }
+  }
+  if (missing > w * h / 4) return null
+  const orbitPeriods = task.showPeriodLabels ? new Uint8Array(w * h) : null
+  if (missing && !(await refineOnCpu(task, rgba, orbitPeriods, marks, missing, stopped, borrowWorker, undefined, null, 8))) return null
+  return { rgba, orbitPeriods }
+}
+
+export async function renderRebasedPeriod(device, task, stopped, borrowWorker, onProgress) {
+  const quadratic = task.fractalType === 'mandelbrot' || task.fractalType === 'julia'
+  const deep = new CustomDeepZoom({
+    ...task, ...(quadratic && { iterationFunction: 'z^2 + c' }), periodRotation: null, trapSpec: null, recordOrbit: true,
+  }, stopped, true)
+  return stopped() ? null : renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker)
+}
+
 // 対応しない条件と、確定できない画素が多い場合は null を返し、従来の経路に任せる。
-export async function renderRebasedOrbits(device, deep, task, stopped, onProgress) {
+export async function renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker) {
   const { w, h, trapSpec: trap } = task
   const samples = task.supersampling || 1, count = samples * samples
   const period = task.periodRotation != null ? orbitPeriodLimit(task.periodStyle, task.maxIter) : 0
@@ -192,17 +245,13 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const one = { ...task, w: 1, h: 1, skipTopLeft: false }
     function repair(x, y) {
       const i = y * w + x
-      if (period) {
-        const direct = (_x, _y, _unused, record) => deep.direct(x + _x, y + _y, null, record)
-        const result = renderOrbitPeriod(one, renderer.ctx, null, Infinity, { direct })
-        rgba.set(result.rgba, 4 * i)
-        if (orbitPeriods) orbitPeriods[i] = result.orbitPeriods[0]
-        return
-      }
       renderer.calculatePixel(0, 1, 0, x, 1, 1, y, values.subarray(i), smooth?.subarray(i), signs.subarray(i), scratch, scratch, task.supersampling)
       otData[i] = renderer.deepTraps(one, deep, null, y, x)[0]
     }
     let repaired = 0
+    // 倍精度で足りる画角の未確定画素は、参照を替えても判定の余裕が変わらない。
+    const shallow = period > 0 && !needsCustomDeepZoom(task)
+    const marks = period ? new Uint32Array(h) : null
     for (let y = 0; y < h; y += rows) {
       let kernel = primary, indices = null, size = w * Math.min(rows, h - y), missing = 0
       for (let used = 1; ; used++) {
@@ -229,8 +278,10 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
         read.unmap()
         if (!missing) break
         indices = indices.subarray(0, missing)
+        // 参照の追加で未確定画素が減らなくなったら、残りは画素ごとに求める方が速い。
+        const stalled = period > 0 && used > 2 && missing > 0.8 * size
         size = missing
-        if (used >= MAX_REFERENCES || missing * count < 64) break
+        if (shallow || stalled || used >= MAX_REFERENCES || missing * count < 64) break
         const pixel = indices[Math.floor(missing / 2)], x = pixel % w, py = y + Math.floor(pixel / w)
         deep.addReference(x, py, true)
         const reference = deep.references.find((ref) => ref.x === x && ref.y === py)
@@ -240,15 +291,34 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
         bind(kernel)
       }
       repaired += missing * count
-      if (repaired * task.maxIter > REPAIR_ITERATIONS && repaired > 64 && !task.finalOnly) return null
-      for (let i = 0; i < missing; i++) {
-        if (stopped()) return null
-        repair(indices[i] % w, y + Math.floor(indices[i] / w))
+      if (period) {
+        if (repaired > w * h * count / 4) return null
+        for (let i = 0; i < missing; i++) {
+          const pixel = y * w + indices[i]
+          packed[pixel] = ORBIT_PERIOD_CPU_PIXEL << 24
+          marks[Math.floor(pixel / w)]++
+        }
+      } else {
+        if (repaired * task.maxIter > REPAIR_ITERATIONS && repaired > 64 && !task.finalOnly) return null
+        for (let i = 0; i < missing; i++) {
+          if (stopped()) return null
+          repair(indices[i] % w, y + Math.floor(indices[i] / w))
+        }
       }
       onProgress?.('pixels', Math.min(h, y + rows) * w, w * h)
     }
+    if (period && repaired) {
+      const { onUpdate, borrowTiaWorker, ...plain } = task
+      // 残るのは反復の長い画素なので、一つの Worker に数十ミリ秒分以上は割り当てない。
+      const batch = shallow ? Math.max(32, 2 ** 18 / task.maxIter) : 8
+      // ごく少数なら、Worker とのやり取りより、その場で求める方が速い。
+      if (repaired * task.maxIter <= (shallow ? 2 ** 16 : 2 ** 12)) {
+        await new MandelbrotCustom({ shouldStop: stopped }).process({ ...plain, periodGpuRgba: rgba, periodGpuLabels: orbitPeriods })
+        if (stopped()) return null
+      } else if (!(await refineOnCpu(plain, rgba, orbitPeriods, marks, repaired / count, stopped, borrowWorker, undefined, null, batch))) return null
+    }
     completed = true
-    return period ? { rgba, orbitPeriods } : { values, signs, smooth, otData }
+    return period ? { rgba, orbitPeriods, repaired } : { values, signs, smooth, otData, repaired }
   } finally {
     finish(completed)
   }

@@ -1,5 +1,120 @@
 import { perturbationProgram } from './customPerturbation.mjs'
 
+// 対数・偏角・べきの単精度版。組み込み関数は 1 や軸の近くで相対的な桁が落ちるため、級数を直接使う。
+// 係数は Cephes の単精度版。
+export const richFunctions = `
+fn rich_log1p(t:f32)->f32{
+  // -0.3 < t < 0.42 では引数の縮約をせず、t の相対的な桁をそのまま残す。
+  let p=fma(fma(fma(fma(fma(fma(fma(fma(7.0376836292e-2,t,-1.1514610310e-1),t,1.1676998740e-1),t,-1.2420140846e-1),t,1.4249322787e-1),t,-1.6668057665e-1),t,2.0000714765e-1),t,-2.4999993993e-1),t,3.3333331174e-1);
+  return fma(t*t,fma(p,t,-0.5),t);
+}
+fn rich_log(x:f32)->f32{
+  if(x<=0.0){return -1e30;}
+  let bits=bitcast<u32>(x);
+  var k=i32((bits>>23u)&255u)-127;
+  var m=bitcast<f32>((bits&0x7fffffu)|0x3f800000u);
+  if(m>1.4142135){m*=0.5;k++;}
+  let e=f32(k);
+  return fma(e,0.693359375,fma(e,-2.12194440e-4,rich_log1p(m-1.0)));
+}
+fn rich_atan2(y:f32,x:f32)->f32{
+  let ax=abs(x);let ay=abs(y);
+  let top=max(ax,ay);
+  if(top==0.0){return 0.0;}
+  var t=min(ax,ay)/top;
+  var turn=0.0;
+  if(t>0.41421356){t=(t-1.0)/(t+1.0);turn=0.7853981633974483;}
+  let z=t*t;
+  var r=turn+fma(fma(fma(fma(8.05374449538e-2,z,-1.38776856032e-1),z,1.99777106478e-1),z,-3.33329491539e-1)*z,t,t);
+  if(ay>ax){r=1.5707963267948966-r;}
+  if(x<0.0){r=3.141592653589793-r;}
+  return select(r,-r,y<0.0);
+}
+fn rich_expm1(x:f32)->f32{
+  if(abs(x)<0.35){
+    let p=fma(fma(fma(fma(fma(1.9875691500e-4,x,1.3981999507e-3),x,8.3334519073e-3),x,4.1665795894e-2),x,1.6666665459e-1),x,5.0000001201e-1);
+    return fma(p*x,x,x);
+  }
+  return exp(min(x,88.0))-1.0;
+}
+// ln|z| と、入力の差分から求める変化。0 の対数は 0 と定め、べきの側で底が 0 の場合を分ける。
+fn richSize(z:vec2f)->f32{
+  let top=max(abs(z.x),abs(z.y));
+  if(top==0.0){return 0.0;}
+  if(top>0.0625 && top<16.0){return 0.5*rich_log(dot(z,z));}
+  let k=i32((bitcast<u32>(top)>>23u)&255u)-127;
+  let n=z*bitcast<f32>(u32(127-clamp(k,-126,126))<<23u);
+  return fma(f32(k),0.6931471805599453,0.5*rich_log(dot(n,n)));
+}
+fn richLogDelta(z:vec2f,d:vec2f,scale:f32,inv:f32)->f32{
+  let next=z+d*inv;
+  let size=dot(z,z);
+  if(size==0.0 || all(next==vec2f(0.0))){return (richSize(next)-richSize(z))*scale;}
+  let change=dot(z+next,d)/size;
+  let t=change*inv;
+  if(abs(t)<0.0002){return 0.5*change*(1.0-0.5*t);}
+  if(t>-0.29 && t<0.41){return 0.5*rich_log1p(t)*scale;}
+  return 0.5*rich_log(dot(next,next)/size)*scale;
+}
+fn richAngleDelta(z:vec2f,d:vec2f,scale:f32,inv:f32)->f32{
+  let next=z+d*inv;
+  if(all(z==vec2f(0.0))){return rich_atan2(next.y,next.x)*scale;}
+  let side=z.x*d.y-z.y*d.x;
+  let along=dot(z,next);
+  let t=side*inv;
+  var turn=0.0;
+  if(along>0.0 && abs(t)<0.0002*along){turn=side/along;}
+  else{turn=rich_atan2(t,along)*scale;}
+  let sum=rich_atan2(z.y,z.x)+turn*inv;
+  if(abs(sum)>2.0 && (sum<0.0)!=(next.y<0.0)){
+    // 負の実軸をまたいだ点は、参照との差が 2π だけ跳ぶ。
+    if(scale>1024.0){uncertain=true;}
+    turn-=sign(sum)*6.283185307179586*scale;
+  }
+  return turn;
+}
+// 0 のべきは 0。指数もちょうど 0 なら 1。
+fn richPower(base:vec2f,size:f32,e:f32)->f32{
+  if(all(base==vec2f(0.0))){return select(0.0,1.0,e==0.0);}
+  return exp(clamp(e*size,-100.0,88.0));
+}
+fn richPowerDelta(base:vec2f,dBase:vec2f,value:f32,size:f32,dSize:f32,e:f32,de:f32,scale:f32,inv:f32)->f32{
+  let next=base+dBase*inv;
+  if(all(next==vec2f(0.0))){return (richPower(next,0.0,e+de*inv)-value)*scale;}
+  let change=(e+de*inv)*dSize+de*size;
+  if(all(base==vec2f(0.0))){return (exp(clamp(change*inv,-100.0,88.0))-value)*scale;}
+  let t=change*inv;
+  if(abs(t)<0.0002){return value*change*(1.0+0.5*t);}
+  return value*rich_expm1(t)*scale;
+}
+`
+// c だけで決まる演算のうち、z に依存する演算か出力から読まれるもの。標本ごとに一度だけ計算して使い回す。
+const EXPENSIVE = new Set(['/', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'hypot', 'logr', 'angle', 'powr'])
+export function parameterOnly({ ops, output }) {
+  const fixed = [false, false, true, true]
+  const inputs = ({ kind, a, b }) => {
+    if (kind === 'const') return []
+    if (kind === 'choose' || kind === 'merge') return [a, ...b]
+    return ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr'].includes(kind) ? [a, b] : [a]
+  }
+  // 比較・折り返し・分岐は、参照ごとの判定や再投入の対象なので移動しない。
+  const movable = new Set(['const', '+', '-', '*', '/', 'max', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'hypot', 'logr', 'angle', 'powr', 'merge'])
+  for (const op of ops) fixed.push(movable.has(op.kind) && inputs(op).every((i) => fixed[i]))
+  const constant = (i) => ops[i - 4]?.kind === 'const'
+  let cost = 0
+  ops.forEach(({ kind }, k) => { if (fixed[k + 4] && kind !== 'const') cost += EXPENSIVE.has(kind) ? 4 : 1 })
+  if (cost < 12) return null
+  const needed = new Set(output.filter((i) => i > 3 && fixed[i] && !constant(i)))
+  ops.forEach((op, k) => {
+    if (fixed[k + 4]) return
+    for (const i of inputs(op)) if (i > 3 && fixed[i] && !constant(i)) needed.add(i)
+    // べきは対数の入力も読む。
+    if (op.kind === 'powr') for (const i of [ops[op.a - 4].a, ops[op.a - 4].b]) if (i > 3 && fixed[i] && !constant(i)) needed.add(i)
+  })
+  return { fixed, needed: [...needed] }
+}
+export const isRichKind = (kind) => kind === 'logr' || kind === 'angle' || kind === 'powr'
+
 // 入力差分の指数を移動し、積の二次項だけ逆倍率を掛ける。係数は CPU の参照軌道から渡す。
 export function deltaShader(
   { ops, output, local, dynamic, comparisons },
@@ -8,6 +123,8 @@ export function deltaShader(
   resume = false,
   tiledHistory = 0,
   rebased = false,
+  // 収束判定用の演算列は、共通の補助関数を使い回して名前だけを変える。
+  suffix = '',
 ) {
   if (local)
     return `
@@ -71,6 +188,11 @@ export function deltaShader(
           if(change${i}!=0.0 && ${rebased ? `abs(change${i})*scale>1024.0` : 'inv==0.0'}){uncertain=true;}
           let d${i}=select(d${no},d${yes},take${i})+change${i}*scale;`
       }
+      case 'merge': {
+        const [yes, no] = b
+        direct.push(`let v${i}=select(v${no},v${yes},v${a}<0.0);`)
+        return `let v${i}=select(v${no},v${yes},v${a}<0.0);let d${i}=select(d${no},d${yes},v${a}<0.0);`
+      }
       case 'historyIndex':
         direct.push(`let v${i}=v${a};`)
         // 最寄りの整数の左右を、座標に足し戻さず拡大した差分同士で比較する。
@@ -124,6 +246,20 @@ export function deltaShader(
         value = a.toExponential()
         delta = '0.0'
         break
+      case 'logr':
+        value = `richSize(vec2f(v${a},v${b}))`
+        delta = `richLogDelta(vec2f(v${a},v${b}),vec2f(d${a},d${b}),scale,inv)`
+        break
+      case 'angle':
+        value = `rich_atan2(v${b},v${a})`
+        delta = `richAngleDelta(vec2f(v${a},v${b}),vec2f(d${a},d${b}),scale,inv)`
+        break
+      case 'powr': {
+        const { a: p, b: q } = ops[a - 4]
+        value = `richPower(vec2f(v${p},v${q}),v${a},v${b})`
+        delta = `richPowerDelta(vec2f(v${p},v${q}),vec2f(d${p},d${q}),v${i},v${a},d${a},v${b},d${b},scale,inv)`
+        break
+      }
       case 'hypot':
         value = `magnitude(vec2f(v${a},v${b}))`
         delta = `diffMagnitude(vec2f(v${a},v${b}),vec2f(d${a},d${b}),v${i},inv)`
@@ -149,14 +285,54 @@ export function deltaShader(
     direct.push(`let v${i}:f32=${actual ?? value};`)
     return `let v${i}: f32 = ${value}; let d${i}: f32 = ${delta};`
   })
-  return `
-    ${storage.join('\n')}
-    ${rebased ? `
-    fn advance(z:vec2f,c:vec2f)->vec2f{
+  // 差分は scale に比例するため、保存時からの指数の変化だけを掛けて使う。
+  const hoisted = rebased && !suffix && !dynamic ? parameterOnly({ ops, output }) : null
+  if (hoisted) {
+    const { fixed, needed } = hoisted
+    const slot = new Map(needed.map((i, k) => [i, k]))
+    const count = needed.length
+    const pick = (list) => list.filter((_, k) => fixed[k + 4])
+    const rest = (list, value) => list.map((line, k) => {
+      const i = k + 4
+      if (!fixed[i] || ops[k].kind === 'const') return line
+      return slot.has(i) ? value(i, slot.get(i)) : ''
+    })
+    const once = `
+    var<private> heldValue:array<f32,${count}>;
+    var<private> heldDelta:array<f32,${count}>;
+    var<private> heldActual:array<f32,${count}>;
+    var<private> heldShift:f32;
+    fn holdParameter(c:vec2f,actual:vec2f,dc:vec2f,scale:f32,inv:f32){
+      {let v2=c.x;let v3=c.y;let d2=dc.x;let d3=dc.y;
+      ${pick(lines).join('\n')}
+      ${needed.map((i, k) => `heldValue[${k}]=v${i};heldDelta[${k}]=d${i};`).join('')}}
+      {let v2=actual.x;let v3=actual.y;
+      ${pick(direct).join('\n')}
+      ${needed.map((i, k) => `heldActual[${k}]=v${i};`).join('')}}
+    }`
+    lines.splice(0, lines.length, ...rest(lines, (i, k) => `let v${i}=heldValue[${k}];let d${i}=heldDelta[${k}]*heldShift;`))
+    direct.splice(0, direct.length, ...rest(direct, (i, k) => `let v${i}=heldActual[${k}];`))
+    storage.push(once)
+  }
+  const step = `
+    fn delta${suffix}(z:vec2f,c:vec2f,d:vec2f,dc:vec2f,scale:f32,inv:f32,n:u32,exponent:f32)->vec2f{
+      let v0=z.x; let v1=z.y; let v2=c.x; let v3=c.y;
+      let d0=d.x; let d1=d.y; let d2=dc.x; let d3=dc.y;
+      ${save.join('\n')}
+      ${lines.join('\n')}
+      return vec2f(d${output[0]},d${output[1]});
+    }`
+  const advance = `
+    fn advance${suffix}(z:vec2f,c:vec2f)->vec2f{
       let v0=z.x;let v1=z.y;let v2=c.x;let v3=c.y;
       ${direct.join('\n')}
       return vec2f(v${output[0]},v${output[1]});
-    }` : ''}
+    }`
+  if (suffix) return step + advance
+  return `
+    ${storage.join('\n')}
+    ${ops.some(({ kind }) => isRichKind(kind)) ? richFunctions : ''}
+    ${rebased ? advance : ''}
     ${
       resume
         ? `
@@ -201,13 +377,7 @@ export function deltaShader(
       if(x>=0.0){return select(-2.0*x*scale-d,d,x*scale+d>=0.0);}
       return select(2.0*x*scale+d,-d,x*scale+d<0.0);
     }
-    fn delta(z:vec2f,c:vec2f,d:vec2f,dc:vec2f,scale:f32,inv:f32,n:u32,exponent:f32)->vec2f{
-      let v0=z.x; let v1=z.y; let v2=c.x; let v3=c.y;
-      let d0=d.x; let d1=d.y; let d2=dc.x; let d3=dc.y;
-      ${save.join('\n')}
-      ${lines.join('\n')}
-      return vec2f(d${output[0]},d${output[1]});
-    }`
+    ${step}`
 }
 
 // 初期値も含めて脱出円の内側に閉じる小円を探す。二次項があると
