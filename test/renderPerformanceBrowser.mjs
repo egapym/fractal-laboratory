@@ -343,6 +343,13 @@ export const renderCases = {
   'period-user-history': genericHistory,
   'period-user-mandelbrot': { ...genericPeriod, type: 'mandelbrot', expression: 'z^2+c' },
   'burning-ship-period-permalink': burningShipPeriodPermalink,
+  'burning-ship-period-195': {
+    type: 'custom', route: 'period', optIn: true, maxIter: 2000,
+    periodStyle: { saturation: 0.78, lightness: 0.55, maxPeriod: 253 },
+    expression: '(|Re(z)| - i*|Im(z)|)^2 + c', viewportSize: [1012, 606],
+    fixedCenter: ['-8208836872336496908831922', '-13168654975709061288615087'],
+    fixedZoom: '63550350559196687417813193824851', fixedScale: 84,
+  },
   'burning-ship-period-permalink-plain': { ...burningShipPeriodPermalink, labels: false },
   'burning-ship-period-permalink-ss2': { ...burningShipPeriodPermalink, supersampling: 2 },
   'burning-ship-period-permalink-mandelbrot': { ...burningShipPeriodPermalink, type: 'mandelbrot', expression: 'z^2+c' },
@@ -978,7 +985,10 @@ async function createRenderer(variant, spec, settings, device) {
     const gpuModule = device && (await fetch(url, { method: 'HEAD' })).ok ? await import(url) : null
     const usesGpu = !!gpuModule && (settings.fractalType === 'mandelbrot' || !!gpuModule.canRenderOrbitPeriodWebGPU)
     const showPeriodLabels = spec.labels !== false
-    const periodTask = { ...task, requiredPrecision: task.requiredPrecision ?? 20, periodRotation: 0, showPeriodLabels }
+    const periodTask = {
+      ...task, requiredPrecision: task.requiredPrecision ?? 20, periodRotation: 0, showPeriodLabels,
+      periodStyle: spec.periodStyle,
+    }
     // 製品と同じく、共通カーネルで判定できる式は先にそちらを使う。関数がない旧版は従来の判定だけを計測する。
     const orbitModule = usesGpu ? await import(path('rebasedOrbitGpu.mjs')).catch(() => null) : null
     const shared = orbitModule?.canClassifyPeriod?.(periodTask) ? orbitModule : null
