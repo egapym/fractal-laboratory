@@ -8,7 +8,7 @@ import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { homePeriodShader, periodShader } from './rebasedPeriod.mjs'
 import { trapParameters, trapShader } from './rebasedTrap.mjs'
 import { SERIES_STRIDE, seriesShader } from './rebasedTrapSeries.mjs'
-import { historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
+import { hasHalfPower, historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
 import { emitRepeats, findRepeats } from './repeatedOps.mjs'
 
 // 定数を [1,2] の仮数と指数に分ける。f32 で表せない大きさでも桁を保つ。
@@ -505,7 +505,8 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   // 反復番号や履歴に依存する写像は、参照と同じ番号のまま進める。
   const locked = isLocked(program)
   // 収束式は許容値の近くまで残差の桁が要り、根の近くでは単精度の座標の丸めが収束回数に現れる。
-  const direct = program.special || locked || converge || exact ? pairedAdvance(program, converge, locked) : null
+  // 半整数べきは組の精度でも平方根と積だけで済む。偏角を通す単精度の計算では、浅い倍率の画素間の差に足りない。
+  const direct = program.special || locked || converge || exact || hasHalfPower(program) ? pairedAdvance(program, converge, locked) : null
   // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
   const settles = period > 0 && !homing && !locked && !converge && !exact
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。

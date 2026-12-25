@@ -138,6 +138,13 @@ fn pLength(x:vec2f,y:vec2f)->vec2f{
   let u=x*pPower(-k);let v=y*pPower(-k);
   return pSqrt(pAdd(pMul(u,u),pMul(v,v)))*pPower(k);
 }
+// 主値の平方根。負の実軸では虚部を正とし、pAngle が π を返すのとそろえる。
+fn pRoot(x:vec2f,y:vec2f)->vec4f{
+  let size=pSqrt(0.5*pAdd(pLength(x,y),pAbs(x)));
+  if(size.x==0.0){return vec4f(0.0);}
+  let other=pDiv(0.5*y,size);
+  return select(vec4f(size,other),vec4f(pAbs(other),select(size,-size,pNegative(y))),pNegative(x));
+}
 fn pRaise(x:vec2f,y:vec2f,size:vec2f,e:vec2f)->vec2f{
   if(x.x==0.0 && y.x==0.0){return vec2f(select(0.0,1.0,e.x==0.0),0.0);}
   return pExp(pMul(e,size));
@@ -219,10 +226,63 @@ fn pairPastAt(known:bool,index:f32,axis:u32)->vec2f{
 }`
 }
 
+// 指数が半整数の定数になるべき。対数と指数関数を使わず、積と平方根だけで計算できる。
+const halfExponent = (ops, op) => {
+  const e = op?.kind === 'powr' && ops[op.b - 4]?.kind === 'const' ? ops[op.b - 4].a : 0
+  return e > 0 && e <= 32 && e % 1 === 0.5 ? e : 0
+}
+export const hasHalfPower = ({ ops }) => ops.some((op) => halfExponent(ops, op))
+
+// |z|^e·cos(e·arg z) と |z|^e·sin(e·arg z) を、z^(e-1/2)·√z の実部と虚部に置き換える。
+function algebraicPowers({ ops, output }) {
+  if (!hasHalfPower({ ops })) return { ops, output }
+  const kept = [], renamed = new Map([0, 1, 2, 3].map((i) => [i, i])), powers = new Map()
+  const add = (kind, a, b) => kept.push({ kind, a, b }) + 3
+  const product = ([a, b], [c, d]) => [add('-', add('*', a, c), add('*', b, d)), add('+', add('*', a, d), add('*', b, c))]
+  function power(x, y, e) {
+    const key = `${x} ${y} ${e}`
+    if (!powers.has(key)) {
+      let value = [add('rootx', x, y), add('rooty', x, y)], square = [x, y]
+      for (let k = Math.floor(e); k; k >>= 1) {
+        if (k & 1) value = product(value, square)
+        if (k > 1) square = product(square, square)
+      }
+      powers.set(key, value)
+    }
+    return powers.get(key)
+  }
+  // 積が |z|^e と、同じ z の偏角の e 倍の余弦・正弦からなるときだけ、その成分を返す。
+  function part(radius, wave) {
+    const size = ops[radius - 4], e = halfExponent(ops, size), turn = ops[wave - 4]
+    if (!e || !['cos', 'sin'].includes(turn?.kind)) return null
+    const base = ops[size.a - 4], multiple = ops[turn.a - 4]
+    if (multiple?.kind !== '*') return null
+    const angle = [multiple.a, multiple.b].map((i) => ops[i - 4]).find((op) => op?.kind === 'angle')
+    const factor = [multiple.a, multiple.b].map((i) => ops[i - 4]).find((op) => op?.kind === 'const')
+    if (factor?.a !== e || angle?.a !== base.a || angle.b !== base.b) return null
+    return power(visit(base.a), visit(base.b), e)[turn.kind === 'cos' ? 0 : 1]
+  }
+  function visit(i) {
+    if (renamed.has(i)) return renamed.get(i)
+    const op = ops[i - 4]
+    let k = op.kind === '*' ? part(op.a, op.b) ?? part(op.b, op.a) : null
+    if (k === null) {
+      const leaf = ['const', 'index', 'at', 'delay', 'read'].includes(op.kind)
+      const a = leaf ? op.a : visit(op.a)
+      const b = leaf || op.kind === 'test' || op.b === undefined ? op.b : Array.isArray(op.b) ? op.b.map(visit) : visit(op.b)
+      k = kept.push({ ...op, a, b }) + 3
+    }
+    renamed.set(i, k)
+    return k
+  }
+  return { output: output.map(visit), ops: kept }
+}
+
 // 演算列を組の精度で一回評価する関数。z と c は (実部上位, 実部下位, 虚部上位, 虚部下位)。
 // 履歴を読む式は pairedHistory と組み合わせ、反復の前に pairKeep でその点を残す。
 // c だけで決まる部分は、name に Hold を付けた関数で画素ごとに一度だけ求める。
-export function pairedStep({ ops, output, reads }, name) {
+export function pairedStep({ reads, ...source }, name) {
+  const { ops, output } = algebraicPowers(source)
   const { fixed, needed } = parameterOnly({ ops, output }) ?? {}
   const body = pairedBody(ops, output, fixed && ((k) => !fixed[k + 4]))
   return `
@@ -263,9 +323,9 @@ const wideLiteral = (value) => {
 function pairedBody(ops, output, subset, wide = false) {
   const parts = findRepeats({ ops, output }, subset, output)
   // 正弦と余弦、双曲線関数の組は、同じ引数なら一度だけ計算する。ループの中と外では共有しない。
-  const calls = { sin: 'pSinCos', cos: 'pSinCos', sinh: 'pSinhCosh', cosh: 'pSinhCosh' }
+  const calls = { sin: 'pSinCos', cos: 'pSinCos', sinh: 'pSinhCosh', cosh: 'pSinhCosh', rootx: 'pRoot', rooty: 'pRoot' }
   const scopes = new Map((parts ?? []).flatMap(({ length, at }, p) => Array.from({ length: length ?? 0 }, (_, j) => [at(0, j).k, p])))
-  const groups = new Map(), groupOf = ({ kind, a }, k) => `${calls[kind]} ${a} ${scopes.get(k)}`
+  const groups = new Map(), groupOf = ({ kind, a, b }, k) => `${calls[kind]} ${a} ${b} ${scopes.get(k)}`
   const inLoop = new Set((parts ?? []).flatMap(({ length, count, at }) => Array.from({ length: length ? length * (count - 1) : 0 }, (_, j) => at(1, j).k)))
   ops.forEach((op, k) => {
     if (!calls[op.kind] || inLoop.has(k) || (subset && !subset(k))) return
@@ -282,10 +342,11 @@ function pairedBody(ops, output, subset, wide = false) {
   const pairedLine = ({ kind, a, b }, k) => {
     const i = k + 4, V = (j) => `v${j}`
     if (calls[kind]) {
-      const part = wide ? (kind.startsWith('sin') ? '[0]' : '[1]') : kind.startsWith('sin') ? '.xy' : '.zw', group = groups.get(groupOf(ops[k], k))
-      if (group.length < 2) return `let v${i}=${calls[kind]}(${V(a)})${part};`
+      const first = kind.startsWith('sin') || kind === 'rootx', call = `${calls[kind]}(${V(a)}${kind.startsWith('root') ? `,${V(b)}` : ''})`
+      const part = wide ? (first ? '[0]' : '[1]') : first ? '.xy' : '.zw', group = groups.get(groupOf(ops[k], k))
+      if (group.length < 2) return `let v${i}=${call}${part};`
       const holder = `w${group[0] + 4}`
-      return `${group[0] === k ? `let ${holder}=${calls[kind]}(${V(a)});` : ''}let v${i}=${holder}${part};`
+      return `${group[0] === k ? `let ${holder}=${call};` : ''}let v${i}=${holder}${part};`
     }
     const value = {
       const: () => constant(a),

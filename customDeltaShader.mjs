@@ -97,12 +97,12 @@ const WAVES = new Set(['sin', 'cos', 'sinh', 'cosh'])
 const inputs = ({ kind, a, b }) => {
   if (['const', 'index', 'at', 'delay', 'read'].includes(kind)) return []
   if (kind === 'choose' || kind === 'merge') return [a, ...b]
-  return ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr'].includes(kind) ? [a, b] : [a]
+  return ['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr', 'rootx', 'rooty'].includes(kind) ? [a, b] : [a]
 }
 export function parameterOnly({ ops, output }) {
   const fixed = [false, false, true, true]
   // 比較・折り返し・分岐は、参照ごとの判定や再投入の対象なので移動しない。
-  const movable = new Set(['const', '+', '-', '*', '/', 'max', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'hypot', 'logr', 'angle', 'powr', 'merge'])
+  const movable = new Set(['const', '+', '-', '*', '/', 'max', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'hypot', 'logr', 'angle', 'powr', 'rootx', 'rooty', 'merge'])
   for (const op of ops) fixed.push(movable.has(op.kind) && inputs(op).every((i) => fixed[i]))
   const constant = (i) => ops[i - 4]?.kind === 'const'
   let cost = 0

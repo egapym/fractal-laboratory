@@ -254,7 +254,7 @@ export class MandelbrotFloat {
               if (iter > 3) {
                 const log_zn = Math.log(zq) / 2
                 nu = Math.log(log_zn * LOG2_INV) * LOG2_INV
-                iter = Math.floor(iter + 1 - nu)
+                iter = Math.max(4, Math.floor(iter + 1 - nu))
                 nu = nu - Math.floor(nu)
               }
               totalIter += iter
@@ -283,7 +283,7 @@ export class MandelbrotFloat {
           if (iter > 3) {
             const log_zn = Math.log(zq) / 2
             nu = Math.log(log_zn * LOG2_INV) * LOG2_INV
-            iter = Math.floor(iter + 1 - nu)
+            iter = Math.max(4, Math.floor(iter + 1 - nu))
             nu = nu - Math.floor(nu)
           }
           smooth[offset] = Math.floor(255 - 255 * nu)
@@ -329,7 +329,7 @@ export class MandelbrotFloat {
             if (iter > 3) {
               const log_zn = Math.log(zq) / 2
               nu = Math.log(log_zn * LOG2_INV) * LOG2_INV
-              iter = Math.floor(iter + 1 - nu)
+              iter = Math.max(4, Math.floor(iter + 1 - nu))
               nu = nu - Math.floor(nu)
             }
             totalIter += iter
@@ -362,7 +362,7 @@ export class MandelbrotFloat {
         if (iter > 3) {
           const log_zn = Math.log(zq) / 2
           nu = Math.log(log_zn * LOG2_INV) * LOG2_INV
-          iter = Math.floor(iter + 1 - nu)
+          iter = Math.max(4, Math.floor(iter + 1 - nu))
           nu = nu - Math.floor(nu)
         }
         smooth[offset] = Math.floor(255 - 255 * nu)

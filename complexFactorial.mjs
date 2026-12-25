@@ -1,5 +1,5 @@
 // GSL の specfunc/gamma.c に基づく Lanczos 係数（g = 7）。
-const LANCZOS_COEFFICIENTS = [
+export const LANCZOS_COEFFICIENTS = [
   0.99999999999980993,
   676.5203681218851,
   -1259.1392167224028,

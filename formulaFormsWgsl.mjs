@@ -244,6 +244,7 @@ export function createFormulaFormsEmitter(safeNumberLiteral, orbitHistory) {
     if (node.type === 'unary') return node.op === '-' ? `(-${emit(node.arg)})` : emit(node.arg)
     if (node.type !== 'call') throw new Error('Invalid expression in formula form')
     const { name, args } = node
+    if (name === 'complexZetaCentral') return `complexZetaCentral(${emit(args[0])}, ${scalar(args[1])})`
     if (name === 'formpoly') return emitPolynomial(args.slice(1))
     if (name.startsWith('form')) return emitForm(name.slice(4), args)
     const values = args.map(emit)

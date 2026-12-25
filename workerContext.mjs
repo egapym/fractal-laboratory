@@ -63,7 +63,8 @@ export function smoothen(smooth, offset, iter, zq) {
   if (smooth && iter > 3) {
     const log_zn = Math.log(zq) / 2
     let nu = Math.log(log_zn * _LOG2_INV) * _LOG2_INV
-    iter = Math.floor(iter + 1 - nu)
+    // 2 と 3 は内側の色の番号なので、脱出した点は 4 以上にする。
+    iter = Math.max(4, Math.floor(iter + 1 - nu))
     nu = nu - Math.floor(nu)
     smooth[offset] = Math.floor(255 - 255 * nu)
   }

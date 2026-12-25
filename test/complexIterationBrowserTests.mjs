@@ -90,6 +90,20 @@ async function run() {
       checks++
     }
 
+    // ζ の零点を求める反復は、傾きの桁落ちと、左半平面で値が単精度を超える点を含む。
+    const zeros = functionPresets.find((preset) => preset.label === 'Newton · Zeta Zeros').expr
+    for (const [name, x, y, agreement] of [['origin', 0, 0, 0.95], ['far left', 0.5, -17.5, 0.8]]) {
+      const task = { ...shipTask, w: 64, h: 36, frameWidth: 64, frameHeight: 36, maxIter: 384, trapSpec: null, iterationFunction: zeros,
+        frameTopLeft: [fxp.fromNumber(x - 2), fxp.fromNumber(y - 1.125)],
+        frameBottomRight: [fxp.fromNumber(x + 2), fxp.fromNumber(y + 1.125)] }
+      const cpu = await new MandelbrotCustom(context).process(task)
+      gpu.iterationFunction = zeros
+      const actual = await gpu.calculate(64, 36, task)
+      const equal = actual.values.filter((value, i) => value === cpu.values[i]).length / actual.values.length
+      assert(equal >= agreement, `Zeta zeros ${name}: only ${(100 * equal).toFixed(1)}% of the counts agree`)
+      checks++
+    }
+
     // カスタム式を埋め込む周期パレットのシェーダーでも、特殊関数で脱出した画素を分類する。
     const periodTask = {
       ...shipTask, w: 1, h: 1, frameWidth: 1, frameHeight: 1,

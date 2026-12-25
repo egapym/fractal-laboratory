@@ -261,7 +261,7 @@ fn sample(px:u32,py:u32,sx:u32,sy:u32,onlyNormal:bool)->vec4f{
           let lowCorr=log2(log(lo(zz))/0.6931471805599453);
           let highCorr=log2(log(hi(zz))/0.6931471805599453);
           let margin=0.0001+EPS*abs(inf);inf=floor(inf+1.0-highCorr-margin);sup=floor(sup+1.0-lowCorr+margin);
-          ${standard?'':'inf=max(4.0,inf);sup=max(4.0,sup);'}
+          inf=max(4.0,inf);sup=max(4.0,sup);
         }
       }else if(hi(zz)>bailout*(1.0-EPS)){return vec4f(-1e9);}
       else if(n==limit){normal=true;}

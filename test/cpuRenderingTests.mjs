@@ -102,6 +102,19 @@ test('Julia fixes only the selected component for each initial point, including 
   }
 })
 
+test('Smooth keeps escaped pixels apart from the interior color indices', async () => {
+  // 1〜2 回で脱出する点は、補正すると内側の色の番号（2 と 3）まで下がる。
+  const size = 24, corner = (x, y) => [fxp.fromNumber(x), fxp.fromNumber(y)]
+  for (const supersampling of [0, 2]) {
+    const task = {
+      ...periodTask(0), w: size, h: size, frameWidth: size, frameHeight: size, periodRotation: null, smooth: true, supersampling,
+      frameTopLeft: corner(-2, -2), frameBottomRight: corner(2, 2), iterationFunction: 'z*z+c', juliaRe: -0.75, juliaIm: 0.1,
+    }
+    const standard = await new MandelbrotFloat(context).process({ ...task, fractalType: 'julia' })
+    assert.ok(standard.values.every((value) => value === 2 || value >= 4 || (supersampling && value === 3)), 'escaped pixels use interior colors')
+  }
+})
+
 test('Orbit Period distinguishes the shortest period, unresolved orbits and escapes', async () => {
   const standard = new MandelbrotFloat(context)
   const custom = new MandelbrotCustom(context)

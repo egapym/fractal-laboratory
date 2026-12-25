@@ -5,7 +5,7 @@
  */
 
 import { COMPLEX_FACTORIAL_WGSL } from './complexFactorial.mjs'
-import { COMPLEX_ZETA_WGSL } from './complexZeta.mjs'
+import { COMPLEX_ZETA_WGSL, ZETA_CENTRAL_WGSL, ZETA_SCALE_WGSL } from './complexZeta.mjs'
 import { getParsedIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { FORMULA_WORK_LIMIT, LOWERED_FORM_PATTERN } from './formulaForms.mjs'
 import { createFormulaFormsEmitter, FORMULA_FORMS_WGSL } from './formulaFormsWgsl.mjs'
@@ -2226,19 +2226,70 @@ export function jsExprToWGSL_safe(expr) {
   return ensureVec2Wrapper(s)
 }
 
+const staticReal = (node) => node?.type === 'number' ? Number(node.value)
+  : node?.type === 'tuple' && node.items.length === 2 && staticReal(node.items[1]) === 0 ? staticReal(node.items[0]) : NaN
+const childNodes = (node) => node.args ?? node.items ?? (node.arg ? [node.arg] : [])
+
+// zeta(s + h) - zeta(s - h) を、差を直接求める関数へ置き換える。
+function useZetaCentral(node) {
+  const [upper, lower] = node.args ?? []
+  if (node.name === 'complexSubtract' && upper?.name === 'complexZeta' && lower?.name === 'complexZeta') {
+    const [above, below] = [upper.args[0], lower.args[0]]
+    const h = staticReal(above.args?.[1])
+    if (above.name === 'complexAdd' && below.name === 'complexSubtract' && h > 0 && h <= 0.01 &&
+      staticReal(below.args[1]) === h && JSON.stringify(above.args[0]) === JSON.stringify(below.args[0])) {
+      return { ...node, name: 'complexZetaCentral', args: [useZetaCentral(above.args[0]), { type: 'number', value: String(h) }] }
+    }
+  }
+  const result = { ...node }
+  for (const key of ['args', 'items']) if (node[key]) result[key] = node[key].map(useZetaCentral)
+  if (node.arg) result.arg = useZetaCentral(node.arg)
+  return result
+}
+
+// ζ の値を一斉に定数倍したとき、式の値が何乗で変わるか。定まらない式は NaN。
+function zetaDegree(node, locals = new Map()) {
+  const { name, args } = node
+  if (node.type === 'ident') return locals.get(name) ?? 0
+  if (name === 'formlet') return zetaDegree(args[2], new Map(locals).set(`formlocal${staticReal(args[0])}`, zetaDegree(args[1], locals)))
+  const degrees = childNodes(node).map((child) => zetaDegree(child, locals))
+  if (node.type === 'unary') return degrees[0]
+  if (name === 'complexZeta' || name === 'complexZetaCentral') return degrees.every((degree) => degree === 0) ? 1 : NaN
+  if (name === 'complexAdd' || name === 'complexSubtract') return degrees[0] === degrees[1] ? degrees[0] : NaN
+  if (name === 'complexMultiply') return degrees[0] + degrees[1]
+  if (name === 'complexDivide' || name === 'convergenceDivide') return degrees[0] - degrees[1]
+  return degrees.every((degree) => degree === 0) ? 0 : NaN
+}
+
 export function compileIterationToWGSL(formula, { orbitHistory = false } = {}) {
   const { binding, ...iteration } = getParsedIteration(formula)
   const usesForms = binding !== undefined || Object.values(iteration).some((expression) => LOWERED_FORM_PATTERN.test(expression))
   const emitter = usesForms ? createFormulaFormsEmitter(safeNumberLiteral, orbitHistory) : null
+  // 残差と更新式に ζ を使う収束反復は、単精度であふれる範囲と傾きの桁落ちを避けて計算する。
+  const nodes = emitter && iteration.seed && iteration.residual.includes('complexZeta(')
+    ? Object.fromEntries(['step', 'residual'].map((key) => [key, useZetaCentral(parseExprFromString(iteration[key]))]))
+    : null
   const compiled = Object.fromEntries(Object.entries(iteration).map(([key, expression]) => {
     if (emitter && (LOWERED_FORM_PATTERN.test(expression) || (binding !== undefined && key === 'step'))) {
-      return [key, emitter.emit(parseExprFromString(expression))]
+      return [key, emitter.emit(nodes?.[key] ?? parseExprFromString(expression))]
     }
     return [key, jsExprToWGSL_safe(orbitHistory ? expression.replace(/\bcomplexZ(At|Delay)\(/g, 'orbitHistory$1(') : expression)
       .replace(/\b__([A-Za-z0-9_]+)/g, '_$1')
       .replace(/\+\s*-/g, '-')
       .replace(/-\s*-/g, '+')]
   }))
+  if (nodes) {
+    const residual = zetaDegree(nodes.residual)
+    if (residual === 1 && zetaDegree(nodes.step, new Map([[`formlocal${binding}`, residual]])) === 0) {
+      compiled.zetaScale = 'zetaOverflowShift(z)'
+      const [origin, change] = nodes.step.args ?? []
+      const newton = nodes.step.name === 'complexSubtract' && origin.name === 'z' && change.name === 'convergenceDivide' &&
+        (change.args[0].name === `formlocal${binding}` || JSON.stringify(change.args[0]) === JSON.stringify(nodes.residual))
+      if (newton) compiled.stalled = 'zetaStepStalled'
+      emitter.helpers.push(ZETA_SCALE_WGSL)
+    }
+    if (JSON.stringify(nodes).includes('complexZetaCentral')) emitter.helpers.push(ZETA_CENTRAL_WGSL)
+  }
   if (usesForms) compiled.helpers = '\n' + emitter.helpers.join('\n')
   if (binding !== undefined) compiled.binding = binding
   return compiled
@@ -2329,6 +2380,7 @@ export function wgslIterationStep(iteration, name) {
   }
   const hasDivision = iteration.step.includes('convergenceDivide(') || iteration.helpers?.includes('convergenceDivide(')
   const binding = iteration.binding === undefined ? null : `formlocal${iteration.binding}`
+  const tolerance = iteration.zetaScale ? `(${iteration.tolerance}) * exp(-zetaShift)` : iteration.tolerance
   return `
     ${reset}
     var ${name} = z;
@@ -2336,13 +2388,16 @@ export function wgslIterationStep(iteration, name) {
     if (n == 0.0) {
       ${name} = ${iteration.seed};
     } else {
+      ${iteration.zetaScale ? `zetaShift = ${iteration.zetaScale};` : ''}
       ${binding ? `let ${binding} = ${iteration.residual};` : ''}
-      converged = withinTolerance(${binding ?? iteration.residual}, ${iteration.tolerance});
+      converged = withinTolerance(${binding ?? iteration.residual}, ${tolerance});
       if (!converged${failed ? ` && !(${failed})` : ''}) {
         ${hasDivision ? 'invalidConvergenceDivision = false;' : ''}
         ${name} = ${iteration.step};
         ${hasDivision ? `if (invalidConvergenceDivision) { ${name} = vec2<f32>(1e20, 0.0); }` : ''}
       }
+      ${iteration.stalled ? `if (!converged) { converged = ${iteration.stalled}(${name}, z); }` : ''}
+      ${iteration.zetaScale ? 'zetaShift = 0.0;' : ''}
     }
     ${failed ? `if (${failed}) { ${name} = formulaPole; converged = false; }` : ''}
   `

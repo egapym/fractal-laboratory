@@ -866,7 +866,8 @@ class MandelbrotPipeline {
       smoothCode = `
             var nu = log2(log2(zzq)) - 1;
             var modf = modf(nu);
-            iter = iter - i32(modf.whole);
+            // 脱出した画素を、内側の色の番号（2 と 3）まで下げない。
+            iter = max(0, iter - i32(modf.whole));
             smoothBuffer[i] = u32(255.0 * (1.0 - modf.fract));
         `
 
@@ -962,7 +963,7 @@ class MandelbrotPipeline {
                                 ? `
                             var nu = log2(log2(zzq)) - 1;
                             var modf_result = modf(nu);
-                            let adjustedIter = f32(iter) - modf_result.whole;
+                            let adjustedIter = max(0.0, f32(iter) - modf_result.whole);
                             let smoothValue = 255.0 * (1.0 - modf_result.fract);
                             totalIter += adjustedIter + 4.0;
                             totalSmooth += smoothValue;

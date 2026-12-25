@@ -529,8 +529,7 @@ export class OrbitTrapWebGPU {
   if (spec.flags.x == 1u && iterValue > 3.0 && zq > 1.0) {
     let logZn = log(zq) / 2.0;
     let nu = log(logZn / log(2.0)) / log(2.0);
-    iterValue = floor(iterValue + 1.0 - nu);
-    if (spec.extra.w == 1u) { iterValue = max(4.0, iterValue); }
+    iterValue = max(4.0, floor(iterValue + 1.0 - nu));
   }
   return iterValue;
 `
@@ -797,8 +796,7 @@ fn computeIterValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
   if (spec.flags.x == 1u && iterValue > 3.0 && zq > 1.0) {
     let logZn = log(zq) / 2.0;
     let nu = log(logZn / log(2.0)) / log(2.0);
-    iterValue = floor(iterValue + 1.0 - nu);
-    if (spec.extra.w == 1u) { iterValue = max(4.0, iterValue); }
+    iterValue = max(4.0, floor(iterValue + 1.0 - nu));
   }
   return iterValue;
 }

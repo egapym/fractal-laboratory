@@ -219,7 +219,7 @@ export class MandelbrotPerturbation {
             if (smooth && iter > 3) {
               const log_zn = Math.log(zq) / 2
               let nu = Math.log(log_zn / Math.log(2)) / Math.log(2)
-              const smoothIter = Math.floor(iter + 1 - nu)
+              const smoothIter = Math.max(4, Math.floor(iter + 1 - nu))
               nu = nu - Math.floor(nu)
               totalIter += smoothIter
               totalSmoothValue += 1 - nu
@@ -246,7 +246,7 @@ export class MandelbrotPerturbation {
             const zq = Number(newRef[2]) / scaleFactor
             const log_zn = Math.log(zq) / 2
             let nu = Math.log(log_zn / Math.log(2)) / Math.log(2)
-            const smoothIter = Math.floor(rawIter + 1 - nu)
+            const smoothIter = Math.max(4, Math.floor(rawIter + 1 - nu))
             nu = nu - Math.floor(nu)
             totalIter += smoothIter
             totalSmoothValue += 1 - nu

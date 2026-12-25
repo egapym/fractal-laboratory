@@ -27,6 +27,11 @@ const views = [
 ]
 // 画面の一部だけが負の実軸をまたいで別の枝へ移り、その後も長く留まる画角。
 const branch = ["power branch", "z^2.5 + c", [0, 0], 66, '15431642646061621944817368995756', '-55260884039027744342444430944990', 1000]
+// 倍率 1e5 倍ほどで、参照を離れた後の反復の丸めが画素間の差に届く画角。
+const shallowPowers = [
+  ["shallow power 2.5", "z^2.5 + c", [0, 0], 17, '9950959691043941', '113223597716160950', 1000],
+  ["shallow power 3.5", "z^3.5 + c", [0, 0], 17, '-52963277128137809', '70575216545017913', 1000],
+]
 const stopped = () => false
 const result = document.getElementById('result')
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
@@ -182,6 +187,7 @@ try {
   for (const view of views) await check('colors ' + view[0], () => checkColors(device, view))
   await check('colors supersampling', () => checkColors(device, find('square root'), { supersampling: 2 }))
   await check('stable power branch', () => checkStable(device, branch))
+  for (const view of shallowPowers) await check('stable ' + view[0], () => checkStable(device, view))
   const labels = { periodRotation: 0, showPeriodLabels: true }, tia = { trapSpec: { mode: 'tia' } }
   const cubic = ['cubic', 'z^3 + c', [0, 0]], sine = ['sine', 'sin(z) + c', [0, 0]], tanh = ['tanh', 'tanh(z*z) + c', [0, 0]]
   for (const view of [cubic, sine, tanh, find('power')]) {
