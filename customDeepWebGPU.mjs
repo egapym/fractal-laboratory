@@ -1,5 +1,5 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
+import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
@@ -131,7 +131,12 @@ fn trace(index:u32, subIndex:u32)->vec4f{
 `
 const HISTORY_TILE_SIZE = 64
 
-const entryPoint = (packed, buffered, parallelSamples = false, tiledHistory = false) => `
+// 画素ごとの結果を 32 bit に詰める。反復値は 22 bit、象限は 2 bit、補間色は 8 bit。
+// 反復値が収まらない長さでは、補間色を 6 bit に減らして 24 bit を使う。
+const isWide = (task) => task.maxIter > 2 ** 22 - 256
+const packing = (wide) => (wide ? { bits: 24, levels: 63 } : { bits: 22, levels: 255 })
+
+const entryPoint = (packed, buffered, parallelSamples = false, tiledHistory = false, wide = false) => `
 @group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
 @group(0) @binding(2) var<storage,read> params:array<f32>;
 @group(0) @binding(3) var<storage,read> retry:array<u32>;
@@ -159,8 +164,7 @@ fn pixel(thread:u32, firstLane:u32){
     }
     total+=iter;
   }
-  // 反復値 17 bit、象限 2 bit、補間色 8 bit を画素ごとに転送する。
-  results[thread]=(total/count)|(sign<<17u)|(u32(255.0*light/f32(count))<<19u);`
+  results[thread]=(total/count)|(sign<<${packing(wide).bits}u)|(u32(${packing(wide).levels}.0*light/f32(count))<<${packing(wide).bits + 2}u);`
       : `
   results[thread]=trace(thread/count,thread%count);`
   }
@@ -215,9 +219,9 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap] : fixed
-      ? [fixed, packed, parallelSamples]
-      : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory],
+    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, isWide(task)] : fixed
+      ? [fixed, packed, parallelSamples, isWide(task)]
+      : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
   const cached = cache.get(key)
   if (cached) {
@@ -230,7 +234,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
       (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
-      entryPoint(packed, deep.bufferedHistory && !rebased, parallelSamples, tiledHistory),
+      entryPoint(packed, deep.bufferedHistory && !rebased, parallelSamples, tiledHistory, isWide(task)),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   if (cache.size >= 6 && !cache.has(key)) cache.delete(cache.keys().next().value)
@@ -296,12 +300,19 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   }
   const primaryParameters = parameters(deep, reference)
   // 折り返しのある二次式を 9 桁の固定小数点で計算できる倍率では、厳密な計算も同じくらい速い。
-  const exact = compactFixed && /fold|ship/.test(fixed.variant)
+  const exact = compactFixed && task.maxIter <= MAX_ITERATIONS && /fold|ship/.test(fixed.variant)
   // 全画素が同じ区間に収まる場合を除き、参照の先頭へ戻せる式は一本の軌道で最後まで進める。
   const rebased = deep.rebasable && !exact && !deep.insideReference && primaryParameters[13] !== task.maxIter
     ? prepareRebase(deep, reference)
     : null
   if (stopped()) return null
+  // 長い反復は一本の参照で進める場合だけ現実的な時間で終わる。画素ごとの補正が前提の経路には進まない。
+  const long = task.maxIter > MAX_ITERATIONS && !deep.insideReference && primaryParameters[13] !== task.maxIter
+  const cut = long && reference.result[0] === 2 && !reference.orbit.period && reference.orbit.length <= task.maxIter
+  if (long && (cut || !rebased)) {
+    if (!task.finalOnly) return { customCpuFallback: true }
+    throw new Error('Custom deep zoom requires a shorter orbit')
+  }
   if (direct && !rebased?.prefix) return renderPairedDirect(device, task, paired, stopped, onProgress)
   // 収束式の演算列は共通カーネルだけで使う。前計算できない画角は局所モデルで描く。
   if (deep.program?.converge && !rebased) return renderCustomDeepGpu(device, { ...task, localOnly: true }, stopped, onProgress)
@@ -324,6 +335,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   const jumps = deep.program?.ops?.some(({ kind }) => kind === 'choose' || kind === 'fract' || kind === 'angle')
   const repair = (x, y) => (jumps ? deep.direct(x, y) : deep.sample(x, y))
   renderer.iterate = repair
+  const { bits, levels } = packing(isWide(task))
   const values = new Int32Array(w * h),
     signs = new Int8Array(w * h)
   const smooth = task.smooth ? new Uint8ClampedArray(w * h) : null
@@ -483,9 +495,9 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
             continue
           }
           const dest = y * w + pixel
-          values[dest] = value & 0x1ffff
-          signs[dest] = (value >>> 17) & 3
-          if (smooth) smooth[dest] = value >>> 19
+          values[dest] = value & ((1 << bits) - 1)
+          signs[dest] = (value >>> bits) & 3
+          if (smooth) smooth[dest] = (value >>> (bits + 2)) * (255 / levels)
         }
         read.unmap()
         if (!missing) break

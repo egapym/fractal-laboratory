@@ -1136,7 +1136,7 @@ class Mandelbrot {
         this.startNextCustomGpuJob(resetCaches)
         return
       }
-      if (this.mandelbrotGpu?.available) {
+      if (this._customGpuFallbackJob !== this.jobId && this.mandelbrotGpu?.available) {
         this.startNextGpuJob(resetCaches)
         return
       }
@@ -1268,6 +1268,7 @@ class Mandelbrot {
       this.useGpu && canUseGpuAtZoom(this) &&
       !this.paletteComponent?.palette?.requiresCpu &&
       this.fractalType === 'mandelbrot' &&
+      this._customGpuFallbackJob !== this.jobId &&
       this.mandelbrotGpu?.available
     ) {
       this.onGpuResult(answer)

@@ -5,13 +5,15 @@
 
 import * as fxp from './fxp.mjs'
 import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
-import { canPerturbOnGpu } from './customDeepZoom.mjs'
+import { canPerturbOnGpu, MAX_REFERENCE_LENGTH } from './customDeepZoom.mjs'
 import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
 import { smoothen, WorkerContext } from './workerContext.mjs'
 
 const USE_GPU = true
 // 一反復ずつ進めても、区間を飛ばす計算より速いことがある精度の上限。
 const SHORT_PRECISION = 64
+// 従来の摂動計算は差分の単位 2^-precision を f32 で持つ。これより深いと 0 になり、全画素が内側になる。
+const MAX_SINGLE_PRECISION = 126
 
 export class MandelbrotWebGPU {
   /**
@@ -105,6 +107,14 @@ export class MandelbrotWebGPU {
       const result = await this.calculateDeep(task, onProgress)
       if (this.shouldStop()) return { error: 'Stopped' }
       if (result) return result
+      if (task.precision > MAX_SINGLE_PRECISION) {
+        // CPU は Worker ごとに参照軌道の全点を持つ。長い反復ではメモリーが足りず画面ごと止まるので、描画を中止する。
+        const answer = task.maxIter > MAX_REFERENCE_LENGTH
+          ? { error: `Max iterations ${task.maxIter} is too large for this view`, isFinished: true }
+          : { customCpuFallback: true }
+        this.p.onGpuUpdate({ ...answer, jobToken: task.jobToken })
+        return answer
+      }
     }
     const scale = task.precision
     const bigScale = BigInt(scale)

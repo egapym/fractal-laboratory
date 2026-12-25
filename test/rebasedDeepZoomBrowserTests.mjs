@@ -124,6 +124,10 @@ async function checkMandelbrot(device, view) {
     return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
   }
   const row = compare('Mandelbrot renderer ' + view[0], direct(0), direct(5), actual, colorDiffers)
+  // 参照を GPU で扱えない長さでは、黒い画像を完成とせず、CPU にも渡さずに中止する。
+  actual = null
+  await renderer.process({ ...task, maxIter: 2 ** 24, jobToken: 'long', jobId: 'long' })
+  assert(actual?.error && !actual.values && !actual.customCpuFallback, 'Too many iterations did not stop the frame')
   // 途中で止めた描画は、古い画像を完成として通知しない。
   actual = null
   const running = renderer.process({ ...task, jobToken: 'b', jobId: 'b' })
@@ -152,6 +156,15 @@ async function check(name, run) {
 try {
   for (const view of views) await check('colors ' + view[0], () => checkColors(device, view))
   await check('colors supersampling', () => checkColors(device, find('cubic-15'), { supersampling: 2 }))
+  // 10 万回を越える反復は、閉じた参照で続ける。どちらの詰め方でも、直接計算と同じ反復数を返す。
+  for (const [name, maxIter] of [['mandel-15', 150000], ['cubic-15', 150000], ['ship-15', 150000], ['mandel-50', 10000], ['quartic-50', 10000]])
+    await check('long ' + name, () => checkColors(device, find(name), { maxIter }))
+  await check('long wide', async () => {
+    const [short, long] = await Promise.all([4e6, 5e6].map((maxIter) => renderCustomDeepGpu(device, frame(find('mandel-50'), { maxIter }), stopped)))
+    const same = short.values.every((value, i) => value === long.values[i] || value === 2) && short.signs.every((sign, i) => sign === long.signs[i] || short.values[i] === 2)
+    assert(same && short.smooth.every((light, i) => Math.abs(light - long.smooth[i]) <= 5 || short.values[i] === 2), 'long wide: packed channels differ')
+    return { name: 'long wide', largest: Math.max(...long.values) }
+  })
   await check('colors plain', () => checkColors(device, find('ship-15'), { smooth: false }))
   for (const name of ['cubic-6', 'tricorn-6', 'cosine-15'])
     await check('period ' + name, () => checkOrbits(device, find(name), { periodRotation: 0, showPeriodLabels: true }))

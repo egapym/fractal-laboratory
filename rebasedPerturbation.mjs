@@ -93,7 +93,7 @@ function parameterOperations(ops) {
 
 // 前進モードの自動微分。二次の剰余、折り返しまでの距離、f32 での桁落ちも同じ順序で伝播する。
 // stored があれば、差分の式が読む値を f64 で求めて渡す。GPU で求め直す場合より、値の丸めを大きく許せる。
-function makeLinearizer({ ops, output }, stored = null, plan = null) {
+export function makeLinearizer({ ops, output }, stored = null, plan = null) {
   const slack = stored ? 2 ** -27 : 2 ** -12, cancellation = stored ? 2 ** 27 : CANCELLATION
   const size = ops.length + 4
   const v = new Float64Array(size), h = new Float64Array(size), norm = new Float64Array(size)
@@ -802,7 +802,7 @@ function buildRebase(deep, reference, trap, tail) {
   const logDc = parameterFixed ? NEVER : 1 - exponent
   const dc = logDc < -1000 ? 0 : 2 ** logDc
   const listed = referenceValues(program)
-  const stored = listed && listed.head + listed.stride * task.maxIter <= MAX_REFERENCE_VALUES ? listed : null
+  const stored = listed && listed.head + listed.stride * (orbit.period ?? task.maxIter) <= MAX_REFERENCE_VALUES ? listed : null
   const linearize = makeLinearizer(program, stored, plan), values = []
   const grow = makeGrowth(parameterFixed)
   const measure = converge && makeLinearizer(converge.residual), residuals = []
@@ -839,7 +839,8 @@ function buildRebase(deep, reference, trap, tail) {
     points.push(x, y, top, 0)
     // 画面全体の差がごく小さいまま参照が脱出円を越えたら、どの画素もここまでに脱出している。
     const size = Math.hypot(x, y)
-    const ended = n >= last && (n >= task.maxIter || size > 1024 * escape || (size > 1.001 * escape && spread < -20))
+    // 閉じた参照は、最後の点が始点と同じなので続きが要らない。
+    const ended = n >= last && (orbit.period || n >= task.maxIter || size > 1024 * escape || (size > 1.001 * escape && spread < -20))
     if (ended) break
     let quiet = Infinity
     if (converge) {

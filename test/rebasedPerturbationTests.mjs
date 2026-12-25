@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CustomDeepZoom } from '../customDeepZoom.mjs'
+import { canPerturbOnGpu, canUseDeepOrbits, CustomDeepZoom } from '../customDeepZoom.mjs'
 import { FxP } from '../fxp.mjs'
 import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
 import { extended, FIRST_LEVEL, NEVER, prepareRebase } from '../rebasedPerturbation.mjs'
@@ -122,4 +122,66 @@ test('三角形の折り返しを通る点の近くは、画素ごとに距離�
   assert.equal(trapMargin(trap, 0, 0), 0)
   assert.ok(trapMargin(trap, 0.3, 0.4) > 0.01)
   assert.equal(trapMargin({ ...trap, shape: 'ring' }, 0, 0), Infinity)
+})
+
+// 周期 88 の小さい相似形を写す約 2e32 倍の画角。中心は核から少し外れている。
+const nucleusView = (changes = {}) => {
+  const bits = 167, w = 48, h = 30, half = (2n << BigInt(bits)) / (2n * 10n ** 32n)
+  const x = 30807005024791583738653590703651550221959224780375n + half * 137n / 1000n
+  const y = -117911956464491921749814954214718363251025253246136n + half * 71n / 1000n
+  const corner = (sign) => [new FxP(x + sign * half, bits), new FxP(y + sign * half * BigInt(h) / BigInt(w), bits)]
+  return {
+    fractalType: 'custom', iterationFunction: 'z^2 + c', w, h, frameWidth: w, frameHeight: h, xOffset: 0, yOffset: 0, smooth: true,
+    supersampling: 0, maxIter: 1000000, escapeRadius: 4, z0: [0, 0], precision: bits, requiredPrecision: bits - 48,
+    frameTopLeft: corner(-1n), frameBottomRight: corner(1n), ...changes,
+  }
+}
+
+test('最大反復回数が大きくても、参照軌道は小さい相似形の一周期で閉じる', () => {
+  const task = nucleusView(), deep = new CustomDeepZoom(task, () => false, true, undefined, true)
+  const [reference] = deep.references, { orbit } = reference
+  assert.equal(orbit.period, 88)
+  assert.equal(orbit.length, 89)
+  assert.deepEqual(orbit.fixed.at(-1), orbit.fixed[0])
+  assert.ok(reference.x > 0 && reference.x < task.w && reference.y > 0 && reference.y < task.h)
+  // 求めた c から計算し直した軌道も、画素の間隔よりはるかに小さいずれで始点へ戻る。
+  const frame = { c: orbit.fixedC, z: [0n, 0n], n: 0, history: [] }
+  for (; frame.n < 88; frame.n++) frame.z = deep.evaluate(frame)
+  assert.ok(frame.z.every((v) => Math.abs(deep.number(v)) < 1e-25))
+  assert.ok(Math.hypot(reference.x - task.w / 2, reference.y - task.h / 2) > 1)
+  // 画素の位置に直した参照は、同じ c を指す。
+  reference.c.forEach((v, i) => assert.ok(Math.abs(v - deep.number(orbit.fixedC[i])) < 1e-15))
+  const data = prepareRebase(deep, reference)
+  assert.equal(data.last, 88)
+  assert.ok(data.table.length < 2 ** 14)
+  // 準備を使い回した描画でも、参照の位置は変わらない。
+  const again = new CustomDeepZoom(task, () => false, true, undefined, true).references[0]
+  assert.deepEqual([again.x, again.y, again.orbit.period], [reference.x, reference.y, 88])
+})
+
+test('核が近くにない画角、短い反復、軌道の配色では、閉じた参照を使わない', () => {
+  const center = (x, y) => {
+    const bits = 167, unit = 1n << 167n, half = unit >> 100n
+    const place = (v) => BigInt(Math.round(v * 2 ** 44)) * (unit >> 44n)
+    const corner = (sign) => [new FxP(place(x) + sign * half, bits), new FxP(place(-y) + sign * half, bits)]
+    return { frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+  }
+  const orbitOf = (task, color = true) => new CustomDeepZoom(task, () => false, true, undefined, color).references[0]?.orbit
+  assert.equal(orbitOf(nucleusView({ maxIter: 20000, ...center(-0.7436438870371587, 0.13182590420531197) })).period, undefined)
+  assert.equal(orbitOf(nucleusView({ maxIter: 1000 })).period, undefined)
+  const full = orbitOf(nucleusView({ maxIter: 20000 }), false)
+  assert.equal(full.period, undefined)
+  const stopped = new CustomDeepZoom(nucleusView(), () => true, true, undefined, true)
+  assert.ok(!stopped.references.some(({ orbit }) => orbit.period))
+})
+
+test('長い反復の GPU 描画は、軽い多項式の通常配色だけに使う', () => {
+  const view = (iterationFunction, maxIter) => ({ fractalType: 'custom', iterationFunction, requiredPrecision: 200, maxIter })
+  for (const formula of ['z^2 + c', 'z^3 + c', '(|Re(z)| - i*|Im(z)|)^2 + c']) {
+    assert.equal(canPerturbOnGpu(view(formula, 1000000)), true, formula)
+    assert.equal(canPerturbOnGpu(view(formula, 2 ** 24)), false, formula)
+  }
+  for (const formula of ['exp(z) + c', 'z*z + c + 0.2*zDelay(5)', 'z - (z^3-1)/(3*z^2)']) assert.equal(canPerturbOnGpu(view(formula, 1000000)), false, formula)
+  assert.equal(canUseDeepOrbits({ ...view('z^2 + c', 1000000), periodRotation: 0 }), false)
+  assert.equal(canUseDeepOrbits({ ...view('z^2 + c', 100000), periodRotation: 0 }), true)
 })
