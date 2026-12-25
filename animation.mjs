@@ -138,21 +138,26 @@ export async function analyzeAnimationPath(
   { path, startZoom, targetZoom, targetCenter, minimum, targetMaxIter, targetDensity },
   probe, signal, report,
 ) {
-  const samples = []
+  let samples = []
   const startLog = Math.log(startZoom.toNumber())
   const delta = Math.log(targetZoom.toNumber()) - startLog
   if (delta !== 0) {
-    for (let i = 0; i < ANALYSIS_SAMPLES; i++) {
-      checkSignal(signal)
+    checkSignal(signal)
+    let finished = 0
+    // 同時に計算できる環境では並べて進める。一つが失敗しても、残りが終わってから知らせる。
+    const results = await Promise.allSettled(Array.from({ length: ANALYSIS_SAMPLES }, async (_, i) => {
       const zoom = i === 0 ? startZoom : i === ANALYSIS_SAMPLES - 1 ? targetZoom : fxp.fromNumber(
         Math.exp(startLog + delta * i / (ANALYSIS_SAMPLES - 1)),
         Math.max(startZoom.scale, targetZoom.scale),
       )
       const result = await probe({ center: [...targetCenter], zoom }, signal)
       checkSignal(signal)
-      samples.push(analyzeAnimationIterations(result.values))
-      report((i + 1) / ANALYSIS_SAMPLES)
-    }
+      report(++finished / ANALYSIS_SAMPLES)
+      return analyzeAnimationIterations(result.values)
+    }))
+    const failed = results.find(({ status }) => status === 'rejected')
+    if (failed) throw failed.reason
+    samples = results.map(({ value }) => value)
   }
   const profile = createAnimationAdjustmentProfile({ minimum, targetMaxIter, targetDensity, startZoom, targetZoom, samples })
   return withAnimationAdjustment(path, profile)

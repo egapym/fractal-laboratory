@@ -15,6 +15,7 @@ import {
   withAnimationAdjustment,
 } from '../animation.mjs'
 import * as fxp from '../fxp.mjs'
+import { initPallet, isFixedPalette, PALETTES, renderColorTable, usedColorTable, usesColorTable } from '../palette.js'
 
 const point = (x, y) => [fxp.fromNumber(x), fxp.fromNumber(y)]
 
@@ -431,6 +432,36 @@ test('path analysis probes 17 equal log-depth samples at the target center, with
   assert.equal(calls[16].zoom, options.targetZoom)
   assert.equal(progress[16], 1)
   assert.equal(adjusted.at(adjusted.count - 1).maxIter, 1000)
+})
+
+test('analysis runs its probes together and settles all of them before reporting a failure', async () => {
+  const path = createAnimationPath(options), gates = []
+  const analysis = analyzeAnimationPath({ ...profileOptions, targetZoom: options.targetZoom, path, targetCenter: options.targetCenter },
+    () => { gates.push(Promise.withResolvers()); return gates.at(-1).promise }, new AbortController().signal, () => {})
+  let settled = false
+  const outcome = analysis.then(() => 'done', (error) => error.message).finally(() => { settled = true })
+  assert.equal(gates.length, 17)
+  gates[3].reject(new Error('probe failed'))
+  await new Promise((resolve) => setTimeout(resolve))
+  assert.equal(settled, false, 'Running probes are not abandoned')
+  for (const gate of gates) gate.resolve({ values: Int32Array.from({ length: 100 }, (_, i) => i + 4) })
+  assert.equal(await outcome, 'probe failed')
+})
+
+test('a worker color table matches the full table for every color a frame uses', () => {
+  const fixed = PALETTES.filter((palette) => usesColorTable(palette) && isFixedPalette(palette))
+  assert.ok(fixed.length > 5 && !fixed.some(({ custom }) => custom))
+  const maxIter = 900, values = Int32Array.from([2, 3, 4, 4, 5, 77, 78, 500, maxIter + 3, maxIter + 4, 2])
+  for (const palette of fixed) for (const [density, rotate] of [[1, 0], [-12.5, 35], [40, 300]]) {
+    const used = usedColorTable(palette, density, rotate, maxIter, values), all = initPallet(palette, density, rotate, 1, maxIter)
+    const draw = (table) => {
+      const layers = [0, 1].map(() => new Uint8ClampedArray(values.length * 4))
+      renderColorTable(...layers, values, new Uint8Array(values.length).fill(90), null, table, true)
+      return layers
+    }
+    assert.deepEqual(draw(used), draw(all), palette.id)
+    assert.ok(used.filter(Boolean).length < all.filter(Boolean).length / 4, 'Unused colors are not calculated')
+  }
 })
 
 test('analysis owns the first 10% of progress and only saved frames complete preparation', async () => {

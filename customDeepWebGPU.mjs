@@ -274,14 +274,38 @@ function sharedRebase(task, stopped) {
   return sharedGroup.data ? sharedGroup : null
 }
 
+// 中心が動かない間は、最も深いフレームで求めた一本の参照軌道をすべての群で使う。
+// 小さい相似形の核へ寄せて閉じた軌道が見つかれば、浅いフレームの表もその一周期の長さで済む。
+let sharedPath = null
+function pathReference(task, stopped) {
+  const { path, precision, maxIter } = task.group
+  if (path.maxIter > MAX_ITERATIONS) return null
+  if (sharedPath?.id !== path.id) {
+    const deep = new CustomDeepZoom({ ...task, ...path.deepest, maxIter: path.maxIter, precision }, stopped, true, undefined, true)
+    if (stopped()) return null
+    sharedPath = { id: path.id, reference: deep.insideReference || deep.mask ? null : deep.references[0] }
+  }
+  const { reference } = sharedPath, orbit = reference?.orbit
+  if (!orbit || orbit.length <= maxIter + 1) return reference
+  // 反復の上限までの点だけを使う。その先の脱出や周期は、この群の画素には現れない。
+  const { fixed, fixedC, tests, testParts } = orbit
+  const start = Object.assign(orbit.slice(0, maxIter + 1), { fixed: fixed.slice(0, maxIter + 1), fixedC, tests, testParts })
+  return { ...reference, orbit: start, result: [2, 0, 0, 0] }
+}
+// 閉じた軌道を、反復の上限まで繰り返した並びに直す。
+const unrolled = (orbit, maxIter) => Array.from({ length: maxIter + 1 }, (_, n) => orbit[n % orbit.period])
+
 function buildShared(task, stopped) {
   const { deepest, widest, maxIter, precision } = task.group
   if (maxIter > MAX_ITERATIONS) return null
-  const deep = new CustomDeepZoom({ ...task, ...deepest, maxIter, precision }, stopped, true, undefined, true)
+  const sharedReference = task.group.path ? pathReference(task, stopped) : null
+  if (stopped()) return null
+  const deep = new CustomDeepZoom({ ...task, ...deepest, maxIter, precision, sharedReference }, stopped, true, undefined, true)
   const reference = deep.references[0]
   if (stopped() || !reference || !deep.rebasable || deep.mask || deep.insideReference || deep.program.converge) return null
-  // 全画素が内側の画角と、固定小数点の方が速い画角は、フレームごとの判定に任せる。
-  if (parameters(deep, reference)[13] === maxIter || fixedQuadratic(deep)?.digits === 9) return null
+  // 全画素が内側の画角と、固定小数点の方が速い画角は、フレームごとの判定に任せる。閉じた参照は一周期しか持たないので、広げて調べる。
+  if (parameters(deep, reference)[13] === maxIter || fixedQuadratic(deep)?.digits === 9 ||
+    (reference.orbit.period && orbitStaysInside(deep, { ...reference, orbit: unrolled(reference.orbit, maxIter) }))) return null
   const wide = new CustomDeepZoom({ ...task, ...widest, maxIter, precision, sharedReference: reference }, stopped, true, undefined, true)
   const data = prepareSharedRebase(wide, wide.references[0], deep)
   return data && { data, reference }

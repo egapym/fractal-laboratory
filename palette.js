@@ -95,7 +95,8 @@ export function getPalette(id) {
   return BLUE_GOLD
 }
 
-export function initPallet(palette, density, rotate, _exp, max_iter) {
+// 色は fill に反復の番号を渡した所だけ求める。
+function createColorTable(palette, density, rotate, max_iter) {
   const rgbaBuffer = new Uint8ClampedArray(max_iter * 4 + 20)
   // 0 と 1 は透明として読み飛ばす。
   // 2 と 3 は発散しなかった集合内の点の色。
@@ -114,7 +115,7 @@ export function initPallet(palette, density, rotate, _exp, max_iter) {
 
   // 密度は指数的に補正する
   density = 2 ** (density / 10)
-  for (let i = 0; i <= max_iter; i++) {
+  const fill = (i) => {
     const v = density * i // Math.pow(i*2, 0.9)
 
     const [r, g, b] = palette.getColor(v, rotate)
@@ -124,6 +125,25 @@ export function initPallet(palette, density, rotate, _exp, max_iter) {
     rgbaBuffer[(i + 4) * 4 + 3] = 255
   }
 
+  return { rgbaBuffer, fill }
+}
+
+export function initPallet(palette, density, rotate, _exp, max_iter) {
+  const { rgbaBuffer, fill } = createColorTable(palette, density, rotate, max_iter)
+  for (let i = 0; i <= max_iter; i++) fill(i)
+  return rgbaBuffer
+}
+
+// 画面にある反復の色と、滑らかな配色で重ねる隣の色だけを求めた表。反復の上限が大きくても、使わない色を計算しない。
+export function usedColorTable(palette, density, rotate, max_iter, values) {
+  const { rgbaBuffer, fill } = createColorTable(palette, density, rotate, max_iter)
+  let previous = -1
+  for (let k = 0; k < values.length; k++) {
+    const value = values[k]
+    if (value === previous) continue
+    previous = value
+    for (let i = value - 4; i <= value - 3; i++) if (i >= 0 && i <= max_iter && !rgbaBuffer[i * 4 + 19]) fill(i)
+  }
   return rgbaBuffer
 }
 
@@ -187,6 +207,8 @@ class NormalPalette {
 
 // 色の表だけで描けるパレットかどうか。表を渡せば、パレットの実体がない Worker でも配色できる。
 export const usesColorTable = (palette) => palette.renderPixels === NormalPalette.prototype.renderPixels
+// 内容を編集できない既定の配色は、名前だけで Worker に伝えられる。
+export const isFixedPalette = (palette) => !palette.custom && getPalette(palette.id) === palette
 export const renderColorTable = NormalPalette.prototype.renderPixels
 
 // 位相は度数法で保持し、通常描画・Julia・アニメーションで同じ色テーブルを使う。

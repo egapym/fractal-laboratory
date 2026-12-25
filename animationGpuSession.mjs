@@ -1,7 +1,7 @@
 import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET } from './animation.mjs'
 import { AnimationFramePool } from './animationFramePool.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
-import { getConvergenceSupersampling, initPallet, usesColorTable } from './palette.js'
+import { getConvergenceSupersampling, initPallet, isFixedPalette, usesColorTable } from './palette.js'
 
 // 参照を共有するフレームの、倍率の幅（2 の冪）と枚数の上限。幅が広いほど、深い側のフレームで飛ばせる反復が減る。
 const GROUP_BITS = 8
@@ -58,12 +58,16 @@ export class AnimationGpuSession {
       for (let i = 0, open = null; i < path.count; i++) {
         const frame = path.at(i)
         if (!open || open.count >= GROUP_FRAMES || !same(open.first, frame) || Math.abs(depth(frame) - depth(open.first)) > GROUP_BITS)
-          open = { first: frame, count: 0, maxIter: 0 }
+          open = { first: frame, count: 0, maxIter: 0, run: open && same(open.first, frame) ? open.run : { iterations: 0, maxIter: 0, deepest: frame } }
         open.last = frame
         open.count++
         open.maxIter = Math.max(open.maxIter, frame.maxIter ?? this.targetMaxIter)
         this.groups.push(open)
+        const { run } = open
+        run.maxIter = Math.max(run.maxIter, open.maxIter)
+        if (depth(frame) > depth(run.deepest)) run.deepest = frame
       }
+      for (const group of new Set(this.groups)) group.run.iterations += group.maxIter
     }
     const group = this.groups[index]
     if (group.count < 2) return null
@@ -75,8 +79,22 @@ export class AnimationGpuSession {
         id: crypto.randomUUID(), widest, deepest, precision: this.view.precision,
         maxIter: group.maxIter,
       }
+      if (group.shared) group.shared.path = this.pathFor(group.run)
+      if (group.shared?.path) group.shared.precision = group.shared.path.precision
     }
     return group.shared
+  }
+
+  // 中心が動かない区間の全体で使う参照。各 Worker が一本ずつ作っても、群ごとに作るより計算が少ない場合だけ使う。
+  pathFor(run) {
+    if (run.shared === undefined) {
+      run.shared = null
+      if (run.iterations > this.pool.members.length * run.maxIter) {
+        const deepest = this.show(run.deepest)
+        run.shared = { id: crypto.randomUUID(), deepest, precision: this.view.precision, maxIter: run.maxIter }
+      }
+    }
+    return run.shared
   }
 
   async compute(frame, signal, { analysis = false, position = null, color = null } = {}) {
@@ -157,6 +175,13 @@ export class AnimationGpuSession {
     return this.colors
   }
 
+  // 既定の配色は、フレームで使う色だけを Worker が求める。編集できる配色は、ここで作った表を渡す。
+  workerColors(frame) {
+    const { palette, rotate } = this.view.paletteComponent
+    if (!isFixedPalette(palette)) return { table: this.colorsFor(frame) }
+    return { palette: palette.id, rotate, density: frame.paletteDensity ?? this.targetDensity, maxIter: frame.maxIter ?? this.targetMaxIter }
+  }
+
   async render(frame, signal) {
     return (await this.prepareFrame(frame, signal)).blob
   }
@@ -166,7 +191,7 @@ export class AnimationGpuSession {
     const view = this.view, { palette } = view.paletteComponent
     // 色の表だけで描ける配色は、画像への変換まで Worker に任せる。
     const color = this.pool && usesColorTable(palette)
-      ? { table: this.colorsFor(frame), smooth: view.smooth && palette.supportsSmooth } : null
+      ? { ...this.workerColors(frame), smooth: view.smooth && palette.supportsSmooth } : null
     const result = await this.compute(frame, signal, { position, color })
     if (result.blob) return result
     const maxIter = frame.maxIter ?? this.targetMaxIter

@@ -1,7 +1,7 @@
 // アニメーションのフレームを、メインスレッドから独立した GPU デバイスで計算し、配色して PNG にする。
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import * as fxp from './fxp.mjs'
-import { renderColorTable } from './palette.js'
+import { getPalette, renderColorTable, usedColorTable } from './palette.js'
 
 const channels = ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba']
 const controller = new AbortController()
@@ -9,6 +9,7 @@ let trapSpec = null
 let renderer = null
 let screen = null
 let queue = Promise.resolve()
+let encoding = Promise.resolve()
 
 async function start() {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
@@ -31,7 +32,8 @@ function reviveView(view) {
 function createScreen(width, height) {
   const layer = () => {
     const canvas = new OffscreenCanvas(width, height)
-    const context = canvas.getContext('2d')
+    // GPU に置くと、書き込みと PNG への変換のたびに転送が要る。
+    const context = canvas.getContext('2d', { willReadFrequently: true })
     return { canvas, context, image: context.createImageData(width, height) }
   }
   return { width, height, base: layer(), overlay: layer(), output: layer() }
@@ -43,7 +45,10 @@ function encode({ w, h }, { values, smooth, rgba }, color) {
   const { base, overlay, output } = screen
   const blend = !rgba && color.smooth
   if (rgba) base.image.data.set(rgba)
-  else renderColorTable(base.image.data, overlay.image.data, values, smooth ?? new Uint8Array(w * h), null, color.table, blend)
+  else {
+    const table = color.table ?? usedColorTable(getPalette(color.palette), color.density, color.rotate, color.maxIter, values)
+    renderColorTable(base.image.data, overlay.image.data, values, smooth ?? new Uint8Array(w * h), null, table, blend)
+  }
   base.context.putImageData(base.image, 0, 0)
   output.context.drawImage(base.canvas, 0, 0)
   if (blend) {
@@ -53,19 +58,37 @@ function encode({ w, h }, { values, smooth, rgba }, color) {
   return output.canvas.convertToBlob({ type: 'image/png' })
 }
 
+async function report(id, work) {
+  try {
+    const { result, transfer = [] } = await work()
+    self.postMessage({ type: 'result', id, result }, transfer)
+  } catch (error) {
+    self.postMessage({ type: 'error', id, name: error.name, message: error.message })
+  }
+}
+
+// 配色と PNG への変換は、続くフレームを GPU へ渡した後に回し、その計算を待つ間に進める。
+// タイマーは続けて使うと下限の待ち時間が付くので、メッセージで順番を譲る。
+const turn = new MessageChannel(), turns = []
+turn.port1.onmessage = () => turns.shift()()
+const afterNextFrame = () => new Promise((resolve) => {
+  turns.push(resolve)
+  turn.port2.postMessage(null)
+})
+
 async function render({ id, kind, task, color }) {
   try {
     await started
     task.trapSpec = task.trapSpec ? trapSpec : null
-    for (const view of [task, task.group?.deepest, task.group?.widest]) if (view) reviveView(view)
+    for (const view of [task, task.group?.deepest, task.group?.widest, task.group?.path?.deepest]) if (view) reviveView(view)
     const answer = await renderer.run(kind, task, controller.signal)
     if (answer.rgba || color) {
-      self.postMessage({ type: 'result', id, result: { blob: await encode(task, answer, color) } })
+      encoding = encoding.then(afterNextFrame).then(() => report(id, async () => ({ result: { blob: await encode(task, answer, color) } })))
       return
     }
     const result = {}
     for (const name of channels) if (answer[name]) result[name] = answer[name]
-    self.postMessage({ type: 'result', id, result }, [...new Set(Object.values(result).map(({ buffer }) => buffer))])
+    await report(id, async () => ({ result, transfer: [...new Set(Object.values(result).map(({ buffer }) => buffer))] }))
   } catch (error) {
     self.postMessage({ type: 'error', id, name: error.name, message: error.message })
   }

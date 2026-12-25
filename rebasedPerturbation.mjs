@@ -790,12 +790,12 @@ function lastFit(count, fit) {
 }
 
 // guide は途中までの計算を共有する多項式。
-function makeLead(deep, reference, range, guide = null) {
+function makeLead(deep, reference, range, guide = null, traced = null) {
   const { exponent } = range
   const { fixed } = reference.orbit, [start] = fixed
   // 広い画角の多項式から、この画角の点の差分を途中の反復まで一度に求める。
   const first = guide?.n ?? (deep.program.converge ? 1 : 0)
-  const trace = traceLead(deep, reference, range, first, guide && guidedDeltas(guide, deep, reference))
+  const trace = traced ?? traceLead(deep, reference, range, first, guide && guidedDeltas(guide, deep, reference))
   // 途中から始められない画角では、先頭から進め直す。
   const restart = () => (guide && !deep.stopped() ? makeLead(deep, reference, range) : null)
   if (!trace) return restart()
@@ -824,9 +824,9 @@ function makeLead(deep, reference, range, guide = null) {
 // 幅だけが違う画角の間で、差分を進める計算の前半を共有する。深い画角ほど差分が小さく、当てはめの誤差が目立つので、
 // 最も広い画角で決めた多項式が、最も深い画角でも倍精度に近い桁で成り立つ最後の反復を選ぶ。
 const GUIDE_TOLERANCE = 2 ** -30
-function makeGuide(wide, reference, deepest, range) {
+function makeGuide(wide, reference, deepest, range, outer) {
   const home = wide.program.converge ? 1 : 0
-  const [outer, inner] = [[wide, reference], [deepest, deepest.references[0]]].map(([deep, ref]) => traceLead(deep, ref, range, home))
+  const inner = traceLead(deepest, deepest.references[0], range, home)
   if (!outer || !inner) return null
   const place = leadPlace(wide, reference)
   const [n, found] = lastFit(Math.min(outer.path.length, inner.path.length), (n) => {
@@ -1042,7 +1042,9 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
   const noisy = worst * reach * 2 ** -24 > MAX_NOISE
   if (tail) lead?.splice(task.maxIter - tail)
   const range = lead && { allowed: lead, last, exponent, escape }
-  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : range && makeLead(deep, reference, range)
+  // 共有する表では、最も広い画角の差分を下の guide でも使う。
+  const outer = deepest && range && traceLead(deep, reference, range, home)
+  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : range && makeLead(deep, reference, range, null, outer)
   // 丸めを避ける場合は末尾まで多項式を使うので、周期の判定では一反復ずつ進める。
   const leap = !!lead && !(noisy && tail)
   if (deep.stopped()) return null
@@ -1125,5 +1127,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases, low, stride, cubic: !!curve, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points), table, bases, low, stride, cubic: !!curve, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

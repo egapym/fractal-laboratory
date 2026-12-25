@@ -5,6 +5,8 @@ import { animationFrameWorkerScript, createWorkerFrom } from './workerLoader.mjs
 const FRAMES_PER_WORKER = 2
 // 参照軌道の計算、配色、PNG への変換を分担する。GPU は共有なので、これより増やしても速くならない。
 const MAX_WORKERS = 6
+// 手の空いた Worker が、ほかの Worker の群を引き継ぐ枚数。これより少なければ、参照の表を作り直すより待つ方が速い。
+const SPLIT_FRAMES = 4
 
 /** 画面が大きいほど、一つの Worker が持つ計算結果・配色・符号化のバッファが増えるので台数を減らす。 */
 export function animationWorkerCount({ width, height }, cores = globalThis.navigator?.hardwareConcurrency || 4) {
@@ -85,8 +87,11 @@ export class AnimationFramePool {
       const index = this.waiting.findIndex(({ task }) => task.group?.id === member.group)
       if (index >= 0) return index
     }
-    return this.waiting.findIndex(({ task }) =>
+    const index = this.waiting.findIndex(({ task }) =>
       !task.group || !this.members.some((other) => other !== member && other.group === task.group.id))
+    if (index >= 0) return index
+    // 残りがほかの Worker の群だけなら、最後の一台を待たずに済むように分担する。
+    return this.waiting.findIndex(({ task: { group } }) => this.waiting.filter(({ task }) => task.group.id === group.id).length >= SPLIT_FRAMES)
   }
 
   /** color を渡すと、配色と PNG への変換まで Worker で済ませて { blob } を返す。 */

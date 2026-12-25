@@ -403,17 +403,31 @@ try {
   })
   // アニメーションのフレームは、中心が同じ画角の間で参照軌道と区間の表を共有する。どの画角も単独の計算と同じ精度になる。
   for (const name of ['mandel-50', 'cubic-15', 'ship-50', 'tricorn-6', 'cosine-15', 'quartic-50', 'rational-15', 'lambda-15'])
-    await check('shared ' + name, async () => {
-      const deepest = frame(find(name)), id = crypto.randomUUID(), row = { name: 'shared ' + name }
+    for (const whole of [false, true]) await check((whole ? 'shared path ' : 'shared ') + name, async () => {
+      const deepest = frame(find(name)), id = crypto.randomUUID(), row = { name: (whole ? 'shared path ' : 'shared ') + name }
       const corners = (scale) => {
         const [a, b] = [deepest.frameTopLeft, deepest.frameBottomRight]
         const move = (sign) => a.map((v, i) => new FxP((v.bigInt + b[i].bigInt) / 2n + sign * (b[i].bigInt - v.bigInt) * scale / 2n, v.scale))
         return { frameTopLeft: move(-1n), frameBottomRight: move(1n), requiredPrecision: deepest.requiredPrecision - Number(scale).toString(2).length + 1 }
       }
       const group = { id, deepest: corners(1n), widest: corners(256n), precision: deepest.precision, maxIter: deepest.maxIter }
+      // 経路全体で一本の参照を使う場合は、群より深い画角の、上限も大きい軌道から始まる。
+      if (whole) {
+        const { frameTopLeft: a, frameBottomRight: b } = deepest, bits = 20n
+        const move = (sign) => a.map((v, i) => new FxP(((v.bigInt + b[i].bigInt) << (bits + 3n)) + sign * ((b[i].bigInt - v.bigInt) << 3n), v.scale + Number(bits) + 4))
+        group.precision += Number(bits) + 4
+        group.path = { id: crypto.randomUUID(), deepest: { frameTopLeft: move(-1n), frameBottomRight: move(1n), requiredPrecision: deepest.requiredPrecision + Number(bits) }, maxIter: 2 * deepest.maxIter }
+      }
       const cpu = new MandelbrotCustom({ shouldStop: stopped })
       // 群の途中の画角では、反復の上限も群の最大より小さいことがある。
-      for (const [scale, maxIter] of [[256n, deepest.maxIter >> 1], [16n, deepest.maxIter - 7], [1n, deepest.maxIter]]) {
+      const views = [[256n, deepest.maxIter >> 1, group], [16n, deepest.maxIter - 7, group], [1n, deepest.maxIter, group]]
+      if (whole) {
+        // 上限の小さい群は、経路の参照を途中まで使う。
+        const { references: [{ orbit }] } = new CustomDeepZoom({ ...deepest, ...group.path.deepest, precision: group.precision }, stopped, true, undefined, true)
+        const maxIter = Math.min(deepest.maxIter, orbit.length - 5)
+        views.push([4n, maxIter, { ...group, id: crypto.randomUUID(), maxIter }])
+      }
+      for (const [scale, maxIter, group] of views) {
         const task = { ...deepest, ...corners(scale), maxIter }
         const actual = await renderCustomDeepGpu(device, { ...task, group }, stopped)
         assert(actual?.values?.length === w * h, `shared ${name} x${scale}: missing GPU frame`)
@@ -426,9 +440,10 @@ try {
       }
       return row
     })
+  const closeReturn = ['-481959839295896780705258950645700134198396775876692458594105448217712999882864658775922936701870864756141477260380553394328091422991958204194127832672810783577910377647243847833687998480065867229097455533109355612346168767117922815160345830843405954311469021720622526119300299', '-7803962874001547114405750598357701271572664056754532975380064922808925133696906524055902947043731739780546492592665364986489867778526318068305285861012194257527303830373973229196966690103514995522793354459954405841904653990478639745407238481950678356024550931026612512672431'].map(BigInt)
   // 軌道が始点のすぐ近くへ戻る 15015 反復目で参照の先頭へ乗り換えないと、二乗の項が消えて全画素が内側になる。
   await check('close return', async () => {
-    const scale = 915, center = ['-481959839295896780705258950645700134198396775876692458594105448217712999882864658775922936701870864756141477260380553394328091422991958204194127832672810783577910377647243847833687998480065867229097455533109355612346168767117922815160345830843405954311469021720622526119300299', '-7803962874001547114405750598357701271572664056754532975380064922808925133696906524055902947043731739780546492592665364986489867778526318068305285861012194257527303830373973229196966690103514995522793354459954405841904653990478639745407238481950678356024550931026612512672431'].map(BigInt), half = 6638940487916794083n, maxIter = 21281
+    const scale = 915, center = closeReturn, half = 6638940487916794083n, maxIter = 21281
     const corner = (sign) => [new FxP(center[0] + sign * half, scale), new FxP(center[1] + sign * half * BigInt(h) / BigInt(w), scale)]
     const task = { ...frame(find('mandel-50')), maxIter, precision: scale, requiredPrecision: 867, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
     const { values } = await renderCustomDeepGpu(device, task, stopped)
@@ -436,6 +451,29 @@ try {
     const samples = [[0, 0], [7, 3], [24, 6], [31, 19], [3, 15]].map(([x, y]) => [values[y * w + x], deep.direct(x, y)[0]])
     assert(samples.every(([actual, expected]) => expected > 3 && Math.abs(actual - expected) <= 1), 'close return: ' + JSON.stringify(samples))
     return { name: 'close return', inside: values.filter((value) => value === 2).length, samples }
+  })
+  // 経路の最も深い画角で閉じた参照（周期 5005）を、2^200 倍以上広い群で使う。
+  await check('closed path', async () => {
+    const scale = 915, center = closeReturn, half = 6638940487916794083n, row = { name: 'closed path' }
+    const view = (bits) => {
+      const corner = (sign) => [half, half * BigInt(h) / BigInt(w)].map((v, i) => new FxP(center[i] + sign * (v << BigInt(bits)), scale))
+      return { frameTopLeft: corner(-1n), frameBottomRight: corner(1n), requiredPrecision: 867 - bits }
+    }
+    const base = { ...frame(find('mandel-50')), precision: scale }
+    for (const [bits, maxIter] of [[200, 9000], [420, 5400]]) {
+      const group = { id: crypto.randomUUID(), deepest: view(bits), widest: view(bits + 8), precision: scale, maxIter,
+        path: { id: 'closed', deepest: view(0), maxIter: 100000 } }
+      const task = { ...base, ...view(bits + 3), maxIter }
+      const { values } = await renderCustomDeepGpu(device, { ...task, group }, stopped)
+      const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+      const samples = [[0, 0], [7, 3], [24, 6], [31, 19], [3, 15], [17, 11]].map(([x, y]) => [values[y * w + x], deep.direct(x, y)[0]])
+      assert(samples.every(([actual, expected]) => Math.abs(actual - expected) <= 2) && new Set(values).size > 8, 'closed path: ' + JSON.stringify(samples))
+      const alone = await renderCustomDeepGpu(device, task, stopped)
+      const changed = values.filter((value, i) => value !== alone.values[i]).length
+      assert(changed <= w * h / 100, `closed path x2^${bits}: ${changed} pixels differ from a frame without sharing`)
+      row['x2^' + bits] = { samples, changed }
+    }
+    return row
   })
   // 参照を替えても進まない画角で、再投入を続けない。
   await check('retries', async () => {

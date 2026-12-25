@@ -46,6 +46,19 @@ test('frames sharing a reference stay on one worker while others take different 
   assert.ok(workers.every(({ terminated }) => terminated))
 })
 
+test('an idle worker takes over part of a long group only when no other group is waiting', async () => {
+  const { workers, create, frames, finish } = fakeWorkers()
+  const pool = new AnimationFramePool(2, null, create), abort = signal()
+  await pool.opening
+  await wait()
+  const results = ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map((name) => pool.run('direct', { name, group: { id: 'a' } }, abort))
+  const names = (worker) => frames(worker).map(({ task }) => task.name)
+  assert.deepEqual(workers.map(names).flat().toSorted(), ['a0', 'a1', 'a2', 'a3'], 'Both workers share the only group')
+  for (let i = 0; i < 4; i++) for (const worker of workers) if (frames(worker)[i]) finish(worker, frames(worker)[i])
+  assert.deepEqual((await Promise.all(results)).map(({ blob }) => blob), ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'])
+  pool.dispose()
+})
+
 test('frames return to the caller when no worker has a GPU, and move on when one fails', async () => {
   const none = fakeWorkers(() => ({ type: 'unavailable', message: 'no GPU' }))
   const pool = new AnimationFramePool(2, null, none.create)
