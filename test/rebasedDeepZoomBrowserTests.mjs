@@ -278,6 +278,24 @@ try {
     }
     return row
   })
+  // 履歴と、c だけで決まる値を組み合わせた式。通常配色と周期のどちらも、直接計算と同じ結果になる。
+  await check('history parameter', async () => {
+    const row = { name: 'history parameter' }, cpu = new MandelbrotCustom({ shouldStop: stopped })
+    const corner = (sign) => [-0.1 + 2 * sign, 0.08 + 1.5 * sign].map((value) => fromNumber(value, 80))
+    for (const formula of ['z*z+0.05*zDelay(n/2)+0.1*cos(3*c)+c', '0.6*z+0.05*zAt(n/2)+0.1*exp(c)+c']) {
+      const deep = frame(['', formula, 0, 160, String(-(1n << 160n) / 10n), String((1n << 160n) / 12n), 12, 20])
+      const wide = { ...deep, requiredPrecision: 19, frameTopLeft: corner(-1), frameBottomRight: corner(1) }
+      const colors = await renderCustomDeepGpu(device, deep, stopped), expected = await cpu.process({ ...deep, directOnly: true })
+      assert(colors?.values?.every((value, i) => value === expected.values[i]), 'history parameter: colors of ' + formula)
+      const period = { ...wide, periodRotation: 0, showPeriodLabels: true }
+      const actual = await renderRebasedPeriod(device, period, stopped)
+      const direct = renderOrbitPeriod(period, { shouldStop: stopped }, compileIterationFunction(formula), 1e20)
+      const found = new Set(direct.orbitPeriods)
+      assert(found.size > 1 && actual?.orbitPeriods?.every((value, i) => value === direct.orbitPeriods[i]), 'history parameter: periods of ' + formula)
+      row[formula] = [...found]
+    }
+    return row
+  })
   // 参照を替えても進まない画角で、再投入を続けない。
   await check('retries', async () => {
     const task = frame(find('cubic-6'), { z0: [4, 0], z0Real: 4 })

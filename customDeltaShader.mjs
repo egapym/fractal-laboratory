@@ -265,6 +265,8 @@ export function deltaShader(
           let v${i}=select(0.0,orbit[k${i}][${b}],step${i}<=f32(n));
           let d${i}=select(0.0,${read(`dynamicPast[${pastIndex(`k${i}`)}]`, b)},step${i}<=f32(n));`
       case 'read':
+        // 行の並びを演算の番号とそろえる。履歴の実座標は、差分を使わない経路では読まない。
+        direct.push('')
         return `let v${i}=read${a}[${b}];let d${i}=saved${a}[${b}]*power(i32(exponent-saved${a}.z));`
       case 'at':
         actual = `select(0.0,restorePoint(at${a},${a}u,first,inv)[${b}],n>=${a}u)`

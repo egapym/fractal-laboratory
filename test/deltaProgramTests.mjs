@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
-import { parameterOnly } from '../customDeltaShader.mjs'
+import { deltaShader, parameterOnly } from '../customDeltaShader.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
-import { deltaProgram, makeDelta, makeDeltas, perturbationProgram } from '../customPerturbation.mjs'
+import { deltaProgram, kernelProgram, makeDelta, makeDeltas, perturbationProgram } from '../customPerturbation.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { FxP } from '../fxp.mjs'
 import { canRenderPaired } from '../pairedDirectGpu.mjs'
@@ -156,5 +156,26 @@ test('参照なしの直接計算は、組の精度に収まる倍率と短い�
     const [high, low] = splitPair(value)
     assert.equal(Math.fround(high), high)
     assert.ok(Math.abs(high + low - value) <= Math.abs(value) * 2 ** -47)
+  }
+})
+
+test('履歴を読む式でも、c だけで決まる値は宣言した後に使う', () => {
+  for (const formula of [
+    '0.61*z+0.13*zDelay(n/2)+0.25*cos(8*c)+c', '0.6*z+0.05*zAt(n/2)+0.1*exp(c)+c', '0.4*z*z+0.1*zDelay(n/3)*(0.2*sin(6*c)+0.1*exp(c))+c',
+  ]) {
+    const program = kernelProgram(deltaProgram(formula))
+    assert.ok(program.ops.some(({ kind }) => kind === 'read'), formula)
+    const shader = deltaShader(program, 0, false, false, 0, true)
+    const [, body] = shader.match(/fn holdParameter\([^)]*\)\{([\s\S]*?\n\s*\{let v2=actual[\s\S]*?\}\s*\})/) ?? []
+    assert.ok(body, formula)
+    // 差分用と実座標用のブロックは、互いの変数を参照できない。
+    for (const block of body.split(/(?=\{let v2=)/).filter((part) => part.includes('let v2='))) {
+      const declared = new Set()
+      for (const line of block.split(';')) {
+        const [, name, value] = line.match(/let (\w+)\s*(?::\s*f32)?\s*=([\s\S]*)/) ?? [null, null, line]
+        for (const [used] of value.matchAll(/\b[vd]\d+\b/g)) assert.ok(declared.has(used), `${formula}: ${used}`)
+        if (name) declared.add(name)
+      }
+    }
   }
 })

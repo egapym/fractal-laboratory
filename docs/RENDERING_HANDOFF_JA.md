@@ -69,7 +69,7 @@ Orbit Period は、周期の長さに上限を設けずに判定する。パレ�
 ### 残課題
 
 - 共通カーネルで描けない式を全点の読み戻しで描く場合は、末尾 4,096 点まで（周期 1,365 まで）しか調べない。
-- 計測条件 `period-user-history` は、WGSL のコンパイルエラー（`unresolved value 'v16'`）で GPU 描画に失敗する。`ee4eec5` でも同じ。
+- 計測条件 `period-user-history` は、WGSL のコンパイルエラー（`unresolved value 'v16'`）で GPU 描画に失敗していた（`ee4eec5` でも同じ）。後の変更で解消した。履歴の読み出し（`read`）が実座標用の行を出さず、c だけで決まる値を求める行が演算の番号とずれていた（[customDeltaShader.mjs](../customDeltaShader.mjs)）。同じ式の通常配色、Orbit Trap、TIA にも影響していた。
 
 ## 第 47 追試：周期の上限を 512 に拡大（基準 `0032b65`）
 
