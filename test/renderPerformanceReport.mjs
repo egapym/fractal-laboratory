@@ -50,9 +50,12 @@ export function describeDifference({ pixels, total, channels }, examples = 3) {
 }
 
 /** 変わった画素のうち、CPU の直接計算と一致した数を版ごとに示す。 */
-export function describeCheck({ error, checked, matches }) {
+export function describeCheck({ error, checked, unstable, matches }) {
   if (error) return 'CPU check failed: ' + error.split('\n')[0]
-  return 'CPU agrees with ' + Object.entries(matches).map(([name, count]) => name + ' ' + count + '/' + checked).join(', ')
+  const skipped = unstable ? unstable + ' pixels change with a 1/1000 pixel shift' : ''
+  if (!checked) return 'CPU check impossible: all ' + skipped
+  return 'CPU agrees with ' + Object.entries(matches).map(([name, count]) => name + ' ' + count + '/' + checked).join(', ') +
+    (skipped && ' (' + skipped + ', not counted)')
 }
 
 function formatOutput({ name, quality, settings }, width) {
@@ -68,7 +71,8 @@ function formatAudit({ name, audit }, width) {
   const examples = audit.mismatches?.map(({ x, y, actual, cpu }) =>
     '(' + x + ',' + y + ') ' + formatValue(actual) + ', CPU ' + formatValue(cpu)).join('; ')
   return '  ' + name.padEnd(width) + ' ' + (audit.error ? describeCheck(audit)
-    : audit.checked - audit.matches.after + ' of ' + audit.checked + ' pixels differ | ' + audit.channel + ' ' + examples)
+    : audit.checked - audit.matches.after + ' of ' + audit.checked + ' pixels differ | ' + audit.channel + ' ' + examples +
+      (audit.unstable ? ' | ' + audit.unstable + ' unstable pixels not counted' : ''))
 }
 
 function formatFailure({ name, failures, alone }, width) {

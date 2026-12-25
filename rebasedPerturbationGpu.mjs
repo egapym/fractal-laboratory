@@ -373,7 +373,7 @@ fn angleDelta(a:vec2f,b:vec2f,da:vec2f,db:vec2f,value:vec2f,e:i32)->vec2f{
   if(along.x<=0.0 || turn.y>= -12.0){turn=fit(vec2f(wideAngle(along,side),0.0));}
   let sum=plain(value)+plain(turn);
   if(abs(sum)>2.0 && (sum<0.0)!=(nb.x<0.0)){
-    if(e>10){uncertain=true;}
+    if(e>4){uncertain=true;}
     turn=plus(turn,vec2f(-sign(sum)*1.5707963267948966,2.0));
   }
   return turn;

@@ -386,6 +386,8 @@ export const renderCases = {
   'boundary-power-13': { ...BOUNDARY, type: 'custom', expression: 'z^2.5 + c', maxIter: 1110, shiftBits: 58,
     fixedCenter: ['-2129194735103095514695582928975580', '-273997629084847016521517160426935'], fixedScale: 111,
     fixedZoom: '91343852333181432387730302044767688728495783936' },
+  // 画面の一部だけが負の実軸をまたぐ。安定した画素が多く、CPU との照合に向く。
+  'boundary-power-20': { ...BOUNDARY, shiftBits: 81, type: 'custom', expression: 'z^2.5 + c', maxIter: 1000, fixedCenter: ['2071200015262299045428328641548089054064', '-7416990302989767174607745487689420237756'], fixedScale: 133, fixedZoom: '1088903574147003083082798743781658276659200000000000000000000' },
   'boundary-logarithm-13': { ...BOUNDARY, type: 'custom', expression: 'ln(z^2+1) + c*z^2', maxIter: 1110, shiftBits: 58, z0: [1,0],
     fixedCenter: ['-1412467245014068705521786985082295', '-2868744413273242109373480820090003'], fixedScale: 111,
     fixedZoom: '91343852333181432387730302044767688728495783936' },
@@ -1254,12 +1256,24 @@ function outputDifference(before, after, settings) {
 
 const CHECK_PIXELS = 64
 const CHECK_MS = 5000
+const NUDGES = [[1, 1], [-1, -1], [1, -1], [-1, 1], [1, 0], [-1, 0], [0, 1], [0, -1]]
+
+// 画面全体を 1/1000 画素ずらす。固定小数点のまま動かし、深い倍率でも移動量を失わない。
+function nudged(task, direction) {
+  const move = (corner) => corner.map((v, i) => {
+    const span = task.frameBottomRight[i].bigInt - task.frameTopLeft[i].bigInt
+    return new v.constructor(v.bigInt + span * BigInt(direction[i]) / BigInt(1000 * (i ? task.frameHeight : task.frameWidth)), v.scale)
+  })
+  return { ...task, frameTopLeft: move(task.frameTopLeft), frameBottomRight: move(task.frameBottomRight) }
+}
 
 /**
  * 画素を 1 つずつ、近似や周囲の画素の再利用をしない CPU の計算と比べ、版ごとに一致した数を返す。
+ * 位置を 1/1000 画素ずらすだけで CPU の答えも変わる画素には、比べるべき値がない。unstable に数えて除く。
+ * differing に版の間で変わった値の名前を渡すと、変わっていない値ではなくその値で比べる。
  * outputs は { 名前: 描画結果 }。比べられる値を CPU が返さない経路（Orbit Trap の色など）では null。
  */
-async function checkWithCpu(variant, spec, settings, task, outputs, pixels) {
+async function checkWithCpu(variant, spec, settings, task, outputs, pixels, differing = null) {
   if (!task || spec.route === 'buddha' || spec.route === 'trap' || !pixels.length) return null
   const custom = settings.fractalType.includes('custom') || spec.deep
   const cpu = custom
@@ -1267,6 +1281,8 @@ async function checkWithCpu(variant, spec, settings, task, outputs, pixels) {
     : new (await import('/' + variant + '/mandelbrotFloat.mjs')).MandelbrotFloat({ shouldStop: () => false })
   const tile = {
     ...task, w: 1, h: 1, directOnly: true, skipTopLeft: false, requiredPrecision: task.requiredPrecision ?? 20,
+    // 倍精度の CPU 経路は、z0 ではなく成分ごとの初期値を読む。
+    z0Real: task.z0Real ?? task.z0?.[0] ?? 0, z0Imag: task.z0Imag ?? task.z0?.[1] ?? 0,
     // 深い倍率の高精度計算はカスタム式の経路だけにあるため、標準の式も同じ式のカスタム式として計算する。
     ...(spec.deep && settings.fractalType === 'mandelbrot' ? { fractalType: 'custom', iterationFunction: QUADRATIC } : {}),
     ...(spec.route === 'period' ? { periodRotation: 0, showPeriodLabels: true, periodStyle: spec.periodStyle } : {}),
@@ -1278,13 +1294,15 @@ async function checkWithCpu(variant, spec, settings, task, outputs, pixels) {
   const mismatches = []
   const started = performance.now()
   let checked = 0
+  let unstable = 0
   let channel
   for (let at = step / 2; at < pixels.length && performance.now() - started < CHECK_MS; at += step) {
     const pixel = pixels[Math.floor(at)]
     const x = pixel % settings.width
     const y = Math.floor(pixel / settings.width)
     const answer = await cpu.process({ ...tile, xOffset: x, yOffset: y })
-    channel ??= ['orbitPeriods', 'rgba', 'values'].find((key) => answer?.[key] && channels.every(([, map]) => map.has(key)))
+    const comparable = ['orbitPeriods', 'rgba', 'values'].filter((key) => answer?.[key] && channels.every(([, map]) => map.has(key)))
+    channel ??= comparable.find((key) => differing?.[key]) ?? comparable[0]
     if (!channel) return null
     const stride = channel === 'rgba' ? 4 : 1
     // 滑らかな色の端数は、繰り上げ方が描画経路で違う。反復回数と合わせた値で比べる。
@@ -1292,17 +1310,33 @@ async function checkWithCpu(variant, spec, settings, task, outputs, pixels) {
     const read = (get, at) => fractional
       ? [get('values')[at] + get('smooth')[at] / 255] : Array.from(get(channel).slice(at * stride, (at + 1) * stride))
     const expected = read((key) => answer[key], 0)
+    // 色と端数は最後の丸めだけの差を許す。整数の反復回数と周期は一致を求める。
     const tolerance = channel === 'rgba' ? 1 : fractional ? 0.05 : 0
-    checked++
-    for (const [name, map] of channels) {
+    const agrees = (actual) => actual.every((value, i) => Math.abs(value - expected[i]) <= tolerance)
+    const results = channels.map(([name, map]) => {
       const actual = read((key) => map.get(key), pixel)
-      // 色と端数は最後の丸めだけの差を許す。整数の反復回数と周期は一致を求める。
-      const same = actual.every((value, i) => Math.abs(value - expected[i]) <= tolerance)
+      return { name, actual, same: agrees(actual) }
+    })
+    if (results.some(({ same }) => !same)) {
+      let stable = true
+      // 内側と外側が入り混じる場所では、数回のずれなら偶然同じ答えになるため、向きを変えて確かめる。
+      for (const direction of NUDGES) {
+        if (!stable) break
+        const near = await cpu.process({ ...nudged(tile, direction), xOffset: x, yOffset: y })
+        stable = agrees(read((key) => near[key], 0))
+      }
+      if (!stable) {
+        unstable++
+        continue
+      }
+    }
+    checked++
+    for (const { name, actual, same } of results) {
       if (same) matches[name]++
       else if (mismatches.length < 3) mismatches.push({ version: name, x, y, actual, cpu: expected })
     }
   }
-  return { channel, checked, matches, mismatches }
+  return { channel, checked, unstable, matches, mismatches }
 }
 
 const changedPixels = (difference) => {
@@ -1411,7 +1445,7 @@ async function compareCase(name, config, timer, plan) {
           difference = outputDifference(outputs.before, outputs.after, settings)
           // 中心をずらした往復では、残した画角と一致しないので照合しない。
           if (difference && (trial === 0 || !(spec.movingCenter || spec.coldPrecision))) {
-            check = await safeCheck('after', spec, settings, context.task, outputs, changedPixels(difference))
+            check = await safeCheck('after', spec, settings, context.task, outputs, changedPixels(difference), difference.channels)
           }
         }
         if (plan.checkAll && trial === 0 && !audit && outputs.after) {
@@ -1508,7 +1542,7 @@ async function sweepCase(name, config, timer, plan) {
               revision.difference = publicDifference(difference)
               if (difference) {
                 revision.check = await safeCheck(plan.revisions.at(-1), spec, settings, context.task,
-                  { before: previous.output, after: output }, changedPixels(difference))
+                  { before: previous.output, after: output }, changedPixels(difference), difference.channels)
               }
             }
           }

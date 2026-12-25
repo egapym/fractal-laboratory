@@ -69,8 +69,9 @@ fn richAngleDelta(z:vec2f,d:vec2f,value:f32,scale:f32,inv:f32)->f32{
   else{turn=rich_atan2(t,along)*scale;}
   let sum=value+turn*inv;
   if(abs(sum)>2.0 && (sum<0.0)!=(next.y<0.0)){
-    // 負の実軸をまたいだ点は、参照との差が 2π だけ跳ぶ。
-    if(scale>1024.0){uncertain=true;}
+    // 負の実軸をまたいだ点は、参照との差が 2π だけ跳ぶ。跳んだ後の丸めは差分の桁に比例しない。
+    // 差分が 2^-4 より小さいと、その丸めが 1/1000 画素を越えて残りの軌道で育つため、組の精度で求め直す。
+    if(scale>16.0){uncertain=true;}
     turn-=sign(sum)*6.283185307179586*scale;
   }
   return turn;

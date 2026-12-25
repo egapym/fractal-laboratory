@@ -483,8 +483,9 @@ in noisy cases. Name such cases explicitly to measure them longer.
 `CPU agrees with before 0/64, after 64/64` tells which revision is right: up to
 64 of the changed pixels are calculated directly on the CPU. Use
 `--check-cpu` to check sampled pixels of every measured case even when the output
-did not change. A mismatch there is a lead, not proof of a GPU error: the CPU uses
-double precision at shallow zoom, and rounding alone changes chaotic pixels.
+did not change. Pixels whose CPU result changes when the view moves by 1/1000 pixel
+have no meaningful value to compare; they are counted separately. A mismatch is a
+lead, not proof of a GPU error: the CPU uses double precision at shallow zoom.
 A case that only one revision can render, including one with a WGSL error, is
 reported without stopping the others. `Not measured by these cases` lists changed
 modules that no case loads, such as the UI. The full result, including every

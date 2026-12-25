@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { encodeSettings } from '../settingsState.mjs'
 import { findChanges, formatHistory } from './renderPerformanceHistory.mjs'
+import { describeCheck } from './renderPerformanceReport.mjs'
 import { formatViews, instrumentApp, parsePermalink } from './renderPerformanceView.mjs'
 import { closureHashes } from './renderRevisions.mjs'
 
@@ -46,6 +47,13 @@ test('履歴の報告は、変化したコミットの件名と出力の正し�
   assert.match(text, /r1r1r1r1 {2}202\.0 ms \| SLOWER \+100% .*5 of 100 pixels \(5%\).*CPU agrees with before 0\/5, after 5\/5 {2}— second/)
   assert.match(text, /NO CHANGE: case-b 10\.1 ms/)
   assert.match(text, /case-c\n {2}could not be measured: Missing/)
+})
+
+test('CPU 照合は、わずかなずれで答えが変わる画素を一致数に含めない', () => {
+  const matches = { before: 3, after: 5 }
+  assert.equal(describeCheck({ checked: 5, unstable: 0, matches }), 'CPU agrees with before 3/5, after 5/5')
+  assert.match(describeCheck({ checked: 5, unstable: 2, matches }), /after 5\/5 \(2 pixels change .* not counted\)$/)
+  assert.match(describeCheck({ checked: 0, unstable: 7, matches: { before: 0, after: 0 } }), /impossible: all 7 pixels/)
 })
 
 test('依存先だけが変わっても、その入口のハッシュは変わる', () => {

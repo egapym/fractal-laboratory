@@ -25,6 +25,8 @@ const views = [
   ["logarithm", "ln(z^2+1) + c*z^2", [1, 0], 45, '-21047402098984550021913454', '-42747622926134498557053221', 1110],
   ["parameter power", "z^c + c", [0, 0], 45, '63453823934705480840436589', '36314948411837508314951094', 1110],
 ]
+// 画面の一部だけが負の実軸をまたいで別の枝へ移り、その後も長く留まる画角。
+const branch = ["power branch", "z^2.5 + c", [0, 0], 66, '15431642646061621944817368995756', '-55260884039027744342444430944990', 1000]
 const stopped = () => false
 const result = document.getElementById('result')
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
@@ -45,7 +47,7 @@ function frame(view, options = {}, shallow = false) {
 }
 // 画面を横に shift/1000 画素ずらす。単精度の差分で許す変化の目安にする。
 function shifted(task, shift, options = { directOnly: true }) {
-  const offset = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) * BigInt(shift) / BigInt(1000 * task.w)
+  const offset = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) * BigInt(shift * 2) / BigInt(2000 * task.w)
   const move = ([x, y]) => [new FxP(x.bigInt + offset, x.scale), y]
   return { ...task, ...options, frameTopLeft: move(task.frameTopLeft), frameBottomRight: move(task.frameBottomRight) }
 }
@@ -71,6 +73,34 @@ async function checkColors(device, view, options) {
     return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
   }
   return compare(name, direct(0), direct(1), actual, (a, b, i) => a.values[i] !== b.values[i] || a.signs[i] !== b.signs[i])
+}
+
+// 枝をまたいだ画素は、小さい画面や変化した画素の総数では丸め誤差と区別できない。実際の画面の大きさで描き、
+// 1/1000 画素ずらしても直接計算が変わらない画素だけを比べる。
+async function checkStable(device, view) {
+  const size = { w: 640, h: 384, frameWidth: 640, frameHeight: 384 }, task = frame(view, size)
+  const actual = await renderCustomDeepGpu(device, task, stopped)
+  assert(actual && !actual.customCpuFallback, view[0] + ': missing GPU frame')
+  const cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const direct = async (x, y, shift) =>
+    (await cpu.process({ ...shifted(task, shift), w: 1, h: 1, xOffset: x, yOffset: y })).values[0]
+  let stable = 0
+  const wrong = []
+  for (let k = 0; k < 240; k++) {
+    const x = (k * 97 + 13) % size.w, y = Math.floor((k + 0.5) * size.h / 240), value = actual.values[y * size.w + x]
+    const expected = await direct(x, y, 0)
+    // 反復回数の 1 の違いは、脱出の直前の丸めだけでも起きる。
+    if (Math.abs(value - expected) > 1) {
+      let moved = false
+      for (const shift of [1, -1, 0.5, -0.5, 2, -2]) moved ||= Math.abs(await direct(x, y, shift) - expected) > 1
+      if (moved) continue
+      wrong.push(`(${x},${y}) ${value}, expected ${expected}`)
+    }
+    stable++
+  }
+  assert(stable >= 120, `${view[0]}: only ${stable} stable pixels`)
+  assert(!wrong.length, `${view[0]}: ${wrong.length} of ${stable} stable pixels differ: ${wrong.slice(0, 3).join('; ')}`)
+  return { name: view[0], stable }
 }
 
 // 浅い倍率の軌道モードは、CPU の倍精度と比べる。
@@ -151,6 +181,7 @@ try {
   await check('pairs', () => checkPairs(device))
   for (const view of views) await check('colors ' + view[0], () => checkColors(device, view))
   await check('colors supersampling', () => checkColors(device, find('square root'), { supersampling: 2 }))
+  await check('stable power branch', () => checkStable(device, branch))
   const labels = { periodRotation: 0, showPeriodLabels: true }, tia = { trapSpec: { mode: 'tia' } }
   const cubic = ['cubic', 'z^3 + c', [0, 0]], sine = ['sine', 'sin(z) + c', [0, 0]], tanh = ['tanh', 'tanh(z*z) + c', [0, 0]]
   for (const view of [cubic, sine, tanh, find('power')]) {
