@@ -1,5 +1,6 @@
 // 再基準化カーネルで Orbit Period を求めるための WGSL。
 // 引き込まれた軌道は、残りの反復で縮む量を一周分の微分から求めるため、最大反復まで進めずに判定できる。
+import { convergingPeriodShader } from './convergingPeriod.mjs'
 import { HOME_BAND, HOME_LAGS, HOME_RATE_SPREAD, HOME_SAME_RATE, HOME_SHRINK, HOME_TOLERANCE } from './homePeriod.mjs'
 import { LONG_CANDIDATE_TOLERANCE_SQUARED, TOLERANCE_SQUARED, REPEATS, SHORT_ORBIT_PERIOD } from './orbitPeriod.mjs'
 
@@ -24,6 +25,8 @@ const OLD_POINTS = 32
 const NEAR = 2 ** -13
 // f32 の座標だけで進めた点どうしの距離に残る誤差。
 const POINT_NOISE = 2 ** -20
+
+export const convergingShader = convergingPeriodShader(UNKNOWN_PERIOD, TOLERANCE, LOOSE, REPEATS)
 
 // 深い倍率で、軌道が始点の近くへ戻るたびにずれを比べる。手順は homePeriod.mjs と同じ。
 export const homePeriodShader = (reach) => `

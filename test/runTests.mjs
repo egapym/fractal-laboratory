@@ -17,6 +17,7 @@ const suites = [
   'buddhabrotSettingsTests.mjs',
   'buddhabrotWorkerTests.mjs',
   'complexIterationTests.mjs',
+  'convergingPeriodTests.mjs',
   'cpuRenderingTests.mjs',
   'customDeepZoomTests.mjs',
   'customFunctionRenderabilityTests.mjs',

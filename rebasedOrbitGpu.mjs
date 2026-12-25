@@ -6,7 +6,7 @@ import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { returnsHome } from './homePeriod.mjs'
-import { homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit } from './orbitPeriod.mjs'
+import { findsConverging, homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit } from './orbitPeriod.mjs'
 import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refineOnCpu } from './orbitPeriodWebGPU.mjs'
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
@@ -112,15 +112,15 @@ fn main(@builtin(global_invocation_id) id:vec3u){
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap, rimWidth }, trap, period, homing, image, exact, absolute) {
+async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
   const wide = isWide(deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, image, exact, absolute, degree, leap, rimWidth > 0, !!trap && wide])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, degree, leap, rimWidth > 0, !!trap && wide])
   let pipeline = cache.get(key)
   cache.delete(key)
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0 }) +
+    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0 }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
@@ -136,9 +136,9 @@ async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, 
 // 縮小写像の外挿で判定する。確かめられない画素だけを CPU の倍精度へ回す。
 export function canClassifyPeriod(view) {
   const formula = view.fractalType === 'mandelbrot' || view.fractalType === 'julia' ? 'z^2 + c' : view.iterationFunction
-  // 通常の二次式は、48 bit 整数の専用計算が全画素を GPU だけで確定できる。
+  // 拡大していない通常の二次式は、48 bit 整数の専用計算が全画素を GPU だけで確定できる。
   const julia = view.fractalType === 'julia' || view.fractalType === 'julia-custom'
-  if (!julia && getQuadraticOrbitVariant(formula) === 'mandelbrot' && canRenderOrbitPeriodWebGPU({ max_iter: view.maxIter, ...view })) return false
+  if (!julia && !findsConverging(view) && getQuadraticOrbitVariant(formula) === 'mandelbrot' && canRenderOrbitPeriodWebGPU({ max_iter: view.maxIter, ...view })) return false
   const program = deltaProgram(formula)
   return !!program && canShareKernel(program, formula) && view.requiredPrecision <= MAX_DELTA_BITS &&
     // 10 万回を超える反復は、参照を一周期で閉じられる深い画角だけで扱う。
@@ -170,13 +170,15 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   // 参照が始点の近くへ戻る深い画角では、画素の軌道も戻る。周期の長さによらず、戻った点だけで判定できる。
   const range = period ? homeRange(task) : 0
   const homing = range > 0 && (!!orbit.period || returnsHome(orbit, range))
+  // 拡大した画角では、収束の途中の軌道からも周期を求める。周期の長さは問わない。
+  const converging = period > 0 && !homing && !deep.program.converge && findsConverging(task)
   // 参照が長い周期に収束する画角では、画面の大半が同じ周期になる。CPU へ回さずに済むよう、その周期まで GPU で調べる。
-  if (period && !homing && reached === 2) {
+  if (period && !homing && !converging && reached === 2) {
     const longest = Math.min(MAX_TAIL_PERIOD, Math.floor((task.maxIter + 1) / REPEATS))
     period = Math.max(period, referencePeriod(orbit, longest))
   }
   // 倍精度で足りる画角の長い周期は、許容差の近くだけを組の精度の絶対座標で求め直す。
-  const absolute = period > SHORT_ORBIT_PERIOD && !homing && task.requiredPrecision <= MAX_ABSOLUTE_BITS && isLight(deep.program)
+  const absolute = (converging || period > SHORT_ORBIT_PERIOD) && !homing && task.requiredPrecision <= MAX_ABSOLUTE_BITS && isLight(deep.program)
   const colors = trap ? trapParameters(trap) : null
   if (bitmap) {
     const [r, g, b] = hexColorToRgb(trap.bitmapBackgroundColor)
@@ -189,9 +191,9 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   let completed = false
   const prepare = async (reference, exact = false) => {
     const data = homing ? prepareRebase(deep, reference, trap, 0, Math.log2(range))
-      : prepareRebase(deep, reference, trap, REPEATS * period)
+      : prepareRebase(deep, reference, trap, converging ? task.maxIter + 1 : REPEATS * period)
     if (!data || stopped()) return null
-    const pipeline = await pipelineFor(device, deep, data, trap, period, homing, image, exact, exact && absolute)
+    const pipeline = await pipelineFor(device, deep, data, trap, period, homing, converging, image, exact, exact && absolute)
     if (stopped()) return null
     // 始点の近くとみなす範囲（log2）。戻る点を使わない場合は、閉じた参照を何周もたどる標本だけ、短い周期との見かけの一致を除く。
     const setting = homing ? Math.log2(range) : Number(!!reference.orbit.period)
@@ -205,7 +207,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const retry = allocate(w * rows * 4, input)
     const shared = [[1, output], [3, retry]]
-    const source = bitmap ?? (period ? orbitPeriodColors(task, homing ? task.maxIter : undefined) : null)
+    const source = bitmap ?? (period ? orbitPeriodColors(task, homing || converging ? task.maxIter : undefined) : null)
     if (source) {
       const buffer = allocate(source.byteLength, input)
       device.queue.writeBuffer(buffer, 0, source)

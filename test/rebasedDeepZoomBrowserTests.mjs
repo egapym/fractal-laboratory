@@ -145,17 +145,21 @@ async function checkBulb(device, period) {
   const task = { ...frame(find('mandel-15'), { maxIter: 20000, periodRotation: 0, showPeriodLabels: true }),
     requiredPrecision: 32, frameTopLeft: corner(-1), frameBottomRight: corner(1) }
   const row = { name: 'period bulb', period }
-  for (const [fractalType, render] of [['mandelbrot', renderOrbitPeriodWebGPU], ['custom', (gpu, view) => renderRebasedPeriod(gpu, view, stopped)]]) {
-    const actual = await render(device, { ...task, fractalType })
+  for (const fractalType of ['mandelbrot', 'custom']) {
+    const actual = await renderRebasedPeriod(device, { ...task, fractalType }, stopped)
     const iterate = fractalType === 'custom' ? compileIterationFunction(task.iterationFunction).bind(null) : null
     const expected = renderOrbitPeriod({ ...task, fractalType }, { shouldStop: stopped }, iterate, 1e20)
-    // 共通カーネルは、長い周期の候補が多い画角を従来の経路に任せる。
-    if (!actual && fractalType === 'custom') continue
     assert(actual?.orbitPeriods, `period bulb ${fractalType}: missing GPU frame`)
     const changed = expected.orbitPeriods.filter((value, i) => value !== actual.orbitPeriods[i]).length
     const count = expected.orbitPeriods.filter((value) => value === period).length
-    assert(count > w * h * 0.05 && changed <= 1, `period bulb ${fractalType} ${period}: ${changed} changed labels, ${count} expected`)
+    // 番号の円の内側は、収束の遅い縁を除いて埋まる。
+    assert(count > w * h * 0.25 && changed <= 1, `period bulb ${fractalType} ${period}: ${changed} changed labels, ${count} expected`)
     row[fractalType] = changed
+    if (fractalType === 'custom') continue
+    // 固定小数点の専用計算は、許容差まで縮んだ画素だけに番号を付ける。付けた番号は CPU と同じになる。
+    const fixed = await renderOrbitPeriodWebGPU(device, { ...task, fractalType })
+    const wrong = fixed.orbitPeriods.filter((value, i) => value && value !== expected.orbitPeriods[i]).length
+    assert(fixed.orbitPeriods.includes(period) && wrong <= 1, `period bulb fixed ${period}: ${wrong} wrong labels`)
   }
   return row
 }
@@ -310,6 +314,21 @@ try {
       assert(actual.rgba.every((value, i) => value === direct.rgba[i]), 'slow approach: colors')
       const samples = w * h * Math.max(1, supersampling) ** 2
       assert(actual.repaired < samples / 100, `slow approach: ${actual.repaired} of ${samples} samples on CPU`)
+      row['ss' + supersampling] = actual.repaired
+    }
+    return row
+  })
+  // 反復の上限までに数周しか回らない長い周期も、許容差まで縮むのを待たずに GPU だけで決まる。
+  await check('converging period', async () => {
+    const [w, h] = [94, 110], row = { name: 'converging period' }
+    for (const supersampling of [0, 2]) {
+      const task = { ...frame(find('ship-15'), { maxIter: 3000, supersampling, periodRotation: 0, showPeriodLabels: true }), w, h, frameWidth: w, frameHeight: h,
+        ...fixedZoomFrame(renderCases['burning-ship-period-160'], w, h, FxP) }
+      const actual = await renderRebasedPeriod(device, task, stopped)
+      const direct = renderOrbitPeriod(task, { shouldStop: stopped }, compileIterationFunction(task.iterationFunction), 1e20)
+      for (const [name, { orbitPeriods } = {}] of [['GPU', actual], ['CPU', direct]])
+        assert(orbitPeriods?.every((value) => value === 160), `converging period: ${name} SS ${supersampling}`)
+      assert(actual.repaired === 0, `converging period: ${actual.repaired} samples on CPU`)
       row['ss' + supersampling] = actual.repaired
     }
     return row

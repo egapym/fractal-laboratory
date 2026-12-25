@@ -1,0 +1,240 @@
+// 収束の途中にある軌道から周期を求める。長い周期では、反復の上限まで進めても数周しか回らず、差が許容差まで縮まない。
+// 離れた点に印を付け、最も近づく間隔を候補とする。続く 4 周の差が一つの線形写像に従って縮めば、その間隔を周期とする。
+// CPU は倍精度の配列、GPU は組の精度の点を順に受け取り、同じ手順で判定する。
+
+// 一つの候補を調べる周回数。
+const LAPS = 4
+// 最初の印の位置。その後は間隔を倍にしながら選び直す。
+const FIRST_MARK = 256
+// 候補とみなす距離と、4 周後に縮んでいるべき距離。
+const NEAR = 1e-2
+const SETTLED = 1e-3
+// それまでの最短距離の半分より近づいたときだけ候補を替える。収束先の近くを回る軌道で、周期の倍数を選びにくくする。
+const CLOSER = 0.5
+// 短い周期では、候補を調べる区間を反復数のこの割合まで広げる。不動点の近くを通り過ぎるだけの軌道を除く。
+const SPREAD = 0.1
+// 一周で縮む割合の上限と、次の周の差を予測したときの誤差の上限。
+const CONTRACTION = 0.9
+const MISMATCH = 0.2
+// 候補の約数を調べる上限。32 以下の約数の数は、10 万までの周期では 21 個以下になる。
+const DIVISORS = 32
+const MAX_PARTS = 22
+// 約数の間隔の差は、候補の差のこの倍数より小さく、この割合以上の速さ（対数の比）で縮むことを求める。
+const PART_REACH = 100
+const PART_RATE = 0.5
+// 倍精度と組の精度の丸めより大きく、10^14 倍までの画角で周期点を区別できる距離。
+const FLOOR = 2 ** -42
+// 単精度の計算では、丸めがこの距離を越えたら判定を桁の多い計算に任せる。従来の許容差 1e-8 より一桁小さい。
+const BLUR = 1e-9
+
+const firstMark = (limit) => Math.max(1, Math.min(FIRST_MARK, Math.floor(limit / 12)))
+
+// 差の列が v[s+2] = t*v[s+1] - d*v[s] に従うかを調べ、一周で縮む割合を返す。従わなければ 1 を返す。
+function contraction(vx, vy, size) {
+  const fits = (x, y, s, scale) => Math.hypot(x - vx[s], y - vy[s]) <= MISMATCH * scale + FLOOR
+  // 一つの向きだけに縮む軌道では、二つの差が平行になり t と d が決まらない。
+  const ratio = (vx[0] * vx[1] + vy[0] * vy[1]) / size[0] ** 2
+  let straight = true
+  for (let s = 1; s < LAPS; s++) straight &&= fits(ratio * vx[s - 1], ratio * vy[s - 1], s, size[s])
+  if (straight) return Math.abs(ratio)
+  const cross = vx[0] * vy[1] - vy[0] * vx[1]
+  if (!(Math.abs(cross) >= 1e-6 * size[0] * size[1])) return 1
+  const t = (vx[0] * vy[2] - vy[0] * vx[2]) / cross
+  const d = (vx[1] * vy[2] - vy[1] * vx[2]) / cross
+  if (!fits(t * vx[2] - d * vx[1], t * vy[2] - d * vy[1], 3, Math.max(size[3], 0.1 * size[2]))) return 1
+  const gap = t * t / 4 - d
+  return gap < 0 ? Math.sqrt(d) : Math.abs(t / 2) + Math.sqrt(gap)
+}
+
+/** 点 0〜length-1 の軌道から周期を求める。縮んでいると確かめられなければ 0 を返す。 */
+export function convergingPeriod(real, imag, length) {
+  const limit = length - 1, vx = new Float64Array(LAPS), vy = new Float64Array(LAPS), size = new Float64Array(LAPS)
+  const distance = (a, b) => Math.hypot(real[a] - real[b], imag[a] - imag[b])
+  function verify(base, lag, span) {
+    for (let s = 0; s < LAPS; s++) {
+      const a = base + (s + 1) * span, b = a - span
+      vx[s] = real[a] - real[b]
+      vy[s] = imag[a] - imag[b]
+      size[s] = Math.hypot(vx[s], vy[s])
+    }
+    const last = size[LAPS - 1]
+    if (!(last < SETTLED)) return 0
+    if (!(last <= FLOOR && size[LAPS - 2] <= 4 * FLOOR) &&
+        !(size[0] < NEAR && size[0] > 0 && contraction(vx, vy, size) < CONTRACTION)) return 0
+    const fall = Math.log(Math.max(last, FLOOR) / Math.max(size[0], FLOOR))
+    const end = base + (LAPS - 1) * span
+    for (let j = Math.min(DIVISORS, lag); j > 1; j--) {
+      if (lag % j) continue
+      const part = lag / j, before = distance(base + part, base), after = distance(end + part, end)
+      if (after > PART_REACH * Math.max(last, FLOOR)) continue
+      if (after <= FLOOR || size[0] <= 16 * FLOOR ||
+          (after < before && Math.log(Math.max(after, FLOOR) / Math.max(before, FLOOR)) < PART_RATE * fall)) return part
+    }
+    return lag
+  }
+  let mark = 0, next = firstMark(limit), closest = Infinity, lag = 0, busy = 0
+  for (let n = 1; n <= limit; n++) {
+    if (mark) {
+      const gap = Math.max(Math.abs(real[n] - real[mark]), Math.abs(imag[n] - imag[mark]))
+      if (gap < CLOSER * closest) {
+        closest = gap
+        lag = n - mark
+      }
+    }
+    if (n < next) continue
+    const room = Math.floor((limit - n) / (LAPS * lag))
+    if (n >= busy && lag && closest < NEAR && room > 0) {
+      const span = lag * Math.min(Math.ceil(SPREAD * n / lag), room)
+      const found = verify(n, lag, span)
+      if (found) return found
+      busy = n + LAPS * span
+    }
+    mark = n
+    next = 2 * n
+    closest = Infinity
+    lag = 0
+  }
+  return 0
+}
+
+// 再基準化カーネルで使う WGSL。follow は各反復の点を受け取り、周期が決まったときだけ周期に 1 を足して返す。
+// high と low の和が座標で、low が小さいほど桁が残る。plain は単精度だけで進めた点。
+export const convergingPeriodShader = (unknown, tolerance, loose, repeats) => `
+const TAIL=0u;
+const IDLE=0xffffffffu;
+var<private> mark:vec4f;
+var<private> markAt:u32;
+var<private> nextMark:u32;
+var<private> closest:f32;
+var<private> lag:u32;
+var<private> markNoise:f32;
+var<private> lagNoise:f32;
+// 約数の間隔と、最初の周・最後の周での差。
+var<private> parts:array<u32,${MAX_PARTS}>;
+var<private> opening:array<f32,${MAX_PARTS}>;
+var<private> closing:array<f32,${MAX_PARTS}>;
+var<private> partCount:u32;
+var<private> laps:array<vec4f,${LAPS + 1}>;
+var<private> base:u32;
+var<private> span:u32;
+var<private> checked:u32;
+var<private> turn:u32;
+var<private> eventAt:u32;
+var<private> noise:f32;
+var<private> blurred:bool;
+fn periodStart(z:vec2f,n:u32){
+  markAt=0u;
+  nextMark=clamp(u32(params[12])/12u,1u,${FIRST_MARK}u);
+  closest=1e9;
+  lag=0u;
+  eventAt=IDLE;
+  blurred=false;
+}
+// 上位どうし・下位どうしの差を先に求める。並べ替えられると単精度の桁しか残らないため、常に 0 の設定値との XOR で区切る。
+fn parted(v:vec2f)->vec2f{return bitcast<vec2f>(bitcast<vec2u>(v)^vec2u(bitcast<u32>(params[22])));}
+fn between(a:vec4f,b:vec4f)->vec2f{return parted(a.xy-b.xy)+parted(a.zw-b.zw);}
+fn schedule(){
+  if(turn<partCount){eventAt=base+parts[turn];}
+  else if(turn<partCount+${LAPS - 1}u){eventAt=base+(turn-partCount+1u)*span;}
+  else if(turn<2u*partCount+${LAPS - 1}u){eventAt=base+${LAPS - 1}u*span+parts[turn-partCount-${LAPS - 1}u];}
+  else{eventAt=base+${LAPS}u*span;}
+}
+fn begin(here:vec4f,n:u32,room:u32,error:f32){
+  checked=lag;
+  base=n;
+  span=lag*min(u32(ceil(${SPREAD}*f32(n)/f32(lag))),room);
+  laps[0]=here;
+  noise=error;
+  partCount=0u;
+  for(var j=min(${DIVISORS}u,lag);j>1u;j--){
+    if(lag%j==0u && partCount<${MAX_PARTS}u){parts[partCount]=lag/j;partCount++;}
+  }
+  turn=0u;
+  schedule();
+}
+fn contraction(v:array<vec2f,${LAPS}>,size:array<f32,${LAPS}>,least:f32)->f32{
+  let ratio=dot(v[0],v[1])/dot(v[0],v[0]);
+  var straight=true;
+  for(var s=1u;s<${LAPS}u;s++){straight=straight && length(ratio*v[s-1u]-v[s])<=${MISMATCH}*size[s]+least;}
+  if(straight){return abs(ratio);}
+  let cross=v[0].x*v[1].y-v[0].y*v[1].x;
+  if(!(abs(cross)>=1e-6*size[0]*size[1])){return 1.0;}
+  let t=(v[0].x*v[2].y-v[0].y*v[2].x)/cross;
+  let d=(v[1].x*v[2].y-v[1].y*v[2].x)/cross;
+  if(!(length(t*v[2]-d*v[1]-v[3])<=${MISMATCH}*max(size[3],0.1*size[2])+least)){return 1.0;}
+  let gap=t*t/4.0-d;
+  return select(abs(t/2.0)+sqrt(max(gap,0.0)),sqrt(max(d,0.0)),gap<0.0);
+}
+fn judge()->u32{
+  // 積が f32 の範囲を下回らないよう、最初の差を 1 にそろえる。
+  var v:array<vec2f,${LAPS}>;
+  var size:array<f32,${LAPS}>;
+  let first=length(between(laps[1],laps[0]));
+  let unit=max(first,1e-20);
+  for(var s=0u;s<${LAPS}u;s++){
+    v[s]=between(laps[s+1u],laps[s])/unit;
+    size[s]=length(v[s]);
+  }
+  let last=size[${LAPS - 1}]*unit;
+  if(!(last<${SETTLED})){return 0u;}
+  if(!(last<=noise && size[${LAPS - 2}]*unit<=4.0*noise) &&
+     !(first<${NEAR} && first>0.0 && contraction(v,size,noise/unit)<${CONTRACTION})){
+    // 差が丸めに埋もれた候補は、桁の多い計算で確かめ直す。
+    blurred=blurred || (noise>${BLUR} && last<64.0*noise);
+    return 0u;
+  }
+  if(noise>${BLUR} && last<8.0*noise){return ${unknown}u;}
+  let fall=log(max(last,noise)/max(first,noise));
+  for(var i=0u;i<partCount;i++){
+    let before=opening[i];
+    let after=closing[i];
+    if(after>${PART_REACH}.0*max(last,noise)){continue;}
+    if(after<=noise || first<=16.0*noise ||
+       (after<before && log(max(after,noise)/max(before,noise))<${PART_RATE}*fall)){return parts[i]+1u;}
+  }
+  return checked+1u;
+}
+fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
+  let here=vec4f(high,low);
+  // 単精度だけで進めた軌道は、周期が見つからなくても組の精度で調べ直す。
+  blurred=blurred || plain;
+  if(n==eventAt){
+    noise=max(noise,roundoff(low,plain));
+    if(turn<partCount){opening[turn]=length(between(here,laps[0]));}
+    else if(turn<partCount+${LAPS - 1}u){laps[turn-partCount+1u]=here;}
+    else if(turn<2u*partCount+${LAPS - 1}u){closing[turn-partCount-${LAPS - 1}u]=length(between(here,laps[${LAPS - 1}]));}
+    else{
+      laps[${LAPS}]=here;
+      eventAt=IDLE;
+      let found=judge();
+      if(found!=0u){return found;}
+    }
+    if(eventAt!=IDLE){turn++;schedule();}
+  }
+  if(markAt>0u){
+    let gap=between(here,mark);
+    let size=max(abs(gap.x),abs(gap.y));
+    if(size<${CLOSER}*closest){closest=size;lag=n-markAt;lagNoise=markNoise+roundoff(low,plain);}
+  }
+  if(n>=nextMark){
+    if(eventAt==IDLE && lag>0u && closest<${NEAR}){
+      let room=(limit-n)/(${LAPS}u*lag);
+      if(room>0u){begin(here,n,room,roundoff(low,plain));}
+    }
+    mark=here;
+    markAt=n;
+    markNoise=roundoff(low,plain);
+    nextMark=2u*n;
+    closest=1e9;
+    lag=0u;
+  }
+  return 0u;
+}
+fn roundoff(low:vec2f,plain:bool)->f32{return ${FLOOR}+0x1p-22*length(low)+select(0.0,0x1p-20,plain);}
+// 十分に近づいたのに縮み方を確かめられなかった候補だけを、軌道全体を比べる CPU で確かめる。
+// CPU は末尾の数周のすべての差が許容差に収まることを求める。印がその範囲にあれば、印での差だけで不合格と分かる。
+fn tailPeriod(lap:u32)->u32{
+  let limit=u32(params[12]);
+  let reach=select(${loose},${tolerance * 1.1}+lagNoise,markAt+${repeats}u*lag>limit);
+  return select(1u,${unknown}u,blurred || (lag>0u && closest<=reach && ${repeats}u*lag<=limit+1u));
+}`

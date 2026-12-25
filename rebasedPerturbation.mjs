@@ -773,6 +773,7 @@ function makeLead(deep, { x, y, orbit, c }, allowed, last, exponent, escape) {
 // 同じ画角の再描画では、軌道と一緒に残した表をそのまま使う。
 const prepared = new WeakMap()
 // tail は周期表示が末尾で比べる点の数。その手前までの反復は、通常の配色と同じようにまとめて飛ばせる。
+// 反復の上限を越える値は、すべての点を順に調べることを表し、区間の表を作らない。
 // returns は、始点の近くとみなす範囲（log2）。軌道が始点へ戻る点を一つずつ調べる場合に渡す。
 export function prepareRebase(deep, reference, trap = null, tail = 0, returns = NEVER) {
   const { task, span, size, mask, bailout } = deep
@@ -833,7 +834,7 @@ function buildRebase(deep, reference, trap, tail, returns) {
   const separated = exponent + Math.log2(Math.max(...deep.size))
   const escape = Math.sqrt(bailout) * (1 - 2 ** -14)
   // 画像のトラップは画素の境目で値が跳ぶので、差分がごく小さい範囲だけを飛ばす。
-  const curve = !(trap && isBitmapTrap(trap)) && usesCubic(program, orbit.length, exponent) ? makeJets(program, parameterOperations(program.ops)) : null
+  const curve = tail <= task.maxIter && !(trap && isBitmapTrap(trap)) && usesCubic(program, orbit.length, exponent) ? makeJets(program, parameterOperations(program.ops)) : null
   const rimmed = rimWidth(deep, reference, exponent)
   const near = [], rim = [], points = [], steps = { m: [], e: [], cubic: curve && [], series: null }
   const series = curve && trap ? makeSeries(trap.mode, trapMeasure(trap, c)) : null, traced = []
@@ -976,7 +977,7 @@ function buildRebase(deep, reference, trap, tail, returns) {
     records++
   }
   steps.series = traced
-  const levels = program.history ? [] : buildTable(steps, last - 1, logDc, series)
+  const levels = program.history || tail > task.maxIter ? [] : buildTable(steps, last - 1, logDc, series)
   const summaries = trap && !series && levels.length ? summarizeTrap(trap, last - 1, (k) => point(k + 2), c, levels.length) : null
   // 始点との差、下位の桁、記録、各段の区間を一つのバッファにまとめる。
   const stride = summaries ? 4 : curve ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : 3

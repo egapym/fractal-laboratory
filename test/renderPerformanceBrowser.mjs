@@ -352,6 +352,13 @@ export const renderCases = {
     fixedCenter: ['-8208836872336496908831922', '-13168654975709061288615087'],
     fixedZoom: '63550350559196687417813193824851', fixedScale: 84,
   },
+  // 画面全体が周期 160 へゆっくり近づき、反復の上限までに 18 周しか回らない。
+  'burning-ship-period-160': {
+    type: 'custom', route: 'period', optIn: true, maxIter: 3000,
+    expression: '(|Re(z)| - i*|Im(z)|)^2 + c', viewportSize: [754, 880],
+    fixedCenter: ['-464361689726745555952068', '-810506848976306112800232'],
+    fixedZoom: '1012712020406370159830195552960', fixedScale: 80,
+  },
   'burning-ship-period-permalink-plain': { ...burningShipPeriodPermalink, labels: false },
   'burning-ship-period-permalink-ss2': { ...burningShipPeriodPermalink, supersampling: 2 },
   'burning-ship-period-permalink-mandelbrot': { ...burningShipPeriodPermalink, type: 'mandelbrot', expression: 'z^2+c' },

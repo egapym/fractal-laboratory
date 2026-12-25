@@ -1,6 +1,7 @@
 import { coordinateMask } from './sharedCalculations.mjs'
 import { fromNumber, toNumber } from './fxp.mjs'
 import { isAutonomousIteration, isConvergenceIteration } from './customFunctionParser.mjs'
+import { convergingPeriod } from './convergingPeriod.mjs'
 import { homePeriod, homeReach, returnsHome } from './homePeriod.mjs'
 import { orbitPeriodRgb } from './palette.js'
 import { createFoldedOrbitPair, PAIR_TAIL_START } from './orbitPeriodSimd.mjs'
@@ -19,6 +20,8 @@ let cachedColors
 const HISTORY_LENGTH = REPEATS * 2 ** 19
 // 浮動小数点の軌道で周期点を区別できる倍率（座標のビット数）の上限。
 const ABSOLUTE_PERIOD_BITS = 48
+// これより拡大した画角では、画面の大半を占める長い周期が反復の上限までに収束しきらないことが多い。
+const CONVERGING_PERIOD_BITS = 20
 
 export const shortPeriodLimit = (maxIter) => Math.min(SHORT_ORBIT_PERIOD, Math.floor((maxIter + 1) / REPEATS))
 
@@ -74,6 +77,12 @@ export function homeRange(task) {
   if (coordinateMask(task.fractalType === 'julia' || task.fractalType === 'julia-custom', task) ||
       (custom && task.iterationFunction && !isAutonomousIteration(task.iterationFunction))) return 0
   return homeReach(task.requiredPrecision)
+}
+
+// 許容差まで縮む前の軌道からも周期を求める画角かどうか。同じ写像を繰り返す式だけに使える。
+export function findsConverging({ requiredPrecision, fractalType, iterationFunction }) {
+  return requiredPrecision > CONVERGING_PERIOD_BITS && requiredPrecision <= ABSOLUTE_PERIOD_BITS &&
+    (fractalType === 'mandelbrot' || fractalType === 'julia' || !iterationFunction || isAutonomousIteration(iterationFunction))
 }
 
 // 比較の閾値から十分離れている場合に限り、座標差を含んでも同じ周期になる。
@@ -468,18 +477,23 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
       imag[n - first] = toNumber(zi, scale)
     })
     : createFloatSampler(task, iterate, sentinel, first, real, imag)
+  // 収束の途中の軌道は、末尾だけでは決まらない。はじめから軌道全体を記録する。
+  const converging = !deep && !fixed && findsConverging(task)
+  if (converging) trace.pair = null
   // 短い末尾で決まらなかった標本だけを、軌道全体を記録しながら求め直す。
   let longTrace
   const longPeriod = (x, y) => {
-    if (history < REPEATS * (SHORT_ORBIT_PERIOD + 1)) return 0
+    if (!converging && history < REPEATS * (SHORT_ORBIT_PERIOD + 1)) return 0
     if (!longTrace) {
       const points = [new Float64Array(history), new Float64Array(history)]
       const sample = createFloatSampler(task, iterate, sentinel, maxIter + 1 - history, ...points)
-      longTrace = (re, im) => sample(re, im) ?? detectAnyPeriod(...points, history)
+      longTrace = (re, im) => sample(re, im) ??
+        ((converging && convergingPeriod(...points, history)) || detectAnyPeriod(...points, history))
     }
     return longTrace(x, y)
   }
   const periodOf = (x, y) => {
+    if (converging) return longPeriod(x, y)
     const known = trace(x, y)
     if (known !== null) return known
     if (fixed) return deepPeriod()

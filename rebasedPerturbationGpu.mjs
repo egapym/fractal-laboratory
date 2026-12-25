@@ -5,7 +5,7 @@ import { toNumber } from './fxp.mjs'
 import { FIRST_LEVEL, HOME_GAP, isLocked, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
-import { homePeriodShader, periodShader } from './rebasedPeriod.mjs'
+import { convergingShader, homePeriodShader, periodShader } from './rebasedPeriod.mjs'
 import { trapParameters, trapShader } from './rebasedTrap.mjs'
 import { SERIES_STRIDE, seriesShader } from './rebasedTrapSeries.mjs'
 import { hasHalfPower, historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
@@ -510,9 +510,10 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
 // rim は、脱出円のすぐ近くを通る点の内外を組の精度で決め直すかどうか。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
+// converging は、許容差まで縮む前の軌道からも周期を求めるカーネル。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
-export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false }) {
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -532,7 +533,7 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   // 半整数べきは組の精度でも平方根と積だけで済む。偏角を通す単精度の計算では、浅い倍率の画素間の差に足りない。
   const direct = program.special || locked || converge || exact || hasHalfPower(program) ? pairedAdvance(program, converge, locked) : null
   // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
-  const settles = period > 0 && !homing && !locked && !converge && !exact
+  const settles = period > 0 && !homing && !converging && !locked && !converge && !exact
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
   const held = parameterOnly(program)
   // 残差は参照の値に差分を足して求め、許容値の近くでも画素間の桁を保つ。
@@ -587,7 +588,7 @@ ${rich ? richExtended : tia ? wideExponential : ''}
 ${extendedDelta(program)}
 ${direct && rim ? rimShader : ''}
 ${tia ? extendedAdvance(program) : ''}
-${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
+${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : converging ? convergingShader : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
 ${cubic ? cubicShader : ''}
 ${series ? seriesShader(trap.mode) : ''}
 ${period || tia || direct ? `fn lowDigits(m:u32)->vec2f{

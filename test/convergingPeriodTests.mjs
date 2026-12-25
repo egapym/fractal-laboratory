@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { convergingPeriod } from '../convergingPeriod.mjs'
+
+function orbit(step, c, length) {
+  const real = new Float64Array(length), imag = new Float64Array(length)
+  for (let n = 1; n < length; n++) [real[n], imag[n]] = step(real[n - 1], imag[n - 1], c)
+  return convergingPeriod(real, imag, length)
+}
+const square = (x, y, [re, im]) => [x * x - y * y + re, 2 * x * y + im]
+const ship = (x, y, [re, im]) => [x * x - y * y + re, -2 * Math.abs(x * y) + im]
+
+// 周期 period の点の周りを、一周ごとに rate 倍、turn ラジアンずつ回りながら近づく軌道。
+function spiral(period, rate, turn, length, scale = 0.01) {
+  const real = new Float64Array(length), imag = new Float64Array(length)
+  for (let n = 0; n < length; n++) {
+    const phase = n % period, laps = n / period, size = scale * rate ** laps
+    real[n] = Math.cos(2.4 * phase) * (1 + phase / period) + size * Math.cos(turn * laps)
+    imag[n] = Math.sin(2.4 * phase) * (1 + phase / period) + size * Math.sin(turn * laps)
+  }
+  return convergingPeriod(real, imag, length)
+}
+
+test('a long cycle is found before the orbit settles to the tolerance', () => {
+  // 3,000 反復では 18 周しか回らず、最後の一周の差は 1e-8 より大きい。
+  assert.equal(orbit(ship, [-0.3841109869543284, 0.6704355518146452], 3001), 160)
+  for (const period of [7, 50, 160]) {
+    for (const rate of [0.05, 0.5, 0.8]) {
+      for (const turn of [0, 1, 2.5]) assert.equal(spiral(period, rate, turn, 3001), period, `period ${period}, rate ${rate}, turn ${turn}`)
+    }
+  }
+})
+
+test('a cycle keeps its smallest period next to a period doubling', () => {
+  // -3/4 の左右では乗数が -1 に近く、二周ごとの差の方が小さくなる。
+  for (const [c, period] of [[-0.6, 1], [-0.65, 1], [-0.85, 2], [-1, 2], [-1.2, 2], [-1.3, 4], [-1.3815, 8], [-1.7549, 3]])
+    assert.equal(orbit(square, [c, 0], 3001), period, `c = ${c}`)
+})
+
+test('orbits without an attracting cycle have no period', () => {
+  // 回転だけの軌道、カオス的な軌道、縮み方が遅すぎる軌道。
+  const angle = 2 * Math.PI * (Math.sqrt(5) - 1) / 2
+  assert.equal(orbit(square, [Math.cos(angle) / 2 - Math.cos(2 * angle) / 4, Math.sin(angle) / 2 - Math.sin(2 * angle) / 4], 3001), 0)
+  for (const c of [-1.5437, -1.9]) assert.equal(orbit(square, [c, 0], 3001), 0, `c = ${c}`)
+  assert.equal(spiral(160, 0.98, 1, 3001), 0)
+})
+
+test('short orbits are left undecided', () => {
+  for (const length of [1, 2, 5, 12, 161]) assert.equal(spiral(160, 0.5, 1, length), 0)
+})
