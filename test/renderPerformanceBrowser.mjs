@@ -1,4 +1,4 @@
-import { hasSignOfChange, judge } from './renderPerformanceAnalysis.mjs'
+import { hasSignOfChange, judge, saltShader } from './renderPerformanceAnalysis.mjs'
 
 const QUADRATIC = 'z*z+c'
 const SEED = 0x1badb002
@@ -65,6 +65,10 @@ export function assertBenchmarkFixedView(actual, expected) {
 // 集合の境界にある小さい相似形を写す画角。画素ごとに反復数が大きく違い、軌道は何度も始点の近くへ戻る。
 // 毎回 1/32 画素ずつ中心をずらし、参照軌道の計算も時間に含める。
 const BOUNDARY = { deep: true, optIn: true, viewportSize: [640, 360], movingCenter: true }
+// 参照から離れた後の反復が画素ごとに 10 倍以上違う画角。待ち時間の多い処理は、短い条件では差が出ない。
+const UNEVEN = { ...BOUNDARY, viewportSize: [377, 440], type: 'custom', maxIter: 5000 }
+const UNEVEN_TANGENT = { ...UNEVEN, expression: 'tan(z)^2 + c', shiftBits: 37,
+    fixedCenter: ['-250514458366510374118752256', '-4698008853862895217229842725'], fixedScale: 92, fixedZoom: '166153499473114484112975882535043072' }
 const FOLD_PERMALINK = {
   deep: true, optIn: true, viewportSize: [377, 440],
   fixedCenter: ['-2483089053600670858024081753640618445518', '7695794010052624730880538919912972066542'],
@@ -363,6 +367,14 @@ export const renderCases = {
   'burning-ship-period-permalink-ss2': { ...burningShipPeriodPermalink, supersampling: 2 },
   'burning-ship-period-permalink-mandelbrot': { ...burningShipPeriodPermalink, type: 'mandelbrot', expression: 'z^2+c' },
   'burning-ship-period-permalink-normal': { ...burningShipPeriodPermalink, type: 'mandelbrot', route: 'mandelbrot', expression: 'z^2+c' },
+  'uneven-tangent': UNEVEN_TANGENT,
+  'uneven-tangent-period': { ...UNEVEN_TANGENT, route: 'period' },
+  'uneven-power-period': { ...UNEVEN, route: 'period', expression: 'z^2.5 + c', shiftBits: 27,
+    fixedCenter: ['-3965775909935601341244563', '-510352892041555229165861'], fixedScale: 82, fixedZoom: '158456325028528675187087900672' },
+  'uneven-tanh-trap': { ...UNEVEN, route: 'trap', trapMode: 'distance_closest', expression: 'tanh(z*z) + c', shiftBits: 27,
+    fixedCenter: ['-3809937816000903049192595', '-3699299515545099932757431'], fixedScale: 82, fixedZoom: '158456325028528675187087900672' },
+  'uneven-tanh-tia': { ...UNEVEN, route: 'trap', trapMode: 'tia', expression: 'tanh(z*z) + c', shiftBits: 57,
+    fixedCenter: ['-4091072435480983252461172938656037', '-3972152265715343676840315827631836'], fixedScale: 112, fixedZoom: '182687704666362864775460604089535377456991567872' },
   'boundary-mandel-6': { ...BOUNDARY, route: 'mandelbrot', maxIter: 5000, shiftBits: 59,
     fixedCenter: ['26720787776915035150976345353842', '-102272283845004836435964752570457'], fixedScale: 107,
     fixedZoom: '4051614142425457683887702916894556160000000000' },
@@ -715,7 +727,7 @@ async function guardGpu(state, action) {
 }
 
 function createTimer(gpu) {
-  const state = { device: gpu?.device, pending: false, abandoned: false, onShaderError: null }
+  const state = { device: gpu?.device, pending: false, abandoned: false, onShaderError: null, shaders: null }
   const guard = (action) => {
     state.pending = true
     return guardGpu(state, action)
@@ -739,6 +751,7 @@ function createTimer(gpu) {
   const resolved = device.createBuffer({ size: byteSize, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
   const staging = device.createBuffer({ size: byteSize, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
   let count = 0
+  const codes = new WeakMap()
 
   function getMethod(target, property) {
     const value = Reflect.get(target, property, target)
@@ -750,6 +763,7 @@ function createTimer(gpu) {
       if (property === 'createShaderModule') {
         return (descriptor) => {
           const module = target.createShaderModule(descriptor)
+          codes.set(module, descriptor.code)
           // 製品の計時に影響しないよう、結果は待たずに受け取る。
           module.getCompilationInfo().then(({ messages }) => {
             const error = messages.find(({ type }) => type === 'error')
@@ -758,6 +772,13 @@ function createTimer(gpu) {
             state.onShaderError?.(error.message + (line ? ' — ' + line : ''))
           }, () => {})
           return module
+        }
+      }
+      if (property === 'createComputePipelineAsync' || property === 'createComputePipeline') {
+        return (descriptor) => {
+          const code = codes.get(descriptor.compute.module)
+          if (code) state.shaders?.set(code + '\0' + (descriptor.compute.entryPoint ?? ''), { code, descriptor })
+          return target[property](descriptor)
         }
       }
       if (property !== 'createCommandEncoder') return getMethod(target, property)
@@ -1263,6 +1284,7 @@ function outputDifference(before, after, settings) {
 
 const CHECK_PIXELS = 64
 const CHECK_MS = 5000
+const PERIOD_CHECK_FACTOR = 10
 const NUDGES = [[1, 1], [-1, -1], [1, -1], [-1, 1], [1, 0], [-1, 0], [0, 1], [0, -1]]
 
 // 画面全体を 1/1000 画素ずらす。固定小数点のまま動かし、深い倍率でも移動量を失わない。
@@ -1278,10 +1300,10 @@ function nudged(task, direction) {
  * 画素を 1 つずつ、近似や周囲の画素の再利用をしない CPU の計算と比べ、版ごとに一致した数を返す。
  * 位置を 1/1000 画素ずらすだけで CPU の答えも変わる画素には、比べるべき値がない。unstable に数えて除く。
  * differing に版の間で変わった値の名前を渡すと、変わっていない値ではなくその値で比べる。
- * outputs は { 名前: 描画結果 }。比べられる値を CPU が返さない経路（Orbit Trap の色など）では null。
+ * outputs は { 名前: 描画結果 }。比べられる値を CPU が返さない経路（画像を使う Orbit Trap の色など）では null。
  */
 async function checkWithCpu(variant, spec, settings, task, outputs, pixels, differing = null) {
-  if (!task || spec.route === 'buddha' || spec.route === 'trap' || !pixels.length) return null
+  if (!task || spec.route === 'buddha' || (spec.route === 'trap' && (!spec.deep || spec.bitmap)) || !pixels.length) return null
   const custom = settings.fractalType.includes('custom') || spec.deep
   const cpu = custom
     ? new (await import('/' + variant + '/mandelbrotCustom.mjs')).MandelbrotCustom({ shouldStop: () => false })
@@ -1308,7 +1330,7 @@ async function checkWithCpu(variant, spec, settings, task, outputs, pixels, diff
     const x = pixel % settings.width
     const y = Math.floor(pixel / settings.width)
     const answer = await cpu.process({ ...tile, xOffset: x, yOffset: y })
-    const comparable = ['orbitPeriods', 'rgba', 'values'].filter((key) => answer?.[key] && channels.every(([, map]) => map.has(key)))
+    const comparable = ['orbitPeriods', 'rgba', ...(spec.route === 'trap' ? ['otData'] : []), 'values'].filter((key) => answer?.[key] && channels.every(([, map]) => map.has(key)))
     channel ??= comparable.find((key) => differing?.[key]) ?? comparable[0]
     if (!channel) return null
     const stride = channel === 'rgba' ? 4 : 1
@@ -1316,9 +1338,15 @@ async function checkWithCpu(variant, spec, settings, task, outputs, pixels, diff
     const fractional = channel === 'values' && answer.smooth && channels.every(([, map]) => map.has('smooth'))
     const read = (get, at) => fractional
       ? [get('values')[at] + get('smooth')[at] / 255] : Array.from(get(channel).slice(at * stride, (at + 1) * stride))
-    const expected = read((key) => answer[key], 0)
+    let expected = read((key) => answer[key], 0)
+    // 反復が足りずに CPU が周期を決められない画素（0）は、反復を増やした答えと比べる。番号を付けた版を誤りとしない。
+    let reference = tile
+    if (channel === 'orbitPeriods' && !expected[0] && channels.some(([, map]) => map.get(channel)[pixel])) {
+      reference = { ...tile, maxIter: settings.maxIter * PERIOD_CHECK_FACTOR }
+      expected = Array.from((await cpu.process({ ...reference, xOffset: x, yOffset: y })).orbitPeriods)
+    }
     // 色と端数は最後の丸めだけの差を許す。整数の反復回数と周期は一致を求める。
-    const tolerance = channel === 'rgba' ? 1 : fractional ? 0.05 : 0
+    const tolerance = channel === 'rgba' ? 1 : fractional ? 0.05 : channel === 'otData' ? 1e-3 * Math.max(1, Math.abs(expected[0])) : 0
     const agrees = (actual) => actual.every((value, i) => Math.abs(value - expected[i]) <= tolerance)
     const results = channels.map(([name, map]) => {
       const actual = read((key) => map.get(key), pixel)
@@ -1329,7 +1357,7 @@ async function checkWithCpu(variant, spec, settings, task, outputs, pixels, diff
       // 内側と外側が入り混じる場所では、数回のずれなら偶然同じ答えになるため、向きを変えて確かめる。
       for (const direction of NUDGES) {
         if (!stable) break
-        const near = await cpu.process({ ...nudged(tile, direction), xOffset: x, yOffset: y })
+        const near = await cpu.process({ ...nudged(reference, direction), xOffset: x, yOffset: y })
         stable = agrees(read((key) => near[key], 0))
       }
       if (!stable) {
@@ -1393,11 +1421,15 @@ async function compareCase(name, config, timer, plan) {
   let difference = null
   let check = null
   let audit = null
+  const shaders = { before: new Map(), after: new Map() }
   const attempt = async (variant, action) => {
+    timer.state.shaders = shaders[variant]
     try {
       return await action()
     } catch (error) {
       failures[variant] = error?.message ?? String(error)
+    } finally {
+      timer.state.shaders = null
     }
   }
   const failed = () => Object.keys(failures).length > 0
@@ -1452,7 +1484,8 @@ async function compareCase(name, config, timer, plan) {
           difference = outputDifference(outputs.before, outputs.after, settings)
           // 中心をずらした往復では、残した画角と一致しないので照合しない。
           if (difference && (trial === 0 || !(spec.movingCenter || spec.coldPrecision))) {
-            check = await safeCheck('after', spec, settings, context.task, outputs, changedPixels(difference), difference.channels)
+            check = await safeCheck('after', spec, settings, context.task,
+              { before: outputs.before, after: outputs.after }, changedPixels(difference), difference.channels)
           }
         }
         if (plan.checkAll && trial === 0 && !audit && outputs.after) {
@@ -1494,10 +1527,51 @@ async function compareCase(name, config, timer, plan) {
     // GPU の計測でも、式や精度によって CPU で描く条件がある。経路が変わった場合も見分けられるようにする。
     const routes = Object.fromEntries(VARIANTS.map(variant =>
       [variant, timer.device && (renderers[variant].usesGpu ?? true) ? 'gpu' : 'cpu']))
-    return { name, settings, entries: [...entries], routes, first, samples, quality, ...(plan.checkAll ? { audit } : {}) }
+    return { name, settings, entries: [...entries], routes, first, samples, quality, ...await keepChangedShaders(shaders), ...(plan.checkAll ? { audit } : {}) }
   } finally {
     for (const renderer of Object.values(renderers)) renderer?.close()
   }
+}
+
+// 版の間で違うシェーダーだけを残し、コンパイル時間の比較に使う。同じ組を使う条件は同じ shaderKey になる。
+async function keepChangedShaders({ before, after }) {
+  const only = (own, other) => [...own.keys()].filter((key) => !other.has(key)).sort()
+  const keys = [only(before, after), only(after, before)]
+  if (!keys.every((list) => list.length)) return {}
+  const shaderKey = await digestText(keys)
+  session.shaders.set(shaderKey, { before: keys[0].map((key) => before.get(key)), after: keys[1].map((key) => after.get(key)) })
+  return { shaderKey, shaderBytes: [before, after].map((own, i) => keys[i].reduce((sum, key) => sum + own.get(key).code.length, 0)) }
+}
+
+/** OS のキャッシュに当たらない状態で、違うシェーダーのパイプラインを作る時間（ms）を版ごとに交互に測る。 */
+export async function measureCompile(shaderKey, rounds) {
+  const { shaders, gpu: { device }, warmed } = session
+  const build = async (list) => {
+    let total = 0
+    for (const { code, descriptor } of list) {
+      const salted = saltShader(code, descriptor.compute.entryPoint, crypto.getRandomValues(new Uint32Array(1))[0])
+      if (!salted) return null
+      const started = performance.now()
+      const module = device.createShaderModule({ code: salted })
+      await device.createComputePipelineAsync({ ...descriptor, compute: { ...descriptor.compute, module } })
+      total += performance.now() - started
+    }
+    return total
+  }
+  const lists = shaders.get(shaderKey)
+  // デバイスを作り直すと、前のデバイスで集めたシェーダーは残らない。
+  if (!lists) return null
+  // 最初の 1 回には、コンパイラーの起動が含まれる。
+  if (!warmed) await build(lists.before.slice(0, 1))
+  session.warmed = true
+  const samples = []
+  for (let round = 0; round < rounds; round++) {
+    const pair = {}
+    for (const variant of round % 2 ? VARIANTS.toReversed() : VARIANTS) pair[variant] = await build(lists[variant])
+    if (pair.before === null || pair.after === null) return null
+    samples.push(pair)
+  }
+  return samples
 }
 
 /**
@@ -1569,7 +1643,7 @@ let session
 
 async function openSession(config) {
   const gpu = config.backend === 'cpu' ? null : await createGpu(config.backend)
-  const opened = { config, gpu, timer: createTimer(gpu), lost: null }
+  const opened = { config, gpu, timer: createTimer(gpu), lost: null, shaders: new Map() }
   gpu?.device.lost.then(({ message }) => { opened.lost = message || 'unknown reason' })
   return opened
 }

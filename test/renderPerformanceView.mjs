@@ -72,16 +72,21 @@ export async function measureViews(page, origin, directory, links, labels, { lim
   for (const [index, { encoded, summary }] of links.entries()) {
     const versions = labels.map((label) => ({ label, samples: [], firstMs: [], messages: [] }))
     let passes = PASSES
-    for (let pass = 0; pass < passes; pass++) {
+    // OS のシェーダーキャッシュは、以前に開いた版だけに残っていることがある。各版を一度ずつ開き、そろえてから測る。
+    // この回の画像は比較に使い、時間は判定に含めない。
+    for (let pass = -1; pass < passes; pass++) {
       for (const version of pass % 2 ? versions.toReversed() : versions) {
         if (version.failure) continue
-        progress('view ' + (index + 1) + ' pass ' + (pass + 1) + '/' + passes + ' ' + version.label)
-        const result = await openView(page, origin, version.label, encoded, { limitMs, redraws: REDRAWS, image: pass === 0 })
+        progress('view ' + (index + 1) + (pass < 0 ? ' warmup ' : ' pass ' + (pass + 1) + '/' + passes + ' ') + version.label)
+        const result = await openView(page, origin, version.label, encoded, { limitMs, redraws: pass < 0 ? 1 : REDRAWS, image: pass < 0 })
         version.failure = result.failure ?? result.unfinished
         version.messages = [...new Set([...version.messages, ...result.messages])]
         if (result.width) Object.assign(version, { backend: result.backend, width: result.width, height: result.height })
-        if (result.firstMs != null) version.firstMs.push(result.firstMs)
-        for (const wallMs of result.redrawMs ?? []) version.samples.push({ wallMs, gpuMs: null })
+        if (pass < 0) version.warmupMs = result.firstMs
+        else {
+          if (result.firstMs != null) version.firstMs.push(result.firstMs)
+          for (const wallMs of result.redrawMs ?? []) version.samples.push({ wallMs, gpuMs: null })
+        }
         if (!result.png) continue
         const file = 'view' + (index + 1) + '-' + version.label + '.png'
         await writeFile(join(directory, file), result.png, 'base64')

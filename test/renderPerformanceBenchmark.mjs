@@ -3,7 +3,7 @@ import { cpus, release, tmpdir, totalmem, version } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { withChrome } from './headlessChrome.mjs'
-import { affectedModules, hasSignOfChange, judge, reachableModules, selectCases } from './renderPerformanceAnalysis.mjs'
+import { affectedModules, compileChange, hasSignOfChange, judge, reachableModules, selectCases } from './renderPerformanceAnalysis.mjs'
 import { bestConditions, compareBest, MIN_AUTO_ROUNDS, withBestLedger } from './renderPerformanceBest.mjs'
 import { renderCases } from './renderPerformanceBrowser.mjs'
 import { formatHistory, measureHistory } from './renderPerformanceHistory.mjs'
@@ -68,6 +68,7 @@ Named cases skip the scan and are always measured in full.
   --backend NAME           native (default), cpu, swift, or all
   --cases NAME,NAME        cases to measure in full; patterns such as 'burning-ship-*' are scanned first
   --budget SECONDS         time to confirm possible differences after the scan (default: 60);
+                           comparing the first compilation of changed shaders may take half as long;
                            repeating them on a fresh page may take half as long again;
                            with --permalink, the limit of one render
   --rounds N, --warmup N   fixed number of pairs for every selected case, without a scan
@@ -164,6 +165,28 @@ function withBenchmarkPage(origin, config, signal, use) {
   })
 }
 
+// 初めて使うシェーダーのコンパイルは、暖機後の時間に現れない。コードが増えたシェーダーから順に調べ、差があるものだけを測り直す。
+async function compareCompile(call, results, seconds, status) {
+  const groups = new Map()
+  for (const { name, shaderKey, shaderBytes } of results) {
+    if (!shaderKey) continue
+    if (!groups.has(shaderKey)) groups.set(shaderKey, { cases: [], bytes: shaderBytes, samples: [] })
+    groups.get(shaderKey).cases.push(name)
+  }
+  const deadline = performance.now() + seconds * 1000
+  const growth = ({ bytes: [before, after] }) => after - before
+  const ordered = [...groups].sort(([, a], [, b]) => growth(b) - growth(a))
+  const measured = []
+  for (const [key, group] of ordered) {
+    if (performance.now() >= deadline) break
+    status('compile ' + group.cases[0])
+    const samples = await call('measureCompile', key, 1)
+    if (samples && compileChange(samples).notable) samples.push(...await call('measureCompile', key, 2))
+    if (samples) measured.push({ ...group, samples, ...compileChange(samples) })
+  }
+  return { shaders: groups.size, measured }
+}
+
 const status = (text) => process.stderr.isTTY && process.stderr.write('\r\x1b[2K' + text)
 
 const summarized = (result) => ({ ...result, ...(result.samples ? judge(result.samples) : {}) })
@@ -191,10 +214,14 @@ async function measureCases({ call, reload }, cases, options, affected, interrup
     return result
   }
   let postponed = []
+  let compile = null
+  // ページを開き直すとシェーダーの記録が消えるため、その前に測る。
+  const measureShaders = async () => { compile = await compareCompile(call, [...results.values()], options.budget / 2, status) }
   try {
     if (options.rounds !== 'auto') {
       const plan = { warmup: options.warmup, minRounds: options.rounds, maxRounds: options.rounds, budgetMs: 0 }
       for (const name of cases) await run(name, 'fixed', plan)
+      await measureShaders()
     } else {
       const plan = { ...CONFIRM_PLAN, warmup: options.warmup }
       const named = new Set(options.named)
@@ -211,10 +238,12 @@ async function measureCases({ call, reload }, cases, options, affected, interrup
       // JIT の状態など、1 つのページを通して続く偏りは往復を増やしても消えない。差がある条件は別のページでも確かめる。
       const decided = [...results.values()].filter(({ stage, failures, verdict }) =>
         stage === 'confirm' && !failures && (verdict === 'slower' || verdict === 'faster')).map(({ name }) => name)
+      await measureShaders()
       if (decided.length) await reload()
+      const repeatDeadline = Math.max(deadline, performance.now()) + options.budget * 500
       for (const name of decided) {
         // 確認で上限に達しても、差が大きい順に半分の時間までは確かめる。
-        if (performance.now() >= deadline + options.budget * 500 && !named.has(name)) break
+        if (performance.now() >= repeatDeadline && !named.has(name)) break
         await run(name, 'repeat', { ...plan, maxRounds: plan.minRounds })
       }
     }
@@ -226,7 +255,7 @@ async function measureCases({ call, reload }, cases, options, affected, interrup
     status('')
   }
   return {
-    results: cases.flatMap((name) => results.get(name) ?? []), postponed,
+    results: cases.flatMap((name) => results.get(name) ?? []), postponed, compile,
     incomplete: failure.message ?? null, elapsedMs: performance.now() - started,
   }
 }

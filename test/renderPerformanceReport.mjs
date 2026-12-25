@@ -54,7 +54,7 @@ export function describeCheck({ error, checked, unstable, matches }) {
   if (error) return 'CPU check failed: ' + error.split('\n')[0]
   const skipped = unstable ? unstable + ' pixels change with a 1/1000 pixel shift' : ''
   if (!checked) return 'CPU check impossible: all ' + skipped
-  return 'CPU agrees with ' + Object.entries(matches).map(([name, count]) => name + ' ' + count + '/' + checked).join(', ') +
+  return (matches.after < matches.before ? 'AFTER IS LESS ACCURATE: ' : '') + 'CPU agrees with ' + Object.entries(matches).map(([name, count]) => name + ' ' + count + '/' + checked).join(', ') +
     (skipped && ' (' + skipped + ', not counted)')
 }
 
@@ -83,13 +83,19 @@ function formatFailure({ name, failures, alone }, width) {
   return '  ' + name.padEnd(width) + ' ' + parts.join(' | ')
 }
 
+// 最初の 1 回だけの待ち時間。OS のキャッシュがない状態で、版の間で違うシェーダーだけを比べる。
+function formatCompile({ cases, beforeMs, afterMs, changePercent }, width) {
+  return '  ' + cases[0].padEnd(width) + ' ' + number(beforeMs) + ' → ' + number(afterMs) + ' ms ' + signed(changePercent) +
+    (cases.length > 1 ? ' | same shaders in ' + (cases.length - 1) + ' more cases' : '')
+}
+
 function describe(revision) {
   return revision.head.slice(0, 12) + (revision.kind === 'snapshot' ? ' (snapshot)' :
     revision.kind === 'working-tree' ? ' + working tree' : '')
 }
 
 function formatMeasurement(measurement, { options }) {
-  const { backend, chrome, adapter, results, postponed, incomplete, elapsedMs } = measurement
+  const { backend, chrome, adapter, results, postponed, compile, incomplete, elapsedMs } = measurement
   const rows = results.filter((row) => !row.unaffected && !row.failures)
   const failures = results.filter((row) => row.failures)
   const changed = rows.filter(({ quality }) => quality.status !== 'match')
@@ -131,6 +137,13 @@ function formatMeasurement(measurement, { options }) {
   section('FASTER', listed('faster').sort((a, b) => change(b) - change(a)), formatTiming)
   section('NOT CONFIRMED (possible difference; ' + (postponed.length ? '--budget ' + options.budget + ' ran out' : 'fewer than ' + DECISIVE_PAIRS + ' pairs or not repeated') + ')', possible, formatTiming)
   section('UNCLEAR (timing varies too much)', unclear, formatTiming)
+  if (compile?.shaders) {
+    const { shaders, measured } = compile
+    const shown = options.verbose || options.named?.length ? measured : measured.filter(({ notable }) => notable)
+    section('FIRST COMPILATION, uncached (' + measured.filter(({ notable }) => notable).length + ' notable of ' + measured.length + ' measured, ' +
+      shaders + ' changed shader sets)', shown.toSorted((a, b) => (b.afterMs - b.beforeMs) - (a.afterMs - a.beforeMs)), formatCompile)
+    if (!shown.length) lines.push('', 'First compilation: no notable change in ' + measured.length + ' of ' + shaders + ' changed shader sets')
+  }
   if (options.verbose || options.cases) section('SAME', same, formatTiming)
   if (options.verbose || options.named?.length) {
     section('NO SIGN OF CHANGE', quiet.filter(({ name }) => options.verbose || options.named.includes(name)), formatTiming)

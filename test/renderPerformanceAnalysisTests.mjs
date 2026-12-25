@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  affectedModules, hasSignOfChange, judge, moduleGraph, reachableModules, selectCases, summarize,
+  affectedModules, compileChange, hasSignOfChange, judge, moduleGraph, reachableModules, saltShader, selectCases, summarize,
 } from './renderPerformanceAnalysis.mjs'
 import { formatReport } from './renderPerformanceReport.mjs'
 
@@ -69,6 +69,26 @@ test('変更の影響は、静的・動的 import と Worker を逆にたどっ�
   assert.ok(affectedModules([before, graph], ['c.mjs']).has('other.mjs'))
 })
 
+test('コンパイルの比較用に、指定した入口だけへ実行しない分岐を加える', () => {
+  const code = `fn main_helper(a: vec2u) -> u32 { return a.x; }
+@compute @workgroup_size(8, 8) fn first(@builtin(global_invocation_id) id: vec3u,) { out[id.x] = 1; }
+@compute @workgroup_size(1) fn second() { out[0] = 2; }`
+  const first = saltShader(code, 'first', 4)
+  assert.match(first, /fn first\(@builtin\(global_invocation_id\) id: vec3u, @builtin\(num_workgroups\) benchmark_groups: vec3u\) \{if \(benchmark_groups\.x == 2147483650u\) \{ return; \} out/)
+  assert.match(first, /fn second\(\) \{ out/)
+  assert.match(saltShader(code, 'second', 4), /fn second\(@builtin\(num_workgroups\) benchmark_groups: vec3u\) \{if/)
+  assert.notEqual(saltShader(code, undefined, 4), saltShader(code, undefined, 6))
+  assert.equal(saltShader('fn main() {}', 'main', 1), null)
+})
+
+test('コンパイル時間は、割合と実時間の両方が大きい差だけを報告の対象にする', () => {
+  const change = (before, after) => compileChange([{ before, after }]).notable
+  assert.equal(change(367, 1782), true)
+  assert.equal(change(1782, 367), true)
+  assert.equal(change(400, 460), false)
+  assert.equal(change(10, 30), false)
+})
+
 test('条件名と型を選び、該当しない指定は誤りにする', () => {
   const names = ['deep-a', 'deep-b', 'julia']
   assert.deepEqual(selectCases(names, ['julia', 'deep-*', 'deep-a']), ['julia', 'deep-a', 'deep-b'])
@@ -87,6 +107,10 @@ test('報告は判断に必要な条件だけを示し、差がない条件は�
     options: { budget: 60 }, changedModules: ['worker.js', 'index.js'], unmeasuredModules: ['index.js'],
     results: [{
       backend: 'native', chrome: 'Chrome/1', adapter: null, elapsedMs: 1000, postponed: ['later'], incomplete: null,
+      compile: { shaders: 3, measured: [
+        { cases: ['slow-case', 'quiet-case'], beforeMs: 367, afterMs: 1782, changePercent: 386, notable: true },
+        { cases: ['later'], beforeMs: 100, afterMs: 101, changePercent: 1, notable: false },
+      ] },
       results: [
         row('slow-case', pairs(9, 1.5)), row('quiet-case', pairs(9, 1)), row('scanned-case', pairs(2, 1), { stage: 'scan' }),
         row('noisy-case', pairs(9, 1, { noise: 0.2 }), { stage: 'confirm' }), row('later', pairs(3, 1.4), { stage: 'scan' }),
@@ -107,5 +131,6 @@ test('報告は判断に必要な条件だけを示し、差がない条件は�
   assert.match(text, /broken-case .*after: WGSL: broken \| before renders in 5\.00 ms$/m)
   assert.match(text, /NOT CONFIRMED .*\n {2}later .*\(scan only\)/)
   assert.match(text, /Not measured by these cases: index\.js/)
+  assert.match(text, /FIRST COMPILATION, uncached \(1 notable of 2 measured, 3 changed shader sets\)\n {2}slow-case .* 1782\.0 ms \+386% \| same shaders in 1 more cases\n/)
   assert.doesNotMatch(text, /quiet-case|scanned-case|noisy-case|skipped-case|stack/)
 })

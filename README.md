@@ -484,17 +484,27 @@ in noisy cases. Name such cases explicitly to measure them longer.
 64 of the changed pixels are calculated directly on the CPU. Use
 `--check-cpu` to check sampled pixels of every measured case even when the output
 did not change. Pixels whose CPU result changes when the view moves by 1/1000 pixel
-have no meaningful value to compare; they are counted separately. A mismatch is a
+have no meaningful value to compare; they are counted separately. For Orbit Period,
+a pixel that the CPU cannot settle within the iteration limit is calculated again
+with ten times as many iterations. `AFTER IS LESS ACCURATE` marks changes where
+the new revision matches fewer pixels than the old one. A mismatch is a
 lead, not proof of a GPU error: the CPU uses double precision at shallow zoom.
 A case that only one revision can render, including one with a WGSL error, is
 reported without stopping the others. `Not measured by these cases` lists changed
-modules that no case loads, such as the UI. The full result, including every
+modules that no case loads, such as the UI.
+`FIRST COMPILATION` compares the pipeline creation time of the shaders that differ,
+with the shader cache of the OS bypassed. Users wait for it once per formula, and the
+render times above do not include it. Shaders whose code grew the most are measured
+first, for up to half of `--budget`. Changes of at least 25% and 30 ms are listed.
+The full result, including every
 sample, is written to the Git-ignored `local/render-performance-last.json`.
 
 ```sh
 # Named cases skip the scan; patterns are scanned first.
 node test/renderPerformanceBenchmark.mjs --cases burning-ship-period-195,mandelbrot
 node test/renderPerformanceBenchmark.mjs --cases 'boundary-*,deep-trap-*' --verbose
+# Views at 5,000 iterations where the iteration count varies widely between pixels.
+node test/renderPerformanceBenchmark.mjs --cases 'uneven-*' --check-cpu
 # CPU renderer. Also use it after changing the CPU loops or the workers.
 node test/renderPerformanceBenchmark.mjs --backend cpu
 ```
@@ -516,7 +526,8 @@ node test/renderPerformanceBenchmark.mjs --permalink 'http://localhost:3030/?par
 node test/renderPerformanceBenchmark.mjs --permalink 'http://localhost:3030/?params=...' --history HEAD~10
 ```
 
-It reports the first render, redraws, renders that do not finish within `--budget`
+Each revision is opened once before timing, so that a shader cache left by earlier
+use does not favor one of them. It reports the first render, redraws, renders that do not finish within `--budget`
 seconds, images of a single color, console errors and different pixels. The
 images are saved in the Git-ignored `local/render-performance-view/`, which each
 run replaces. Set the window size with `--viewport 1174x936`.
@@ -728,25 +739,17 @@ The worker tests accept `BUDDHA_REFERENCE_WORKER=/path/to/old-worker.mjs` to
 compare seeded orbit hits, colors and immediate RGB density with an earlier implementation.
 For seeded single-worker CPU timing use `node test/renderPerformanceBenchmark.mjs --backend cpu --cases buddhabrot,anti-buddhabrot,history-buddhabrot --rounds 3 --warmup 2`.
 The shared benchmark compares isolated revisions with an explicit sample seed and
-includes Worker completion; the separate old single-worker timing script is no longer needed.
+includes Worker completion.
 For seeded WebGPU parity across the formula presets, run
 `python3 test/buildBuddhabrotGpuParityReference.py` and open
 `test/test.html?suite=buddhabrot-gpu-functions`. The reference uses the renderer
 from before finite previews, with the same projection and palette semantics.
-The old GPU prototype profiler was used for the historical experiments under
-`docs/benchmarks`; use the current-renderer benchmarks for new measurements.
-Open `test/test.html?suite=buddhabrot-performance` for fixed-seed GPU timing
-(seven measured runs after two warmups). It uses GPU timestamps when supported,
-and reports end-to-end sampling/readback time separately. The default runs only timing; add `&case=regressions` for Continuous Stop and fixed-view/palette parity, `&case=offset-stress` for the large sample-counter stress case, or `&case=all` for the original combined run. An optional
-`&reference=./reference.mjs` compares a local earlier module and verifies exact
-density parity; its relative imports must resolve from the reference location.
-Use `&compareDensity=false` only when comparing with a version whose intended
-orbit/density semantics differ, such as the version before full-orbit replay.
-Benchmark size can be set with `width`, `height`, `samples`, `maxIter`, `palette`,
-and `rounds`; `cases` selects comma-separated case names. Results include the
-number of density-buffer mappings, with an assertion against repeated full-image
-readbacks in finite renders. For example, use
-`?suite=buddhabrot-performance&width=1920&height=1080&samples=100000&maxIter=10000&palette=Preset-05&cases=Anti%20Mandelbrot`.
+Open `test/test.html?suite=buddhabrot-gpu-regressions` to check that finite renders
+do not repeat full-image readbacks, that Continuous Stop keeps every contribution,
+and that Fixed Samples keeps the orbits and palette at other zooms. Add
+`&case=offset-stress` for the large sample-counter stress case, or `&case=all` for both.
+For seeded WebGPU timing and density comparison between revisions, use the
+`buddhabrot`, `anti-buddhabrot`, `julia-buddhabrot` and `history-*` cases of the shared benchmark.
 Immediate CPU sampling yields at sample checkpoints when its 8 ms time slice
 expires; delayed rendering still advances each active trajectory once per Delay.
 

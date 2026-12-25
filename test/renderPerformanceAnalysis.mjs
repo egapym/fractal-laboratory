@@ -111,3 +111,33 @@ export function selectCases(all, patterns) {
   }
   return [...selected]
 }
+
+/**
+ * 実行しない分岐を入口に加え、OS のシェーダーキャッシュに当たらないようにする。
+ * 条件には実行時まで決まらない値を使い、最適化で消えないようにする。加えられない形なら null を返す。
+ */
+export function saltShader(code, entryPoint, salt) {
+  const attribute = code.search(/@compute\b/)
+  const entry = attribute < 0 || /\bnum_workgroups\b/.test(code) ? null
+    : new RegExp('\\bfn\\s+' + (entryPoint || '\\w+') + '\\s*\\(').exec(code.slice(attribute))
+  if (!entry) return null
+  const start = attribute + entry.index + entry[0].length
+  let end = start
+  for (let depth = 1; end < code.length; end++) {
+    if (code[end] === '(') depth++
+    else if (code[end] === ')' && --depth === 0) break
+  }
+  const body = code.indexOf('{', end) + 1
+  if (!body) return null
+  const parameters = code.slice(start, end).trim().replace(/,$/, '')
+  // ワークグループの数は 65,535 までなので、この分岐には入らない。
+  return code.slice(0, start) + (parameters && parameters + ', ') + '@builtin(num_workgroups) benchmark_groups: vec3u' + code.slice(end, body) +
+    'if (benchmark_groups.x == ' + (0x80000000 + (salt >>> 1)) + 'u) { return; }' + code.slice(body)
+}
+
+// コンパイルは一度だけの待ち時間なので、割合と実時間の両方が大きい差だけを報告する。
+export function compileChange(samples) {
+  const [beforeMs, afterMs] = ['before', 'after'].map((key) => median(samples.map((pair) => pair[key])))
+  const changePercent = (median(samples.map(({ before, after }) => after / before)) - 1) * 100
+  return { beforeMs, afterMs, changePercent, notable: Math.abs(changePercent) >= 25 && Math.abs(afterMs - beforeMs) >= 30 }
+}
