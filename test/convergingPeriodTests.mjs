@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { convergingPeriod } from '../convergingPeriod.mjs'
+import { findsConverging } from '../orbitPeriod.mjs'
 
 function orbit(step, c, length) {
   const real = new Float64Array(length), imag = new Float64Array(length)
@@ -60,4 +61,14 @@ test('orbits without an attracting cycle have no period', () => {
 
 test('short orbits are left undecided', () => {
   for (const length of [1, 2, 5, 12, 161]) assert.equal(spiral(160, 0.5, 1, length), 0)
+})
+
+test('converging orbits are examined for every autonomous formula, including convergence formulas', () => {
+  const newton = 'converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)'
+  const examines = (iterationFunction, requiredPrecision, fractalType = 'custom') => findsConverging({ iterationFunction, requiredPrecision, fractalType })
+  assert.deepEqual([12, 21, 48, 49].map((bits) => examines(newton, bits)), [true, true, true, false])
+  assert.deepEqual([12, 21, 48, 49].map((bits) => examines('z^3 + c', bits)), [false, true, true, false])
+  assert.equal(examines('converge(z+c, z-0.1*zDelay(1), z^3-1, 1e-5)', 30), false)
+  // 標準の描画に残ったカスタム式は、判定に影響しない。
+  assert.deepEqual([12, 21].map((bits) => examines(newton, bits, 'mandelbrot')), [false, true])
 })

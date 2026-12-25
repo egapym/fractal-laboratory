@@ -352,6 +352,27 @@ try {
     assert(actual.repaired === 0 && known > 1000 && lost <= 0.01 * known, `settling period: ${actual.repaired} samples on CPU, ${lost}/${known} lost, ${added} added`)
     return { name: 'settling period', known, lost, added }
   })
+  // 収束式の周期も GPU だけで決める。根へゆっくり近づく軌道は、差が縮む途中でも周期 1 とみなさない。
+  await check('convergence period', async () => {
+    const [w, h] = [95, 110], row = { name: 'convergence period' }
+    const newton = 'converge(z, (2/3)*z + (c - (2/3)*(c-1)*z)/(3*z^2+(c-1)), z^3+(c-1)*z-c, 1e-5)'
+    const damped = 'converge(z+c, z-0.02*(z^3-1)/(3*z^2), z^3-1, 1e-5)'
+    for (const [name, formula, center, zoom] of [
+      ['copy', newton, [0.36, 0], 190], ['shallow copy', newton, [0.36, 0], 40], ['damped', damped, [0.3, 0.2], 50],
+    ]) for (const supersampling of [0, 2]) {
+      const corner = (sign) => center.map((value, i) => fromNumber(value + (sign * 2 * (i ? h / w : 1)) / zoom, 88))
+      const task = { ...frame(find('ship-15'), { maxIter: 1000, supersampling, periodRotation: 0, showPeriodLabels: true }), w, h, frameWidth: w, frameHeight: h,
+        iterationFunction: formula, requiredPrecision: Math.floor(Math.log2(754 * zoom)) + 5, frameTopLeft: corner(-1), frameBottomRight: corner(1) }
+      const actual = await renderRebasedPeriod(device, task, stopped), label = `convergence period: ${name} SS ${supersampling}`
+      const direct = renderOrbitPeriod(task, { shouldStop: stopped }, compileIterationFunction(formula), 1e20)
+      const known = direct.orbitPeriods.filter((value) => value > 0).length
+      const changed = direct.orbitPeriods.filter((value, i) => value !== actual?.orbitPeriods[i]).length
+      assert(name === 'damped' ? known === 0 : known > (name === 'copy' ? 500 : 20), `${label}: ${known} periodic pixels on CPU`)
+      assert(actual?.repaired === 0 && changed <= 0.01 * known, `${label}: ${actual?.repaired} samples on CPU, ${changed}/${known} changed`)
+      row[`${name} ss${supersampling}`] = [known, changed]
+    }
+    return row
+  })
   // 落ち着く前に拾った 41 や 37 の間隔を、周期 3 の倍数での一致だけで確定しない。
   await check('early candidate', async () => {
     const [w, h] = [94, 110]

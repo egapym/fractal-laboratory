@@ -363,6 +363,11 @@ export const renderCases = {
     fixedCenter: ['-464361689726745555952068', '-810506848976306112800232'],
     fixedZoom: '1012712020406370159830195552960', fixedScale: 80,
   },
+  // 収束式の中に現れる小さい Mandelbrot 集合。縮みの遅い周期が多く、根へ収束する画素と隣り合う。
+  'newton-copy-period': {
+    type: 'custom', route: 'period', optIn: true, preset: 'Newton · Mandelbrot Copy', viewportSize: [754, 880],
+    fixedCenter: ['103762935414616224', '0'], fixedZoom: '54763771468825231360', fixedScale: 58,
+  },
   'burning-ship-period-permalink-plain': { ...burningShipPeriodPermalink, labels: false },
   'burning-ship-period-permalink-ss2': { ...burningShipPeriodPermalink, supersampling: 2 },
   'burning-ship-period-permalink-mandelbrot': { ...burningShipPeriodPermalink, type: 'mandelbrot', expression: 'z^2+c' },

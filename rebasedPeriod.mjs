@@ -26,7 +26,7 @@ const NEAR = 2 ** -13
 // f32 の座標だけで進めた点どうしの距離に残る誤差。
 const POINT_NOISE = 2 ** -20
 
-export const convergingShader = (paired) => convergingPeriodShader(UNKNOWN_PERIOD, TOLERANCE, LOOSE, REPEATS, paired)
+export const convergingShader = (paired, residual) => convergingPeriodShader(UNKNOWN_PERIOD, TOLERANCE, LOOSE, REPEATS, paired, residual)
 
 // 深い倍率で、軌道が始点の近くへ戻るたびにずれを比べる。手順は homePeriod.mjs と同じ。
 export const homePeriodShader = (reach) => `

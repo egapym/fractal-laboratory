@@ -565,7 +565,7 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   const held = parameterOnly(program)
   // 残差は参照の値に差分を足して求め、許容値の近くでも画素間の桁を保つ。
   const settled = (value) => (converge ? `
-      {let rest=${value};
+      {let rest=${value};${converging ? '\n      approach(length(rest),n);' : ''}
       if(dot(rest,rest)<=${(converge.tolerance ** 2).toExponential()}){hit=${period ? 'vec4f(2.0,1.0,0.0,0.0)' : 'vec4f(f32(n+4u),point,-2.0)'};running=false;break;}}` : '')
   // 単精度で続けられない点を、画素の間隔が残る範囲で組の精度に移す。
   const rescue = direct ? `{
@@ -623,7 +623,7 @@ ${rich ? richExtended : tia ? wideExponential : ''}
 ${extendedDelta(program)}
 ${direct && rim ? rimShader : ''}
 ${tia ? extendedAdvance(program) : ''}
-${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : converging ? convergingShader(retests) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
+${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : converging ? convergingShader(retests, converge ? converge.tolerance : null) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
 ${cubic ? cubicShader : ''}
 ${series ? seriesShader(trap.mode) : ''}
 ${period || tia || direct ? `fn lowDigits(m:u32)->vec2f{

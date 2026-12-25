@@ -174,7 +174,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   const range = period ? homeRange(task) : 0
   const homing = range > 0 && (!!orbit.period || returnsHome(orbit, range))
   // 拡大した画角では、収束の途中の軌道からも周期を求める。周期の長さは問わない。
-  const converging = period > 0 && !homing && !deep.program.converge && findsConverging(task)
+  const converging = period > 0 && !homing && findsConverging(task)
   // 参照が長い周期に収束する画角では、画面の大半が同じ周期になる。CPU へ回さずに済むよう、その周期まで GPU で調べる。
   if (period && !homing && !converging && reached === 2) {
     const longest = Math.min(MAX_TAIL_PERIOD, Math.floor((task.maxIter + 1) / REPEATS))

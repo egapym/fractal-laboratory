@@ -30,6 +30,8 @@ const FLOOR = 2 ** -42
 const BLUR = 1e-9
 // 実測した丸めの大きさに見込む余裕。
 const MARGIN = 8
+// 収束式の残差が、残りの反復で減り得る量の見積もり。一区間で縮む割合の上限から、直前の減り方の 0.9/(1-0.9) 倍を越えない。
+const RESIDUAL_REACH = 9
 
 const firstMark = (limit) => Math.max(1, Math.min(FIRST_MARK, Math.floor(limit / 12)))
 
@@ -106,7 +108,8 @@ export function convergingPeriod(real, imag, length) {
 // 再基準化カーネルで使う WGSL。follow は各反復の点を受け取り、周期が決まったときだけ周期に 1 を足して返す。
 // high と low の和が座標で、low が小さいほど桁が残る。plain は単精度だけで進めた点。
 // paired は、組の精度で軌道を進める関数を使えるカーネルかどうか。
-export const convergingPeriodShader = (unknown, tolerance, loose, repeats, paired) => `
+// residual は収束式の許容値。根へ向かう途中の軌道も差が縮むので、残差が許容値まで下がらない軌道だけを周期とする。
+export const convergingPeriodShader = (unknown, tolerance, loose, repeats, paired, residual = null) => `
 const TAIL=0u;
 const IDLE=0xffffffffu;
 var<private> mark:vec4f;
@@ -129,7 +132,17 @@ var<private> turn:u32;
 var<private> eventAt:u32;
 var<private> noise:f32;
 var<private> blurred:bool;
-fn periodStart(z:vec2f,n:u32){
+${residual === null ? '' : `// 候補を調べる区間の、前半と後半での最小の残差。どちらも一周以上を含むので、すべての位相を見ている。
+var<private> nearest:vec2f;
+fn approach(size:f32,n:u32){
+  if(eventAt==IDLE){return;}
+  if(n==base){nearest=vec2f(1e30);}
+  if(n-base<${LAPS / 2}u*span){nearest.x=min(nearest.x,size);}else{nearest.y=min(nearest.y,size);}
+}
+fn staysOff()->bool{
+  return nearest.y-${RESIDUAL_REACH}.0*max(nearest.x-nearest.y,0.0)>${(2 * residual).toExponential()};
+}
+`}fn periodStart(z:vec2f,n:u32){
   markAt=0u;
   nextMark=clamp(u32(params[12])/12u,1u,${FIRST_MARK}u);
   closest=1e9;
@@ -231,7 +244,12 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   if(n==eventAt){
     noise=max(noise,roundoff(low,plain));
     if(measured(here)){
-      let found=judge();
+      ${residual === null ? 'let found=judge();' : `var found=judge();
+      if(found!=0u && !staysOff()){
+        // 根へ収束する可能性が残る軌道は、周期とせずに反復を続ける。
+        blurred=true;
+        found=0u;
+      }`}
       ${paired ? `if(found==${unknown}u){
         // 参照との差分に桁が足りない点は、組の精度の絶対座標で続きを進めて確かめる。
         doubted=vec4f(high.x,low.x,high.y,low.y);

@@ -1,6 +1,6 @@
 import { coordinateMask } from './sharedCalculations.mjs'
 import { fromNumber, toNumber } from './fxp.mjs'
-import { isAutonomousIteration, isConvergenceIteration } from './customFunctionParser.mjs'
+import { isAutonomousIteration, isAutonomousStep, isConvergenceIteration } from './customFunctionParser.mjs'
 import { convergingPeriod } from './convergingPeriod.mjs'
 import { homePeriod, homeReach, returnsHome } from './homePeriod.mjs'
 import { orbitPeriodRgb } from './palette.js'
@@ -80,9 +80,13 @@ export function homeRange(task) {
 }
 
 // 許容差まで縮む前の軌道からも周期を求める画角かどうか。同じ写像を繰り返す式だけに使える。
+// 収束式も、初回の式を通した後は同じ写像を繰り返す。
+// 浅い倍率の収束式には、残りの反復での縮みを微分から見積もる判定がないので、倍率の下限を設けない。
 export function findsConverging({ requiredPrecision, fractalType, iterationFunction }) {
-  return requiredPrecision > CONVERGING_PERIOD_BITS && requiredPrecision <= ABSOLUTE_PERIOD_BITS &&
-    (fractalType === 'mandelbrot' || fractalType === 'julia' || !iterationFunction || isAutonomousIteration(iterationFunction))
+  // 標準の Mandelbrot と Julia では、直前に使ったカスタム式が残っていても見ない。
+  const formula = fractalType === 'mandelbrot' || fractalType === 'julia' ? null : iterationFunction
+  return requiredPrecision > (isConvergenceIteration(formula) ? 0 : CONVERGING_PERIOD_BITS) && requiredPrecision <= ABSOLUTE_PERIOD_BITS &&
+    (!formula || isAutonomousStep(formula))
 }
 
 // 比較の閾値から十分離れている場合に限り、座標差を含んでも同じ周期になる。
