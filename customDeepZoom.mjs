@@ -19,9 +19,9 @@ const MAX_LONG_ITERATIONS = 2 ** 24 - 256
 // 閉じない参照を GPU へ送れる長さ。
 export const MAX_REFERENCE_LENGTH = 2 ** 20
 const lightOperations = new Set(['const', '+', '-', '*', 'abs'])
+export const isLight = ({ ops, converge }) => !converge && ops.every(({ kind }) => lightOperations.has(kind))
 export function iterationLimit(formula, program) {
-  return program?.ops && !program.converge && canRebase(program, formula) && isAutonomousIteration(formula) &&
-    program.ops.every(({ kind }) => lightOperations.has(kind)) ? MAX_LONG_ITERATIONS : MAX_ITERATIONS
+  return program?.ops && isLight(program) && canRebase(program, formula) && isAutonomousIteration(formula) ? MAX_LONG_ITERATIONS : MAX_ITERATIONS
 }
 
 export function needsCustomDeepZoom(task, gpu = false) {

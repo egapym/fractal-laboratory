@@ -487,7 +487,8 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, exact = false, slots = 0, prefix = 0, leap = false }) {
+// absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -558,7 +559,7 @@ ${extendedHelpers}
 ${rich ? richExtended : tia ? wideExponential : ''}
 ${extendedDelta(program)}
 ${tia ? extendedAdvance(program) : ''}
-${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
+${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
 ${cubic ? cubicShader : ''}
 ${series ? seriesShader(trap.mode) : ''}
 ${period || tia || direct ? `fn lowDigits(m:u32)->vec2f{
@@ -627,6 +628,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
   ${trap ? 'trapStart();' : period ? `periodStart(${leap ? 'orbit[m].xy+d*power(-e)' : 'first'},n);` : ''}
   ${converge && (trap || period) ? `// 初回の式を通した点も、軌道の最初の点として数える。
   {let point=orbit[m].xy+d*power(-e);${trap ? 'visit(point,parameter,n);' : 'let begun=follow(point,orbit[m].xy,lowDigits(m)+d*power(-e),false,parameter,n,limit);'}}` : ''}
+  ${absolute ? 'apart=true;\n  z=separate(m,d,e);' : ''}
   loop{
     if(apart){${converge ? '\n      let point=z;' : ''}${settled(direct ? 'pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz' : 'advanceResidual(z,parameter)')}
       ${tia ? 'before=z;' : ''}
@@ -651,7 +653,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       ${converge ? '' : `${far('z')}
       if(q>bailout){return vec4f(f32(n+3u),z,q);}`}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
       if(n>=limit){break;}
-      ${locked ? 'continue;' : ''}
+      ${locked || absolute ? 'continue;' : ''}
       d=z-orbit[${home}].xy${direct ? `+(zLow-lowDigits(${home}u))` : ''};
       if(max(abs(d.x),abs(d.y))<0.015625){
         apart=false;

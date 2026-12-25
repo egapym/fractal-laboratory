@@ -10,11 +10,16 @@ export const UNKNOWN_PERIOD = 0xffffff
 export const MAX_TAIL_PERIOD = 512
 
 const TOLERANCE = Math.sqrt(TOLERANCE_SQUARED)
+const LOOSE = Math.sqrt(LONG_CANDIDATE_TOLERANCE_SQUARED)
 // 長周期の末尾で差分の丸めが累積するため、判定閾値の前後 5% を再計算に回す。
 const LONG_PERIOD_MARGIN = TOLERANCE * 0.05
+// 組の精度の絶対座標だけで進めた四則演算の軌道では、この誤差が一桁以上小さい（実測で最大 1.2e-11）。
+const PRECISE_PERIOD_MARGIN = TOLERANCE * 0.005
 // さらに長い周期では、一周の間に積み重なる f32 の丸めが許容差を越え、収束した軌道も一致しなくなる。
 // 誤差の見積もりを周期に比例させ、倍精度で確かめ直す。短い周期にも広げると再計算が増え、GPU で描けない画角が出る。
 const ROUNDING_PERIOD = 253
+// 末尾の手前から残す点の数。
+const OLD_POINTS = 32
 // f32 の軌道でも十分な桁が残る距離で、周期の候補を見つける。
 const NEAR = 2 ** -13
 // f32 の座標だけで進めた点どうしの距離に残る誤差。
@@ -121,8 +126,13 @@ fn returned(d:vec2f,e:i32,n:u32)->u32{
 
 // 浅い倍率では、limit までの周期を末尾の点から求める。返り値は 0 が脱出、1 が周期なし、p+1 が周期 p。
 // settles を外すと、縮小写像としての外挿をせず、最大反復まで進めて末尾の点だけで決める。
+// precise は、組の精度の絶対座標だけで軌道を進める場合。
+// 参照が長い周期に収束する画角（limit が 65 以上）では、その周期へ近づく途中の画素が多い。長い周期の候補を一組の点だけで選ぶと、
+// その大半が CPU へ回るので、残した点をすべて比べる。
 // slope は任意の点で差分を求める関数。参照の点に限って中間値を表から読む delta は使えない。
-export const periodShader = (limit, { held = false, settles = true, slope = 'delta' } = {}) => `
+export const periodShader = (limit, { held = false, settles = true, precise = false, slope = 'delta' } = {}) => {
+  const long = limit > SHORT_ORBIT_PERIOD
+  return `
 const PERIODS=${limit}u;
 const TAIL=${REPEATS * limit}u;
 // 参照の座標、参照の下位の桁と差分の和。二つの和は f64 に近い桁を持つ。
@@ -132,7 +142,15 @@ var<private> anchor:vec2f;
 var<private> anchorAt:u32;
 var<private> nextTest:u32;
 var<private> testWait:u32;
-// 長い周期の候補を拾うための印。残りの反復の 1/3 ごとに選び直す。
+// 残した点どうしで調べる間隔の上限。
+const SPAN=${long ? 2 : 1}u*TAIL;
+${long ? `// 末尾の手前の点を間引いて残す。末尾の長さから二倍までの間隔を、離れた位置どうしで比べる。
+const OLD=${OLD_POINTS}u;
+var<private> old:array<vec4f,${OLD_POINTS}>;
+var<private> oldAt:array<u32,${OLD_POINTS}>;
+var<private> oldCount:u32;
+var<private> nextOld:u32;` : ''}
+// さらに長い周期の候補を拾うための印。残りの反復の 1/3 ごとに選び直す。
 var<private> late:vec4f;
 var<private> lateAt:u32;
 var<private> nextLate:u32;
@@ -147,6 +165,9 @@ fn periodStart(z:vec2f,n:u32){
   candidate=false;
   lateAt=0xffffffffu;
   nextLate=u32(params[12])-u32(params[12])/3u;
+  ${long ? `let total=u32(params[12])+1u;
+  oldCount=0u;
+  nextOld=select(0xffffffffu,total-min(total,SPAN),total>=${REPEATS}u*TAIL);` : ''}
   if(TAIL>u32(params[12])){tail[0]=vec4f(z,0.0,0.0);tailNoise=${POINT_NOISE};}
 }
 ${settles ? `fn slopes(z:vec2f,c:vec2f)->mat2x2f{
@@ -301,15 +322,21 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   if(n+TAIL>limit){
     tail[n+TAIL-limit-1u]=vec4f(high,low);
     if(plain){tailNoise=${POINT_NOISE};}
-  }
+  }${long ? `else if(n>=nextOld && oldCount<OLD){
+    old[oldCount]=vec4f(high,low);
+    oldAt[oldCount]=n;
+    oldCount++;
+    nextOld=n+(TAIL+OLD-1u)/OLD;
+    if(plain){tailNoise=${POINT_NOISE};}
+  }` : ''}
   if(n>=nextLate){
     late=vec4f(high,low);
     lateAt=n;
     let rest=(limit-n)/3u;
-    nextLate=select(0xffffffffu,limit-rest,rest>=TAIL);
-  }else if(n>lateAt && n-lateAt>=TAIL && !candidate){
+    nextLate=select(0xffffffffu,limit-rest,rest>=SPAN);
+  }else if(n>lateAt && n-lateAt>=SPAN && !candidate){
     let gap=(high-late.xy)+(low-late.zw);
-    candidate=length(gap)<=${Math.sqrt(LONG_CANDIDATE_TOLERANCE_SQUARED)}+select(0.0,${POINT_NOISE},plain);
+    candidate=length(gap)<=${LOOSE}+select(0.0,${POINT_NOISE},plain);
   }
   ${settles ? `let gap=z-anchor;
   let span=n-anchorAt;
@@ -328,6 +355,7 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   }` : ''}
   return 0u;
 }
+fn separation(a:vec4f,b:vec4f)->f32{return length((a.xy-b.xy)+(a.zw-b.zw));}
 // 最後の ${REPEATS} 周を従来と同じ順に比べる。誤差の範囲で決まらない標本だけを残す。
 // 長い周期の軌道は、反発する短い周期の近くに長く留まり、末尾だけが短い周期に見えることがある。
 // 閉じた参照を何周もたどる標本では、lap 回前に始点へ戻り、その後は戻っていないので、lap より短い周期は成り立たない。
@@ -341,7 +369,7 @@ fn tailPeriod(lap:u32)->u32{
       let distance=length((a.xy-b.xy)+(a.zw-b.zw));
       var noise=tailNoise+0x1p-21*(length(a.zw)+length(b.zw))+0x1p-44;
       if(p>${ROUNDING_PERIOD}u){noise*=f32(p)/${SHORT_ORBIT_PERIOD}.0;}
-      if(p>${SHORT_ORBIT_PERIOD}u){noise+=${LONG_PERIOD_MARGIN};}
+      if(p>${SHORT_ORBIT_PERIOD}u){noise+=${precise ? PRECISE_PERIOD_MARGIN : LONG_PERIOD_MARGIN};}
       if(!(distance<=${TOLERANCE}+noise)){
         matched=false;
         break;
@@ -350,11 +378,23 @@ fn tailPeriod(lap:u32)->u32{
     }
     if(matched){return select(p+1u,${UNKNOWN_PERIOD}u,doubtful);}
   }
-  // 長い周期の候補は、軌道全体を保持できる CPU で確かめる。末尾に収まる間隔は、最後の点だけで絞る。
-  for(var p=PERIODS+1u;p<TAIL && !candidate;p++){
-    let a=tail[TAIL-1u];
-    let b=tail[TAIL-1u-p];
-    candidate=length((a.xy-b.xy)+(a.zw-b.zw))<=${TOLERANCE * 1.1}+tailNoise;
+  // 長い周期の候補と、丸めのために短い周期の比較から漏れた軌道は、軌道全体を保持できる CPU で確かめる。
+  // 末尾に収まる間隔は、最後の点で絞る。
+  ${long ? `let end=u32(params[12])+1u;
+  let wide=${precise ? TOLERANCE * 1.1 : LOOSE}+tailNoise;` : ''}
+  for(var p=PERIODS+1u;p<SPAN && !candidate;p++){
+    ${long ? `if(${REPEATS}u*p>end){break;}
+    candidate=oldCount>0u;
+    if(p<TAIL){candidate=separation(tail[TAIL-1u],tail[TAIL-1u-p])<=${TOLERANCE * 1.1}+tailNoise;}
+    for(var j=TAIL-1u;candidate && j>=max(p,TAIL-min(TAIL,2u*p));j--){
+      candidate=separation(tail[j],tail[j-p])<=wide;
+    }
+    for(var i=0u;candidate && i<oldCount;i++){
+      let at=oldAt[i]+p+TAIL;
+      // 最後の三周に入る点だけを比べる。
+      if(oldAt[i]+${REPEATS}u*p>=end && at>=end && at<end+TAIL){candidate=separation(tail[at-end],old[i])<=wide;}
+    }` : `candidate=separation(tail[TAIL-1u],tail[TAIL-1u-p])<=${TOLERANCE * 1.1}+tailNoise;`}
   }
   return select(1u,${UNKNOWN_PERIOD}u,candidate && ${REPEATS}u*(PERIODS+1u)<=u32(params[12])+1u);
 }`
+}

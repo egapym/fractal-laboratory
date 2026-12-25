@@ -1,12 +1,12 @@
 // Orbit Trap と Orbit Period を、通常配色と同じ再基準化カーネルで最後まで GPU 上で求める。
 // 全反復の点を読み戻さず、画素ごとに集計した値だけを転送する。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { CustomDeepZoom, iterationLimit, MAX_DELTA_BITS, MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { CustomDeepZoom, isLight, iterationLimit, MAX_DELTA_BITS, MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { returnsHome } from './homePeriod.mjs'
-import { homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, shortPeriodLimit } from './orbitPeriod.mjs'
+import { homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit } from './orbitPeriod.mjs'
 import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refineOnCpu } from './orbitPeriodWebGPU.mjs'
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
@@ -19,6 +19,8 @@ const REPAIR_ITERATIONS = 2 ** 20
 const MAX_REFERENCES = 32
 // 組の精度で求め直す画素の上限。演算数の見積もりで、通常の投入の約 1/8 に抑える。
 const EXACT_OPERATIONS = 4e11
+// 組の精度（48 bit）の絶対座標でも、画素の間隔に 8 bit の余裕が残る倍率。
+const MAX_ABSOLUTE_BITS = 40
 
 // 周期の配色は、色 24 bit と番号 8 bit を 32 bit に詰める。番号の欄には、確定できない画素と長い周期の印も入れる。
 // 長い周期では色の欄に周期を入れ、読み戻した後に色の表から色を求める。
@@ -109,15 +111,15 @@ fn main(@builtin(global_invocation_id) id:vec3u){
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap }, trap, period, homing, image, exact) {
+async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap }, trap, period, homing, image, exact, absolute) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
   const wide = isWide(deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, image, exact, degree, leap, !!trap && wide])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, image, exact, absolute, degree, leap, !!trap && wide])
   let pipeline = cache.get(key)
   cache.delete(key)
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, exact, slots, prefix: degree, leap }) +
+    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, exact, absolute, slots, prefix: degree, leap }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
@@ -172,6 +174,8 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const longest = Math.min(MAX_TAIL_PERIOD, Math.floor((task.maxIter + 1) / REPEATS))
     period = Math.max(period, referencePeriod(orbit, longest))
   }
+  // 倍精度で足りる画角の長い周期は、許容差の近くだけを組の精度の絶対座標で求め直す。
+  const absolute = period > SHORT_ORBIT_PERIOD && !homing && task.requiredPrecision <= MAX_ABSOLUTE_BITS && isLight(deep.program)
   const colors = trap ? trapParameters(trap) : null
   if (bitmap) {
     const [r, g, b] = hexColorToRgb(trap.bitmapBackgroundColor)
@@ -186,7 +190,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const data = homing ? prepareRebase(deep, reference, trap, 0, Math.log2(range))
       : prepareRebase(deep, reference, trap, REPEATS * period)
     if (!data || stopped()) return null
-    const pipeline = await pipelineFor(device, deep, data, trap, period, homing, image, exact)
+    const pipeline = await pipelineFor(device, deep, data, trap, period, homing, image, exact, exact && absolute)
     if (stopped()) return null
     // 始点の近くとみなす範囲（log2）。戻る点を使わない場合は、閉じた参照を何周もたどる標本だけ、短い周期との見かけの一致を除く。
     const setting = homing ? Math.log2(range) : Number(!!reference.orbit.period)
@@ -318,7 +322,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       // 残るのは反復の長い画素なので、一つの Worker に数十ミリ秒分以上は割り当てない。
       const batch = shallow ? Math.max(32, 2 ** 18 / task.maxIter) : 8
       // ごく少数なら、Worker とのやり取りより、その場で求める方が速い。
-      if (repaired * task.maxIter <= (shallow ? 2 ** 16 : 2 ** 12)) {
+      if (repaired * task.maxIter <= (absolute ? 2 ** 20 : shallow ? 2 ** 16 : 2 ** 12)) {
         await new MandelbrotCustom({ shouldStop: stopped }).process({ ...plain, periodGpuRgba: rgba, periodGpuLabels: orbitPeriods })
         if (stopped()) return null
       } else if (!(await refineOnCpu(plain, rgba, orbitPeriods, marks, repaired / count, stopped, borrowWorker, undefined, null, batch))) return null

@@ -9,6 +9,7 @@ import { renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
 import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
 import { WorkerContext } from '../workerContext.mjs'
+import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 // 小さい相似形の中心を写す画角。名前、式、初期値、小数部の桁数、中心の整数、倍率の指数、中心の周期の順。
 const views = [
@@ -293,6 +294,23 @@ try {
       const found = new Set(direct.orbitPeriods)
       assert(found.size > 1 && actual?.orbitPeriods?.every((value, i) => value === direct.orbitPeriods[i]), 'history parameter: periods of ' + formula)
       row[formula] = [...found]
+    }
+    return row
+  })
+  // 周期 195 へゆっくり近づく画素を、さらに長い周期の候補と取り違えて CPU へ回さない。
+  await check('slow approach', async () => {
+    const formula = '(|Re(z)| - i*|Im(z)|)^2 + c', [w, h] = [253, 151]
+    const row = { name: 'slow approach' }
+    for (const supersampling of [0, 2]) {
+      const view = { w, h, frameWidth: w, frameHeight: h, fractalType: 'custom', iterationFunction: formula, maxIter: 2000, supersampling, periodRotation: 0, showPeriodLabels: true }
+      const task = { ...view, xOffset: 0, yOffset: 0, z0Real: 0, z0Imag: 0, juliaRe: 0, juliaIm: 0, escapeRadius: 4, ...fixedZoomFrame(renderCases['burning-ship-period-195'], w, h, FxP) }
+      const actual = await renderRebasedPeriod(device, task, stopped)
+      const direct = renderOrbitPeriod(task, { shouldStop: stopped }, compileIterationFunction(formula), 1e20)
+      assert(direct.orbitPeriods.includes(195) && actual?.orbitPeriods.every((value, i) => value === direct.orbitPeriods[i]), 'slow approach: periods')
+      assert(actual.rgba.every((value, i) => value === direct.rgba[i]), 'slow approach: colors')
+      const samples = w * h * Math.max(1, supersampling) ** 2
+      assert(actual.repaired < samples / 100, `slow approach: ${actual.repaired} of ${samples} samples on CPU`)
+      row['ss' + supersampling] = actual.repaired
     }
     return row
   })
