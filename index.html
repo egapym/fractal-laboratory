@@ -587,7 +587,7 @@
           </section>
           <section id="animation-panel" tabindex="-1">
             <div class="settings-section-heading">
-              <h2 class="m-0">Animation Settings</h2>
+              <h2 class="m-0">Animation</h2>
               <button id="anim-reset" type="button" class="btn btn-sm btn-outline-secondary rounded-pill slider-reset"
                 aria-label="Reset animation settings" title="Reset animation settings">↺</button>
             </div>
@@ -596,7 +596,7 @@
                 <label for="anim-speed" class="form-label mb-0 animation-range-label">
                   <span>Zoom speed</span><output id="anim-speed-value" class="animation-range-value">0.15</output>
                 </label>
-                <input id="anim-speed" type="range" class="form-range" min="0.03" max="0.60" step="0.01" value="0.15" />
+                <input id="anim-speed" type="range" class="form-range" min="0.03" max="1.00" step="0.01" value="0.15" />
               </div>
               <div class="settings-range-field">
                 <label for="anim-fps" class="form-label mb-0 animation-range-label">
@@ -605,10 +605,10 @@
                 <input id="anim-fps" type="range" class="form-range" min="15" max="60" step="1" value="30" />
               </div>
               <div class="form-check form-switch">
-                <input id="anim-auto-adjust" class="form-check-input" type="checkbox" role="switch" aria-controls="anim-iteration-settings" />
+                <input id="anim-auto-adjust" class="form-check-input" type="checkbox" role="switch" aria-controls="anim-iteration-settings" checked />
                 <label class="form-check-label" for="anim-auto-adjust">Auto adjust iterations &amp; density</label>
               </div>
-              <div id="anim-iteration-settings" class="d-none">
+              <div id="anim-iteration-settings">
                 <label for="anim-min-iterations" class="form-label mb-1">Minimum iterations</label>
                 <input id="anim-min-iterations" type="number" class="form-control form-control-sm" min="1" step="1" placeholder="1000" aria-describedby="anim-iteration-help" />
                 <div id="anim-iteration-help" class="form-text">Empty: 1000. Maximum: target Max iterations. Density: analyzed starting value to target.</div>

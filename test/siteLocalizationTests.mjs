@@ -158,7 +158,7 @@ test('追加作例は全言語で同じプリセット・描画設定と対応�
   const requestedViews = {
     'riemann-zeta': { title: { en: 'Riemann zeta function', ja: 'リーマンゼータ関数' }, grid: true, center: ['3989126032353527633', '-260310203544704015838'], zoom: '28319012811845586681', scale: 64 },
     'orbit-period-labels': { title: { en: 'Mandelbrot Set', ja: 'マンデルブロ集合' }, grid: false, center: ['-144115188075855872', '0'], zoom: '288230376151711744', scale: 58 },
-    'burning-ship-orbit-period': { title: { en: 'Burning Ship fractal', ja: 'バーニングシップ・フラクタル' }, grid: false, center: ['-507083700763706471', '-4507923083012771'], zoom: '19023204826012975104', scale: 58 },
+    'burning-ship-orbit-period': { title: { en: 'Burning Ship fractal', ja: 'バーニングシップ・フラクタル' }, grid: false, center: ['-507083700763706183', '-4507923083012484'], zoom: '14411518807585587200', scale: 58 },
   }
   for (const [path, { language }] of routes.filter(([, route]) => route.file === 'examples.html')) {
     const html = renderPage(language, 'examples.html')

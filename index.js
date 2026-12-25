@@ -5813,7 +5813,8 @@ function initAnimationControls() {
     const fps = document.getElementById('anim-fps')
     speed.value = speed.defaultValue
     fps.value = fps.defaultValue
-    document.getElementById('anim-auto-adjust').checked = false
+    const autoAdjust = document.getElementById('anim-auto-adjust')
+    autoAdjust.checked = autoAdjust.defaultChecked
     document.getElementById('anim-min-iterations').value = ''
     invalidateAnimation()
     updateAnimationUi()

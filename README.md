@@ -294,7 +294,7 @@ Navigation reuses this project's CPU/WebGPU renderers.
 - Jump To favorites selector
 - Prepared animation with zoom-speed and frame-rate sliders
 
-Apply coordinates under **Navigate**. Open **Animation Settings**, set the speed and frame rate, then select **Prepare**.
+Apply coordinates under **Navigate**. Open **Animation**, set the speed and frame rate, then select **Prepare**.
 When Buddhabrot is displayed, preparation renders Buddhabrot frames using the
 current formula, Max iterations, Samples, Supersampling, palette, mode, band mode,
 sampling range, Fixed Samples, brightness/gamma and Buddhabrot GPU selection.
@@ -341,9 +341,9 @@ entering the busy state.
 **Stop** cancels preparation or holds the current playback frame. A subsequent
 **Play** starts again from the beginning. Changing rendering settings, speed, frame
 rate, coordinates, or canvas resolution requires preparation again. Unapplied
-coordinate text is not used as the target. Check **Animation Settings** to see why preparation is unavailable.
+coordinate text is not used as the target. Check **Animation** to see why preparation is unavailable.
 
-**Auto adjust iterations & density** is OFF by default. When enabled, **Minimum
+**Auto adjust iterations & density** is ON by default. When enabled, **Minimum
 iterations** defaults to 1000 if left empty; the maximum is the applied target's
 Max iterations. A minimum at or above the target makes iterations constant, even
 when the target is below 1000. Palette density uses the analyzed starting-depth
