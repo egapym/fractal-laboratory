@@ -386,6 +386,21 @@ try {
     }
     return row
   })
+  // 狭い帯を巡るカオス的な軌道を、4 周の縮みだけで周期 63 としない。
+  await check('chaotic bands', async () => {
+    const [w, h] = [127, 80]
+    const task = { ...frame(find('ship-15'), { maxIter: 4000, periodRotation: 0, showPeriodLabels: true }), w, h, frameWidth: w, frameHeight: h,
+      ...fixedZoomFrame(renderCases['burning-ship-chaotic-period'], w, h, FxP) }
+    const row = { name: 'chaotic bands' }
+    const gpu = await renderRebasedPeriod(device, task, stopped)
+    const direct = renderOrbitPeriod(task, { shouldStop: stopped }, compileIterationFunction(task.iterationFunction), 1e20)
+    for (const [name, { orbitPeriods } = {}] of [['GPU', gpu], ['CPU', direct]]) {
+      row[name] = orbitPeriods?.filter((value) => value > 0).length
+      assert(row[name] <= 0.002 * w * h, `chaotic bands: ${name} ${row[name]} periodic pixels`)
+    }
+    assert(gpu.repaired === 0, `chaotic bands: ${gpu.repaired} samples on CPU`)
+    return row
+  })
   // 参照を替えても進まない画角で、再投入を続けない。
   await check('retries', async () => {
     const task = frame(find('cubic-6'), { z0: [4, 0], z0Real: 4 })

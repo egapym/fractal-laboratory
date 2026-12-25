@@ -1,5 +1,5 @@
 // 収束の途中にある軌道から周期を求める。長い周期では、反復の上限まで進めても数周しか回らず、差が許容差まで縮まない。
-// 離れた点に印を付け、最も近づく間隔を候補とする。続く 4 周の差が一つの線形写像に従って縮めば、その間隔を周期とする。
+// 離れた点に印を付け、最も近づく間隔を候補とする。続く 4 周の差が一つの線形写像に従い、十分に縮むまで縮み続ければ、その間隔を周期とする。
 // CPU は倍精度の配列、GPU は組の精度の点を順に受け取り、同じ手順で判定する。
 
 // 一つの候補を調べる周回数。
@@ -16,6 +16,19 @@ const SPREAD = 0.1
 // 一周で縮む割合の上限と、次の周の差を予測したときの誤差の上限。
 const CONTRACTION = 0.9
 const MISMATCH = 0.2
+// 狭い範囲を動き続けるカオス的な軌道では、差が縮まなくても 4 周の動きが線形写像に当てはまることがある。
+// 最初の差のこの割合に縮むまで、続く区間も同じ条件で縮むことを確かめる。
+const SHRUNK = 0.1
+// 予測の誤差が FITTED 以下なら、この割合に縮んだ時点で確認を終える。
+const FALLING = 0.2
+const FITTED = 0.05
+// 確認を続ける間の、一区間で縮む割合の上限。
+const SLOW = 0.97
+// 反復の上限で確認を終えるときに、縮んでいるべき割合。届かなくても、予測の誤差が PRECISE 以下なら周期とする。
+const SHRINKING = 0.5
+const PRECISE = 0.02
+// 桁の多い計算で反復の上限より先まで進めて確かめるときの、区間の数の上限。
+const LAPS_LIMIT = 20
 // 候補の約数を調べる上限。32 以下の約数の数は、候補自身（1）を含めて、10 万までの周期では 22 個以下になる。
 const DIVISORS = 32
 const MAX_PARTS = 22
@@ -35,27 +48,31 @@ const RESIDUAL_REACH = 9
 
 const firstMark = (limit) => Math.max(1, Math.min(FIRST_MARK, Math.floor(limit / 12)))
 
-// 差の列が v[s+2] = t*v[s+1] - d*v[s] に従うかを調べ、一周で縮む割合を返す。従わなければ 1 を返す。
+// 差の列が v[s+2] = t*v[s+1] - d*v[s] に従うとみなし、一周で縮む割合と、次の差を予測したときの誤差の割合を返す。
 function contraction(vx, vy, size) {
-  const fits = (x, y, s, scale) => Math.hypot(x - vx[s], y - vy[s]) <= MISMATCH * scale + FLOOR
+  const miss = (x, y, s, scale) => {
+    const excess = Math.hypot(x - vx[s], y - vy[s]) - FLOOR
+    return excess > 0 ? excess / scale : 0
+  }
   // 一つの向きだけに縮む軌道では、二つの差が平行になり t と d が決まらない。
   const ratio = (vx[0] * vx[1] + vy[0] * vy[1]) / size[0] ** 2
-  let straight = true
-  for (let s = 1; s < LAPS; s++) straight &&= fits(ratio * vx[s - 1], ratio * vy[s - 1], s, size[s])
-  if (straight) return Math.abs(ratio)
+  let straight = 0
+  for (let s = 1; s < LAPS; s++) straight = Math.max(straight, miss(ratio * vx[s - 1], ratio * vy[s - 1], s, size[s]))
   const cross = vx[0] * vy[1] - vy[0] * vx[1]
-  if (!(Math.abs(cross) >= 1e-6 * size[0] * size[1])) return 1
+  if (!(Math.abs(cross) >= 1e-6 * size[0] * size[1])) return [Math.abs(ratio), straight]
   const t = (vx[0] * vy[2] - vy[0] * vx[2]) / cross
   const d = (vx[1] * vy[2] - vy[1] * vx[2]) / cross
-  if (!fits(t * vx[2] - d * vx[1], t * vy[2] - d * vy[1], 3, Math.max(size[3], 0.1 * size[2]))) return 1
+  const error = Math.min(straight, miss(t * vx[2] - d * vx[1], t * vy[2] - d * vy[1], 3, Math.max(size[3], 0.1 * size[2])))
+  if (straight <= MISMATCH) return [Math.abs(ratio), error]
   const gap = t * t / 4 - d
-  return gap < 0 ? Math.sqrt(d) : Math.abs(t / 2) + Math.sqrt(gap)
+  return [gap < 0 ? Math.sqrt(d) : Math.abs(t / 2) + Math.sqrt(gap), error]
 }
 
 /** 点 0〜length-1 の軌道から周期を求める。縮んでいると確かめられなければ 0 を返す。 */
 export function convergingPeriod(real, imag, length) {
   const limit = length - 1, vx = new Float64Array(LAPS), vy = new Float64Array(LAPS), size = new Float64Array(LAPS)
   const distance = (a, b) => Math.hypot(real[a] - real[b], imag[a] - imag[b])
+  const shrinks = ([rate, error], most, mismatch) => rate < most && error <= mismatch
   function verify(base, lag, span) {
     for (let s = 0; s < LAPS; s++) {
       const a = base + (s + 1) * span, b = a - span
@@ -66,21 +83,38 @@ export function convergingPeriod(real, imag, length) {
     const last = size[LAPS - 1]
     if (!(last < SETTLED)) return 0
     if (!(last <= FLOOR && size[LAPS - 2] <= 4 * FLOOR) &&
-        !(size[0] < NEAR && size[0] > 0 && contraction(vx, vy, size) < CONTRACTION)) return 0
+        !(size[0] < NEAR && size[0] > 0 && shrinks(contraction(vx, vy, size), CONTRACTION, MISMATCH))) return 0
     const fall = Math.log(Math.max(last, FLOOR) / Math.max(size[0], FLOOR))
-    const end = base + (LAPS - 1) * span
+    const tail = base + (LAPS - 1) * span
     for (let j = Math.min(DIVISORS, lag); j > 1; j--) {
       if (lag % j) continue
-      const part = lag / j, before = distance(base + part, base), after = distance(end + part, end)
+      const part = lag / j, before = distance(base + part, base), after = distance(tail + part, tail)
       if (after > PART_REACH * Math.max(last, FLOOR)) continue
       if (after <= FLOOR || size[0] <= 16 * FLOOR ||
           (after < before && Math.log(Math.max(after, FLOOR) / Math.max(before, FLOOR)) < PART_RATE * fall)) return part
     }
     // 数周分をまとめた span は、別の短い周期の倍数でも一致する。候補の間隔そのものでも戻ることを確かめる。
     // 収束しきった軌道は丸めの分だけ揺れ続けるので、BLUR までの差は許す。
-    return distance(end + lag, end) <= Math.max(LAG_REACH * last, BLUR) ? lag : 0
+    return distance(tail + lag, tail) <= Math.max(LAG_REACH * last, BLUR) ? lag : 0
   }
-  let mark = 0, next = firstMark(limit), closest = Infinity, lag = 0, busy = 0
+  // 区間を一つずつずらしながら、差が十分に縮むまで縮み方を確かめる。最後に調べた点を end に残す。
+  let end = 0
+  function keepsShrinking(span) {
+    const first = size[0], enough = Math.max(SHRUNK * first, BLUR), last = LAPS - 1
+    while (!(size[last] <= enough)) {
+      const fit = contraction(vx, vy, size)
+      if (!shrinks(fit, SLOW, MISMATCH)) return false
+      if (size[last] <= FALLING * first && fit[1] <= FITTED) return true
+      if (end + span > limit) return size[last] <= SHRINKING * first || (size[last] < first && fit[1] <= PRECISE)
+      for (const values of [vx, vy, size]) values.copyWithin(0, 1)
+      vx[last] = real[end + span] - real[end]
+      vy[last] = imag[end + span] - imag[end]
+      size[last] = Math.hypot(vx[last], vy[last])
+      end += span
+    }
+    return true
+  }
+  let mark = 0, next = firstMark(limit), closest = Infinity, lag = 0
   for (let n = 1; n <= limit; n++) {
     if (mark) {
       const gap = Math.max(Math.abs(real[n] - real[mark]), Math.abs(imag[n] - imag[mark]))
@@ -91,11 +125,11 @@ export function convergingPeriod(real, imag, length) {
     }
     if (n < next) continue
     const room = Math.floor((limit - n) / (LAPS * lag))
-    if (n >= busy && lag && closest < NEAR && room > 0) {
+    if (n >= end && lag && closest < NEAR && room > 0) {
       const span = lag * Math.min(Math.ceil(SPREAD * n / lag), room)
       const found = verify(n, lag, span)
-      if (found) return found
-      busy = n + LAPS * span
+      end = n + LAPS * span
+      if (found && keepsShrinking(span)) return found
     }
     mark = n
     next = 2 * n
@@ -132,10 +166,14 @@ var<private> turn:u32;
 var<private> eventAt:u32;
 var<private> noise:f32;
 var<private> blurred:bool;
-${residual === null ? '' : `// 候補を調べる区間の、前半と後半での最小の残差。どちらも一周以上を含むので、すべての位相を見ている。
+// 縮み方を続く区間でも確かめている周期に 1 を足した値と、その最初の差。
+var<private> pending:u32;
+var<private> opened:f32;
+${residual === null ? '' : `// 候補を調べる最初の ${LAPS} 区間の、前半と後半での最小の残差。どちらも一周以上を含むので、すべての位相を見ている。
+// 確認を続ける区間まで含めると、周期へゆっくり近づく軌道の残差の減り方を、根への接近と取り違える。
 var<private> nearest:vec2f;
 fn approach(size:f32,n:u32){
-  if(eventAt==IDLE){return;}
+  if(eventAt==IDLE || pending!=0u){return;}
   if(n==base){nearest=vec2f(1e30);}
   if(n-base<${LAPS / 2}u*span){nearest.x=min(nearest.x,size);}else{nearest.y=min(nearest.y,size);}
 }
@@ -148,6 +186,7 @@ fn staysOff()->bool{
   closest=1e9;
   lag=0u;
   eventAt=IDLE;
+  pending=0u;
   blurred=false;
   checked=0u;
   ${paired ? 'doubt=0u;' : ''}
@@ -167,6 +206,7 @@ fn begin(here:vec4f,n:u32,room:u32,error:f32){
   span=lag*min(u32(ceil(${SPREAD}*f32(n)/f32(lag))),room);
   laps[0]=here;
   noise=error;
+  pending=0u;
   partCount=0u;
   // span が候補の間隔より長いときは、候補の間隔そのものも調べる。
   for(var j=min(${DIVISORS}u,lag);j>select(1u,0u,span>lag);j--){
@@ -177,6 +217,13 @@ fn begin(here:vec4f,n:u32,room:u32,error:f32){
 }
 // 予定した点を記録する。候補を調べる区間の最後の点なら true を返す。
 fn measured(here:vec4f)->bool{
+  if(pending!=0u){
+    // 確認を続ける間は、直近の ${LAPS} 区間だけを残す。
+    for(var s=0u;s<${LAPS}u;s++){laps[s]=laps[s+1u];}
+    laps[${LAPS}]=here;
+    eventAt=IDLE;
+    return true;
+  }
   if(turn<partCount){opening[turn]=length(between(here,laps[0]));}
   else if(turn<partCount+${LAPS - 1}u){laps[turn-partCount+1u]=here;}
   else if(turn<2u*partCount+${LAPS - 1}u){closing[turn-partCount-${LAPS - 1}u]=length(between(here,laps[${LAPS - 1}]));}
@@ -189,38 +236,22 @@ fn measured(here:vec4f)->bool{
   schedule();
   return false;
 }
-fn contraction(v:array<vec2f,${LAPS}>,size:array<f32,${LAPS}>,least:f32)->f32{
+// 一周で縮む割合と、次の差を予測したときの誤差の割合。
+fn contraction(v:array<vec2f,${LAPS}>,size:array<f32,${LAPS}>,least:f32)->vec2f{
   let ratio=dot(v[0],v[1])/dot(v[0],v[0]);
-  var straight=true;
-  for(var s=1u;s<${LAPS}u;s++){straight=straight && length(ratio*v[s-1u]-v[s])<=${MISMATCH}*size[s]+least;}
-  if(straight){return abs(ratio);}
+  var straight=0.0;
+  for(var s=1u;s<${LAPS}u;s++){straight=max(straight,(length(ratio*v[s-1u]-v[s])-least)/size[s]);}
   let cross=v[0].x*v[1].y-v[0].y*v[1].x;
-  if(!(abs(cross)>=1e-6*size[0]*size[1])){return 1.0;}
+  if(!(abs(cross)>=1e-6*size[0]*size[1])){return vec2f(abs(ratio),straight);}
   let t=(v[0].x*v[2].y-v[0].y*v[2].x)/cross;
   let d=(v[1].x*v[2].y-v[1].y*v[2].x)/cross;
-  if(!(length(t*v[2]-d*v[1]-v[3])<=${MISMATCH}*max(size[3],0.1*size[2])+least)){return 1.0;}
+  let error=min(straight,(length(t*v[2]-d*v[1]-v[3])-least)/max(size[3],0.1*size[2]));
   let gap=t*t/4.0-d;
-  return select(abs(t/2.0)+sqrt(max(gap,0.0)),sqrt(max(d,0.0)),gap<0.0);
+  let rate=select(abs(t/2.0)+sqrt(max(gap,0.0)),sqrt(max(d,0.0)),gap<0.0);
+  return vec2f(select(rate,abs(ratio),straight<=${MISMATCH}),error);
 }
-fn judge()->u32{
-  // 積が f32 の範囲を下回らないよう、最初の差を 1 にそろえる。
-  var v:array<vec2f,${LAPS}>;
-  var size:array<f32,${LAPS}>;
-  let first=length(between(laps[1],laps[0]));
-  let unit=max(first,1e-20);
-  for(var s=0u;s<${LAPS}u;s++){
-    v[s]=between(laps[s+1u],laps[s])/unit;
-    size[s]=length(v[s]);
-  }
-  let last=size[${LAPS - 1}]*unit;
-  if(!(last<${SETTLED})){return 0u;}
-  if(!(last<=noise && size[${LAPS - 2}]*unit<=4.0*noise) &&
-     !(first<${NEAR} && first>0.0 && contraction(v,size,noise/unit)<${CONTRACTION})){
-    // 差が丸めに埋もれた候補は、桁の多い計算で確かめ直す。
-    blurred=blurred || (noise>${BLUR} && last<64.0*noise);
-    return 0u;
-  }
-  if(noise>${BLUR} && last<8.0*noise){return ${unknown}u;}
+// 約数の間隔の差から、候補に含まれる最短の周期を選ぶ。周期に 1 を足して返す。
+fn shortest(first:f32,last:f32)->u32{
   let fall=log(max(last,noise)/max(first,noise));
   for(var i=0u;i<partCount;i++){
     let before=opening[i];
@@ -231,6 +262,46 @@ fn judge()->u32{
        (after<before && log(max(after,noise)/max(before,noise))<${PART_RATE}*fall)){return parts[i]+1u;}
   }
   return checked+1u;
+}
+// 点 n で終わる区間を調べる。まだ十分に縮んでいない候補は pending に残し、次の区間を予定して 0 を返す。
+fn judge(n:u32,limit:u32)->u32{
+  // 積が f32 の範囲を下回らないよう、最初の差を 1 にそろえる。
+  var v:array<vec2f,${LAPS}>;
+  var size:array<f32,${LAPS}>;
+  let first=length(between(laps[1],laps[0]));
+  let unit=max(first,1e-20);
+  for(var s=0u;s<${LAPS}u;s++){
+    v[s]=between(laps[s+1u],laps[s])/unit;
+    size[s]=length(v[s]);
+  }
+  let last=size[${LAPS - 1}]*unit;
+  var found=pending;
+  pending=0u;
+  // 確認中の候補は、最初の差から十分に縮んだ時点で、当てはまりを調べずに確定する。
+  let settled=found!=0u && last<=max(${SHRUNK}*opened,max(noise,${BLUR}));
+  let fit=contraction(v,size,noise/unit);
+  if(found==0u && !(last<${SETTLED})){return 0u;}
+  if(!(last<=noise && size[${LAPS - 2}]*unit<=4.0*noise) && !settled &&
+     !(first<${NEAR} && first>0.0 && fit.y<=${MISMATCH} && fit.x<select(${SLOW},${CONTRACTION},found==0u))){
+    // 差が丸めに埋もれた候補は、桁の多い計算で確かめ直す。
+    blurred=blurred || (noise>${BLUR} && last<64.0*noise);
+    return 0u;
+  }
+  if(noise>${BLUR} && last<8.0*noise){return ${unknown}u;}
+  if(found==0u){
+    found=shortest(first,last);
+    opened=first;
+  }
+  if(found!=0u && last>max(${SHRUNK}*opened,max(noise,${BLUR})) &&
+     !(last<=${FALLING}*opened && fit.y<=${FITTED})){
+    if(n+span<=limit){
+      pending=found;
+      eventAt=n+span;
+      return 0u;
+    }
+    if(last>${SHRINKING}*opened && !(last<opened && fit.y<=${PRECISE})){return 0u;}
+  }
+  return found;
 }
 // 印の選び直しも候補の更新も起きず、follow を呼ばなくても結果が変わらない反復かを調べる。
 fn quiet(z:vec2f,low:vec2f,plain:bool,n:u32,limit:u32)->bool{
@@ -244,7 +315,7 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   if(n==eventAt){
     noise=max(noise,roundoff(low,plain));
     if(measured(here)){
-      ${residual === null ? 'let found=judge();' : `var found=judge();
+      ${residual === null ? 'let found=judge(n,limit);' : `var found=judge(n,limit);
       if(found!=0u && !staysOff()){
         // 根へ収束する可能性が残る軌道は、周期とせずに反復を続ける。
         blurred=true;
@@ -355,12 +426,13 @@ fn retest(start:vec4f,first:u32,longest:u32)->u32{
       let before=length(between(laps[${LAPS - 1}],laps[${LAPS - 2}]));
       for(var again=0u;again<2u && found==0u;again++){
         if(again==1u){
-          if(max(last,before)>${BLUR / MARGIN}){break;}
+          if(pending!=0u || max(last,before)>${BLUR / MARGIN}){break;}
           // 差が縮まなくなった大きさを、この式の計算に残る丸めとみなす。
           noise=${MARGIN}.0*max(last,before);
         }
-        found=judge();
+        found=judge(n,base+${LAPS_LIMIT}u*span);
       }
+      if(pending!=0u){continue;}
       if(found!=0u || stage==3u || !(last<0.5*length(between(laps[1],laps[0])))){break;}
       stage=3u;
       begin(here.xzyw,n,n,${FLOOR});

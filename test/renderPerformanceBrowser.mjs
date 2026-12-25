@@ -363,6 +363,13 @@ export const renderCases = {
     fixedCenter: ['-464361689726745555952068', '-810506848976306112800232'],
     fixedZoom: '1012712020406370159830195552960', fixedScale: 80,
   },
+  // 画面全体が狭い帯を巡るカオス的な軌道で、周期を持つ画素がない。
+  'burning-ship-chaotic-period': {
+    type: 'custom', route: 'period', optIn: true, maxIter: 4000,
+    expression: '(|Re(z)| - i*|Im(z)|)^2 + c', viewportSize: [1012, 636],
+    fixedCenter: ['-8077876838365530915509892', '-12530379180792390551843156'],
+    fixedZoom: '42522339043221377718378991745186', fixedScale: 84,
+  },
   // 収束式の中に現れる小さい Mandelbrot 集合。縮みの遅い周期が多く、根へ収束する画素と隣り合う。
   'newton-copy-period': {
     type: 'custom', route: 'period', optIn: true, preset: 'Newton · Mandelbrot Copy', viewportSize: [754, 880],

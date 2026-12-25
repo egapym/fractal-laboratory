@@ -59,6 +59,15 @@ test('orbits without an attracting cycle have no period', () => {
   assert.equal(spiral(160, 0.98, 1, 3001), 0)
 })
 
+test('chaotic bands that stay close together have no period', () => {
+  // 21 個の狭い帯を巡るカオス的な軌道。63 反復前との差は 1e-3 ほどのまま縮まないが、4 周だけなら縮んで見えることがある。
+  const center = [-0.41761644445544466, 0.6478054203930972], step = 4 / 2198353.4 / 506
+  for (const [x, y] of [[137, 232], [250, 80], [375, 138], [327, 92]]) {
+    const c = [center[0] + (x - 253) * step, center[1] - (y - 159) * step]
+    for (const length of [1001, 3001, 4001]) assert.equal(orbit(ship, c, length), 0, `pixel ${x},${y}, length ${length}`)
+  }
+})
+
 test('short orbits are left undecided', () => {
   for (const length of [1, 2, 5, 12, 161]) assert.equal(spiral(160, 0.5, 1, length), 0)
 })
