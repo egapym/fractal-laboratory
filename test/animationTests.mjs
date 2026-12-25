@@ -8,6 +8,7 @@ import {
   animationErrorMessage,
   createAnimationAdjustmentProfile,
   createAnimationPath,
+  ZOOM_PROFILE,
   IMAGE_BUDGET,
   PreparedAnimation,
   resolveAnimationMinimum,
@@ -79,10 +80,32 @@ test('path preserves pan first, slows through the full ending ramp, exact endpoi
   assert.deepEqual(path.at(path.count - 1), { center: options.targetCenter, zoom: options.targetZoom })
   const fast = createAnimationPath({ ...options, speed: 0.3 })
   assert.equal(fast.panMs, path.panMs)
-  assert.ok(Math.abs(fast.duration - 700 - (path.duration - 700) / 2) < 1e-9)
+  assert.ok(fast.duration < path.duration)
   for (const fps of [15, 30, 60]) {
     const p = createAnimationPath({ ...options, fps })
     assert.equal(p.count, Math.ceil((p.duration * fps) / 1000) + 1)
+  }
+})
+
+test('every speed above the default slows to the target exactly like the default speed', () => {
+  const { MAX_LOG_RATE_PER_MS, DECELERATION_MS } = ZOOM_PROFILE
+  for (const zoom of [1.5, 1000, 1e100, 1e-20]) {
+    let previous = Infinity
+    for (const speed of [0.03, 0.15, 0.3, 0.6, 1]) {
+      const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(zoom, 160), speed, fps: 60 })
+      assert.ok(path.duration <= previous, `Speed ${speed} is slower for zoom ${zoom}`)
+      previous = path.duration
+      let last = 0
+      for (let i = 0; i < path.count; i++) {
+        const progress = Math.abs(Math.log(path.at(i).zoom.toNumber()))
+        assert.ok(progress >= last - 1e-9, 'Zoom moved backwards')
+        last = progress
+        const left = path.duration - (i * 1000) / path.fps
+        if (zoom === 1.5 || speed < 0.15 || left < 0 || left > DECELERATION_MS) continue
+        const expected = (MAX_LOG_RATE_PER_MS * left * left) / (2 * DECELERATION_MS)
+        assert.ok(Math.abs(Math.abs(Math.log(zoom)) - progress - expected) < 1e-6, `Abrupt stop at speed ${speed}, zoom ${zoom}`)
+      }
+    }
   }
 })
 
@@ -213,6 +236,10 @@ test('playback never renders, retains at most two decoded images and restarts af
   const second = []
   await animation.play((_image, frame) => second.push(frame))
   assert.deepEqual(second, [0, 1, 2, 3])
+  const last = []
+  await animation.play((_image, frame) => last.push(frame), { start: 3 })
+  assert.deepEqual(last, [3])
+  assert.equal(animation.state, 'ready')
   assert.equal(alive, 0)
   assert.ok(maximum <= 2)
   await animation.discard()

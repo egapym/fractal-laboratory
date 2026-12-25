@@ -315,6 +315,8 @@ Preparation renders the entire path at the current resolution, iterations, smoot
 coloring, and supersampling settings. The percentage reaches 100% after all frames
 have been saved; **Play** then starts at the initial view, pans to the target, and
 zooms in. Playback uses the saved images without recalculating the fractal.
+After playback stops partway, **Return to view before playback** goes back to the
+destination. It shows the saved final frame when available and otherwise redraws the view.
 
 Ordinary fractal frames are computed, colored and encoded to lossless PNG by up to
 six module workers, each with its own WebGPU device; the count follows the CPU cores

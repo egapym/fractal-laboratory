@@ -1,0 +1,135 @@
+const result = document.getElementById('result')
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const assert = (condition, message) => { if (!condition) throw new Error(message) }
+async function waitFor(check, message) {
+  const deadline = performance.now() + 30000
+  while (!check()) {
+    if (performance.now() > deadline) throw new Error(message)
+    await delay(25)
+  }
+}
+
+async function check(buddhabrot) {
+  const frame = document.createElement('iframe')
+  frame.style.cssText = 'width:900px;height:600px;border:0'
+  frame.src = '../index.html'
+  const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }))
+  document.body.append(frame)
+  await loaded
+  const doc = frame.contentDocument
+  const win = frame.contentWindow
+  const get = (id) => doc.getElementById(id)
+  const change = (id, value) => {
+    const input = get(id)
+    if (typeof value === 'boolean') input.checked = value
+    else input.value = value
+    for (const type of ['input', 'change']) input.dispatchEvent(new win.Event(type, { bubbles: true }))
+  }
+  const canvas = get('mandelbrot-canvas')
+  const pixels = () => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const view = () => ['coordX', 'coordY', 'coordZoom'].map((id) => get(id).value).join()
+  // 座標の反映直後は入力した表記が残るため、表記ではなく値を比べる。
+  const atTarget = () => {
+    const [x, y, zoom] = view().split(',').map(Number)
+    return Math.abs(x + 0.7436438870371587) < 1e-12 && Math.abs(y - 0.1318259043091895) < 1e-12 && Math.abs(zoom / 300 - 1) < 1e-9
+  }
+  const rendered = () => get('renderTimeValue').style.visibility === 'visible' && get('renderTimeValue').textContent.endsWith('ms')
+  const visible = () => get('anim-return').getClientRects().length > 0
+  const playing = () => get('anim-play').textContent === 'Stop'
+  const ready = () => !playing() && !get('anim-play').disabled
+  const prepare = async () => {
+    get('anim-prepare').click()
+    await waitFor(ready, `Prepare failed: ${get('anim-status').textContent}`)
+  }
+  const stopPartway = async () => {
+    const before = view()
+    get('anim-play').click()
+    await waitFor(() => playing() && view() !== before, 'Playback did not start')
+    assert(!visible(), 'Return was available during playback')
+    await delay(200)
+    get('anim-play').click()
+    await waitFor(ready, 'Stop failed')
+    assert(!atTarget(), 'Playback reached the destination before Stop')
+  }
+  const wheel = async () => {
+    const before = view()
+    const rect = canvas.getBoundingClientRect()
+    canvas.dispatchEvent(new win.WheelEvent('wheel', {
+      bubbles: true, cancelable: true, deltaY: 100,
+      clientX: rect.x + rect.width * 0.6, clientY: rect.y + rect.height / 2,
+    }))
+    await waitFor(() => view() !== before && get('anim-play').disabled, 'Navigation did not discard the animation')
+    await delay(500)
+  }
+
+  await waitFor(rendered, 'Initial render missing')
+  change('max-iterations', '64')
+  get('coordX').value = '-0.7436438870371587'
+  get('coordY').value = '0.1318259043091895'
+  get('coordZoom').value = '300'
+  get('applyCoords').click()
+  await delay(100)
+  await waitFor(rendered, 'Destination render missing')
+  if (buddhabrot) {
+    change('buddha-iterations', '4096')
+    get('buddha-render').click()
+    await waitFor(() => get('buddha-toggle').checked && !get('buddha-toggle').disabled, 'Buddhabrot render missing')
+    await delay(300)
+  }
+  assert(atTarget(), 'Destination was not applied')
+  assert(!visible(), 'Return was available before playback')
+  await prepare()
+  assert(!visible(), 'Return was available before the prepared animation was played')
+
+  // フレームが残っていれば即座に戻り、終点まで再生した画像と一致して、再び再生できる。
+  await stopPartway()
+  assert(visible(), 'Return is missing after Stop')
+  const stopped = pixels()
+  get('anim-return').click()
+  await waitFor(() => atTarget() && ready(), `Return did not restore the view: ${view()}`)
+  assert(!visible() && doc.activeElement === get('anim-play'), 'Return stayed visible or lost keyboard focus')
+  assert(pixels().some((v, i) => v !== stopped[i]), 'Return did not update the canvas')
+  if (!buddhabrot) {
+    const returned = pixels()
+    get('anim-play').click()
+    await waitFor(playing, 'Replay did not start')
+    await waitFor(ready, 'Replay did not finish')
+    assert(atTarget() && !visible(), 'Completed playback offered Return')
+    const completed = pixels()
+    assert(returned.every((v, i) => v === completed[i]), 'Return differs from the end of playback')
+  }
+
+  // 停止位置から移動してフレームを破棄した後も戻れる。
+  await stopPartway()
+  await wheel()
+  assert(visible(), 'Return disappeared after navigation')
+  get('anim-return').click()
+  await waitFor(() => atTarget(), 'Return after navigation did not restore the view')
+  assert(!visible(), 'Return stayed visible after redrawing')
+  await waitFor(() => !get('anim-prepare').disabled, 'Prepare stayed disabled')
+  assert(get('buddha-toggle').checked === buddhabrot, 'Return changed the displayed image kind')
+  if (buddhabrot) await waitFor(() => !get('buddha-toggle').disabled, 'Buddhabrot was not rendered again')
+  else await waitFor(rendered, 'Return did not redraw the fractal')
+  assert(pixels().some((v, i) => i % 4 !== 3 && v > 0), 'Return left a blank canvas')
+
+  // 式が変わると、以前の座標は案内しない。
+  if (!buddhabrot) {
+    await wheel()
+    assert(visible(), 'Return disappeared after moving again')
+    change('fractalType', 'preset:1')
+    await waitFor(() => !visible(), 'Return remained after changing the formula')
+  }
+  frame.remove()
+}
+
+try {
+  for (const buddhabrot of [false, true]) {
+    result.textContent = `Running… ${buddhabrot ? 'Buddhabrot' : 'fractal'}`
+    await check(buddhabrot)
+  }
+  result.textContent = 'PASS: return to the view before playback, with and without prepared frames'
+  document.documentElement.dataset.result = 'passed'
+} catch (error) {
+  result.textContent = `FAIL: ${error.stack}`
+  document.documentElement.dataset.result = 'failed'
+}

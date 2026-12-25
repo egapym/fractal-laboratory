@@ -73,7 +73,7 @@
             coarse, raise <strong>Max iterations</strong> a little.</li>
         </ol>
         <p>Use <strong>Navigate</strong> for coordinates, <strong>Animation</strong> for playback, and <strong>Buddhabrot</strong> for sampling and rendering orbits.
-          Scroll through the settings or use the shortcuts at the top to jump to a section. During animation preparation or playback, a Stop button is available at the bottom.</p>
+          Scroll through the settings or use the shortcuts at the top to jump to a section.</p>
         <p><strong>Reset Coordinates</strong> below Max iterations and z0 restores the selected preset’s initial view.
           <strong>Reset All Settings</strong> keeps the selected fractal type and resets its settings,
           including any uploaded Orbit Trap image. On desktop, the <strong>Fullscreen</strong> button sits just below the settings toggle
@@ -265,6 +265,8 @@
           <li>In <strong>Animation</strong>, choose the zoom speed and frame rate.</li>
           <li>Select <strong>Prepare</strong>. After the frames are ready, select <strong>Play</strong>.
             Use <strong>Stop</strong> to stop preparation or playback.</li>
+          <li>If playback stops partway, select <strong>Return to view before playback</strong> to go back to the destination.
+            It stays available after you pan or zoom, until you change the formula or reset all settings.</li>
         </ol>
         <p>Regular fractal animations require a supported WebGPU configuration with <strong>Fractal GPU</strong> enabled. With Buddhabrot in
           the main view, the explorer prepares Buddhabrot frames using CPU workers and the finite

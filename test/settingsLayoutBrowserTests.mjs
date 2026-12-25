@@ -433,7 +433,7 @@ async function checkSettings(width, height, url) {
     assert(Math.abs(stopRect.top - buttonRect.top) <= 1 &&
       stopRect.width === buttonRect.width && stopRect.height === buttonRect.height,
       'Render button moved when it changed to Stop')
-    assert(!doc.querySelector('.settings-status button:not(#animation-stop)'), 'A Buddhabrot stop button remains in the status area')
+    assert(!doc.querySelector('.settings-status button'), 'A Buddhabrot stop button remains in the status area')
     const viewStatus = get('canvas-view-status')
     const liveStatus = get('buddha-view-announcement')
     assert(!get('settings').contains(liveStatus) && liveStatus.getAttribute('role') === 'status' &&

@@ -192,21 +192,25 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
   const delta = Math.log(b) - Math.log(a)
   const amount = Math.abs(delta)
   const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS, DEFAULT_SPEED } = ZOOM_PROFILE
-  // 速度曲線の積分が対数ズームの移動量になる。最高速度を保ちつつ減速時間を確保し、巡航中に終点に達して急停止するのを防ぐ。
-  const profileMs = Math.max(
-    ACCELERATION_MS + DECELERATION_MS,
-    amount / MAX_LOG_RATE_PER_MS + (ACCELERATION_MS + DECELERATION_MS) / 2,
-  )
-  const peakRate = amount === 0 ? 0 : amount / (profileMs - (ACCELERATION_MS + DECELERATION_MS) / 2)
+  // 速度曲線の積分が対数ズームの移動量になる。減速時間を確保し、巡航中に終点に達して急停止するのを防ぐ。
+  // 既定より速い場合は減速の強さを既定と揃え、速いほど早めに減速を始める。終点の直前はどの速度でも同じ動きになる。
+  const ratio = speed / DEFAULT_SPEED
+  const accelerationMs = ACCELERATION_MS / ratio
+  const minDecelerationMs = DECELERATION_MS / Math.min(1, ratio)
+  const deceleration = MAX_LOG_RATE_PER_MS / DECELERATION_MS
+  // 移動量が少なければ、加速と減速だけで終点に着く速度までに抑える。
+  const reachableRate = deceleration * (Math.sqrt(accelerationMs ** 2 / 4 + (2 * amount) / deceleration) - accelerationMs / 2)
+  const decelerationMs = Math.max(minDecelerationMs, Math.min(MAX_LOG_RATE_PER_MS * ratio, reachableRate) / deceleration)
+  const rampMs = (accelerationMs + decelerationMs) / 2
+  const peakRate = Math.min(MAX_LOG_RATE_PER_MS * ratio, amount / rampMs)
+  const cruiseEnd = amount === 0 ? 0 : accelerationMs + Math.max(0, amount / peakRate - rampMs)
+  const zoomMs = amount === 0 ? 0 : cruiseEnd + decelerationMs
   const areaAt = (time) => {
-    const t = Math.max(0, Math.min(profileMs, time))
-    if (t < ACCELERATION_MS) return (peakRate * t * t) / (2 * ACCELERATION_MS)
-    const cruiseEnd = profileMs - DECELERATION_MS
-    if (t < cruiseEnd) return peakRate * (t - ACCELERATION_MS / 2)
-    const tail = t - cruiseEnd
-    return peakRate * (cruiseEnd - ACCELERATION_MS / 2 + tail - (tail * tail) / (2 * DECELERATION_MS))
+    if (time < accelerationMs) return (peakRate * time * time) / (2 * accelerationMs)
+    if (time < cruiseEnd) return peakRate * (time - accelerationMs / 2)
+    const left = Math.max(0, zoomMs - time)
+    return amount - (peakRate * left * left) / (2 * decelerationMs)
   }
-  const zoomMs = amount === 0 ? 0 : (profileMs * DEFAULT_SPEED) / speed
   const duration = panMs + zoomMs
   const count = Math.ceil((duration * fps) / 1000) + 1
   if (!Number.isSafeInteger(count) || count > 100000) throw new Error('Animation has too many frames')
@@ -228,7 +232,7 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
       const time = Math.min(duration, (index * 1000) / fps)
       if (time <= panMs)
         return { center: startCenter.map((v, i) => interpolate(v, targetCenter[i], time / panMs)), zoom: startZoom }
-      const fraction = amount ? Math.min(1, areaAt(((time - panMs) * speed) / DEFAULT_SPEED) / amount) : 1
+      const fraction = amount ? Math.min(1, areaAt(time - panMs) / amount) : 1
       return { center: [...targetCenter], zoom: fxp.fromNumber(Math.exp(Math.log(a) + delta * fraction), scale) }
     },
   }
@@ -505,7 +509,8 @@ export class PreparedAnimation {
     })()
     await this.operation
   }
-  async play(display) {
+  // start に途中の番号を渡すと、そのフレームから表示する。
+  async play(display, { start = 0 } = {}) {
     if (this.busy || !this.store || !this.path) return
     const generation = ++this.generation
     const controller = new AbortController()
@@ -517,14 +522,14 @@ export class PreparedAnimation {
       let current
       let failed = false
       try {
-        for (let i = 0; i < this.path.count; i++) {
+        for (let i = start; i < this.path.count; i++) {
           const started = Date.now()
           const next = await this.decode(await this.store.get(i))
           if (controller.signal.aborted || generation !== this.generation) {
             next.close()
             break
           }
-          if (i) await this.wait(Math.max(0, 1000 / this.path.fps - (Date.now() - started)))
+          if (i > start) await this.wait(Math.max(0, 1000 / this.path.fps - (Date.now() - started)))
           if (controller.signal.aborted) {
             next.close()
             break

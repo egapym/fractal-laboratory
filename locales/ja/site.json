@@ -229,6 +229,8 @@
     "Empty: 1000. Maximum: target Max iterations. Density: analyzed starting value to target.": "空欄なら1,000回です。上限は終点の最大反復回数です。色帯の密度は、解析で求めた始点の値から終点の設定値まで調整します。",
     "Prepare": "フレームを生成",
     "Play": "再生",
+    "Return to view before playback": "再生前の表示に戻る",
+    "Go back to the position and zoom shown before playback": "再生前に表示していた座標と拡大率に戻します。",
     "Animation preparation progress": "フレーム生成の進捗",
     "Render time": "描画時間",
     "Close": "閉じる",

@@ -699,16 +699,11 @@ html.embedded-mode #mandelbrot-canvas {
   color: #bcc2cb;
 }
 
-#render-time, .settings-status button {
+#render-time {
   margin-inline-start: auto;
 }
 
-.settings-status span:empty, #render-progress:not(:empty) ~ #render-time,
-#animation-progress:not(:empty) ~ #render-time {
-  display: none;
-}
-
-#settings .settings-status:has(#animation-stop:not([hidden])) :is(#render-progress, #render-backend) {
+.settings-status span:empty, #render-progress:not(:empty) ~ #render-time {
   display: none;
 }
 

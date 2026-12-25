@@ -617,6 +617,8 @@
                 <button id="anim-prepare" type="button" class="btn btn-primary btn-sm flex-fill">Prepare</button>
                 <button id="anim-play" type="button" class="btn btn-success btn-sm flex-fill" disabled>Play</button>
               </div>
+              <button id="anim-return" type="button" class="btn btn-outline-primary btn-sm w-100" hidden
+                title="Go back to the position and zoom shown before playback">Return to view before playback</button>
               <div id="anim-progress-row" class="d-none settings-action-row">
                 <progress id="anim-progress" class="flex-grow-1" max="100" value="0" aria-label="Animation preparation progress"></progress>
                 <output id="anim-progress-value">0%</output>
@@ -1056,9 +1058,7 @@
         <div class="settings-status">
           <strong id="render-backend"></strong>
           <span id="render-progress"></span>
-          <span id="animation-progress"></span>
           <span id="render-time"><span>Render time</span> <span id="renderTimeValue"></span></span>
-          <button type="button" id="animation-stop" class="btn btn-outline-danger btn-sm" hidden>Stop</button>
         </div>
       </div>
 

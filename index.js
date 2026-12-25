@@ -47,6 +47,9 @@ let preparedAnimation = null
 let preparedBuddhabrotParams = null
 let animationInvalidation = null
 let animationUiPending = false
+// 生成した終点と、最後に再生したアニメーションの終点。後者は再生前の表示位置として、フレームを破棄した後も残す。
+let preparedAnimationView = null
+let animationReturnView = null
 let animationSetupGeneration = 0
 let animationRedrawAfterStop = false
 
@@ -5560,6 +5563,25 @@ function animationAdjustmentError() {
   return message
 }
 
+// 座標は式に対応するため、式を変えた後は再生前の位置を案内しない。
+function canReturnFromAnimation() {
+  const view = animationReturnView
+  if (
+    !view || preparedAnimation.busy || animationUiPending || juliaState.active ||
+    view.fractalType !== fractal.fractalType || view.iterationFunction !== fractal.iterationFunction
+  )
+    return false
+  const same = (a, b) => {
+    const scale = Math.min(a.scale, b.scale)
+    return a.withScale(scale).bigInt === b.withScale(scale).bigInt
+  }
+  return !same(view.zoom, fractal.zoom) || view.center.some((value, i) => !same(value, fractal.center[i]))
+}
+
+function updateAnimationReturnButton() {
+  if (preparedAnimation) document.getElementById('anim-return').hidden = !canReturnFromAnimation()
+}
+
 function updateAnimationUi() {
   if (!preparedAnimation) return
   const busy = preparedAnimation.busy || animationUiPending || !!animationInvalidation
@@ -5568,7 +5590,7 @@ function updateAnimationUi() {
     animationLockedControls.set(gpu, gpu.disabled)
     gpu.disabled = true
   }
-  const exceptions = new Set(['anim-play', 'animation-stop', 'gpu'])
+  const exceptions = new Set(['anim-play', 'gpu'])
   if (busy && !animationControlsLocked) {
     animationControlsLocked = true
     for (const control of document.querySelectorAll(
@@ -5584,6 +5606,7 @@ function updateAnimationUi() {
     animationLockedControls.clear()
   }
   syncBuddhabrotViewUi()
+  updateAnimationReturnButton()
   const reason = animationUnavailableReason()
   const adjustmentError = animationAdjustmentError()
   document.getElementById('anim-auto-adjust').closest('.form-check').classList.toggle('d-none', isBuddhabrotAnimation())
@@ -5594,10 +5617,6 @@ function updateAnimationUi() {
     busy || !!reason || !!adjustmentError || preparedAnimation.state === 'ready'
   const playButton = document.getElementById('anim-play')
   const canStop = preparedAnimation.busy || animationUiPending
-  const stopButton = document.getElementById('animation-stop')
-  stopButton.hidden = !canStop
-  stopButton.disabled = preparedAnimation.stopping
-  document.getElementById('animation-progress').textContent = canStop ? `${Math.floor(preparedAnimation.progress)}%` : ''
   playButton.textContent = t(canStop ? 'Stop' : 'Play')
   playButton.classList.toggle('btn-success', !canStop)
   playButton.classList.toggle('btn-outline-danger', canStop)
@@ -5732,6 +5751,9 @@ async function prepareAnimation() {
       ) : undefined,
     })
     preparedBuddhabrotParams = buddhaAnimation && preparedAnimation.state === 'ready' ? session.params : null
+    preparedAnimationView = {
+      center: targetCenter, zoom: targetZoom, fractalType: view.fractalType, iterationFunction: view.iterationFunction,
+    }
   } catch (error) {
     preparedAnimation.reportError(error)
   } finally {
@@ -5743,6 +5765,11 @@ async function prepareAnimation() {
 
 async function playAnimation() {
   if (animationInvalidation || animationUiPending || animationUnavailableReason()) return
+  animationReturnView = preparedAnimationView
+  await showAnimationFrames()
+}
+
+async function showAnimationFrames(options) {
   fractal.progress.supersedeCanvasStatus()
   clearPendingInteractiveRedrawState()
   const buddhaParams = preparedBuddhabrotParams
@@ -5784,7 +5811,7 @@ async function playAnimation() {
     updateCoordinateInputs()
     showZoomFactor()
     _refreshActiveOrbitOverlays()
-  })
+  }, options)
   if (buddhaParams && BuddhabrotState.targetKind === 'main' && BuddhabrotState.isViewEnabled()) {
     // PNG 再生には密度バッファがない。表示中の画角を通常描画に引き継ぎ、露出、View の切り替え、移動を再開できるようにする。
     // 設定や表示が変わるまで、準備済みフレームを再生用に保持する。
@@ -5794,12 +5821,37 @@ async function playAnimation() {
   updatePermalink()
 }
 
+async function returnFromAnimation() {
+  if (!canReturnFromAnimation()) return
+  // 終点のフレームが残っていれば、再計算せずに表示し、続けて再生できる状態も保つ。
+  if (preparedAnimation.state === 'ready' && !!preparedBuddhabrotParams === isBuddhabrotAnimation()) {
+    await showAnimationFrames({ start: preparedAnimation.path.count - 1 })
+  }
+  // フレームを破棄した後や、読み出せなかったときは描き直す。
+  if (canReturnFromAnimation()) {
+    const { center, zoom } = animationReturnView
+    clearPendingInteractiveRedrawState()
+    if (isBuddhabrotAnimation()) {
+      _clearPinnedOrbits()
+      fractal.setZoom(zoom)
+      fractal.setCenter([...center])
+      savedFractalImageData = null
+      showZoomFactor()
+      _refreshActiveOrbitOverlays()
+      updatePermalink()
+      startBuddhaRender({ captureFractalImage: false })
+        .catch((error) => console.warn('Could not render Buddhabrot at the view before playback:', error))
+    } else moveMainView([...center], zoom)
+  }
+  // 押したボタンは消えるため、キーボード操作の位置を隣の操作へ移す。
+  const play = document.getElementById('anim-play')
+  ;(play.disabled ? document.getElementById('animation-panel') : play).focus({ preventScroll: true })
+}
+
 function initAnimationControls() {
   preparedAnimation = new PreparedAnimation({ changed: updateAnimationUi })
   document.getElementById('anim-prepare').addEventListener('click', prepareAnimation)
-  document.getElementById('animation-stop').addEventListener('click', () => {
-    if (preparedAnimation.busy || animationUiPending) document.getElementById('anim-play').click()
-  })
+  document.getElementById('anim-return').addEventListener('click', returnFromAnimation)
   document.getElementById('anim-play').addEventListener('click', () => {
     if (preparedAnimation.busy || animationUiPending) {
       animationSetupGeneration++
@@ -5842,7 +5894,7 @@ function initAnimationControls() {
       type,
       (event) => {
         const target = event.target
-        const allowed = target.closest?.('#anim-play, #animation-stop, .settings-jumps button') ||
+        const allowed = target.closest?.('#anim-play, .settings-jumps button') ||
           (!animationLockedControls.has(DOM.gpuToggle) && target.closest?.('#gpu'))
         if (
           (preparedAnimation.busy || animationUiPending) &&
@@ -6510,6 +6562,7 @@ function updateCoordinateInputs() {
   document.getElementById('coordX').value = x
   document.getElementById('coordY').value = displayY
   document.getElementById('coordZoom').value = zoomFormatted
+  updateAnimationReturnButton()
 }
 
 /**
@@ -7331,6 +7384,24 @@ function setIterations(value) {
 }
 
 /**
+ * 指定した中心と拡大率へ移動し、通常のフラクタルを描画する
+ */
+function moveMainView(center, zoom) {
+  stopBuddhaForFractalRedraw()
+  // 明示的に表示を変えたので、Buddha トグルをロックして無効化する
+  buddhaLockedByFractalChange = true
+  selectNormalBuddhabrotSource({ keepPreviousImage: true })
+  _clearPinnedOrbits()
+  fractal.setZoom(zoom)
+  fractal.setCenter(center)
+  // 表示が変わるので保存済み画像を無効化する
+  savedFractalImageData = null
+  redraw()
+  _refreshActiveOrbitOverlays()
+  updatePermalink()
+}
+
+/**
  * 入力欄の座標をフラクタル表示へ適用する
  */
 function applyCoordinates() {
@@ -7377,13 +7448,6 @@ function applyCoordinates() {
     const targetCenter = [x, y]
     const targetZoom = zoom
 
-    stopBuddhaForFractalRedraw()
-    // 明示的に表示を変えたので、Buddha トグルをロックして無効化する
-    buddhaLockedByFractalChange = true
-    selectNormalBuddhabrotSource({ keepPreviousImage: true })
-    // 表示が変わるので保存済み画像を無効化する
-    savedFractalImageData = null
-
     // 座標適用では、現在のフラクタル種別や反復式は上書きしない。
     // fractal.fractalType と関連 UI を維持する。
 
@@ -7394,13 +7458,7 @@ function applyCoordinates() {
       zoom: zoomStr,
     }
 
-    _clearPinnedOrbits()
-    fractal.setZoom(targetZoom)
-    fractal.setCenter(targetCenter)
-    savedFractalImageData = null
-    redraw()
-    _refreshActiveOrbitOverlays()
-    updatePermalink()
+    moveMainView(targetCenter, targetZoom)
 
     // 表示上の精度落ちを避けるため、再描画後に入力値を戻す
     setTimeout(() => {
@@ -10792,6 +10850,7 @@ function reset() {
   applyingSettings = true
   try {
     invalidateAnimation()
+    animationReturnView = null
     clearPendingInteractiveRedrawState()
     stopAndClearBuddha()
     buddhaActive = false
