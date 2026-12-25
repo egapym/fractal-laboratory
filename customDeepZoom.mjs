@@ -182,7 +182,10 @@ export class CustomDeepZoom {
       this.delta = makeDelta(this.program)
       this.rebasable = gpu && canShareKernel(this.program, task.iterationFunction)
       this.findPeriod = allowNearby || task.closeOrbit ? makePeriodFinder(this) : null
-      if (!terms) this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
+      if (!terms) {
+        if (task.sharedReference) this.adoptReference(task.sharedReference)
+        else this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
+      }
       if (this.program.special && !this.expansionHolds()) continue
       // 項数を変える前の係数で作った区間は使えない。
       if (terms) for (const ref of this.references) ref.bla &&= buildBla(this.program, ref.orbit, ref.c, this.blaBound(), this.bailout)
@@ -317,6 +320,12 @@ export class CustomDeepZoom {
       bla = cached.ref.bla
     }
     this.references.push({ x, y, orbit, c, result, bla })
+  }
+
+  // 同じ精度で求めた別の画角の参照を、この画角の画素の位置に直して使う。
+  adoptReference({ c, orbit, result }) {
+    const [x, y] = this.locate(orbit.fixedC)
+    this.references.push({ x, y, c, orbit, result, bla: null })
   }
 
   // 境界の通過や角度に敏感なトラップは画素ごとに扱う。

@@ -5,7 +5,7 @@ import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
-import { canRebase, directLosesPixels, prepareRebase } from './rebasedPerturbation.mjs'
+import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase } from './rebasedPerturbation.mjs'
 import { dispatchPool, dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
@@ -262,11 +262,39 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   return pipeline
 }
 
+// アニメーションの連続するフレームは中心が同じなので、参照軌道と区間の表を一度だけ作って使い回す。
+let sharedGroup = null
+function sharedRebase(task, stopped) {
+  const { group } = task
+  if (sharedGroup?.id !== group.id) {
+    const built = buildShared(task, stopped)
+    if (stopped()) return null
+    sharedGroup = { id: group.id, ...built }
+  }
+  return sharedGroup.data ? sharedGroup : null
+}
+
+function buildShared(task, stopped) {
+  const { deepest, widest, maxIter, precision } = task.group
+  if (maxIter > MAX_ITERATIONS) return null
+  const deep = new CustomDeepZoom({ ...task, ...deepest, maxIter, precision }, stopped, true, undefined, true)
+  const reference = deep.references[0]
+  if (stopped() || !reference || !deep.rebasable || deep.mask || deep.insideReference || deep.program.converge) return null
+  // 全画素が内側の画角と、固定小数点の方が速い画角は、フレームごとの判定に任せる。
+  if (parameters(deep, reference)[13] === maxIter || fixedQuadratic(deep)?.digits === 9) return null
+  const wide = new CustomDeepZoom({ ...task, ...widest, maxIter, precision, sharedReference: reference }, stopped, true, undefined, true)
+  const data = prepareSharedRebase(wide, wide.references[0], deep)
+  return data && { data, reference }
+}
+
 export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   // 参照の先頭へ戻れない式は、組の精度に収まる倍率なら参照なしで直接描く。
   const paired = !task.readEscapeZ && canRenderPaired(task)
   const direct = paired && !canRebase(paired, task.iterationFunction)
   if (direct && !directLosesPixels(task, paired)) return renderPairedDirect(device, task, paired, stopped, onProgress)
+  const shared = task.group && !direct ? sharedRebase(task, stopped) : null
+  if (stopped()) return null
+  if (shared) task = { ...task, precision: task.group.precision, sharedReference: shared.reference }
   const deep = new CustomDeepZoom(task, stopped, true, undefined, true)
   const reference = deep.insideReference ?? deep.references[0]
   if (stopped()) return null
@@ -323,7 +351,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   const exact = compactFixed && task.maxIter <= MAX_ITERATIONS && /fold|ship/.test(fixed.variant)
   // 全画素が同じ区間に収まる場合を除き、参照の先頭へ戻せる式は一本の軌道で最後まで進める。
   const rebased = deep.rebasable && !exact && !deep.insideReference && primaryParameters[13] !== task.maxIter
-    ? prepareRebase(deep, reference)
+    ? shared ? fitSharedRebase(shared.data, deep, reference) : prepareRebase(deep, reference)
     : null
   if (stopped()) return null
   // 長い反復は一本の参照で進める場合だけ現実的な時間で終わる。画素ごとの補正が前提の経路には進まない。

@@ -401,6 +401,42 @@ try {
     assert(gpu.repaired === 0, `chaotic bands: ${gpu.repaired} samples on CPU`)
     return row
   })
+  // アニメーションのフレームは、中心が同じ画角の間で参照軌道と区間の表を共有する。どの画角も単独の計算と同じ精度になる。
+  for (const name of ['mandel-50', 'cubic-15', 'ship-50', 'tricorn-6', 'cosine-15', 'quartic-50', 'rational-15', 'lambda-15'])
+    await check('shared ' + name, async () => {
+      const deepest = frame(find(name)), id = crypto.randomUUID(), row = { name: 'shared ' + name }
+      const corners = (scale) => {
+        const [a, b] = [deepest.frameTopLeft, deepest.frameBottomRight]
+        const move = (sign) => a.map((v, i) => new FxP((v.bigInt + b[i].bigInt) / 2n + sign * (b[i].bigInt - v.bigInt) * scale / 2n, v.scale))
+        return { frameTopLeft: move(-1n), frameBottomRight: move(1n), requiredPrecision: deepest.requiredPrecision - Number(scale).toString(2).length + 1 }
+      }
+      const group = { id, deepest: corners(1n), widest: corners(256n), precision: deepest.precision, maxIter: deepest.maxIter }
+      const cpu = new MandelbrotCustom({ shouldStop: stopped })
+      // 群の途中の画角では、反復の上限も群の最大より小さいことがある。
+      for (const [scale, maxIter] of [[256n, deepest.maxIter >> 1], [16n, deepest.maxIter - 7], [1n, deepest.maxIter]]) {
+        const task = { ...deepest, ...corners(scale), maxIter }
+        const actual = await renderCustomDeepGpu(device, { ...task, group }, stopped)
+        assert(actual?.values?.length === w * h, `shared ${name} x${scale}: missing GPU frame`)
+        const direct = (shift) => {
+          const moved = shifted(task, shift), deep = new CustomDeepZoom(moved, stopped)
+          return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
+        }
+        const { changed, allowed } = compare(`shared ${name} x${scale}`, direct(0), direct(5), actual, colorDiffers)
+        row['x' + scale] = [changed, allowed]
+      }
+      return row
+    })
+  // 軌道が始点のすぐ近くへ戻る 15015 反復目で参照の先頭へ乗り換えないと、二乗の項が消えて全画素が内側になる。
+  await check('close return', async () => {
+    const scale = 915, center = ['-481959839295896780705258950645700134198396775876692458594105448217712999882864658775922936701870864756141477260380553394328091422991958204194127832672810783577910377647243847833687998480065867229097455533109355612346168767117922815160345830843405954311469021720622526119300299', '-7803962874001547114405750598357701271572664056754532975380064922808925133696906524055902947043731739780546492592665364986489867778526318068305285861012194257527303830373973229196966690103514995522793354459954405841904653990478639745407238481950678356024550931026612512672431'].map(BigInt), half = 6638940487916794083n, maxIter = 21281
+    const corner = (sign) => [new FxP(center[0] + sign * half, scale), new FxP(center[1] + sign * half * BigInt(h) / BigInt(w), scale)]
+    const task = { ...frame(find('mandel-50')), maxIter, precision: scale, requiredPrecision: 867, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+    const { values } = await renderCustomDeepGpu(device, task, stopped)
+    const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+    const samples = [[0, 0], [7, 3], [24, 6], [31, 19], [3, 15]].map(([x, y]) => [values[y * w + x], deep.direct(x, y)[0]])
+    assert(samples.every(([actual, expected]) => expected > 3 && Math.abs(actual - expected) <= 1), 'close return: ' + JSON.stringify(samples))
+    return { name: 'close return', inside: values.filter((value) => value === 2).length, samples }
+  })
   // 参照を替えても進まない画角で、再投入を続けない。
   await check('retries', async () => {
     const task = frame(find('cubic-6'), { z0: [4, 0], z0Real: 4 })

@@ -528,6 +528,52 @@ test('preparation overlaps encoding and ordered writes with at most two frame sn
   assert.deepEqual(await Promise.all(store.files.map(blob => blob.text())), ['first', 'second', 'third'])
 })
 
+test('preparation computes several frames at once but writes them in order', async () => {
+  const gates = Array.from({ length: 7 }, deferred)
+  const started = []
+  const store = memoryStore(), written = []
+  const put = store.put
+  store.put = async function (i, blob) { written.push(i); return put.call(this, i, blob) }
+  const animation = new PreparedAnimation({ createStore: async () => store })
+  const path = { count: 7, at: (i) => i * 10 }
+  const preparing = animation.prepare(path, async (frame, _signal, position) => {
+    started.push([frame, position.path === path, position.index])
+    return gates[position.index].promise
+  }, { concurrency: () => 3 })
+  await wait()
+  assert.deepEqual(started, [[0, true, 0], [10, true, 1], [20, true, 2]])
+  gates[2].resolve({ blob: new Blob(['2']) })
+  while (started.length < 4) await wait()
+  assert.deepEqual(written, [], 'A later frame must wait for the earlier ones')
+  for (const [i, gate] of gates.entries()) gate.resolve({ blob: new Blob([String(i)]) })
+  await preparing
+  assert.equal(animation.state, 'ready')
+  assert.deepEqual(written, [0, 1, 2, 3, 4, 5, 6])
+  assert.deepEqual(await Promise.all(store.files.map((blob) => blob.text())), ['0', '1', '2', '3', '4', '5', '6'])
+})
+
+test('Stop waits for every frame being computed before preparation settles', async () => {
+  const gates = [deferred(), deferred()]
+  let settled = false
+  const store = memoryStore()
+  const animation = new PreparedAnimation({ createStore: async () => store })
+  const preparing = animation.prepare({ count: 9, at: (i) => i }, async (i, signal) => {
+    await gates[i].promise
+    signal.throwIfAborted()
+    return new Blob(['frame'])
+  }, { concurrency: () => 2 }).then(() => { settled = true })
+  await wait()
+  const stopping = animation.stop()
+  gates[0].resolve()
+  await wait()
+  assert.equal(settled, false, 'The renderer is disposed after preparation settles')
+  gates[1].resolve()
+  await Promise.all([preparing, stopping])
+  assert.equal(animation.state, 'idle')
+  assert.equal(store.files.length, 0)
+  assert.equal(store.disposed, true)
+})
+
 test('Stop drains a pending encoder before disposing partial storage', async () => {
   const encode = deferred()
   const store = memoryStore()

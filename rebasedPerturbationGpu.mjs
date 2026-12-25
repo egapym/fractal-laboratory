@@ -990,7 +990,10 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       let near=select(pair.xy,pair.zw,(m&1u)==1u);
       if(gap<=100){
         let moved=d+near*power(gap);${homeward('moved', 'e')}${homing ? 'if(n>=limit){hit=orbitEnded;running=false;break;}' : ''}
-        if(ended || dot(moved,moved)<dot(d,d)){
+        // 始点が f32 の桁より近いと moved は d と同じ値になる。乗り換えないと次の反復で二乗の項が f32 の範囲を下回るので、
+        // その項が δc に比べて無視できない間は、同じ値でも乗り換える。始点から動かない軌道では、区間の表を使い続ける。
+        let vanishing=e>100 && 2*e<ec+30;
+        if(ended || dot(moved,moved)<dot(d,d) || (vanishing && all(moved==d))){
           // 参照が尽きた時点で差分がまだ小さいと、始点からの距離に足した桁が残らない。
           if(gap>8+peakExponent(d))${rescue}
           d=moved;

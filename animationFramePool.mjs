@@ -1,0 +1,117 @@
+import { IMAGE_BUDGET } from './animation.mjs'
+import { animationFrameWorkerScript, createWorkerFrom } from './workerLoader.mjs'
+
+// 計算中のフレームのほかに一つ先まで渡し、結果の受け渡しを待つ間も Worker を止めない。
+const FRAMES_PER_WORKER = 2
+// 参照軌道の計算、配色、PNG への変換を分担する。GPU は共有なので、これより増やしても速くならない。
+const MAX_WORKERS = 6
+
+/** 画面が大きいほど、一つの Worker が持つ計算結果・配色・符号化のバッファが増えるので台数を減らす。 */
+export function animationWorkerCount({ width, height }, cores = globalThis.navigator?.hardwareConcurrency || 4) {
+  return Math.max(1, Math.min(MAX_WORKERS, Math.ceil(cores * 0.6), Math.floor(IMAGE_BUDGET / (width * height * 16))))
+}
+
+/** GPU を持つ Worker 群へフレームを配る。どの Worker も使えないときは run が null を返す。 */
+export class AnimationFramePool {
+  constructor(size, trapSpec = null, createWorker = () => createWorkerFrom(animationFrameWorkerScript)) {
+    this.waiting = []
+    this.serial = 0
+    this.closed = false
+    this.members = Array.from({ length: size }, () => ({ jobs: new Map(), ready: false }))
+    this.opening = Promise.all(this.members.map((member) => this.open(member, trapSpec, createWorker)))
+  }
+
+  async open(member, trapSpec, createWorker) {
+    try {
+      const worker = await createWorker()
+      if (this.closed) return worker.terminate()
+      member.worker = worker
+      worker.onmessage = ({ data }) => this.receive(member, data)
+      worker.onerror = (event) => {
+        event.preventDefault?.()
+        this.remove(member, new Error(event.message || 'Animation worker failed'))
+      }
+      if (trapSpec) worker.postMessage({ type: 'trap', trapSpec })
+    } catch (error) {
+      this.remove(member, error)
+    }
+  }
+
+  receive(member, { type, id, result, name, message }) {
+    if (type === 'ready') member.ready = true
+    else if (type === 'unavailable') return this.remove(member, new Error(message))
+    else {
+      const job = member.jobs.get(id)
+      member.jobs.delete(id)
+      if (type === 'result') job?.resolve(result)
+      else job?.reject(name === 'AbortError' ? new DOMException(message, name) : new Error(message))
+    }
+    this.dispatch()
+  }
+
+  remove(member, error) {
+    const index = this.members.indexOf(member)
+    if (index < 0) return
+    this.members.splice(index, 1)
+    member.worker?.terminate()
+    for (const { reject } of member.jobs.values()) reject(error)
+    member.jobs.clear()
+    this.dispatch()
+  }
+
+  dispatch() {
+    // 起動できた Worker がなければ、待っているフレームを呼び出し側の計算へ返す。
+    if (!this.members.length) for (const { resolve } of this.waiting.splice(0)) resolve(null)
+    while (this.waiting.length) {
+      const free = this.members.filter(({ ready, jobs }) => ready && jobs.size < FRAMES_PER_WORKER)
+        .sort((a, b) => a.jobs.size - b.jobs.size)
+      let sent = false
+      for (const member of free) {
+        // 参照を共有するフレームは、その参照を作った Worker へ続けて渡す。
+        const index = this.nextFor(member)
+        if (index < 0) continue
+        const [job] = this.waiting.splice(index, 1), id = ++this.serial
+        member.jobs.set(id, job)
+        member.group = job.task.group?.id
+        member.worker.postMessage({ type: 'frame', id, kind: job.kind, task: job.task, color: job.color })
+        sent = true
+      }
+      if (!sent) return
+    }
+  }
+
+  nextFor(member) {
+    if (member.group !== undefined) {
+      const index = this.waiting.findIndex(({ task }) => task.group?.id === member.group)
+      if (index >= 0) return index
+    }
+    return this.waiting.findIndex(({ task }) =>
+      !task.group || !this.members.some((other) => other !== member && other.group === task.group.id))
+  }
+
+  /** color を渡すと、配色と PNG への変換まで Worker で済ませて { blob } を返す。 */
+  run(kind, task, signal, color = null) {
+    if (this.signal !== signal) {
+      this.signal = signal
+      signal.addEventListener('abort', () => this.cancel(signal.reason), { once: true })
+    }
+    return new Promise((resolve, reject) => {
+      // trapSpec は先に渡してあるので、使うかどうかだけを伝える。
+      this.waiting.push({ kind, task: { ...task, trapSpec: !!task.trapSpec }, color, resolve, reject })
+      this.dispatch()
+    })
+  }
+
+  // 計算中のフレームは、Worker が GPU の処理を終えてから中断として返す。
+  cancel(reason) {
+    for (const { reject } of this.waiting.splice(0)) reject(reason)
+    for (const { worker } of this.members) worker?.postMessage({ type: 'cancel' })
+  }
+
+  dispose() {
+    this.closed = true
+    for (const { worker } of this.members) worker?.terminate()
+    this.members = []
+    this.dispatch()
+  }
+}

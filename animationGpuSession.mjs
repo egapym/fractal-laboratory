@@ -1,126 +1,97 @@
-import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET, validateAnimationSize } from './animation.mjs'
-import { MandelbrotCustomWebGPU } from './mandelbrotCustomWebGPU.mjs'
-import { MandelbrotWebGPU } from './mandelbrotWebGPU.mjs'
-import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
-import { getConvergenceSupersampling, initPallet } from './palette.js'
-import { WorkerContext } from './workerContext.mjs'
+import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET } from './animation.mjs'
+import { AnimationFramePool } from './animationFramePool.mjs'
+import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
+import { getConvergenceSupersampling, initPallet, usesColorTable } from './palette.js'
+
+// 参照を共有するフレームの、倍率の幅（2 の冪）と枚数の上限。幅が広いほど、深い側のフレームで飛ばせる反復が減る。
+const GROUP_BITS = 8
+const GROUP_FRAMES = 16
+// 浅い画角は参照の準備が軽く、共有しても速くならない。
+const GROUP_PRECISION = 100
 
 // デバイスを共有し、バッファとコールバックは分ける。準備途中の画像の表示や CPU への切り替えをメインの描画処理に任せない。
 export class AnimationGpuSession {
-  constructor({ view, sources, select, createScreen, z0, z0Components, colorPatternId }) {
+  constructor({ view, sources, select, createScreen, z0, z0Components, colorPatternId, workerCount = 0 }) {
     Object.assign(this, { view, sources, select, createScreen, z0, z0Components, colorPatternId })
     view.paletteComponent = { ...view.paletteComponent }
     this.targetMaxIter = view.max_iter
     this.targetDensity = Number(view.paletteComponent.density)
     this.paletteKey = `${view.max_iter}:${this.targetDensity}`
-    this.renderers = new Map()
-    this.listeners = []
-    this.closed = false
+    this.colors = view.palette
+    this.local = new AnimationFrameRenderer(sources)
+    this.localTurn = Promise.resolve()
+    this.pool = workerCount > 0 ? new AnimationFramePool(workerCount, view.paletteComponent.palette.trapSpec ?? null) : null
   }
 
-  async rendererFor(kind) {
-    if (this.renderers.has(kind)) return this.renderers.get(kind)
-    const device = await this.sources[kind].devicePromise
-    if (!device || !this.sources[kind].available) throw new Error('WebGPU is unavailable for this animation')
-    const onError = (error) => {
-      this.error = new Error(String(error))
-    }
-    const onGpuUpdate = (answer) => {
-      if (answer.jobToken !== this.token) return
-      if (answer.error || answer.customGpuError) onError(answer.error || answer.customGpuError)
-      if (answer.isFinished) this.result = answer
-    }
-    const options = { devicePromise: Promise.resolve(device) }
-    const renderer =
-      kind === 'orbit'
-        ? new OrbitTrapWebGPU(onError, options)
-        : new (kind === 'direct' ? MandelbrotCustomWebGPU : MandelbrotWebGPU)(
-            { onGpuUpdate },
-            new WorkerContext(),
-            onError,
-            options,
-          )
-    const errorListener = (event) => {
-      onError(event.error.message)
-      renderer.newTask = null
-    }
-    device.addEventListener('uncapturederror', errorListener)
-    this.listeners.push(() => device.removeEventListener('uncapturederror', errorListener))
-    device.lost.then(() => {
-      if (!this.closed) {
-        onError('WebGPU device lost')
-        renderer.newTask = null
-      }
-    })
-    // JavaScript の参照軌道列の容量も含め、摂動用の参照キャッシュに上限を設ける。
-    if (kind === 'perturbation') {
-      const calculateReference = renderer.calculate_reference.bind(renderer)
-      const references = new Map()
-      let cachedBytes = 0
-      this.referenceCache = references
-      renderer.calculate_reference = async (...args) => {
-        // 条件が完全に一致する参照計算だけを再利用する。参照点は毎フレーム選び直して計算結果を保つ。
-        const key = `${args.join(':')}:${renderer.max_iter}`
-        const cached = references.get(key)
-        if (cached) {
-          references.delete(key)
-          references.set(key, cached)
-          return cached
-        }
-        const bytes = renderer.referencePoints.reduce(
-          (sum, ref) => sum + ref.zBuffer.byteLength + ref.zqErrorBoundBuffer.byteLength,
-          0,
-        )
-        if (bytes + (renderer.max_iter + 2) * 64 > IMAGE_BUDGET)
-          throw new Error('Animation reference memory limit reached')
-        const reference = await calculateReference(...args)
-        const size = reference.zBuffer.byteLength + reference.zqErrorBoundBuffer.byteLength
-        // キャッシュ容量は処理中のフレームの参照計算用メモリとは別に管理する。
-        while (references.size && (cachedBytes + size > IMAGE_BUDGET / 4 || references.size >= 64)) {
-          const oldest = references.keys().next().value
-          const value = references.get(oldest)
-          cachedBytes -= value.zBuffer.byteLength + value.zqErrorBoundBuffer.byteLength
-          references.delete(oldest)
-        }
-        if (size <= IMAGE_BUDGET / 4) { references.set(key, reference); cachedBytes += size }
-        return reference
-      }
-    }
-    const entry = { renderer, device, onGpuUpdate }
-    this.renderers.set(kind, entry)
-    return entry
+  // メインスレッドの描画器。Worker を使えない環境ではすべてのフレームを計算する。
+  rendererFor(kind) {
+    return this.local.rendererFor(kind)
   }
 
-  async compute(frame, signal, { analysis = false } = {}) {
-    checkSignal(signal)
-    const view = this.view
+  // 同時に計算できるフレーム数。
+  get concurrency() {
+    const workers = this.pool?.members.length
+    if (!workers) return 1
+    // 参照を共有するフレームが各 Worker に行き渡る枚数を、復号画像の上限の範囲で先に受け付ける。
+    const images = Math.floor(IMAGE_BUDGET / (this.view.width * this.view.height * 4))
+    return Math.max(2 * workers, Math.min(GROUP_FRAMES * (workers + 1), images))
+  }
+
+  show(frame) {
+    const { view } = this
     view.setZoom(frame.zoom)
     view.setCenter([...frame.center])
+    return {
+      frameTopLeft: view.canvas2complex(0, 0),
+      frameBottomRight: view.canvas2complex(view.width, view.height),
+      requiredPrecision: view.requiredPrecision,
+    }
+  }
+
+  // 中心が同じで倍率の近い連続フレームをまとめる。
+  groupFor({ path, index }) {
+    if (this.groupedPath !== path) {
+      this.groupedPath = path
+      this.groups = []
+      const same = (a, b) => a.center.every((v, i) => v.scale === b.center[i].scale && v.bigInt === b.center[i].bigInt)
+      const depth = ({ zoom }) => Math.log2(zoom.toNumber())
+      for (let i = 0, open = null; i < path.count; i++) {
+        const frame = path.at(i)
+        if (!open || open.count >= GROUP_FRAMES || !same(open.first, frame) || Math.abs(depth(frame) - depth(open.first)) > GROUP_BITS)
+          open = { first: frame, count: 0, maxIter: 0 }
+        open.last = frame
+        open.count++
+        open.maxIter = Math.max(open.maxIter, frame.maxIter ?? this.targetMaxIter)
+        this.groups.push(open)
+      }
+    }
+    const group = this.groups[index]
+    if (group.count < 2) return null
+    if (group.shared === undefined) {
+      const { first, last } = group
+      const [wide, deep] = first.zoom.toNumber() <= last.zoom.toNumber() ? [first, last] : [last, first]
+      const widest = this.show(wide), deepest = this.show(deep)
+      group.shared = widest.requiredPrecision < GROUP_PRECISION ? null : {
+        id: crypto.randomUUID(), widest, deepest, precision: this.view.precision,
+        maxIter: group.maxIter,
+      }
+    }
+    return group.shared
+  }
+
+  async compute(frame, signal, { analysis = false, position = null, color = null } = {}) {
+    checkSignal(signal)
+    const view = this.view
+    const group = position && this.pool ? this.groupFor(position) : null
+    const coordinates = this.show(frame)
     view.max_iter = analysis ? this.targetMaxIter : frame.maxIter ?? this.targetMaxIter
     const kind = this.select(view, { analysis })
     if (!kind) throw new Error('This frame cannot be rendered with WebGPU')
-    const { renderer, device, onGpuUpdate } = await this.rendererFor(kind)
-    checkSignal(signal)
-    if (this.error) throw this.error
     const trapSpec = analysis ? null : view.paletteComponent.palette.trapSpec ?? null
     const scale = analysis ? Math.min(1, ANALYSIS_LONG_EDGE / Math.max(view.width, view.height)) : 1
     const width = Math.max(1, Math.round(view.width * scale))
     const height = Math.max(1, Math.round(view.height * scale))
-    validateAnimationSize(
-      {
-        width,
-        height,
-        maxIter: view.max_iter,
-        bitmapBytes: trapSpec?.bitmapData?.byteLength || 4,
-        perturbation: kind === 'perturbation',
-      },
-      device.limits,
-    )
-    this.result = null
-    this.token = crypto.randomUUID()
     const task = {
-      jobToken: this.token,
-      jobId: this.token,
       viewRevision: 0,
       w: width,
       h: height,
@@ -130,13 +101,11 @@ export class AnimationGpuSession {
       yOffset: 0,
       pixelSize: 1,
       skipTopLeft: false,
-      frameTopLeft: view.canvas2complex(0, 0),
-      frameBottomRight: view.canvas2complex(view.width, view.height),
+      ...coordinates,
       maxIter: view.max_iter,
       smooth: analysis ? false : view.smooth,
       supersampling: analysis ? 0 : view.supersampling,
       precision: view.precision,
-      requiredPrecision: view.requiredPrecision,
       fractalType: view.fractalType,
       iterationFunction: view.iterationFunction,
       escapeRadius: view.escapeRadius,
@@ -155,36 +124,15 @@ export class AnimationGpuSession {
       convergenceSupersampling: analysis ? null : getConvergenceSupersampling(
         view.paletteComponent, view.iterationFunction, view.supersampling, frame.paletteDensity ?? this.targetDensity,
       ),
-      // フレームごとに参照点を選び直し、同一の参照計算を再利用する。
-      paramHash: this.token,
-      resetCaches: true,
-      onUpdate: onGpuUpdate,
+      group,
     }
-    const cancel = () => {
-      renderer.newTask = null
-    }
-    signal.addEventListener('abort', cancel, { once: true })
-    device.pushErrorScope('out-of-memory')
-    device.pushErrorScope('validation')
-    let failure
-    try {
-      // 停止を要求されても、読み戻しとマッピング解除後に process が完了する。
-      await renderer.process(task)
-    } catch (error) {
-      failure = error
-    } finally {
-      signal.removeEventListener('abort', cancel)
-      const validation = await device.popErrorScope()
-      const allocation = await device.popErrorScope()
-      failure ||= validation || allocation
-    }
+    const pooled = await this.pool?.run(kind, task, signal, color)
     checkSignal(signal)
-    if (failure || this.error) throw failure || this.error
-    const result = this.result
-    if (result?.customCpuFallback || result?.customGpuError) throw new Error(result.customGpuError || 'GPU precision limit reached')
-    if (!result?.isFinished || result.error) throw new Error(result?.error || 'GPU did not finish the animation frame')
-    this.result = null
-    return result
+    if (pooled) return pooled
+    // 描画器は新しい計算を受け取ると前の計算を中断するため、メインスレッドでは一つずつ進める。
+    const turn = this.localTurn.then(() => this.local.run(kind, task, signal))
+    this.localTurn = turn.catch(() => {})
+    return turn
   }
 
   async probe(frame, signal) {
@@ -193,22 +141,36 @@ export class AnimationGpuSession {
     return result
   }
 
+  // 計算を待つ間に view は別のフレームへ進むので、配色に使う値はフレームから求める。
+  colorsFor(frame) {
+    const { view } = this
+    const density = frame.paletteDensity ?? this.targetDensity
+    const maxIter = frame.maxIter ?? this.targetMaxIter
+    const paletteKey = `${maxIter}:${density}`
+    if (paletteKey !== this.paletteKey) {
+      view.paletteComponent.density = String(density)
+      this.colors = initPallet(
+        view.paletteComponent.palette, density, view.paletteComponent.rotate, view.paletteComponent.exp, maxIter,
+      )
+      this.paletteKey = paletteKey
+    }
+    return this.colors
+  }
+
   async render(frame, signal) {
     return (await this.prepareFrame(frame, signal)).blob
   }
 
-  async prepareFrame(frame, signal) {
-    const result = await this.compute(frame, signal)
-    const view = this.view
-    const density = frame.paletteDensity ?? this.targetDensity
-    const paletteKey = `${view.max_iter}:${density}`
-    if (paletteKey !== this.paletteKey) {
-      view.paletteComponent.density = String(density)
-      view.palette = initPallet(
-        view.paletteComponent.palette, density, view.paletteComponent.rotate, view.paletteComponent.exp, view.max_iter,
-      )
-      this.paletteKey = paletteKey
-    }
+  /** position は準備中の経路とフレーム番号。渡すと、近い倍率のフレームと参照を共有する。 */
+  async prepareFrame(frame, signal, position = null) {
+    const view = this.view, { palette } = view.paletteComponent
+    // 色の表だけで描ける配色は、画像への変換まで Worker に任せる。
+    const color = this.pool && usesColorTable(palette)
+      ? { table: this.colorsFor(frame), smooth: view.smooth && palette.supportsSmooth } : null
+    const result = await this.compute(frame, signal, { position, color })
+    if (result.blob) return result
+    const maxIter = frame.maxIter ?? this.targetMaxIter
+    view.palette = this.colorsFor(frame)
     if (!this.screen) this.screen = this.createScreen()
     const screen = this.screen
     if (result.rgba) screen.renderRgba(result.rgba)
@@ -216,7 +178,7 @@ export class AnimationGpuSession {
       for (const key of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData']) {
         if (result[key]) screen[key].set(result[key])
       }
-      screen.render(view.palette, view.max_iter, view.smooth, view.paletteComponent.palette, view.paletteComponent.rotate)
+      screen.render(view.palette, maxIter, view.smooth, view.paletteComponent.palette, view.paletteComponent.rotate)
     }
     return { blob: new Promise((resolve, reject) =>
       screen.canvas.toBlob((blob) => {
@@ -228,17 +190,8 @@ export class AnimationGpuSession {
 
   dispose() {
     // prepare の終了後、バッファの処理が完了してから呼ぶ。
-    this.closed = true
-    for (const remove of this.listeners) remove()
-    for (const { renderer } of this.renderers.values()) {
-      renderer.pipeline?.dispose?.()
-      renderer.mandelbrotPipeline?.dispose()
-      renderer._destroyOutputResources?.()
-      renderer._destroyBitmapBuffer?.()
-      renderer.referencePoints = []
-    }
-    this.renderers.clear()
-    this.referenceCache?.clear()
+    this.pool?.dispose()
+    this.local.dispose()
     if (this.screen) {
       for (const canvas of [this.screen.canvas, this.screen.offscreen, this.screen.smoothscreen])
         canvas.width = canvas.height = 1

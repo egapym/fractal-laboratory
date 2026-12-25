@@ -5,7 +5,7 @@ const { protectModules, propertyOptions } = require('./protect-modules.cjs')
 const { build } = require('esbuild')
 
 const randomName = () => randomBytes(12).toString('hex')
-const entries = ['published-app.mjs', 'worker.js', 'buddhabrotWorker.mjs']
+const entries = ['published-app.mjs', 'worker.js', 'buddhabrotWorker.mjs', 'animationFrameWorker.mjs']
 const standalone = new Map()
 for (const file of readdirSync('dist')) {
   if (/\.(?:m?js|css)$/.test(file)) {
@@ -29,6 +29,7 @@ async function bundleAssets() {
     define: {
       FRACTAL_MANDELBROT_WORKER_URL: JSON.stringify('./' + entryNames['worker.js'] + '.js'),
       FRACTAL_BUDDHABROT_WORKER_URL: JSON.stringify('./' + entryNames['buddhabrotWorker.mjs'] + '.js'),
+      FRACTAL_ANIMATION_WORKER_URL: JSON.stringify('./' + entryNames['animationFrameWorker.mjs'] + '.js'),
     },
     minifyIdentifiers: true,
     sourcemap: false,

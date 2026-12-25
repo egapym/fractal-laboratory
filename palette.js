@@ -185,6 +185,10 @@ class NormalPalette {
   }
 }
 
+// 色の表だけで描けるパレットかどうか。表を渡せば、パレットの実体がない Worker でも配色できる。
+export const usesColorTable = (palette) => palette.renderPixels === NormalPalette.prototype.renderPixels
+export const renderColorTable = NormalPalette.prototype.renderPixels
+
 // 位相は度数法で保持し、通常描画・Julia・アニメーションで同じ色テーブルを使う。
 export const WAVE_FIELDS = [
   ['amplitude', 'Amplitude', 0, 2, 0.01],

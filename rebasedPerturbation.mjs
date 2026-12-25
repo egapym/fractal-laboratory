@@ -712,62 +712,136 @@ const LEAD_WORK = 2 ** 23, SPECIAL_LEAD_WORK = 2 ** 26
 const SPARE_RECORDS = 2 ** 17
 const LEAD_CHECKS = [[0.5, 0.3], [-0.7, 0.6], [0.2, -0.85], [-0.35, -0.45], [0.95, 0.1], [0, 0]]
 let leadFit
-function makeLead(deep, { x, y, orbit, c }, allowed, last, exponent, escape) {
-  const { task, step, mask, program } = deep, { converge } = program, home = converge ? 1 : 0
-  if (!leadFit) {
-    // Padua 点は、この次数の多項式をちょうど決め、点の間でも誤差が大きくならない。四隅の一部を含む。
-    const nodes = []
-    for (let j = 0; j <= LEAD_DEGREE; j++)
-      for (let k = j % 2; k <= LEAD_DEGREE + 1; k += 2) nodes.push([Math.cos((j * Math.PI) / LEAD_DEGREE), Math.cos((k * Math.PI) / (LEAD_DEGREE + 1))])
-    const terms = ([u, v]) => [[0, 0], ...prefixPowers(LEAD_DEGREE)].map(([i, j]) => u ** i * v ** j)
-    leadFit = { nodes, matrix: invert(nodes.map(terms)).slice(1), checks: LEAD_CHECKS.map((node) => terms(node).slice(1)) }
+const leadTerms = ([u, v]) => prefixPowers(LEAD_DEGREE).map(([i, j]) => u ** i * v ** j)
+const weighted = (weights, points) => weights.reduce((sum, w, j) => sum + w * points[j], 0)
+function fitLead() {
+  if (leadFit) return leadFit
+  // Padua 点は、この次数の多項式をちょうど決め、点の間でも誤差が大きくならない。四隅の一部を含む。
+  const nodes = []
+  for (let j = 0; j <= LEAD_DEGREE; j++)
+    for (let k = j % 2; k <= LEAD_DEGREE + 1; k += 2) nodes.push([Math.cos((j * Math.PI) / LEAD_DEGREE), Math.cos((k * Math.PI) / (LEAD_DEGREE + 1))])
+  leadFit = {
+    nodes, all: [...nodes, ...LEAD_CHECKS],
+    matrix: invert(nodes.map((node) => [1, ...leadTerms(node)])).slice(1), checks: LEAD_CHECKS.map(leadTerms),
   }
-  const { nodes, matrix, checks } = leadFit, all = [...nodes, ...LEAD_CHECKS]
+  return leadFit
+}
+// 四隅の間で差分が少し大きくなる分の余裕を見込む。
+const leadSize = ([re, im]) => 1.5 * re.reduce((most, v, k) => Math.max(most, Math.hypot(v, im[k])), 0)
+
+// 画面上の点の差分を、first 反復後の値 d から進めて並べる。d を省くと軌道の先頭から始める。
+function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d) {
+  const { task, step, mask, program } = deep, { converge } = program, home = converge ? 1 : 0, { all } = fitLead()
   const reach = [Math.max(x, task.w - x), Math.max(y, task.h - y)]
   // シェーダーは始めた点から必ず一反復進むので、参照の最後の点からは始めない。
-  let end = Math.min(allowed.length, last - 1, home + Math.floor((program.special ? SPECIAL_LEAD_WORK : LEAD_WORK) / (all.length * program.ops.length)))
-  if (end < home) return null
+  const end = Math.min(allowed.length, last - 1, home + Math.floor((program.special ? SPECIAL_LEAD_WORK : LEAD_WORK) / (all.length * program.ops.length)))
+  if (end < first) return null
   // 全部の点の差分をまとめて進める。reach の単位の位置から、成分ごとの配列にする。
   const lanes = all.length, zero = new Float64Array(lanes)
   const place = (axis) => Float64Array.from(all, (node) => node[axis] * reach[axis] * step[axis])
   const dc = [0, 1].map((axis) => (mask & (1 << axis) ? zero : place(axis)))
   const delta = makeDeltas(program, lanes)
-  let d = [0, 1].map((axis) => (mask & (4 << axis) ? place(axis) : zero))
-  if (converge) d = makeDeltas(converge.seed, lanes)(orbit[0], c, d, dc, 0, orbit)
-  // 四隅の間で差分が少し大きくなる分の余裕を見込む。
-  const size = ([re, im]) => 1.5 * re.reduce((most, v, k) => Math.max(most, Math.hypot(v, im[k])), 0)
+  if (!d) {
+    d = [0, 1].map((axis) => (mask & (4 << axis) ? place(axis) : zero))
+    if (converge) d = makeDeltas(converge.seed, lanes)(orbit[0], c, d, dc, 0, orbit)
+  }
+  // 毎回の判定は、成分の最大から求めた大きめの値で足りることがほとんどで、足りないときだけ正確に求める。
+  const within = (d, limit) => {
+    let most = 0
+    for (const part of d) for (let k = 0; k < lanes; k++) {
+      const v = Math.abs(part[k])
+      if (!(v <= most)) most = v
+    }
+    return 1.5 * 1.4143 * most <= limit || leadSize(d) <= limit
+  }
   const path = [d]
-  for (let n = home; n < end && size(d) <= allowed[n]; n++) {
+  for (let n = first; n < end && within(d, allowed[n]); n++) {
     if (n % 256 === 0 && deep.stopped()) return null
     d = delta(orbit[n], c, d, dc, n, orbit)
-    if (!(Math.hypot(...orbit[n + 1]) + size(d) < escape)) break
+    const [x, y] = orbit[n + 1], room = escape - Math.hypot(x, y)
+    if (!(room > 0 && within(d, room * (1 - 2 ** -40)))) break
     path.push(d)
   }
-  end = home + path.length - 1
-  const at = (weights, points) => weights.reduce((sum, w, j) => sum + w * points[j], 0)
-  const fit = (n) => {
-    const d = path[n - home], largest = size(d) / 1.5
-    const terms = matrix.map((weights) => d.map((part) => at(weights, part)))
-    const parts = [0, 1].map((i) => terms.map((term) => term[i]))
-    const holds = checks.every((weights, k) => {
-      const [re, im] = parts.map((part, i) => at(weights, part) - d[i][nodes.length + k])
-      return Math.hypot(re, im) <= LEAD_TOLERANCE * largest
-    })
-    return holds && { terms, largest }
-  }
-  // 多項式からのずれは反復とともに増えるので、使える最後の反復を二分探索で求める。
-  let known = home, found = fit(home)
+  return { path, reach, home }
+}
+
+// 差分を多項式に当てはめ、別の点で相対誤差が tolerance に収まる場合だけ返す。
+function fitDeltas(d, tolerance) {
+  const { nodes, matrix, checks } = fitLead(), largest = leadSize(d) / 1.5
+  const terms = matrix.map((weights) => d.map((part) => weighted(weights, part)))
+  const parts = [0, 1].map((i) => terms.map((term) => term[i]))
+  const holds = checks.every((weights, k) => {
+    const [re, im] = parts.map((part, i) => weighted(weights, part) - d[i][nodes.length + k])
+    return Math.hypot(re, im) <= tolerance * largest
+  })
+  return holds && { terms, parts, largest }
+}
+
+// 多項式からのずれは反復とともに増えるので、使える最後の反復を二分探索で求める。
+function lastFit(count, fit) {
+  let known = 0, found = fit(0)
   if (!found) return null
-  for (let high = end + 1; high - known > 1;) {
+  for (let high = count; high - known > 1;) {
     const n = (known + high) >> 1, next = fit(n)
     if (next) [known, found] = [n, next]
     else high = n
   }
+  return [known, found]
+}
+
+// guide は途中までの計算を共有する多項式。
+function makeLead(deep, reference, range, guide = null) {
+  const { exponent } = range
+  const { fixed } = reference.orbit, [start] = fixed
+  // 広い画角の多項式から、この画角の点の差分を途中の反復まで一度に求める。
+  const first = guide?.n ?? (deep.program.converge ? 1 : 0)
+  const trace = traceLead(deep, reference, range, first, guide && guidedDeltas(guide, deep, reference))
+  // 途中から始められない画角では、先頭から進め直す。
+  const restart = () => (guide && !deep.stopped() ? makeLead(deep, reference, range) : null)
+  if (!trace) return restart()
+  const { path, reach } = trace
+  let [known, found] = lastFit(path.length, (n) => fitDeltas(path[n], LEAD_TOLERANCE)) ?? []
+  if (!found) return restart()
+  // 深い画角で始点の近くへ戻った点から始めると、差分が始点からの距離より大きいまま一反復進み、f32 では二乗の項が消える。
+  // その項が δc に比べて無視できなければ、カーネルが参照の先頭へ乗り換えられるように、手前の点から始める。
+  const distance = (n) => 2 ** Math.max(...fixed[n].map((v, i) => extended(v - start[i], deep.precision)[1]))
+  const near = (n) => {
+    const size = leadSize(path[n])
+    return size < 2 ** -100 && size ** 2 > 2 ** -(exponent + 30) && first + n > trace.home && size > 4 * distance(first + n)
+  }
+  if (near(known)) {
+    while (known > 0 && near(known)) known--
+    found = !near(known) && fitDeltas(path[known], LEAD_TOLERANCE)
+    if (!found) return restart()
+  }
   // 係数を求める計算の丸めは落とす。実軸や対称軸の上の画素では、差分の片方の成分がちょうど 0 のまま進む。
   const shift = found.largest ? Math.floor(Math.log2(found.largest)) : -exponent
-  const values = [...reach, known, 0, ...found.terms.flat().map((v) => (Math.abs(v) > found.largest * 2 ** -44 ? v * 2 ** -shift : 0)), -shift]
+  const values = [...reach, first + known, 0, ...found.terms.flat().map((v) => (Math.abs(v) > found.largest * 2 ** -44 ? v * 2 ** -shift : 0)), -shift]
   while (values.length % 4) values.push(0)
   return { values, degree: LEAD_DEGREE }
+}
+
+// 幅だけが違う画角の間で、差分を進める計算の前半を共有する。深い画角ほど差分が小さく、当てはめの誤差が目立つので、
+// 最も広い画角で決めた多項式が、最も深い画角でも倍精度に近い桁で成り立つ最後の反復を選ぶ。
+const GUIDE_TOLERANCE = 2 ** -30
+function makeGuide(wide, reference, deepest, range) {
+  const home = wide.program.converge ? 1 : 0
+  const [outer, inner] = [[wide, reference], [deepest, deepest.references[0]]].map(([deep, ref]) => traceLead(deep, ref, range, home))
+  if (!outer || !inner) return null
+  const place = leadPlace(wide, reference)
+  const [n, found] = lastFit(Math.min(outer.path.length, inner.path.length), (n) => {
+    const { parts } = fitDeltas(outer.path[n], GUIDE_TOLERANCE) || {}
+    if (!parts) return null
+    const guess = guidedDeltas({ parts, place }, deepest, deepest.references[0]), actual = inner.path[n], largest = leadSize(actual) / 1.5
+    return guess[0].every((v, k) => Math.hypot(v - actual[0][k], guess[1][k] - actual[1][k]) <= GUIDE_TOLERANCE * largest) && { parts, place }
+  }) ?? []
+  return n ? { n: home + n, ...found } : null
+}
+const leadPlace = ({ task, step }, { x, y }) => [Math.max(x, task.w - x) * step[0], Math.max(y, task.h - y) * step[1]]
+function guidedDeltas({ parts, place }, deep, reference) {
+  const scale = leadPlace(deep, reference).map((v, i) => v / place[i])
+  const terms = fitLead().all.map(([u, v]) => leadTerms([u * scale[0], v * scale[1]]))
+  return parts.map((part) => Float64Array.from(terms, (weights) => weighted(weights, part)))
 }
 
 // 同じ画角の再描画では、軌道と一緒に残した表をそのまま使う。
@@ -786,6 +860,27 @@ export function prepareRebase(deep, reference, trap = null, tail = 0, returns = 
   return data
 }
 
+// 中心が同じで幅だけが違う画角の間で共有する表を作る。deep は最も広い画角、deepest は最も深い画角の計算条件。
+// 区間の有効半径は広い画角の差分で、桁落ちの記録と参照の長さは深い画角の差分で決めるので、間のどの画角にも使える。
+// 誤差の見積もりが画角ごとに要る式には使えず、null を返す。
+export function prepareSharedRebase(deep, reference, deepest) {
+  if (varies(kernelProgram(deep.program))) return null
+  return buildRebase(deep, reference, null, 0, NEVER, deepest)
+}
+
+// 共有した表に、これから描く画角の多項式を入れる。広い画角の多項式の誤差は、深い画角の差分より大きくなることがある。
+export function fitSharedRebase(data, deep, reference) {
+  const { lead, prefix } = data
+  if (!lead) return data
+  const found = makeLead(deep, reference, { ...lead.range, last: Math.min(data.last, deep.task.maxIter) }, lead.guide)
+  if (deep.stopped() || !found) return { ...data, prefix: undefined, degree: undefined, leap: false }
+  data.table.set(found.values, 4 * prefix)
+  return data
+}
+
+// 画面の幅が 1 前後の仮数になる指数。
+const viewExponent = ({ span, precision }) => -Math.max(...span.map((v) => extended(v, precision)[1]))
+
 // 脱出円との前後を組の精度で決め直す、|z|² の幅。2^-20 は、f32 の座標から求めた |z|² の相対誤差に余裕を足した値。
 // 円の外へ出れば必ず発散する二次式は 0、画素の間隔が f32 で足りる広い画面は負の値を返し、決め直さない。
 function rimWidth({ quadratic, bailout }, { c }, exponent) {
@@ -798,7 +893,7 @@ const DETACHED = 0.1
 
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
-function buildRebase(deep, reference, trap, tail, returns) {
+function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
   const { orbit, c } = reference
   const { fixed, fixedC } = orbit
   if (orbit.length < 2 || !(fixed?.length >= orbit.length)) return null
@@ -813,8 +908,8 @@ function buildRebase(deep, reference, trap, tail, returns) {
   const home = converge ? 1 : 0
   if (home && !(fixed.length > 1)) return null
   const start = fixed[home], bailout = deep.bailout === Infinity ? 1e30 : deep.bailout
-  // 画面の幅が 1 前後の仮数になる指数を選ぶ。以降は画素ごとに調整する。
-  const exponent = -Math.max(...deep.span.map((v) => extended(v, precision)[1]))
+  // 以降は画素ごとに調整する。
+  const exponent = viewExponent(deep), finest = deepest ? viewExponent(deepest) : exponent
   const parameterFixed = (mask & 3) === 3
   const logDc = parameterFixed ? NEVER : 1 - exponent
   const dc = logDc < -1000 ? 0 : 2 ** logDc
@@ -834,7 +929,7 @@ function buildRebase(deep, reference, trap, tail, returns) {
     seed = [...step.a, ...step.b]
   }
   // 参照が脱出しても、隣の画素の差がこの倍率で 1 に届くまでは続きが要る。
-  const separated = exponent + Math.log2(Math.max(...deep.size))
+  const separated = finest + Math.log2(Math.max(...deep.size))
   const escape = Math.sqrt(bailout) * (1 - 2 ** -14)
   // 画像のトラップは画素の境目で値が跳ぶので、差分がごく小さい範囲だけを飛ばす。
   const curve = tail <= task.maxIter && !(trap && isBitmapTrap(trap)) && usesCubic(program, orbit.length, exponent) ? makeJets(program, parameterOperations(program.ops)) : null
@@ -901,11 +996,11 @@ function buildRebase(deep, reference, trap, tail, returns) {
     }
     // 履歴の点の差分は展開係数に含められない。
     let mode = step.mode === 2 && program.history ? 1 : step.mode
-    if (!mode && exponent > PLAIN_EXPONENT && step.large < TINY_DERIVATIVE) {
+    if (!mode && finest > PLAIN_EXPONENT && step.large < TINY_DERIVATIVE) {
       // 差分は始点からの距離までしか育たない。参照の先頭へ戻った直後だけは任意の大きさになる。
       // δc より十分小さくなる積は消えても影響しない。
       const reach = n ? Math.min(0, top + 2) : 0
-      if (Math.max(clampLog(step.large) + reach, clampLog(step.bend) + 2 * reach) > logDc - 26) mode = 1
+      if (Math.max(clampLog(step.large) + reach, clampLog(step.bend) + 2 * reach) > logDc - 26 - (finest - exponent)) mode = 1
     }
     if (mode) pending.push([n, mode, step.limit])
     if (n > 0 && !program.history) {
@@ -926,7 +1021,7 @@ function buildRebase(deep, reference, trap, tail, returns) {
         // 差分がその距離に届く画素だけは飛ばさず、一反復ずつ進めて乗り換えさせる。
         const away = top + clampLog(Math.hypot(near[2 * n], near[2 * n + 1]))
         const moved = Math.max(clampLog(step.large) + away, clampLog(step.bend) + 2 * away)
-        const turn = moved > Math.max(clampLog(singularValues(step.b)[1]) + logDc + 4, startSlope + away + 2) ? 2 ** (away - 1) : Infinity
+        const turn = moved > Math.max(clampLog(singularValues(step.b)[1]) + logDc - (finest - exponent) + 4, startSlope + away + 2) ? 2 ** (away - 1) : Infinity
         cubicStep(curve(x, y, c[0], c[1], n), {
           reach: reachOf(step.a, 0),
           limit: step.radius > 0 && room > 0 ? Math.min(step.limit, quiet, turn) : 0,
@@ -946,12 +1041,14 @@ function buildRebase(deep, reference, trap, tail, returns) {
   }
   const noisy = worst * reach * 2 ** -24 > MAX_NOISE
   if (tail) lead?.splice(task.maxIter - tail)
-  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : lead && makeLead(deep, reference, lead, last, exponent, escape)
+  const range = lead && { allowed: lead, last, exponent, escape }
+  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : range && makeLead(deep, reference, range)
   // 丸めを避ける場合は末尾まで多項式を使うので、周期の判定では一反復ずつ進める。
   const leap = !!lead && !(noisy && tail)
   if (deep.stopped()) return null
   const extraBase = Math.ceil(near.length / 4), extra = []
-  const known = prefix && leap ? prefix.values[2] : 0
+  // 共有する表は画角ごとに飛ばす長さが違うので、記録をすべて残す。
+  const known = prefix && leap && !deepest ? prefix.values[2] : 0
   const spare = pending.filter(([n]) => n < known).length * program.ops.length > SPARE_RECORDS
   let recorder, expansion, records = 0
   for (let [n, mode, limit] of pending) {
@@ -1028,5 +1125,5 @@ function buildRebase(deep, reference, trap, tail, returns) {
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases, low, stride, cubic: !!curve, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points), table, bases, low, stride, cubic: !!curve, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

@@ -316,8 +316,12 @@ coloring, and supersampling settings. The percentage reaches 100% after all fram
 have been saved; **Play** then starts at the initial view, pans to the target, and
 zooms in. Playback uses the saved images without recalculating the fractal.
 
-Prepare overlaps frame computation with lossless PNG encoding and ordered storage
-writes, with at most two frame snapshots in flight. PNGs are appended to one OPFS
+Ordinary fractal frames are computed, colored and encoded to lossless PNG by up to
+six module workers, each with its own WebGPU device; the count follows the CPU cores
+and the canvas size. Deep custom-formula frames that share a center and lie within a
+factor of 256 in zoom also share one reference orbit and skip table. When workers
+cannot use WebGPU, the page computes the frames itself. Frames finish out of order
+but are written in order, and the number waiting is bounded. PNGs are appended to one OPFS
 file instead of opening and committing a file for every frame. Ready/100% waits
 for the final file commit; Stop and failures drain pending encoders and writes
 before removing partial storage. Playback reads frame slices from one immutable
@@ -392,6 +396,7 @@ in a WebGPU-capable browser for GPU and storage integration tests.
 
 - `index.html`, `index.js`, `style.css`: UI and application orchestration
 - `worker.js`, `workerLoader.mjs`, `workerContext.mjs`: parallel rendering infrastructure
+- `animationGpuSession.mjs`, `animationFramePool.mjs`, `animationFrameWorker.mjs`, `animationFrameRenderer.mjs`: parallel Prepare rendering for animations
 - `fxp.mjs`: BigInt fixed-point arithmetic utilities
 - `sharedCalculations.mjs`: shared high-precision Mandelbrot calculations
 - `referencePointProvider.mjs`: perturbation reference-point caching

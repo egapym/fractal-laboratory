@@ -45,6 +45,8 @@ export const mandelbrotWorkerScript = typeof FRACTAL_MANDELBROT_WORKER_URL === '
   ? FRACTAL_MANDELBROT_WORKER_URL : './worker.js'
 export const buddhabrotWorkerScript = typeof FRACTAL_BUDDHABROT_WORKER_URL === 'string'
   ? FRACTAL_BUDDHABROT_WORKER_URL : './buddhabrotWorker.mjs'
+export const animationFrameWorkerScript = typeof FRACTAL_ANIMATION_WORKER_URL === 'string'
+  ? FRACTAL_ANIMATION_WORKER_URL : './animationFrameWorker.mjs'
 
 // テストページからも、このモジュールと同じ場所を基準に Worker のエントリーポイントを解決する。
 function _resolveAbsolute(scriptPath) {

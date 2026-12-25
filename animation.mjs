@@ -413,7 +413,7 @@ export class PreparedAnimation {
     this.stopping = false
     this.notify()
   }
-  async prepare(path, render, { analyze } = {}) {
+  async prepare(path, render, { analyze, concurrency = () => 1 } = {}) {
     await this.discard()
     const generation = ++this.generation
     const controller = new AbortController()
@@ -426,6 +426,7 @@ export class PreparedAnimation {
     this.operation = (async () => {
       let store
       const pending = []
+      const rendering = new Set()
       const encoders = new Set()
       let writes = Promise.resolve()
       try {
@@ -444,13 +445,14 @@ export class PreparedAnimation {
         }
         for (let i = 0; i < path.count; i++) {
           checkSignal(controller.signal)
-          // 次のフレームを計算する間に直前のキャンバスを取得して符号化する。
-          // 同時処理は独立したスナップショット2枚までとし、書き込み順を保つ。
-          const frame = await render(path.at(i), controller.signal)
-          const encoded = Promise.resolve(frame?.blob ?? frame)
+          // 計算の途中や符号化を待つ間に、同時に計算できる枚数まで次のフレームを始める。
+          // 計算済みの画像は上限の枚数までにとどめ、書き込み順を保つ。
+          const rendered = Promise.resolve(render(path.at(i), controller.signal, { path, index: i }))
+          rendering.add(rendered)
+          rendered.then(() => rendering.delete(rendered), () => {})
+          const encoded = rendered.then((frame) => frame?.blob ?? frame)
           encoders.add(encoded)
           encoded.then(() => encoders.delete(encoded), () => encoders.delete(encoded))
-          checkSignal(controller.signal)
           writes = writes.then(async () => {
             const blob = await encoded
             checkSignal(controller.signal)
@@ -464,7 +466,8 @@ export class PreparedAnimation {
           // GPU の実行中でも直ちにハンドラーを登録する。
           writes.catch(() => {})
           pending.push(writes)
-          if (pending.length >= 2) await pending.shift()
+          while (rendering.size >= concurrency()) await Promise.race(rendering)
+          while (pending.length > concurrency()) await pending.shift()
         }
         await writes
         checkSignal(controller.signal)
@@ -483,6 +486,7 @@ export class PreparedAnimation {
         this.reportError(error)
       } finally {
         // 停止時や失敗時も PNG の符号化と書き込みが終了してから、データや描画バッファを解放する。
+        await Promise.allSettled(rendering)
         await Promise.allSettled(pending)
         await Promise.allSettled(encoders)
         await writes.catch(() => {})

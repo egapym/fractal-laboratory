@@ -6,6 +6,7 @@
 import {
   AnimationStore, PreparedAnimation, analyzeAnimationPath, createAnimationPath, resolveAnimationMinimum,
 } from './animation.mjs'
+import { animationWorkerCount } from './animationFramePool.mjs'
 import { AnimationGpuSession } from './animationGpuSession.mjs'
 import { AnimationBuddhabrotSession } from './animationBuddhabrotSession.mjs'
 import { BuddhabrotRunner, createBuddhaRunner, prepareBuddhabrotWorkers } from './buddhabrot.mjs'
@@ -5712,6 +5713,7 @@ async function prepareAnimation() {
         orbit: fractal.orbitTrapGpu,
       },
       select: selectAnimationGpu,
+      workerCount: animationWorkerCount(view),
       z0Components: fractal.z0Components,
       z0: ['z0-real', 'z0-imag'].map((id) => Number(document.getElementById(id)?.value) || 0),
       colorPatternId: _orbitTrapColorPatternId(fractal.paletteComponent.palette),
@@ -5722,7 +5724,8 @@ async function prepareAnimation() {
         return new Offscreen(canvas, 1, true, true)
       },
     })
-    await preparedAnimation.prepare(path, (frame, signal) => session.prepareFrame(frame, signal), {
+    await preparedAnimation.prepare(path, (frame, signal, position) => session.prepareFrame(frame, signal, position), {
+      concurrency: () => session.concurrency ?? 1,
       analyze: autoAdjust ? (signal, report) => analyzeAnimationPath(
         { path, startZoom, targetZoom, targetCenter, minimum, targetMaxIter, targetDensity },
         (frame, probeSignal) => session.probe(frame, probeSignal), signal, report,
