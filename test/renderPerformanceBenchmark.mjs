@@ -1,21 +1,25 @@
-import { execFile, spawn } from 'node:child_process'
-import { constants } from 'node:fs'
-import { access, copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { once } from 'node:events'
-import { createServer } from 'node:http'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { cpus, release, tmpdir, totalmem, version } from 'node:os'
-import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { parseArgs, promisify } from 'node:util'
+import { dirname, join, relative, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { withChrome } from './headlessChrome.mjs'
+import { affectedModules, hasSignOfChange, judge, reachableModules, selectCases } from './renderPerformanceAnalysis.mjs'
+import { bestConditions, compareBest, MIN_AUTO_ROUNDS, withBestLedger } from './renderPerformanceBest.mjs'
 import { renderCases } from './renderPerformanceBrowser.mjs'
-import { bestConditions, compareBest, withBestLedger } from './renderPerformanceBest.mjs'
+import { formatHistory, measureHistory } from './renderPerformanceHistory.mjs'
+import { formatReport } from './renderPerformanceReport.mjs'
+import { formatViews, instrumentApp, measureViews, parsePermalink } from './renderPerformanceView.mjs'
+import {
+  closureHashes, commitRevision, compareSources, extractRevision, readSources, repo, revisionHistory, serveDirectory,
+  snapshotRevision, snapshotWorkingTree, workingTreeState,
+} from './renderRevisions.mjs'
 
-const exec = promisify(execFile)
-const repo = fileURLToPath(new URL('../', import.meta.url))
-const browserModule = fileURLToPath(new URL('./renderPerformanceBrowser.mjs', import.meta.url))
-const git = async (...args) => (await exec('git', args, { cwd: repo })).stdout
+const browserModules = ['renderPerformanceBrowser.mjs', 'renderPerformanceAnalysis.mjs']
 const backends = ['cpu', 'native', 'swift']
+
+// 粗い調査は 1 条件あたり約 0.1 秒で切り上げ、差の兆候がある条件だけを確認の計測へ回す。
+const SCAN_PLAN = { warmup: 1, minRounds: 3, maxRounds: 8, budgetMs: 100 }
+const CONFIRM_PLAN = { warmup: 2, minRounds: MIN_AUTO_ROUNDS, maxRounds: 27, untilClear: true, budgetMs: 20_000 }
 
 function parseOptions() {
   const { values } = parseArgs({ options: {
@@ -29,24 +33,55 @@ function parseOptions() {
     cases: { type: 'string' },
     'max-iter': { type: 'string' },
     workload: { type: 'string', default: '1' },
-    rounds: { type: 'string', default: '7' },
-    warmup: { type: 'string', default: '2' },
+    rounds: { type: 'string' },
+    warmup: { type: 'string' },
+    budget: { type: 'string', default: '60' },
+    verbose: { type: 'boolean' },
     timeout: { type: 'string', default: '600' },
     json: { type: 'boolean' },
     list: { type: 'boolean' },
+    history: { type: 'string' },
+    permalink: { type: 'string', multiple: true },
+    viewport: { type: 'string', default: '1174x936' },
+    'check-cpu': { type: 'boolean' },
     help: { type: 'boolean' },
   } })
   if (values.help) {
-    console.log(
-      'node test/renderPerformanceBenchmark.mjs [--baseline REV | --baseline-snapshot DIR] [--target REV] [--backend cpu|native|swift|all]\n' +
-      '  [--cases NAME,NAME] [--workload N] [--max-iter N] [--rounds N] [--warmup N] [--timeout SECONDS] [--best-file PATH] [--no-record] [--json] [--list]\n' +
-      'node test/renderPerformanceBenchmark.mjs --save-baseline DIR\n' +
-      'Defaults: HEAD → working tree, native, non-opt-in cases, 7 measured pairs, 2 warmup pairs, 600 seconds per backend.\n' +
-      '--target REV: compare an archived commit instead of the working tree (HEAD for the pre-change version).\n' +
-      '--best-file PATH: defaults to local/render-performance-best.json (ignored by Git). --no-record only reads it.\n' +
-      '--workload 1–16 (default 1): multiplies pixel count or Buddhabrot samples per render.\n' +
-      'Set CHROME_BIN to override Chrome/Chromium discovery.',
-    )
+    console.log(`node test/renderPerformanceBenchmark.mjs [options]
+node test/renderPerformanceBenchmark.mjs --history REV..REV --cases NAME,NAME
+node test/renderPerformanceBenchmark.mjs --permalink URL [--baseline REV | --history REV..REV]
+node test/renderPerformanceBenchmark.mjs --save-baseline DIR
+
+Compares HEAD with the working tree. Every case that can reach a changed module is scanned briefly,
+then only cases with a possible difference are measured again until the result is clear.
+A difference is measured once more on a fresh page before it is reported.
+Named cases skip the scan and are always measured in full.
+
+  --baseline REV           pre-change revision (default: HEAD)
+  --baseline-snapshot DIR  pre-change files stored by --save-baseline
+  --target REV             measure a commit instead of the working tree
+  --history REV..REV       measure every commit that changed the renderer and list those that changed the speed,
+                           the output or a failure; 'REV' alone ends at the working tree
+  --permalink URL          open a shared link in the real app of each revision and compare time and image (repeatable)
+  --viewport WxH           window size for --permalink (default: 1174x936)
+  --check-cpu              compare sampled pixels of every measured case with a direct CPU calculation
+  --backend NAME           native (default), cpu, swift, or all
+  --cases NAME,NAME        cases to measure in full; patterns such as 'burning-ship-*' are scanned first
+  --budget SECONDS         time to confirm possible differences after the scan (default: 60);
+                           repeating them on a fresh page may take half as long again;
+                           with --permalink, the limit of one render
+  --rounds N, --warmup N   fixed number of pairs for every selected case, without a scan
+  --workload 1-16          multiplies pixel count or Buddhabrot samples per render (default: 1)
+  --max-iter N             overrides the iteration limit of every case
+  --timeout SECONDS        limit per backend (default: 600); completed cases are still reported
+  --best-file PATH         best scores (default: local/render-performance-best.json)
+  --no-record              compare with the best scores without updating them
+  --verbose                list every measured case
+  --json                   print the full result as JSON
+  --list                   list the cases
+
+The full result is always written to local/render-performance-last.json.
+Set CHROME_BIN to override Chrome/Chromium discovery.`)
     return null
   }
   if (values.list) {
@@ -60,12 +95,8 @@ function parseOptions() {
     throw new Error('--save-baseline saves the working tree; do not combine it with --target')
   }
   if (values.backend !== 'all' && !backends.includes(values.backend)) throw new Error('Unknown backend: ' + values.backend)
-  const cases = values.cases
-    ? [...new Set(values.cases.split(',').map((name) => name.trim()))]
-    : Object.keys(renderCases).filter((name) => !renderCases[name].optIn)
-  for (const name of cases) {
-    if (!Object.hasOwn(renderCases, name)) throw new Error('Unknown case: ' + name + ' (see --list)')
-  }
+  const patterns = values.cases?.split(',').map((name) => name.trim())
+  const cases = patterns && selectCases(Object.keys(renderCases), patterns)
   const readInteger = (key, min, max) => {
     const value = Number(values[key])
     if (!/^\d+$/.test(values[key]) || !Number.isSafeInteger(value) || value < min || value > max) {
@@ -73,7 +104,24 @@ function parseOptions() {
     }
     return value
   }
+  if (values.history !== undefined) {
+    if (values.baseline !== undefined || values.target !== undefined || values['baseline-snapshot'] !== undefined) {
+      throw new Error('--history selects the revisions; do not combine it with --baseline or --target')
+    }
+    if (!values.permalink && !cases) throw new Error('--history needs --cases or --permalink')
+    if (values.backend === 'all') throw new Error('--history measures one backend')
+  }
+  if (values['check-cpu'] && (values.history !== undefined || values.permalink)) {
+    throw new Error('--check-cpu checks the default comparison; --history already checks changed output')
+  }
+  if (values.permalink && (cases || values.backend !== 'native')) throw new Error('--permalink uses the settings of the link; omit --cases and --backend')
+  const viewport = /^(\d{2,5})x(\d{2,5})$/.exec(values.viewport)?.slice(1).map(Number)
+  if (!viewport) throw new Error('--viewport must look like 1174x936')
   return {
+    history: values.history,
+    permalinks: values.permalink?.map(parsePermalink),
+    viewport,
+    checkCpu: Boolean(values['check-cpu']),
     baseline: values.baseline ?? 'HEAD',
     target: values.target,
     bestFile: values['best-file'] === undefined ? join(repo, 'local', 'render-performance-best.json') : resolve(values['best-file']),
@@ -82,253 +130,170 @@ function parseOptions() {
     saveBaseline: values['save-baseline'],
     backends: values.backend === 'all' ? backends : [values.backend],
     cases,
+    // 名前を 1 件ずつ指定した条件は、兆候の有無によらず必ず確認まで計測する。
+    named: patterns?.filter((pattern) => !pattern.includes('*')) ?? [],
     maxIter: values['max-iter'] === undefined ? undefined : readInteger('max-iter', 1, 0x7fffffff),
     workload: readInteger('workload', 1, 16),
-    rounds: readInteger('rounds', 1, 1000),
-    warmup: readInteger('warmup', 0, 1000),
+    rounds: values.rounds === undefined ? 'auto' : readInteger('rounds', 1, 1000),
+    warmup: values.warmup === undefined ? CONFIRM_PLAN.warmup : readInteger('warmup', 0, 1000),
+    budget: readInteger('budget', 0, 3600),
     timeout: readInteger('timeout', 1, 3600),
+    verbose: values.verbose,
     json: values.json,
   }
 }
 
-async function findChrome() {
-  if (process.env.CHROME_BIN) return process.env.CHROME_BIN
-  const filenames = process.platform === 'darwin'
-    ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium']
-    : ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
-  const candidates = filenames.flatMap((name) => isAbsolute(name)
-    ? [name]
-    : (process.env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, name)))
-  for (const path of candidates) {
-    try {
-      await access(path, constants.X_OK)
-      return path
-    } catch {
-      // 次の実行ファイルを探す。
-    }
-  }
-  throw new Error('Chrome/Chromium was not found. Set CHROME_BIN to its executable path.')
-}
-
-async function snapshotWorkingTree(destination) {
-  const paths = await git('ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '*.js', '*.mjs', '*.wasm')
-  for (const name of new Set(paths.split('\0'))) {
-    if (!name || name.startsWith('test/')) continue
-    const source = join(repo, name)
-    const info = await lstat(source).catch((error) => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    if (!info?.isFile()) continue
-    const target = join(destination, name)
-    await mkdir(dirname(target), { recursive: true })
-    await copyFile(source, target)
-  }
-}
-
-async function commitRevision(revision) {
-  const head = (await git('rev-parse', '--verify', '--end-of-options', revision + '^{commit}')).trim()
-  return { kind: 'commit', head, dirty: false }
-}
-
-async function archiveRevision(directory, label, revision) {
-  const destination = join(directory, label)
-  const archive = join(directory, label + '.tar')
-  await mkdir(destination)
-  // Git の作業ツリーやインデックスを変更せず、確定版を別ディレクトリに展開する。
-  await git('archive', '--format=tar', '--output=' + archive, revision.head)
-  await exec('tar', ['-xf', archive, '-C', destination])
-}
-
-async function snapshot(directory, options, workingTree) {
-  const before = join(directory, 'before')
-  const after = join(directory, 'after')
-  let baseline
-  if (options.baselineSnapshot) {
-    const source = resolve(options.baselineSnapshot)
-    const metadata = JSON.parse(await readFile(join(source, 'benchmark-baseline.json'), 'utf8'))
-    if (metadata.version !== 1 || typeof metadata.head !== 'string') throw new Error('Invalid benchmark baseline snapshot')
-    baseline = { kind: 'snapshot', head: metadata.head, dirty: metadata.dirty }
-    await cp(source, before, { recursive: true })
-  } else {
-    baseline = await commitRevision(options.baseline)
-    await archiveRevision(directory, 'before', baseline)
-  }
-  const target = options.target !== undefined
-    ? await commitRevision(options.target)
-    : { kind: workingTree.dirty ? 'working-tree' : 'commit', ...workingTree }
-  if (target.kind === 'commit') await archiveRevision(directory, 'after', target)
-  else await snapshotWorkingTree(after)
-  await copyFile(browserModule, join(directory, 'benchmark.mjs'))
-  return { baseline, target }
-}
-
-async function serve(directory) {
-  const server = createServer(async (request, response) => {
-    try {
-      const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname)
-      if (path === '/') {
-        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-        response.end('<!doctype html><meta charset="utf-8"><title>Fractal Lab renderer benchmark</title>')
-        return
-      }
-      if (path !== '/benchmark.mjs' && !/^\/(?:before|after)\/.+\.(?:m?js|wasm)$/.test(path)) {
-        response.writeHead(404).end()
-        return
-      }
-      const file = resolve(directory, '.' + path)
-      const subpath = relative(directory, file)
-      if (subpath.startsWith('..') || isAbsolute(subpath) || !(await lstat(file)).isFile()) {
-        response.writeHead(404).end()
-        return
-      }
-      const data = await readFile(file)
-      response.writeHead(200, {
-        'Content-Type': path.endsWith('.wasm') ? 'application/wasm' : 'text/javascript; charset=utf-8',
-      })
-      response.end(data)
-    } catch {
-      response.writeHead(404).end()
-    }
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  return server
-}
-
-async function waitForPage(profile, origin, signal) {
-  const startup = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-  for (;;) {
-    startup.throwIfAborted()
-    try {
-      const [port] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')
-      const endpoint = 'http://127.0.0.1:' + Number(port)
-      const pages = await (await fetch(endpoint + '/json/list', { signal: startup })).json()
-      const page = pages.find(({ type, url }) => type === 'page' && url === origin + '/')
-      if (page) return { endpoint, socketUrl: page.webSocketDebuggerUrl }
-    } catch {
-      // ページが起動するまで少し待つ。
-    }
-    await delay(100, undefined, { signal: startup })
-  }
-}
-
-function command(socket, method, params, signal) {
-  return new Promise((resolveCommand, reject) => {
-    // 呼び出しは直列に行うため、応答 ID を共有できる。
-    const onMessage = ({ data }) => {
-      const message = JSON.parse(data)
-      if (message.method === 'Runtime.consoleAPICalled' && message.params.args[0]?.value === 'benchmark-case') {
-        console.error('  ' + message.params.args[1].value)
-      }
-      if (message.id !== 1) return
-      if (message.error) settle(reject, new Error(message.error.message))
-      else settle(resolveCommand, message.result)
-    }
-    const onAbort = () => settle(reject, signal.reason)
-    const onClose = () => settle(reject, new Error('Chrome debugger disconnected'))
-    function settle(callback, value) {
-      socket.removeEventListener('message', onMessage)
-      socket.removeEventListener('close', onClose)
-      signal.removeEventListener('abort', onAbort)
-      callback(value)
-    }
-    if (signal.aborted) {
-      reject(signal.reason)
-      return
-    }
-    socket.addEventListener('message', onMessage)
-    socket.addEventListener('close', onClose)
-    signal.addEventListener('abort', onAbort, { once: true })
-    socket.send(JSON.stringify({ id: 1, method, params }))
-  })
-}
-
-async function waitForDocument(socket, origin, signal) {
-  const startup = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-  const expression = 'location.origin === ' + JSON.stringify(origin) + " && document.readyState === 'complete'"
-  for (;;) {
-    startup.throwIfAborted()
-    try {
-      const evaluation = await command(socket, 'Runtime.evaluate', { expression, returnByValue: true }, startup)
-      if (evaluation.result?.value) return
-    } catch (error) {
-      if (!/context|navigation/i.test(error.message)) throw error
-    }
-    await delay(50, undefined, { signal: startup })
-  }
-}
-
-async function runChrome(executable, directory, origin, config, parentSignal) {
-  const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(config.timeout * 1000)])
-  const profile = join(directory, 'chrome-' + config.backend)
+// 計測ページの関数を call(name, ...args) で呼べるようにして use へ渡す。
+function withBenchmarkPage(origin, config, signal, use) {
+  const url = origin + '/'
   const flags = config.backend === 'swift' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []
-  const browser = spawn(executable, [
-    '--headless', '--no-first-run', '--enable-unsafe-webgpu', '--remote-debugging-port=0',
-    '--user-data-dir=' + profile, ...flags, origin + '/',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] })
-  let stderr = ''
-  browser.stderr.setEncoding('utf8').on('data', (chunk) => { stderr = (stderr + chunk).slice(-4000) })
-  const closed = once(browser, 'close').catch(() => {})
-  let socket
+  return withChrome({ url, signal, flags }, async (page) => {
+    const call = (name, ...args) => page.evaluate('import(' + JSON.stringify(url + browserModules[0]) + ').then((page) => page.' +
+      name + '(...' + JSON.stringify(args) + '))')
+    const opened = await call('openBenchmark', config)
+    let pages = 0
+    // モジュールと JIT の状態を捨て、新しいページと GPU デバイスで続ける。
+    const reload = async () => {
+      await call('closeBenchmark')
+      await page.navigate(url + '?page=' + ++pages)
+      await call('openBenchmark', config)
+    }
+    const measured = await use({ call, reload })
+    if (!signal.aborted) await call('closeBenchmark')
+    return { chrome: page.version, ...opened, ...measured }
+  })
+}
+
+const status = (text) => process.stderr.isTTY && process.stderr.write('\r\x1b[2K' + text)
+
+const summarized = (result) => ({ ...result, ...(result.samples ? judge(result.samples) : {}) })
+
+// 出力の不一致は時間の差がなくても確認し、最後まで計測した結果として報告する。
+const suspicious = (result) => !result.unaffected && !result.failures &&
+  (hasSignOfChange(result.samples) || result.quality.status === 'mismatch')
+
+async function measureCases({ call, reload }, cases, options, affected, interruption, timeout) {
+  const results = new Map()
+  const failure = {}
+  const started = performance.now()
+  const run = async (name, stage, plan) => {
+    failure.case = name
+    status(stage + ' ' + name)
+    const result = summarized({ ...await call('measureCase', name, { ...plan, checkAll: options.checkCpu }), stage })
+    // 確認中だけ描画に失敗した場合も、その失敗を残す。前の段階の不一致は、後で一致しても消さない。
+    const earlier = results.get(name)
+    if (earlier?.quality?.status === 'mismatch' && result.quality.status === 'match') result.quality = earlier.quality
+    if (stage === 'repeat' && !result.failures) {
+      result.samples = [...earlier.samples, ...result.samples]
+      Object.assign(result, judge(result.samples), { firstPass: earlier.verdict })
+    }
+    results.set(name, result)
+    return result
+  }
+  let postponed = []
   try {
-    await once(browser, 'spawn', { signal })
-    const { endpoint, socketUrl } = await waitForPage(profile, origin, signal)
-    const { Browser: chrome } = await (await fetch(endpoint + '/json/version', { signal })).json()
-    socket = new WebSocket(socketUrl)
-    await once(socket, 'open', { signal })
-    await command(socket, 'Runtime.enable', {}, signal)
-    await waitForDocument(socket, origin, signal)
-    const evaluation = await command(socket, 'Runtime.evaluate', {
-      expression: 'import(' + JSON.stringify(origin + '/benchmark.mjs') +
-        ').then(({ runBenchmark }) => runBenchmark(' + JSON.stringify(config) + '))',
-      awaitPromise: true,
-      returnByValue: true,
-    }, signal)
-    if (evaluation.exceptionDetails) {
-      throw new Error(evaluation.exceptionDetails.exception?.description ?? evaluation.exceptionDetails.text)
+    if (options.rounds !== 'auto') {
+      const plan = { warmup: options.warmup, minRounds: options.rounds, maxRounds: options.rounds, budgetMs: 0 }
+      for (const name of cases) await run(name, 'fixed', plan)
+    } else {
+      const plan = { ...CONFIRM_PLAN, warmup: options.warmup }
+      const named = new Set(options.named)
+      for (const name of cases) if (!named.has(name)) await run(name, 'scan', { ...SCAN_PLAN, affected })
+      for (const name of cases) if (named.has(name)) await run(name, 'confirm', { ...plan, precise: true })
+      // 差が大きい条件から確認する。上限に達したら、残りは粗い値であることを示して報告する。
+      const change = ({ wall, gpu }) => Math.max(...[wall, gpu].map((metric) =>
+        Math.abs(Math.log1p((metric?.changePercent ?? 0) / 100))))
+      const queue = [...results.values()].filter((result) => result.stage === 'scan' && suspicious(result))
+        .sort((a, b) => change(b) - change(a)).map((result) => result.name)
+      const deadline = performance.now() + options.budget * 1000
+      while (queue.length && performance.now() < deadline) await run(queue.shift(), 'confirm', plan)
+      postponed = queue
+      // JIT の状態など、1 つのページを通して続く偏りは往復を増やしても消えない。差がある条件は別のページでも確かめる。
+      const decided = [...results.values()].filter(({ stage, failures, verdict }) =>
+        stage === 'confirm' && !failures && (verdict === 'slower' || verdict === 'faster')).map(({ name }) => name)
+      if (decided.length) await reload()
+      for (const name of decided) {
+        // 確認で上限に達しても、差が大きい順に半分の時間までは確かめる。
+        if (performance.now() >= deadline + options.budget * 500 && !named.has(name)) break
+        await run(name, 'repeat', { ...plan, maxRounds: plan.minRounds })
+      }
     }
-    return { chrome, ...evaluation.result.value }
   } catch (error) {
-    if (!socket && stderr) throw new Error(error.message + '\n' + stderr, { cause: error })
-    throw error
+    // 時間切れでは、終わった条件の結果を捨てずに報告する。
+    if (interruption.aborted || !timeout.aborted) throw error
+    failure.message = 'Timed out while measuring ' + failure.case + ' (--timeout ' + options.timeout + ')'
   } finally {
-    socket?.close()
-    if (browser.exitCode === null) {
-      browser.kill()
-      await Promise.race([closed, delay(2000, undefined, { ref: false })])
-      if (browser.exitCode === null && browser.signalCode === null) browser.kill('SIGKILL')
-    }
-    await closed
+    status('')
+  }
+  return {
+    results: cases.flatMap((name) => results.get(name) ?? []), postponed,
+    incomplete: failure.message ?? null, elapsedMs: performance.now() - started,
   }
 }
 
-function median(values) {
-  const sorted = values.toSorted((a, b) => a - b)
-  const middle = Math.floor(sorted.length / 2)
-  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+async function saveReport(report) {
+  const saved = join(repo, 'local', 'render-performance-last.json')
+  const json = JSON.stringify(report, null, 2)
+  await mkdir(dirname(saved), { recursive: true })
+  await writeFile(saved, json + '\n')
+  return { json, saved: relative(repo, saved) }
 }
 
-function summarize(samples, key) {
-  const before = samples.map((sample) => sample.before[key])
-  const after = samples.map((sample) => sample.after[key])
-  if (before.includes(null) || after.includes(null)) return null
-  const ratios = samples.filter((sample) => sample.before[key] > 0)
-    .map((sample) => sample.after[key] / sample.before[key])
-  return { beforeMs: median(before), afterMs: median(after), changePercent: ratios.length ? (median(ratios) - 1) * 100 : null }
+/** 複数のコミット、または共有リンクを実アプリで比べる。版はページから r0、r1…として読み込む。 */
+async function compareRevisions(directory, revisions, options, signal) {
+  revisions.forEach((revision, i) => { revision.label = 'r' + i })
+  for (const revision of revisions) await extractRevision(directory, revision.label, revision)
+  const labels = revisions.map(({ label }) => label)
+  const started = performance.now()
+  const elapsed = () => ({ elapsedMs: performance.now() - started })
+  if (options.permalinks) {
+    const output = join(repo, 'local', 'render-performance-view')
+    // 前回の画像が残っていると、今回の結果と取り違える。
+    await rm(output, { recursive: true, force: true })
+    const server = await serveDirectory(directory, { transform: instrumentApp, isolated: false })
+    try {
+      const url = server.origin + '/'
+      const report = await withChrome({ url, signal, flags: ['--window-size=' + options.viewport.join(',')] }, async (page) => {
+        const [width, height] = options.viewport
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+        const views = await measureViews(page, server.origin, directory, options.permalinks, labels,
+          { limitMs: options.budget * 1000, output }, status)
+        return { revisions, views, viewport: options.viewport, chrome: page.version, ...elapsed() }
+      })
+      const { json, saved } = await saveReport(report)
+      status('')
+      console.log(options.json ? json : formatViews(report, { saved, output: relative(repo, output) }))
+    } finally {
+      await server.close()
+    }
+    return
+  }
+  const closures = {}
+  for (const { label } of revisions) closures[label] = closureHashes(await readSources(join(directory, label)))
+  const server = await serveDirectory(directory)
+  try {
+    const config = { backend: options.backends[0], workload: options.workload, maxIter: options.maxIter }
+    const measured = await withBenchmarkPage(server.origin, config, signal, async (page) =>
+      ({ results: await measureHistory(page, options.cases, labels, closures, status) }))
+    const report = { revisions, options, ...measured, ...elapsed() }
+    const { json, saved } = await saveReport(report)
+    status('')
+    console.log(options.json ? json : formatHistory(report, { saved, verbose: options.verbose }))
+  } finally {
+    await server.close()
+  }
 }
 
 async function main() {
   const options = parseOptions()
   if (!options) return
-  const head = (await git('rev-parse', 'HEAD')).trim()
-  const dirty = Boolean((await git('status', '--porcelain')).trim())
-  const workingTree = { head, dirty }
+  const workingTree = await workingTreeState()
   if (options.saveBaseline) {
     const destination = resolve(options.saveBaseline)
     await mkdir(destination)
     try {
       await snapshotWorkingTree(destination)
-      await writeFile(join(destination, 'benchmark-baseline.json'), JSON.stringify({ version: 1, head, dirty }) + '\n')
+      await writeFile(join(destination, 'benchmark-baseline.json'), JSON.stringify({ version: 1, ...workingTree }) + '\n')
     } catch (error) {
       await rm(destination, { recursive: true, force: true })
       throw error
@@ -336,28 +301,49 @@ async function main() {
     console.log('Saved benchmark baseline to ' + destination)
     return
   }
-  const executable = await findChrome()
   const directory = await mkdtemp(join(tmpdir(), 'fractal-render-benchmark-'))
   const interruption = new AbortController()
   const abort = () => interruption.abort(new Error('Benchmark interrupted'))
   process.once('SIGINT', abort)
   let server
   try {
-    const { baseline, target } = await snapshot(directory, options, workingTree)
-    server = await serve(directory)
-    const origin = 'http://127.0.0.1:' + server.address().port
+    for (const name of browserModules) await copyFile(join(repo, 'test', name), join(directory, name))
+    if (options.history) {
+      const revisions = await revisionHistory(options.history, workingTree)
+      await compareRevisions(directory, revisions, options, AbortSignal.any([interruption.signal, AbortSignal.timeout(options.timeout * 1000)]))
+      return
+    }
+    const baseline = options.baselineSnapshot
+      ? await snapshotRevision(options.baselineSnapshot) : await commitRevision(options.baseline)
+    const target = options.target !== undefined
+      ? await commitRevision(options.target)
+      : { kind: workingTree.dirty ? 'working-tree' : 'commit', ...workingTree }
+    if (options.permalinks) {
+      await compareRevisions(directory, [baseline, target], options, AbortSignal.any([interruption.signal, AbortSignal.timeout(options.timeout * 1000)]))
+      return
+    }
+    await extractRevision(directory, 'before', baseline)
+    await extractRevision(directory, 'after', target)
+    const { changed, graphs } = await compareSources(directory)
+    if (!changed.length && !options.cases) {
+      console.log('No rendering module differs between ' + baseline.head.slice(0, 12) + ' and the target. Nothing to compare.' +
+        '\nUse --baseline REV for an earlier commit, or --cases to measure identical code.')
+      return
+    }
+    // 同じコード同士の計測は、環境の揺れや絶対時間を調べるために名前か型で指定された場合だけ行う。
+    const affected = changed.length ? [...affectedModules(graphs, changed)] : null
+    server = await serveDirectory(directory)
     const results = []
     for (const backend of options.backends) {
-      console.error(backend + ': ' + options.rounds + ' measured pairs, ' + options.warmup + ' warmup pairs')
-      const measured = await runChrome(executable, directory, origin, {
-        backend, cases: options.cases, workload: options.workload, maxIter: options.maxIter,
-        rounds: options.rounds, warmup: options.warmup, timeout: options.timeout,
-      }, interruption.signal)
-      for (const result of measured.results) {
-        result.wall = summarize(result.samples, 'wallMs')
-        result.gpu = summarize(result.samples, 'gpuMs')
-      }
-      results.push(measured)
+      // GPU では全条件を調べる。CPU 描画は 1 件に数秒かかるため、基本の条件に絞る。
+      const cases = options.cases ??
+        Object.keys(renderCases).filter((name) => backend === 'native' ? !renderCases[name].fullOrbit : !renderCases[name].optIn)
+      if (process.stderr.isTTY) console.error(backend + ': ' + cases.length + ' cases')
+      const timeout = AbortSignal.timeout(options.timeout * 1000)
+      const signal = AbortSignal.any([interruption.signal, timeout])
+      const config = { backend, workload: options.workload, maxIter: options.maxIter }
+      results.push(await withBenchmarkPage(server.origin, config, signal,
+        (page) => measureCases(page, cases, options, affected, interruption.signal, timeout)))
     }
     interruption.signal.throwIfAborted()
     const processors = cpus()
@@ -371,6 +357,7 @@ async function main() {
       let changed = false
       for (const measurement of results) {
         for (const row of measurement.results) {
+          if (row.stage === 'scan' || row.failures || row.unaffected) continue
           const conditions = bestConditions(machine, measurement, row, renderCases[row.name], options)
           row.best = compareBest(ledger, conditions, row, { before: baseline, after: target }, { record: options.recordBest })
           changed ||= row.best.changed
@@ -378,57 +365,18 @@ async function main() {
       }
       return changed
     }, interruption.signal)
-    if (options.json) {
-      console.log(JSON.stringify({ baseline, target, workingTree, options, machine, results }, null, 2))
-    } else {
-      const format = (measurement) => measurement
-        ? measurement.beforeMs.toFixed(2) + ' → ' + measurement.afterMs.toFixed(2) + ' ms' +
-          (measurement.changePercent === null ? '' : ' (' + measurement.changePercent.toFixed(1) + '%)')
-        : '—'
-      const short = revision => revision.head.slice(0, 12) +
-        (revision.kind === 'snapshot' ? ' (snapshot)' : revision.kind === 'working-tree' ? ' (working tree)' : '') +
-        (revision.dirty ? ' (modified)' : '')
-      const formatScore = (entry, unit) => entry ? entry.value.toFixed(2) + unit + ' @' + entry.shortHash : '—'
-      const formatDifference = (value, unit) => {
-        const signed = number => (number >= 0 ? '+' : '') + number.toFixed(2)
-        return value.changePercent == null ? '—' : signed(value.difference) + unit + ' (' + signed(value.changePercent) + '%)'
-      }
-      const metricUnits = { wallMs: ' ms', gpuMs: ' ms', samplesPerSecond: '/s' }
-      const metricNames = { wallMs: 'completion', gpuMs: 'compute', samplesPerSecond: 'Samples/s' }
-      const throughput = metric => metric?.before.value != null && metric.after.value != null
-        ? metric.before.value.toFixed(2) + ' → ' + metric.after.value.toFixed(2) : '—'
-      console.log('Baseline ' + short(baseline) + ' → target ' + short(target))
-      console.log('Workload ' + options.workload + '×')
-      console.log('Best scores: ' + options.bestFile + (options.recordBest ? '' : ' (read-only)'))
-      console.log('Δ vs previous best (negative ms / positive Samples/s is better); modified trees and snapshots are not recorded.')
-      for (const { backend, chrome, adapter, results: rows } of results) {
-        console.log(backend + ' · ' + chrome + (adapter ? ' · ' + adapter.vendor + ' ' + adapter.architecture : ''))
-        console.table(rows.map(({ name, settings, wall, gpu, quality, best }) => ({
-          case: name,
-          maxIter: settings.maxIter,
-          resolution: `${settings.width}×${settings.height}`,
-          ...(settings.samples ? { samples: settings.samples } : {}),
-          completion: format(wall),
-          compute: format(gpu),
-          ...(settings.samples ? { 'Samples/s': throughput(best.metrics.samplesPerSecond) } : {}),
-          quality: best.blocked ?? quality.status,
-        })))
-        console.table(rows.flatMap(({ name, best }) => Object.entries(best.metrics).map(([metric, score]) => ({
-          case: name,
-          metric: metricNames[metric],
-          'previous best': formatScore(score.previous, metricUnits[metric]),
-          'Δ baseline': formatDifference(score.before, metricUnits[metric]),
-          'Δ target': formatDifference(score.after, metricUnits[metric]),
-          'new best': score.recorded ? formatScore(score.best, metricUnits[metric]) + ' [' + score.recorded + ']' : '—',
-        }))))
-      }
+    const entries = results.flatMap(({ results: rows }) => rows.flatMap((row) => row.entries))
+    const reached = reachableModules(graphs, entries)
+    const report = {
+      baseline, target, workingTree, options, machine,
+      changedModules: changed, unmeasuredModules: changed.filter((name) => !reached.has(name)), results,
     }
+    const { json, saved } = await saveReport(report)
+    console.log(options.json ? json : formatReport(report, { saved }))
+    if (results.some(({ incomplete }) => incomplete)) process.exitCode = 1
   } finally {
     process.removeListener('SIGINT', abort)
-    if (server) {
-      server.closeAllConnections()
-      await new Promise((done) => server.close(done))
-    }
+    await server?.close()
     await rm(directory, { recursive: true, force: true, maxRetries: 3 })
   }
 }

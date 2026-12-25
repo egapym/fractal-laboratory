@@ -5,7 +5,10 @@ import { dirname } from 'node:path'
 
 const VERSION = 1
 // ブラウザーの計時・出力照合方法を非互換に変更した場合は別の記録にする。
-const PROTOCOL = 1
+// 2: 計時の刻みを 0.1 ms から数 µs に細かくし、往復数を自動で決められるようにした。
+const PROTOCOL = 2
+// 往復数を自動で決めた計測は、この回数以上そろった場合だけ記録する。
+export const MIN_AUTO_ROUNDS = 9
 const metrics = { wallMs: -1, gpuMs: -1, samplesPerSecond: 1 }
 
 function normalized(value) {
@@ -72,7 +75,9 @@ export function compareBest(ledger, conditions, row, revisions, { record = true,
   const previousEntry = ledger.entries[key]
   const fingerprint = row.quality?.fingerprint
   const quality = row.quality?.status
-  const validTimings = row.samples.length === conditions.rounds && row.samples.every(pair =>
+  const enough = conditions.rounds === 'auto'
+    ? row.samples.length >= MIN_AUTO_ROUNDS : row.samples.length === conditions.rounds
+  const validTimings = enough && row.samples.every(pair =>
     ['before', 'after'].every(variant => Number.isFinite(pair[variant]?.wallMs) && pair[variant].wallMs >= 0 &&
       (pair[variant].gpuMs === null || (Number.isFinite(pair[variant].gpuMs) && pair[variant].gpuMs >= 0))))
   const blocked = !validTimings

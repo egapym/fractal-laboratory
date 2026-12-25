@@ -324,6 +324,8 @@ try {
   })
   await device.queue.onSubmittedWorkDone()
   assert(!errors.length, errors.join('\n'))
+  // 名前の誤りで何も検査しなかった場合を、合格にしない。
+  assert(rows.length, 'No test matches case: ' + only)
   result.textContent = 'PASS: rebased deep zoom kernel (' + adapter.info.architecture + ')\n' + rows.map((row) => JSON.stringify(row)).join('\n')
 } finally {
   device.destroy()

@@ -1,3 +1,5 @@
+import { hasSignOfChange, judge } from './renderPerformanceAnalysis.mjs'
+
 const QUADRATIC = 'z*z+c'
 const SEED = 0x1badb002
 const QUERY_CAPACITY = 2048
@@ -668,15 +670,57 @@ async function createGpu(backend) {
   return { adapter: { vendor, architecture, device: adapterDevice, description, isFallbackAdapter }, device, timestamps }
 }
 
+// 1 回の描画がこれを超えたら、その版の失敗として次の条件へ進む。
+const STALL_MS = 60_000
+
+/**
+ * WebGPU の検証エラーは例外にならないため、どちらの版の処理で起きたかをここで確かめる。
+ * WGSL が不正な場合は描画の完了を待つ処理が終わらないことがあるので、コンパイル結果も同時に見張る。
+ */
+async function guardGpu(state, action) {
+  const { device } = state
+  device?.pushErrorScope('validation')
+  let timeout
+  const watch = Promise.withResolvers()
+  state.onShaderError = message => watch.reject(new Error('WGSL: ' + message))
+  let failure
+  let result
+  try {
+    timeout = setTimeout(() => watch.reject(new Error('Did not finish within ' + STALL_MS / 1000 + ' s')), STALL_MS)
+    const work = action()
+    // 見張り側が先に失敗した後の例外は、未処理の拒否にしない。
+    work.catch(() => {})
+    result = await Promise.race([work.finally(() => { state.pending = false }), watch.promise])
+  } catch (error) {
+    failure = error
+    // 終わらない処理が残るデバイスは、以降の条件に使わない。
+    if (state.pending) state.abandoned = true
+  } finally {
+    clearTimeout(timeout)
+    state.onShaderError = null
+  }
+  const validation = await device?.popErrorScope()
+  if (failure) throw failure
+  if (validation) throw new Error(validation.message)
+  return result
+}
+
 function createTimer(gpu) {
+  const state = { device: gpu?.device, pending: false, abandoned: false, onShaderError: null }
+  const guard = (action) => {
+    state.pending = true
+    return guardGpu(state, action)
+  }
   if (!gpu?.timestamps) {
     return {
       device: gpu?.device,
-      async measure(render) {
+      state,
+      guard,
+      measure: (render) => guard(async () => {
         const start = performance.now()
         const output = await render()
         return { wallMs: performance.now() - start, gpuMs: null, output }
-      },
+      }),
       close() {},
     }
   }
@@ -694,6 +738,19 @@ function createTimer(gpu) {
 
   const instrumented = new Proxy(device, {
     get(target, property) {
+      if (property === 'createShaderModule') {
+        return (descriptor) => {
+          const module = target.createShaderModule(descriptor)
+          // 製品の計時に影響しないよう、結果は待たずに受け取る。
+          module.getCompilationInfo().then(({ messages }) => {
+            const error = messages.find(({ type }) => type === 'error')
+            if (!error) return
+            const line = descriptor.code.split('\n')[error.lineNum - 1]?.trim().slice(0, 160)
+            state.onShaderError?.(error.message + (line ? ' — ' + line : ''))
+          }, () => {})
+          return module
+        }
+      }
       if (property !== 'createCommandEncoder') return getMethod(target, property)
       return (...args) => new Proxy(target.createCommandEncoder(...args), {
         get(encoder, name) {
@@ -714,7 +771,9 @@ function createTimer(gpu) {
 
   return {
     device: instrumented,
-    async measure(render, usesGpu) {
+    state,
+    guard,
+    measure: (render, usesGpu) => guard(async () => {
       count = 0
       const start = performance.now()
       const output = await render()
@@ -737,7 +796,7 @@ function createTimer(gpu) {
       } finally {
         staging.unmap()
       }
-    },
+    }),
     close() {
       querySet.destroy()
       resolved.destroy()
@@ -889,8 +948,12 @@ export function fixedZoomFrame(spec, width, height, FxP) {
   return { frameTopLeft: corner(-1n), frameBottomRight: corner(1n), precision, requiredPrecision: precision - 48 }
 }
 
-async function createRenderer(variant, spec, settings, device) {
-  const path = (name) => '/' + variant + '/' + name
+async function createRenderer(variant, spec, settings, device, context) {
+  // 条件が使う入口を記録し、変更の影響を受けない条件を計測から外す。
+  const path = (name) => {
+    context.entries.add(name)
+    return '/' + variant + '/' + name
+  }
   if (spec.route === 'buddha' && spec.deep) return createDeepBuddhabrot(path, settings, device, spec)
   if (spec.route === 'buddha') return createBuddhabrot(path, settings, device)
 
@@ -909,6 +972,8 @@ async function createRenderer(variant, spec, settings, device) {
     finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: Boolean(spec.preset && /\bconverge\s*\(/i.test(settings.iterationFunction)), z0: spec.z0 ?? [0, 0],
   }
   if (spec.fixedCenter) Object.assign(task, fixedZoomFrame(spec, width, height, fxp.FxP))
+  // 変わった画素を同じ画角の CPU 計算と照合するために残す。
+  context.task = task
   // 対ごとに同じ量だけ中心をずらす。極小の移動量は Number を経由しない。
   function frameAt(trial) {
     if (!trial) return task
@@ -1117,29 +1182,142 @@ function workerDensity(chunks, { width, height }) {
   return { densityR: density[0], densityG: density[1], densityB: density[2] }
 }
 
-async function outputFingerprint(output, settings) {
+// 比較する出力を、配列の型の違いに左右されない形で取り出す。取り出せなければ null。
+function outputChannels(output, settings) {
   if (!output) return null
-  if (output.orbitFingerprint) return output.orbitFingerprint
   if (output.chunks) output = workerDensity(output.chunks, settings)
   const size = settings.width * settings.height
   if (settings.samples && !['densityR', 'densityG', 'densityB'].every(key => output[key]?.length === size)) return null
   const keys = output.rgba
     ? ['rgba', 'orbitPeriods']
     : ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'orbitPeriods', 'densityR', 'densityG', 'densityB']
-  const channels = []
+  const channels = new Map()
   for (const key of keys) {
     let data = output[key]
     if (data == null) continue
     // 周期の番号は、配列の型ではなく値を比べる。1 バイトに収まる結果は、以前の記録と同じ形にそろえる。
     if (key === 'orbitPeriods') data = (data.every((period) => period < 256) ? Uint8Array : Uint32Array).from(data)
     if (!ArrayBuffer.isView(data) || data.length !== (key === 'rgba' ? size * 4 : size)) return null
-    channels.push([key, data.constructor.name, data.length, await digest(data)])
+    channels.set(key, data)
   }
-  if (!channels.length) return null
-  return digestText(channels)
+  return channels.size ? channels : null
 }
 
-async function compareCase(name, config, timer) {
+async function outputFingerprint(output, settings) {
+  if (output?.orbitFingerprint) return output.orbitFingerprint
+  const channels = outputChannels(output, settings)
+  if (!channels) return null
+  const digests = []
+  for (const [key, data] of channels) digests.push([key, data.constructor.name, data.length, await digest(data)])
+  return digestText(digests)
+}
+
+// 不一致の規模と場所を示す。境界の数画素か、画面全体かを計測し直さずに見分ける。
+function outputDifference(before, after, settings) {
+  const [a, b] = [outputChannels(before, settings), outputChannels(after, settings)]
+  if (!a || !b) return null
+  const { width, height } = settings
+  const changed = new Uint8Array(width * height)
+  const channels = {}
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    const [left, right] = [a.get(key), b.get(key)]
+    if (!left || !right) {
+      channels[key] = { onlyIn: left ? 'before' : 'after' }
+      continue
+    }
+    const stride = left.length / changed.length
+    const different = []
+    let maxDifference = 0
+    for (let pixel = 0; pixel < changed.length; pixel++) {
+      let same = true
+      for (let i = pixel * stride; i < (pixel + 1) * stride; i++) {
+        if (Object.is(left[i], right[i])) continue
+        same = false
+        const difference = Math.abs(left[i] - right[i])
+        if (difference > maxDifference) maxDifference = difference
+      }
+      if (same) continue
+      changed[pixel] = 1
+      different.push(pixel)
+    }
+    if (!different.length) continue
+    // 左上に偏らないよう、変わった画素の並びから等間隔に選ぶ。
+    const examples = [...new Set([0.25, 0.5, 0.75].map(at => different[Math.floor(at * different.length)]))].map(pixel => ({
+      x: pixel % width, y: Math.floor(pixel / width),
+      before: Array.from(left.subarray(pixel * stride, (pixel + 1) * stride)),
+      after: Array.from(right.subarray(pixel * stride, (pixel + 1) * stride)),
+    }))
+    channels[key] = { pixels: different.length, maxDifference, examples }
+  }
+  return { pixels: changed.reduce((sum, value) => sum + value, 0), total: changed.length, channels, changed }
+}
+
+const CHECK_PIXELS = 64
+const CHECK_MS = 5000
+
+/**
+ * 画素を 1 つずつ、近似や周囲の画素の再利用をしない CPU の計算と比べ、版ごとに一致した数を返す。
+ * outputs は { 名前: 描画結果 }。比べられる値を CPU が返さない経路（Orbit Trap の色など）では null。
+ */
+async function checkWithCpu(variant, spec, settings, task, outputs, pixels) {
+  if (!task || spec.route === 'buddha' || spec.route === 'trap' || !pixels.length) return null
+  const custom = settings.fractalType.includes('custom') || spec.deep
+  const cpu = custom
+    ? new (await import('/' + variant + '/mandelbrotCustom.mjs')).MandelbrotCustom({ shouldStop: () => false })
+    : new (await import('/' + variant + '/mandelbrotFloat.mjs')).MandelbrotFloat({ shouldStop: () => false })
+  const tile = {
+    ...task, w: 1, h: 1, directOnly: true, skipTopLeft: false, requiredPrecision: task.requiredPrecision ?? 20,
+    // 深い倍率の高精度計算はカスタム式の経路だけにあるため、標準の式も同じ式のカスタム式として計算する。
+    ...(spec.deep && settings.fractalType === 'mandelbrot' ? { fractalType: 'custom', iterationFunction: QUADRATIC } : {}),
+    ...(spec.route === 'period' ? { periodRotation: 0, showPeriodLabels: true, periodStyle: spec.periodStyle } : {}),
+  }
+  const channels = Object.entries(outputs).map(([name, output]) => [name, outputChannels(output, settings)])
+  if (channels.some(([, map]) => !map)) return null
+  const step = Math.max(1, pixels.length / CHECK_PIXELS)
+  const matches = Object.fromEntries(channels.map(([name]) => [name, 0]))
+  const mismatches = []
+  const started = performance.now()
+  let checked = 0
+  let channel
+  for (let at = step / 2; at < pixels.length && performance.now() - started < CHECK_MS; at += step) {
+    const pixel = pixels[Math.floor(at)]
+    const x = pixel % settings.width
+    const y = Math.floor(pixel / settings.width)
+    const answer = await cpu.process({ ...tile, xOffset: x, yOffset: y })
+    channel ??= ['orbitPeriods', 'rgba', 'values'].find((key) => answer?.[key] && channels.every(([, map]) => map.has(key)))
+    if (!channel) return null
+    const stride = channel === 'rgba' ? 4 : 1
+    // 滑らかな色の端数は、繰り上げ方が描画経路で違う。反復回数と合わせた値で比べる。
+    const fractional = channel === 'values' && answer.smooth && channels.every(([, map]) => map.has('smooth'))
+    const read = (get, at) => fractional
+      ? [get('values')[at] + get('smooth')[at] / 255] : Array.from(get(channel).slice(at * stride, (at + 1) * stride))
+    const expected = read((key) => answer[key], 0)
+    const tolerance = channel === 'rgba' ? 1 : fractional ? 0.05 : 0
+    checked++
+    for (const [name, map] of channels) {
+      const actual = read((key) => map.get(key), pixel)
+      // 色と端数は最後の丸めだけの差を許す。整数の反復回数と周期は一致を求める。
+      const same = actual.every((value, i) => Math.abs(value - expected[i]) <= tolerance)
+      if (same) matches[name]++
+      else if (mismatches.length < 3) mismatches.push({ version: name, x, y, actual, cpu: expected })
+    }
+  }
+  return { channel, checked, matches, mismatches }
+}
+
+const changedPixels = (difference) => {
+  const pixels = []
+  for (let i = 0; i < difference.changed.length; i++) if (difference.changed[i]) pixels.push(i)
+  return pixels
+}
+
+const VARIANTS = ['before', 'after']
+
+// 照合だけの失敗で、計測結果を捨てない。
+const safeCheck = (...args) => checkWithCpu(...args).catch((error) => ({ error: error?.message ?? String(error) }))
+const publicDifference = (difference) => difference && { ...difference, changed: undefined }
+
+function prepareCase(name, config) {
   const spec = renderCases[name]
   const settings = settingsFor(spec, config.backend === 'cpu', config.workload, config.maxIter)
   if (spec.coldPrecision) settings.precisionStepBits = 1
@@ -1147,46 +1325,119 @@ async function compareCase(name, config, timer) {
     settings.centerRealStepBits = spec.shiftBits ?? 16
     settings.centerRealStep = 2 ** -settings.centerRealStepBits || null
   }
-  const renderers = []
+  return { spec, settings }
+}
+
+async function presetFormula(variant, spec, entries) {
+  entries.add('functionPresets.mjs')
+  const { functionPresets } = await import('/' + variant + '/functionPresets.mjs')
+  const preset = functionPresets.find(({ label }) => label === spec.preset)
+  if (!preset) throw new Error('Missing preset: ' + spec.preset)
+  return preset.expr
+}
+
+/**
+ * 1 条件を計測する。片方の版だけが描けない場合も、もう片方の結果と合わせて返す。
+ * plan.affected があれば、その入口を使わない条件は描画せずに返す。
+ */
+async function compareCase(name, config, timer, plan) {
+  const { spec, settings } = prepareCase(name, config)
+  const context = { entries: new Set(), task: null }
+  const { entries } = context
+  const renderers = {}
+  const failures = {}
+  const samples = []
+  const qualityPairs = []
+  let first
+  let difference = null
+  let check = null
+  let audit = null
+  const attempt = async (variant, action) => {
+    try {
+      return await action()
+    } catch (error) {
+      failures[variant] = error?.message ?? String(error)
+    }
+  }
+  const failed = () => Object.keys(failures).length > 0
   try {
     // プリセットも実際に使った式を計測結果に残す。版によって異なる場合は両方を記録する。
-    for (const variant of ['before', 'after']) {
-      if (spec.preset) {
-        const { functionPresets } = await import('/' + variant + '/functionPresets.mjs')
-        const { expr } = functionPresets.find(({ label }) => label === spec.preset)
-        if (variant === 'after' && settings.iterationFunction !== expr) {
-          settings.beforeIterationFunction = settings.iterationFunction
+    for (const variant of VARIANTS) {
+      await attempt(variant, async () => {
+        if (spec.preset) {
+          const expr = await presetFormula(variant, spec, entries)
+          if (variant === 'after' && settings.iterationFunction !== expr) {
+            settings.beforeIterationFunction = settings.iterationFunction
+          }
+          settings.iterationFunction = expr
         }
-        settings.iterationFunction = expr
-      }
-      renderers.push(await createRenderer(variant, spec, { ...settings }, timer.device))
+        renderers[variant] = await timer.guard(() =>
+          createRenderer(variant, spec, { ...settings }, timer.device, context))
+      })
     }
-    let first
-    const samples = []
-    const qualityPairs = []
+    if (!failed() && plan.affected && !plan.affected.some(entry => entries.has(entry))) {
+      return { name, entries: [...entries], unaffected: true }
+    }
     const startWithAfter = Object.keys(renderCases).indexOf(name) % 2
-    for (let trial = 0; trial < config.warmup + config.rounds; trial++) {
+    const started = performance.now()
+    // 最低限の往復を終えたら、時間の上限か、判定が付いた時点か、差の兆候が消えた時点で終える。
+    // 途中で何度も判定すると偶然の差を拾いやすいため、6 往復ごとに確かめる。
+    const enough = () => samples.length >= plan.maxRounds || (samples.length >= plan.minRounds && (
+      performance.now() - started >= plan.budgetMs ||
+      (plan.untilClear && (samples.length - plan.minRounds) % 6 === 0 &&
+        (judge(samples).verdict !== 'unclear' || (!plan.precise && !hasSignOfChange(samples))))))
+    for (let trial = 0; !failed() && !enough(); trial++) {
       const pair = {}
+      const outputs = {}
       const quality = {}
       const firstIndex = (trial + startWithAfter) % 2
       for (const index of [firstIndex, 1 - firstIndex]) {
-        const renderer = renderers[index]
-        const variant = index === 0 ? 'before' : 'after'
-        const { output, ...timing } = await timer.measure(renderer.render, renderer.usesGpu ?? true)
-        pair[variant] = timing
-        if (!renderer.verify) quality[variant] = await outputFingerprint(output, settings)
+        const variant = VARIANTS[index]
+        const renderer = renderers[variant]
+        await attempt(variant, async () => {
+          const { output, ...timing } = await timer.measure(renderer.render, renderer.usesGpu ?? true)
+          pair[variant] = timing
+          if (renderer.verify) return
+          outputs[variant] = output
+          quality[variant] = await outputFingerprint(output, settings)
+        })
       }
+      if (failed()) break
       if (trial === 0) first = pair
-      if (trial >= config.warmup) samples.push(pair)
-      if (Object.keys(quality).length) qualityPairs.push(quality)
+      if (trial >= plan.warmup) samples.push(pair)
+      if (Object.keys(quality).length) {
+        qualityPairs.push(quality)
+        if (!difference && quality.before !== quality.after) {
+          difference = outputDifference(outputs.before, outputs.after, settings)
+          // 中心をずらした往復では、残した画角と一致しないので照合しない。
+          if (difference && (trial === 0 || !(spec.movingCenter || spec.coldPrecision))) {
+            check = await safeCheck('after', spec, settings, context.task, outputs, changedPixels(difference))
+          }
+        }
+        if (plan.checkAll && trial === 0 && !audit && outputs.after) {
+          const pixels = Array.from({ length: settings.width * settings.height }, (_, i) => i)
+          audit = await safeCheck('after', spec, settings, context.task, { after: outputs.after }, pixels)
+        }
+      }
+    }
+    if (failed()) {
+      // 新しい式への対応など、片方だけが描ける変更でも結果と時間を確認できるようにする。
+      const alone = {}
+      for (const variant of VARIANTS) {
+        if (failures[variant] || !renderers[variant]) continue
+        await attempt(variant, async () => {
+          const { output: _, ...timing } = await timer.measure(renderers[variant].render, renderers[variant].usesGpu ?? true)
+          alone[variant] = timing
+        })
+      }
+      return { name, settings, entries: [...entries], failures, alone, samples: [], quality: { status: 'unverified' } }
     }
     // 深部Buddhabrotは軌道列の記録で距離計算の計時を変えないよう、同じ固定乱数列で検証だけを追加実行。
-    if (renderers.every(renderer => renderer.verify)) {
+    if (VARIANTS.every(variant => renderers[variant].verify)) {
       const quality = {}
-      for (let i = 0; i < renderers.length; i++) {
-        const renderer = renderers[i]
-        const { output } = await timer.measure(renderer.verify, renderer.usesGpu ?? true)
-        quality[i === 0 ? 'before' : 'after'] = await outputFingerprint(output, settings)
+      for (const variant of VARIANTS) {
+        const { output } = await timer.measure(renderers[variant].verify, renderers[variant].usesGpu ?? true)
+        quality[variant] = await outputFingerprint(output, settings)
       }
       qualityPairs.push(quality)
     }
@@ -1197,31 +1448,206 @@ async function compareCase(name, config, timer) {
       status,
       compared: qualityPairs.length,
       fingerprint: status === 'match' ? await digestText(qualityPairs.map(pair => pair.before)) : null,
-      ...(status === 'match' ? {} : { pairs: qualityPairs }),
+      ...(status === 'match' ? {} : { pairs: qualityPairs, difference: publicDifference(difference), check }),
     }
-    return { name, settings, first, samples, quality }
-  } catch (error) {
-    throw new Error(name + ': ' + error.message, { cause: error })
+    // GPU の計測でも、式や精度によって CPU で描く条件がある。経路が変わった場合も見分けられるようにする。
+    const routes = Object.fromEntries(VARIANTS.map(variant =>
+      [variant, timer.device && (renderers[variant].usesGpu ?? true) ? 'gpu' : 'cpu']))
+    return { name, settings, entries: [...entries], routes, first, samples, quality, ...(plan.checkAll ? { audit } : {}) }
   } finally {
-    for (const renderer of renderers) renderer.close()
+    for (const renderer of Object.values(renderers)) renderer?.close()
   }
 }
 
-export async function runBenchmark(config) {
-  const gpu = config.backend === 'cpu' ? null : await createGpu(config.backend)
-  const timer = createTimer(gpu)
-  const results = []
-  gpu?.device.pushErrorScope('validation')
+/**
+ * 1 条件を多数の版で計測する。plan.closures は、版と入口ごとの依存先を含む内容のハッシュ。
+ * 直前の版と同じコードを実行する版は描画しない。
+ */
+async function sweepCase(name, config, timer, plan) {
+  const { spec, settings } = prepareCase(name, config)
+  const context = { entries: new Set(), task: null }
+  const revisions = []
   try {
-    for (const name of config.cases) {
-      console.log('benchmark-case', name)
-      results.push(await compareCase(name, config, timer))
+    let previousKey
+    for (const label of plan.revisions) {
+      const revision = { label, samples: [] }
+      let renderer
+      try {
+        const own = { ...settings }
+        if (spec.preset) own.iterationFunction = await presetFormula(label, spec, context.entries)
+        revision.formula = own.iterationFunction
+        renderer = await timer.guard(() => createRenderer(label, spec, own, timer.device, context))
+      } catch (error) {
+        revision.failure = error?.message ?? String(error)
+      }
+      const key = [...context.entries].map((entry) => plan.closures[label][entry]).join()
+      if (key === previousKey) {
+        renderer?.close()
+        continue
+      }
+      previousKey = key
+      revisions.push(Object.assign(revision, { renderer }))
     }
+    let previous
+    for (let trial = 0; trial < plan.warmup + plan.rounds; trial++) {
+      // 往復ごとに順番を逆にし、温度やキャッシュの偏りを特定の版に寄せない。最初は差を調べるため古い順。
+      for (const revision of trial % 2 ? revisions.toReversed() : revisions) {
+        if (revision.failure) continue
+        try {
+          const { output, ...timing } = await timer.measure(revision.renderer.render, revision.renderer.usesGpu ?? true)
+          if (trial >= plan.warmup) revision.samples.push(timing)
+          if (trial) continue
+          revision.route = timer.device && (revision.renderer.usesGpu ?? true) ? 'gpu' : 'cpu'
+          revision.fingerprint = revision.renderer.verify
+            ? await outputFingerprint((await timer.measure(revision.renderer.verify, revision.renderer.usesGpu ?? true)).output, settings)
+            : await outputFingerprint(output, settings)
+          if (previous && previous.fingerprint !== revision.fingerprint) {
+            revision.outputChanged = true
+            if (!revision.renderer.verify) {
+              const difference = outputDifference(previous.output, output, settings)
+              revision.difference = publicDifference(difference)
+              if (difference) {
+                revision.check = await safeCheck(plan.revisions.at(-1), spec, settings, context.task,
+                  { before: previous.output, after: output }, changedPixels(difference))
+              }
+            }
+          }
+          previous = { fingerprint: revision.fingerprint, output }
+        } catch (error) {
+          revision.failure = error?.message ?? String(error)
+        }
+      }
+    }
+    return { name, settings, revisions: revisions.map(({ renderer: _, ...rest }) => rest) }
   } finally {
-    const validation = await gpu?.device.popErrorScope()
-    timer.close()
-    gpu?.device.destroy()
-    if (validation) throw new Error(validation.message)
+    for (const { renderer } of revisions) renderer?.close()
   }
-  return { backend: config.backend, adapter: gpu?.adapter ?? null, timestamps: Boolean(gpu?.timestamps), results }
+}
+
+let session
+
+async function openSession(config) {
+  const gpu = config.backend === 'cpu' ? null : await createGpu(config.backend)
+  const opened = { config, gpu, timer: createTimer(gpu), lost: null }
+  gpu?.device.lost.then(({ message }) => { opened.lost = message || 'unknown reason' })
+  return opened
+}
+
+export async function openBenchmark(config) {
+  session = await openSession(config)
+  const { gpu } = session
+  return { backend: config.backend, adapter: gpu?.adapter ?? null, timestamps: Boolean(gpu?.timestamps) }
+}
+
+export async function measureCase(name, plan) {
+  let result
+  try {
+    result = await (plan.revisions ? sweepCase : compareCase)(name, session.config, session.timer, plan)
+  } catch (error) {
+    result = { name, entries: [], failures: { harness: error?.message ?? String(error) }, alone: {}, samples: [],
+      quality: { status: 'unverified' } }
+  }
+  // デバイスを失った条件だけを失敗にし、残りの条件は新しいデバイスで続ける。
+  if (session.lost) {
+    result = { ...result, failures: { ...result.failures, device: 'GPU device lost: ' + session.lost }, alone: {} }
+  }
+  if (session.lost || session.timer.state.abandoned) session = await openSession(session.config)
+  return result
+}
+
+export function closeBenchmark() {
+  session?.timer.close()
+  session?.gpu?.device.destroy()
+  session = undefined
+}
+
+/**
+ * 開いている実アプリの描画完了を待ち、時間と画像を返す。配信時に index.js の末尾へ加えた __benchmark を使う。
+ * 描画は設定の復元やサイズ変更で始まり直すことがあるため、完了した状態がしばらく続くことを確かめる。
+ */
+export async function measureView({ limitMs, redraws, image }) {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const { fractal, isBuddhabrotPending } = globalThis.__benchmark
+  const { progress } = fractal
+  const status = () => [progress.stage, progress.tasks ? progress.done + '/' + progress.tasks : '', progress.backend].filter(Boolean).join(' ')
+  const settle = async () => {
+    const started = performance.now()
+    let settledAt = null
+    let finishedAt
+    while (performance.now() - started < limitMs) {
+      const done = progress.completed && !isBuddhabrotPending()
+      if (!done || progress.finishedAt !== finishedAt) settledAt = done ? performance.now() : null
+      finishedAt = progress.finishedAt
+      if (settledAt !== null && performance.now() - settledAt >= 200) return true
+      await wait(10)
+    }
+    return false
+  }
+  if (!await settle()) return { unfinished: 'did not finish within ' + limitMs / 1000 + ' s: ' + status() }
+  const { canvas } = fractal
+  const result = {
+    // 旧版には完了時刻を残さないものがある。その場合は再描画の時間だけを使う。
+    firstMs: Number.isFinite(progress.finishedAt - progress.startTime) && progress.finishedAt
+      ? progress.finishedAt - progress.startTime : null,
+    backend: progress.backend, width: canvas.width, height: canvas.height, redrawMs: [],
+  }
+  if (image) result.png = canvas.toDataURL('image/png').split(',')[1]
+  // 参照軌道の再計算も含めるため、毎回 1/32 画素ずつ中心をずらして描き直す。
+  const { zoom, center } = fractal
+  const scale = fractal.precision
+  const unit = zoom.withScale(scale)
+  const Fixed = unit.constructor
+  const step = (4n << BigInt(2 * scale)) / unit.bigInt / BigInt(fractal.width * 32)
+  for (let i = 1; i <= redraws; i++) {
+    const finish = progress.finish
+    const done = new Promise((resolve) => {
+      progress.finish = function (...args) {
+        const answer = finish.apply(this, args)
+        progress.finish = finish
+        resolve(performance.now())
+        return answer
+      }
+    })
+    const started = performance.now()
+    fractal.setCenter([new Fixed(center[0].withScale(scale).bigInt + step * BigInt(i), scale), center[1]])
+    fractal.render(true)
+    const finished = await Promise.race([done, wait(limitMs)])
+    if (!finished) {
+      result.unfinished = 'redraw did not finish within ' + limitMs / 1000 + ' s: ' + status()
+      break
+    }
+    result.redrawMs.push(finished - started)
+    await wait(5)
+  }
+  return result
+}
+
+/** 2 枚の PNG を比べ、変わった画素を赤で示す画像を作る。before がなければ after の色数だけを調べる。 */
+export async function compareImages(beforeUrl, afterUrl) {
+  const load = async (url) => {
+    const bitmap = await createImageBitmap(await (await fetch(url)).blob())
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    context.drawImage(bitmap, 0, 0)
+    return { canvas, context, image: context.getImageData(0, 0, bitmap.width, bitmap.height) }
+  }
+  const after = await load(afterUrl)
+  // 真っ黒など、1 色だけの画像を見分ける。
+  const colors = new Set(new Uint32Array(after.image.data.buffer)).size
+  if (!beforeUrl) return { colors }
+  const before = await load(beforeUrl)
+  const { width, height } = after.image
+  if (before.image.width !== width || before.image.height !== height) return { colors, resized: true }
+  const settings = { width, height }
+  const difference = outputDifference({ rgba: before.image.data }, { rgba: after.image.data }, settings)
+  if (!difference.pixels) return { colors, difference: null }
+  const marked = after.image
+  for (let i = 0; i < difference.changed.length; i++) {
+    marked.data.set(difference.changed[i] ? [255, 0, 0, 255] : [...marked.data.subarray(4 * i, 4 * i + 3)].map((v) => v / 3).concat(255), 4 * i)
+  }
+  after.context.putImageData(marked, 0, 0)
+  const bytes = new Uint8Array(await (await after.canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
+  let png = ''
+  for (let i = 0; i < bytes.length; i += 8192) png += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return { colors, difference: publicDifference(difference), png: btoa(png) }
 }

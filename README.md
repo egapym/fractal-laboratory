@@ -443,14 +443,82 @@ Run these detailed checks when changing the corresponding renderer. Benchmarks,
 legacy whole-preset parity and diagnostics are explicitly selected, not part of
 normal Node validation.
 
+The same suites also run from the command line in headless Chrome. They use a
+fixed copy of the working tree on a free port, so files can be edited meanwhile
+and the server on port 3030 is not needed. A failure prints the page output and
+the console errors, and the exit code is 1.
+
+```sh
+node test/runBrowserTests.mjs --list
+node test/runBrowserTests.mjs --jobs 3 gpu-resources rebased-deep-zoom:period canvas-redraw
+```
+
+`SUITE:CASE` passes `?case=`. Run timing suites without `--jobs`.
+
 For changes that affect rendering performance, compare the current working tree
 with the pre-change renderer using Chrome and Node.js 22 or later. The command
 uses a temporary browser profile and leaves the Git working tree and index in place.
 
 ```sh
-node test/renderPerformanceBenchmark.mjs --baseline HEAD --backend all
-node test/renderPerformanceBenchmark.mjs --baseline HEAD^ --backend native --cases mandelbrot,buddhabrot,anti-buddhabrot
+node test/renderPerformanceBenchmark.mjs                   # HEAD → working tree, hardware WebGPU
+node test/renderPerformanceBenchmark.mjs --baseline HEAD^  # after committing
 ```
+
+The default run takes about one to two minutes and needs no case list:
+
+1. It scans every WebGPU case that can reach a changed module with a few pairs.
+   If no module differs, it stops immediately.
+2. It measures the cases with a possible difference or a different output again,
+   largest first, for up to `--budget` seconds (default 60).
+3. It repeats the remaining differences on a fresh page, because JIT state can
+   bias every pair of one page in the same direction.
+
+The report lists only what needs attention: `FAILED`, `SLOWER`, `OUTPUT CHANGED`,
+`FASTER`, `NOT CONFIRMED` (the budget ran out) and `UNCLEAR`. Each change is the
+median after/before ratio of paired renders with a 99% interval; less than 3% or
+0.1 ms counts as the same. `no sign of change` is the result of a short
+measurement, not proof of equality: a slowdown of about 10% can still be missed
+in noisy cases. Name such cases explicitly to measure them longer.
+`OUTPUT CHANGED` gives the number of different pixels and example coordinates.
+`CPU agrees with before 0/64, after 64/64` tells which revision is right: up to
+64 of the changed pixels are calculated directly on the CPU. Use
+`--check-cpu` to check sampled pixels of every measured case even when the output
+did not change. A mismatch there is a lead, not proof of a GPU error: the CPU uses
+double precision at shallow zoom, and rounding alone changes chaotic pixels.
+A case that only one revision can render, including one with a WGSL error, is
+reported without stopping the others. `Not measured by these cases` lists changed
+modules that no case loads, such as the UI. The full result, including every
+sample, is written to the Git-ignored `local/render-performance-last.json`.
+
+```sh
+# Named cases skip the scan; patterns are scanned first.
+node test/renderPerformanceBenchmark.mjs --cases burning-ship-period-195,mandelbrot
+node test/renderPerformanceBenchmark.mjs --cases 'boundary-*,deep-trap-*' --verbose
+# CPU renderer. Also use it after changing the CPU loops or the workers.
+node test/renderPerformanceBenchmark.mjs --backend cpu
+```
+
+To find the commit that changed the speed or the output, measure a range. Each
+commit that touched the renderer is measured, code shared by neighboring commits
+only once, and only the commits that made a difference are listed.
+
+```sh
+node test/renderPerformanceBenchmark.mjs --history ee4eec5~6..HEAD --cases burning-ship-period-195,mandelbrot
+node test/renderPerformanceBenchmark.mjs --history HEAD~10 --cases 'deep-trap-*'  # up to the working tree
+```
+
+To reproduce a report that comes with a shared link, open the link in the real app
+of both revisions, or of every revision in a range:
+
+```sh
+node test/renderPerformanceBenchmark.mjs --permalink 'http://localhost:3030/?params=...' --baseline HEAD^
+node test/renderPerformanceBenchmark.mjs --permalink 'http://localhost:3030/?params=...' --history HEAD~10
+```
+
+It reports the first render, redraws, renders that do not finish within `--budget`
+seconds, images of a single color, console errors and different pixels. The
+images are saved in the Git-ignored `local/render-performance-view/`, which each
+run replaces. Set the window size with `--viewport 1174x936`.
 
 When the pre-change code already has uncommitted edits, save its rendering
 modules before making the change and compare with that snapshot afterward.
@@ -462,7 +530,9 @@ node test/renderPerformanceBenchmark.mjs --save-baseline "$benchmark_dir/before"
 node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/before" --backend all
 ```
 
-`--backend all` runs CPU, hardware WebGPU, and SwiftShader in sequence. Use
+`--backend all` runs CPU, hardware WebGPU, and SwiftShader in sequence. CPU and
+SwiftShader scan only the basic cases unless `--cases` is given. `--rounds N`
+measures every selected case with a fixed number of pairs, without a scan. Use
 `--list` to discover cases and `--help` for the options. Set `CHROME_BIN` when
 the executable is outside the usual Chrome or Chromium installation locations.
 The browser and adapter type are verified before reporting each GPU run.
@@ -482,12 +552,12 @@ node test/renderPerformanceBenchmark.mjs --baseline 65c64c9 --target HEAD --back
 node test/renderPerformanceBenchmark.mjs --baseline HEAD --backend native --cases mandelbrot-direct,buddhabrot --no-record
 ```
 
-Each successful comparison also reports the previous best completion time, GPU
-compute time (when timestamp queries are available), and for Buddhabrot the
-median Samples/s. Lower times and higher throughput are better. The second
-table shows the old best, its 12-character commit hash, each measured median's
-absolute and percentage difference from that old score, and any new best.
-The first comparison for a condition has no previous best. Older timing-only
+Cases measured beyond the scan are also compared with the previous best
+completion time, GPU compute time (when timestamp queries are available), and for
+Buddhabrot the median Samples/s. The report shows the old best and its
+12-character commit hash when the target is more than 5% slower than it; `--json`
+contains every score and difference. The first comparison for a condition has no
+previous best. Older timing-only
 JSON reports under `docs/benchmarks` are not imported without output fingerprints.
 Full commit hashes, raw measurements, quality results and both revisions are available with
 `--json`.
@@ -522,7 +592,7 @@ separate CPU/GPU image and precision regressions. For an intentional change in o
 `--best-file` rather than replacing past records. Saved snapshots and older
 revisions still need to be compatible with the current harness.
 
-Deep zoom cases are opt-in. They default to a zoom of `1e45` and 256
+Deep zoom cases default to a zoom of `1e45` and 256
 iterations unless the case specifies its own view or limit. Check the settings
 in `--json` for the exact workload. The two deep Buddhabrot cases measure
 trajectory computation and projection for 1024 seeded samples in the current

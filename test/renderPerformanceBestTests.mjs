@@ -77,6 +77,9 @@ test('出力不一致・未検証・過去の出力差・不正な計時・読�
   failed.samples.pop()
   assert.equal(compareBest(ledger, conditions(), failed, revisions).blocked, 'invalid timing samples')
   assert.equal(compareBest(ledger, conditions(), row(3, 2), revisions, { record: false }).changed, false)
+  // 往復数を自動で決めた計測は、少ない往復で記録を更新しない。
+  const automatic = bestConditions(machine, measurement, row(), spec, { ...options, rounds: 'auto' })
+  assert.equal(compareBest(ledger, automatic, row(), revisions).blocked, 'invalid timing samples')
   assert.equal(JSON.stringify(ledger), saved)
 })
 
