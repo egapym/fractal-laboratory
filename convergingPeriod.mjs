@@ -26,6 +26,8 @@ const PART_RATE = 0.5
 const FLOOR = 2 ** -42
 // 単精度の計算では、丸めがこの距離を越えたら判定を桁の多い計算に任せる。従来の許容差 1e-8 より一桁小さい。
 const BLUR = 1e-9
+// 実測した丸めの大きさに見込む余裕。
+const MARGIN = 8
 
 const firstMark = (limit) => Math.max(1, Math.min(FIRST_MARK, Math.floor(limit / 12)))
 
@@ -99,7 +101,8 @@ export function convergingPeriod(real, imag, length) {
 
 // 再基準化カーネルで使う WGSL。follow は各反復の点を受け取り、周期が決まったときだけ周期に 1 を足して返す。
 // high と low の和が座標で、low が小さいほど桁が残る。plain は単精度だけで進めた点。
-export const convergingPeriodShader = (unknown, tolerance, loose, repeats) => `
+// paired は、組の精度で軌道を進める関数を使えるカーネルかどうか。
+export const convergingPeriodShader = (unknown, tolerance, loose, repeats, paired) => `
 const TAIL=0u;
 const IDLE=0xffffffffu;
 var<private> mark:vec4f;
@@ -129,6 +132,8 @@ fn periodStart(z:vec2f,n:u32){
   lag=0u;
   eventAt=IDLE;
   blurred=false;
+  checked=0u;
+  ${paired ? 'doubt=0u;' : ''}
 }
 // 上位どうし・下位どうしの差を先に求める。並べ替えられると単精度の桁しか残らないため、常に 0 の設定値との XOR で区切る。
 fn parted(v:vec2f)->vec2f{return bitcast<vec2f>(bitcast<vec2u>(v)^vec2u(bitcast<u32>(params[22])));}
@@ -151,6 +156,20 @@ fn begin(here:vec4f,n:u32,room:u32,error:f32){
   }
   turn=0u;
   schedule();
+}
+// 予定した点を記録する。候補を調べる区間の最後の点なら true を返す。
+fn measured(here:vec4f)->bool{
+  if(turn<partCount){opening[turn]=length(between(here,laps[0]));}
+  else if(turn<partCount+${LAPS - 1}u){laps[turn-partCount+1u]=here;}
+  else if(turn<2u*partCount+${LAPS - 1}u){closing[turn-partCount-${LAPS - 1}u]=length(between(here,laps[${LAPS - 1}]));}
+  else{
+    laps[${LAPS}]=here;
+    eventAt=IDLE;
+    return true;
+  }
+  turn++;
+  schedule();
+  return false;
 }
 fn contraction(v:array<vec2f,${LAPS}>,size:array<f32,${LAPS}>,least:f32)->f32{
   let ratio=dot(v[0],v[1])/dot(v[0],v[0]);
@@ -194,22 +213,27 @@ fn judge()->u32{
   }
   return checked+1u;
 }
+// 印の選び直しも候補の更新も起きず、follow を呼ばなくても結果が変わらない反復かを調べる。
+fn quiet(z:vec2f,low:vec2f,plain:bool,n:u32,limit:u32)->bool{
+  let gap=between(vec4f(z,low),mark);
+  return (n!=eventAt) & (n<nextMark) & ((markAt==0u) | (max(abs(gap.x),abs(gap.y))>=${CLOSER}*closest)) & (blurred | !plain);
+}
 fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   let here=vec4f(high,low);
   // 単精度だけで進めた軌道は、周期が見つからなくても組の精度で調べ直す。
   blurred=blurred || plain;
   if(n==eventAt){
     noise=max(noise,roundoff(low,plain));
-    if(turn<partCount){opening[turn]=length(between(here,laps[0]));}
-    else if(turn<partCount+${LAPS - 1}u){laps[turn-partCount+1u]=here;}
-    else if(turn<2u*partCount+${LAPS - 1}u){closing[turn-partCount-${LAPS - 1}u]=length(between(here,laps[${LAPS - 1}]));}
-    else{
-      laps[${LAPS}]=here;
-      eventAt=IDLE;
+    if(measured(here)){
       let found=judge();
-      if(found!=0u){return found;}
+      ${paired ? `if(found==${unknown}u){
+        // 参照との差分に桁が足りない点は、組の精度の絶対座標で続きを進めて確かめる。
+        doubted=vec4f(high.x,low.x,high.y,low.y);
+        doubtedAt=n;
+        doubtedLag=checked;
+        doubt=DURING;
+      }else ` : ''}if(found!=0u){return found;}
     }
-    if(eventAt!=IDLE){turn++;schedule();}
   }
   if(markAt>0u){
     let gap=between(here,mark);
@@ -237,4 +261,117 @@ fn tailPeriod(lap:u32)->u32{
   let limit=u32(params[12]);
   let reach=select(${loose},${tolerance * 1.1}+lagNoise,markAt+${repeats}u*lag>limit);
   return select(1u,${unknown}u,blurred || (lag>0u && closest<=reach && ${repeats}u*lag<=limit+1u));
-}`
+}
+${paired ? `// 調べ直しを待つ候補と、その始めの点。retest は展開すると大きいので、呼び出しを描画の一か所にまとめる。
+const DURING=1u;
+const FINAL=2u;
+const LAST=3u;
+var<private> doubt:u32;
+var<private> doubted:vec4f;
+var<private> doubtedAt:u32;
+var<private> doubtedLag:u32;
+var<private> otherLag:u32;
+fn apartBy(a:vec4f,b:vec4f)->f32{
+  // 有限でない値の比較は、GPU によっては真になる。
+  if(!(max(abs(a.x),abs(a.z))<1e20)){return 1e20;}
+  return length(parted(a.xz-b.xz)+parted(a.yw-b.yw));
+}
+// 決まらなかった候補を、その点から組の精度の絶対座標で続きを進めて判定し直す。軌道は保存しない。
+// 参照との差分より桁が多く、進めた分だけ差も縮むので、軌道全体を CPU で比べ直さずに決まる。
+// 反復計算は展開すると大きいので、三つの段階（一周、残りの周の確認、縮み方の計測）で同じ一か所を使う。
+fn retest(start:vec4f,first:u32,longest:u32)->u32{
+  if(longest==0u){return 0u;}
+  holdPair();
+  var candidate=longest;
+  var here=start;
+  var back=start;
+  // 約数の間隔の点が、始めの点からすべて離れているか。
+  var single=true;
+  var stage=0u;
+  var k=0u;
+  var n=first;
+  let kept=lag;
+  var found=0u;
+  loop{
+    here=pairNext(here);
+    k++;
+    if(stage==0u){
+      let gap=apartBy(here,start);
+      if(k<candidate){
+        if(candidate%k!=0u){continue;}
+        if(gap>${BLUR}){
+          if(gap<${NEAR}){single=false;}
+          continue;
+        }
+        // 途中でほぼ同じ点へ戻るなら、候補は周期の倍数だった。
+        candidate=k;
+      }
+      // 一周しても近くへ戻らない候補は続けない。
+      if(!(gap<${NEAR})){return 0u;}
+      if(single && gap<=${tolerance}){
+        // 短い周期と紛れない候補は、CPU と同じく ${repeats} 周のすべての差が許容差に収まれば確定する。
+        stage=1u;
+        k=0u;
+        continue;
+      }
+    }else if(stage==1u){
+      // 二つの点を交互に進める。
+      let moved=here;
+      here=back;
+      back=moved;
+      if((k&1u)==1u){continue;}
+      if(apartBy(here,back)<=${tolerance}){
+        if(k<2u*(${repeats - 1}u*candidate-1u)){continue;}
+        return candidate+1u;
+      }
+    }else{
+      n++;
+      if(n!=eventAt || !measured(here.xzyw)){continue;}
+      let last=length(between(laps[${LAPS}],laps[${LAPS - 1}]));
+      let before=length(between(laps[${LAPS - 1}],laps[${LAPS - 2}]));
+      for(var again=0u;again<2u && found==0u;again++){
+        if(again==1u){
+          if(max(last,before)>${BLUR / MARGIN}){break;}
+          // 差が縮まなくなった大きさを、この式の計算に残る丸めとみなす。
+          noise=${MARGIN}.0*max(last,before);
+        }
+        found=judge();
+      }
+      if(found!=0u || stage==3u || !(last<0.5*length(between(laps[1],laps[0])))){break;}
+      stage=3u;
+      begin(here.xzyw,n,n,${FLOOR});
+      continue;
+    }
+    stage=2u;
+    lag=candidate;
+    here=start;
+    begin(here.xzyw,n,n,${FLOOR});
+  }
+  lag=kept;
+  return select(found,0u,found==${unknown}u);
+}
+// 反復を終えても決まらない標本は、末尾の候補、途中で調べた候補の順に調べ直す。
+fn doubtTail(z:vec4f){
+  doubted=z;
+  doubtedAt=u32(params[12]);
+  doubtedLag=lag;
+  otherLag=select(checked,0u,checked==lag);
+  doubt=FINAL;
+}
+// 待っている候補を調べる。周期に 1 を足した値、周期なしなら 1、途中の点で決まらず軌道を続ける場合は 0 を返す。
+fn resolveDoubt()->u32{
+  let found=retest(doubted,doubtedAt,doubtedLag);
+  let stage=doubt;
+  doubt=0u;
+  if(found!=0u){return found;}
+  if(stage==DURING){
+    blurred=true;
+    return 0u;
+  }
+  if(stage==FINAL && otherLag!=0u){
+    doubtedLag=otherLag;
+    doubt=LAST;
+    return 0u;
+  }
+  return 1u;
+}` : ''}`

@@ -26,7 +26,7 @@ const NEAR = 2 ** -13
 // f32 の座標だけで進めた点どうしの距離に残る誤差。
 const POINT_NOISE = 2 ** -20
 
-export const convergingShader = convergingPeriodShader(UNKNOWN_PERIOD, TOLERANCE, LOOSE, REPEATS)
+export const convergingShader = (paired) => convergingPeriodShader(UNKNOWN_PERIOD, TOLERANCE, LOOSE, REPEATS, paired)
 
 // 深い倍率で、軌道が始点の近くへ戻るたびにずれを比べる。手順は homePeriod.mjs と同じ。
 export const homePeriodShader = (reach) => `
@@ -51,6 +51,7 @@ fn forgetHome(){
   candidate=0u;
   ended=0u;
 }
+fn quiet(z:vec2f,low:vec2f,plain:bool,n:u32,limit:u32)->bool{return true;}
 fn periodStart(z:vec2f,n:u32){closest=1e6;epoch=0u;forgetHome();}
 fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{return 0u;}
 fn recorded(i:u32)->bool{
@@ -327,6 +328,14 @@ fn settle(start:vec2f,c:vec2f,gap:vec2f,lap:u32,first:u32,limit:u32)->u32{
   }
   return 1u;
 }` : ''}
+// 記録も判定も起きず、follow を呼ばなくても結果が変わらない反復かを調べる。
+fn quiet(z:vec2f,low:vec2f,plain:bool,n:u32,limit:u32)->bool{
+  let past=(z-late.xy)+(low-late.zw);
+  let waiting=(n>lateAt) & (n-lateAt>=SPAN) & !candidate;
+  let calm=(n+TAIL<=limit) & (n<nextLate) & !(waiting & (length(past)<=${LOOSE}+select(0.0,${POINT_NOISE},plain)))${long ? ' & ((n<nextOld) | (oldCount>=OLD))' : ''};
+  ${settles ? `let gap=z-anchor;
+  return calm & (n-anchorAt<PERIODS) & ((dot(gap,gap)>=${NEAR * NEAR}) | (n<nextTest));` : 'return calm;'}
+}
 // 各反復の点を記録する。周期が確定した場合だけ 0 以外を返す。
 fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   if(n+TAIL>limit){

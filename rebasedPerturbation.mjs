@@ -793,6 +793,9 @@ function rimWidth({ quadratic, bailout }, { c }, exponent) {
   return exponent > 12 ? bailout * 2 ** -20 : -1
 }
 
+// カーネルが参照から離れる差分（各成分 2^-4）の長さに余裕を足した値。
+const DETACHED = 0.1
+
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
 function buildRebase(deep, reference, trap, tail, returns) {
@@ -858,7 +861,8 @@ function buildRebase(deep, reference, trap, tail, returns) {
     if (rimmed > 0 && Math.abs(size - Math.sqrt(bailout)) < RIM)
       rim.push(n, ...extended(fixed[n][0] ** 2n + fixed[n][1] ** 2n - deep.fixedRadius ** 2n, 2 * precision), 0)
     // 閉じた参照は、最後の点が始点と同じなので続きが要らない。
-    const ended = n >= last && (orbit.period || n >= task.maxIter || size > 1024 * escape || (size > 1.001 * escape && spread < -20))
+    // 円の外へ DETACHED より離れた点まで参照をたどる画素も、脱出しているか、もう参照から離れている。
+    const ended = n >= last && (orbit.period || n >= task.maxIter || size > 1.001 * escape + (spread < -20 ? 0 : DETACHED))
     if (ended) break
     let quiet = Infinity
     if (converge) {

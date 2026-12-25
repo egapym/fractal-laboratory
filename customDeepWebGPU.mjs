@@ -6,7 +6,7 @@ import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, qu
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { canRebase, directLosesPixels, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchPool, dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -131,11 +131,47 @@ fn trace(index:u32, subIndex:u32)->vec4f{
 `
 const HISTORY_TILE_SIZE = 64
 
+// 標本の結果を画素ごとに集める。確定できない標本があれば、その画素は 0 とする。
+const pixelShader = (packed, wide) => (packed ? `${escapeLog}
+var<private> iterations:u32;
+var<private> shades:f32;
+var<private> quadrant:u32;
+fn pixelStart(){
+  iterations=0u;
+  shades=0.0;
+  quadrant=0u;
+}
+fn pixelAdd(thread:u32,sub:u32,hit:vec4f)->bool{
+  if(hit.x<0.0){results[thread]=0u;return false;}
+  var iter=u32(hit.x);
+  if(sub==0u && iter>=4u){quadrant=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
+  if(params[32]>0.0 && iter>=4u && hit.w>1.0){
+    let nu=log2(escapeLog(hit))-1.0;
+    // 円のすぐ外の点は nu が整数に丸まる。ceil では補間色と合わず、色が 1 段ずれる。
+    iter=u32(max(4.0,f32(iter)-floor(nu)));
+    shades+=1.0-fract(nu);
+  }
+  iterations+=iter;
+  return true;
+}
+fn pixelEnd(thread:u32,count:u32){
+  results[thread]=(iterations/count)|(quadrant<<${packing(wide).bits}u)|(u32(${packing(wide).levels}.0*shades/f32(count))<<${packing(wide).bits + 2}u);
+}` : `
+fn pixelStart(){}
+fn pixelAdd(thread:u32,sub:u32,hit:vec4f)->bool{results[thread]=hit;return true;}
+fn pixelEnd(thread:u32,count:u32){}`)
+
+// 再基準化のカーネルは、終わったレーンで次の画素を始める。
+const pooledPoint = (packed, wide) => `
+@group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
+@group(0) @binding(2) var<storage,read> params:array<f32>;
+${pixelShader(packed, wide)}`
+
 const entryPoint = (packed, buffered, parallelSamples = false, tiledHistory = false, wide = false) => `
 @group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
 @group(0) @binding(2) var<storage,read> params:array<f32>;
 @group(0) @binding(3) var<storage,read> retry:array<u32>;
-${packed ? escapeLog : ''}
+${pixelShader(packed, wide)}
 ${parallelSamples ? 'var<workgroup> subgroupHits:array<vec4f,64>;' : ''}
 fn pixel(thread:u32, firstLane:u32){
   let count=u32(params[1])*u32(params[1]);
@@ -144,23 +180,11 @@ fn pixel(thread:u32, firstLane:u32){
       ? `
   var index=thread;
   if(params[31]>0.0){index=retry[thread];}
-  var total=0u;
-  var light=0.0;
-  var sign=0u;
+  pixelStart();
   for(var sub=0u;sub<count;sub++){
-    let hit=${parallelSamples ? 'subgroupHits[firstLane+sub]' : 'trace(index,sub)'};
-    if(hit.x<0.0){results[thread]=0u;return;}
-    var iter=u32(hit.x);
-    if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
-    if(params[32]>0.0 && iter>=4u && hit.w>1.0){
-      let nu=log2(escapeLog(hit))-1.0;
-      // 円のすぐ外の点は nu が整数に丸まる。ceil では補間色と合わず、色が 1 段ずれる。
-      iter=u32(max(4.0,f32(iter)-floor(nu)));
-      light+=1.0-fract(nu);
-    }
-    total+=iter;
+    if(!pixelAdd(thread,sub,${parallelSamples ? 'subgroupHits[firstLane+sub]' : 'trace(index,sub)'})){return;}
   }
-  results[thread]=(total/count)|(sign<<${packing(wide).bits}u)|(u32(${packing(wide).levels}.0*light/f32(count))<<${packing(wide).bits + 2}u);`
+  pixelEnd(thread,count);`
       : `
   results[thread]=trace(thread/count,thread%count);`
   }
@@ -227,10 +251,10 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0 }) : fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, packed }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
-      entryPoint(packed, deep.bufferedHistory && !rebased, parallelSamples, tiledHistory, isWide(task)),
+      (rebased ? pooledPoint(packed, isWide(task)) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task))),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   if (cache.size >= 6 && !cache.has(key)) cache.delete(cache.keys().next().value)
@@ -348,7 +372,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
     const retry = allocate(packed ? capacity * 4 : 4, input)
     const lanes = Math.min(capacity, available)
     const history = deep.bufferedHistory ? allocate(historyBytes * lanes, GPUBufferUsage.STORAGE) : null
-    let refs, settings
+    let refs, settings, pool
     function upload(ref, axes, seed) {
       const params = ref === reference && !seed ? primaryParameters.slice() : parameters(deep, ref)
       if (seed) {
@@ -376,6 +400,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       settings = upload.settings
       const entries = [...upload.entries, { binding: 1, resource: { buffer: output } }]
       if (packed) entries.push({ binding: 3, resource: { buffer: retry } })
+      pool ??= allocate(4, input)
+      entries.push({ binding: 7, resource: { buffer: pool } })
       return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
     }
     const rebaseGroup = rebased && bindRebased(reference, rebased)
@@ -401,8 +427,9 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
       const parallel = activeFixed && fixed.multiple !== 1 && packed && samples === 2 ? 4 : 1
-      const tiled = !indices && parallel === 1 && (rebasing || !deep.bufferedHistory) && (packed || samples === 1)
-      pass.dispatchWorkgroups(tiled ? tiledGroups(w, count) : Math.ceil(Math.min(count, rebasing ? count : lanes) * parallel / 64))
+      const tiled = !indices && parallel === 1 && !deep.bufferedHistory && (packed || samples === 1)
+      if (rebasing) dispatchPool(device, pass, pool, count)
+      else pass.dispatchWorkgroups(tiled ? tiledGroups(w, count) : Math.ceil(Math.min(count, lanes) * parallel / 64))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
       device.queue.submit([encoder.finish()])

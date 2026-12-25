@@ -203,8 +203,10 @@ var<private> tia:vec4f;
 var<private> before:vec2f;
 var<private> fromC:vec2f;
 fn trapStart(){tia=vec4f(0.0);}
-fn visit(z:vec2f,c:vec2f,n:u32){
-  if(n<2u){return;}
+// 常に 0 の設定値との XOR で、式の並べ替えを止める。
+fn fenced(v:vec2f)->vec2f{return bitcast<vec2f>(bitcast<vec2u>(v)^vec2u(bitcast<u32>(params[22])));}
+fn counted(sum:vec4f,fromC:vec2f,z:vec2f,c:vec2f,n:u32)->vec4f{
+  var tia=sum;
   // 脱出後の大きな z でも桁が落ちないよう、長さの差は二乗の差から求める。
   let size=length(z);let distance=length(fromC);let radius=length(c);
   var term=0.0;
@@ -218,7 +220,9 @@ fn visit(z:vec2f,c:vec2f,n:u32){
   tia.z+=1.0;
   // 長い軌道の和で下位の桁を失わないよう、短い小計に分けて足す。
   if((n&63u)==0u){tia.x+=tia.w;tia.w=0.0;}
+  return tia;
 }
+fn visit(z:vec2f,c:vec2f,n:u32){if(n>=2u){tia=counted(tia,fromC,z,c,n);}}
 fn blockAllowed(n:u32,count:u32)->bool{return true;}
 fn visitBlock(at:u32,extra:f32,n:u32,count:u32){
   tia.x+=extra;
@@ -227,9 +231,27 @@ fn visitBlock(at:u32,extra:f32,n:u32,count:u32){
 }
 fn trapResult()->f32{return select(0.0,(tia.x+tia.w)/tia.z,tia.z>0.0);}
 // 脱出円より先まで続け、最後の二つの平均を補間する。
-fn trapEscape(start:vec2f,c:vec2f,first:u32,limit:u32){
-  var z=start;
-  for(var n=first;;n++){
+// 脱出後の集計は、式によっては反復の上限まで続く。数を区切って進め、終えたら true を返す。
+var<private> tailZ:vec2f;
+var<private> tailN:u32;
+fn trapFollow(c:vec2f,first:u32,limit:u32)->bool{
+  var z=tailZ;
+  var n=tailN;
+  var sum=tia;
+  var last=before;
+  var gap=select(fromC,z-c,n>first);
+  // 大きさも反復の残りも余裕がある間は、終わりの判定を省いて続ける。
+  for(var run=0u;run<128u;run++){
+    if(!((max(abs(z.x),abs(z.y))<1e4) & (n<limit))){break;}
+    if(n>=2u){sum=counted(sum,gap,z,c,n);}
+    last=z;
+    z=advance(z,c);
+    gap=z-c;
+    n++;
+  }
+  tia=sum;
+  before=last;
+  fromC=gap;
     var size=max(abs(z.x),abs(z.y));
     var exponent=0.0;
     // 途中で f32 の範囲を越えた式は、指数を分けて求め直す。最後の値が小さければそのまま続ける。
@@ -242,21 +264,27 @@ fn trapEscape(start:vec2f,c:vec2f,first:u32,limit:u32){
     }else if(size>0.0){exponent=log2(size*length(z/size));}
     if(exponent>${Math.log2(1e10)}){
       // 倍精度の範囲を越えた値は 1e20 とみなし、二乗だけが越える長さでは補間しない。
-      if(tia.z<=1.0 || (exponent>=512.0 && exponent<1024.0)){return;}
+      if(tia.z<=1.0 || (exponent>=512.0 && exponent<1024.0)){return true;}
       let height=select(${2 * Math.LN2}*exponent,${Math.log(1e40)},exponent>=1024.0);
       let sum=tia.x+tia.w;
       let average=sum/tia.z;
       let earlier=(sum-tia.y)/(tia.z-1.0);
       let f=(${Math.log(Math.log(1e20))}-log(height))/${Math.LN2};
       tia=vec4f(average+(average-earlier)*f,0.0,1.0,0.0);
-      return;
+      return true;
     }
     if(n>first){fromC=z-c;}
     visit(z,c,n);
-    if(n>=limit){return;}
+    if(n>=limit){return true;}
     before=z;
-    z=advance(z,c);
-  }
+    tailZ=advance(z,c);
+    tailN=n+1u;
+    return false;
+}
+fn trapEscape(start:vec2f,c:vec2f,first:u32,limit:u32){
+  tailZ=start;
+  tailN=first;
+  loop{if(trapFollow(c,first,limit)){return;}}
 }`
 
   const image = hasBitmap(trap)

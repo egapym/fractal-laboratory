@@ -150,10 +150,12 @@ async function checkBulb(device, period) {
     const iterate = fractalType === 'custom' ? compileIterationFunction(task.iterationFunction).bind(null) : null
     const expected = renderOrbitPeriod({ ...task, fractalType }, { shouldStop: stopped }, iterate, 1e20)
     assert(actual?.orbitPeriods, `period bulb ${fractalType}: missing GPU frame`)
-    const changed = expected.orbitPeriods.filter((value, i) => value !== actual.orbitPeriods[i]).length
+    // CPU が反復不足で決められない縁の画素にも、GPU は続きを進めて番号を付ける。付けるなら円盤の周期の倍数になる。
+    const added = expected.orbitPeriods.filter((value, i) => !value && actual.orbitPeriods[i] && actual.orbitPeriods[i] % period === 0).length
+    const changed = expected.orbitPeriods.filter((value, i) => value !== actual.orbitPeriods[i]).length - added
     const count = expected.orbitPeriods.filter((value) => value === period).length
     // 番号の円の内側は、収束の遅い縁を除いて埋まる。
-    assert(count > w * h * 0.25 && changed <= 1, `period bulb ${fractalType} ${period}: ${changed} changed labels, ${count} expected`)
+    assert(count > w * h * 0.25 && changed <= 1 && added <= w * h * 0.01, `period bulb ${fractalType} ${period}: ${changed} changed and ${added} added labels, ${count} expected`)
     row[fractalType] = changed
     if (fractalType === 'custom') continue
     // 固定小数点の専用計算は、許容差まで縮んだ画素だけに番号を付ける。付けた番号は CPU と同じになる。
@@ -310,8 +312,11 @@ try {
       const task = { ...view, xOffset: 0, yOffset: 0, z0Real: 0, z0Imag: 0, juliaRe: 0, juliaIm: 0, escapeRadius: 4, ...fixedZoomFrame(renderCases['burning-ship-period-195'], w, h, FxP) }
       const actual = await renderRebasedPeriod(device, task, stopped)
       const direct = renderOrbitPeriod(task, { shouldStop: stopped }, compileIterationFunction(formula), 1e20)
-      assert(direct.orbitPeriods.includes(195) && actual?.orbitPeriods.every((value, i) => value === direct.orbitPeriods[i]), 'slow approach: periods')
-      assert(actual.rgba.every((value, i) => value === direct.rgba[i]), 'slow approach: colors')
+      // 反復不足で CPU が決められない画素のうち、続きを進めて 195 へ近づくと確かめられたものには GPU だけが番号を付ける。
+      const same = (value, i) => value === direct.orbitPeriods[i] || (value === 195 && !direct.orbitPeriods[i])
+      assert(direct.orbitPeriods.includes(195) && actual?.orbitPeriods.every(same), 'slow approach: periods')
+      const colors = [actual, direct].map(({ rgba }) => new Uint32Array(rgba.buffer)), recolored = colors[0].filter((value, i) => value !== colors[1][i]).length
+      assert(recolored < w * h / 100, `slow approach: ${recolored} changed colors`)
       const samples = w * h * Math.max(1, supersampling) ** 2
       assert(actual.repaired < samples / 100, `slow approach: ${actual.repaired} of ${samples} samples on CPU`)
       row['ss' + supersampling] = actual.repaired
@@ -332,6 +337,20 @@ try {
       row['ss' + supersampling] = actual.repaired
     }
     return row
+  })
+  // 差が丸めに埋もれた候補は、組の精度の軌道を続けて GPU だけで決める。CPU が求めた番号は失わない。
+  await check('settling period', async () => {
+    const [w, h] = [96, 80], half = 2 ** -14, center = [-0.8201032366071429, -0.10553850446428571]
+    const corner = (sign) => center.map((value, i) => fromNumber(value + sign * half * (i ? h / w : 1), 96))
+    const task = { ...frame(find('ship-15'), { maxIter: 2000, periodRotation: 0, showPeriodLabels: true }), w, h, frameWidth: w, frameHeight: h,
+      iterationFunction: 'z^2.5 + c', requiredPrecision: 33, frameTopLeft: corner(-1), frameBottomRight: corner(1) }
+    const actual = await renderRebasedPeriod(device, task, stopped)
+    const expected = renderOrbitPeriod(task, { shouldStop: stopped }, compileIterationFunction(task.iterationFunction), 1e20)
+    const known = expected.orbitPeriods.filter((value) => value > 0).length
+    const lost = expected.orbitPeriods.filter((value, i) => value > 0 && value !== actual.orbitPeriods[i]).length
+    const added = expected.orbitPeriods.filter((value, i) => !value && actual.orbitPeriods[i]).length
+    assert(actual.repaired === 0 && known > 1000 && lost <= 0.01 * known, `settling period: ${actual.repaired} samples on CPU, ${lost}/${known} lost, ${added} added`)
+    return { name: 'settling period', known, lost, added }
   })
   // 参照を替えても進まない画角で、再投入を続けない。
   await check('retries', async () => {

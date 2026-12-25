@@ -11,7 +11,7 @@ import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refin
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchPool, dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
 // 残った標本を CPU の固定小数点で補う上限。反復数との積で決める。
@@ -43,29 +43,35 @@ fn imageColor(value:f32)->vec3f{
   let front=vec3f(f32(color&255u),f32((color>>8u)&255u),f32((color>>16u)&255u));
   return select(floor(mix(back,front,f32(alpha)/255.0)+0.5),front,alpha==255u);
 }` : ''}
-fn pixel(thread:u32,index:u32,count:u32){
-  var total=0u;
-  var light=0.0;
-  var sign=0u;
-  var sum=${image ? 'vec3f(0.0)' : '0.0'};
-  for(var sub=0u;sub<count;sub++){
-    let hit=trace(index,sub);
-    if(hit.x<0.0){results[2u*thread]=0u;return;}
+var<private> iterations:u32;
+var<private> shades:f32;
+var<private> quadrant:u32;
+var<private> gathered:${image ? 'vec3f' : 'f32'};
+fn pixelStart(){
+  iterations=0u;
+  shades=0.0;
+  quadrant=0u;
+  gathered=${image ? 'vec3f(0.0)' : '0.0'};
+}
+fn pixelAdd(thread:u32,sub:u32,hit:vec4f)->bool{
+    if(hit.x<0.0){results[2u*thread]=0u;return false;}
     var iter=u32(hit.x);
-    if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
+    if(sub==0u && iter>=4u){quadrant=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
     if(params[32]>0.0 && iter>=4u && hit.w>1.0){
       let nu=log2(escapeLog(hit))-1.0;
       // 円のすぐ外の点は nu が整数に丸まる。ceil では補間色と合わず、色が 1 段ずれる。
       iter=u32(max(4.0,f32(iter)-floor(nu)));
-      light+=1.0-fract(nu);
+      shades+=1.0-fract(nu);
     }
-    total+=iter;
-    sum+=${image ? 'imageColor(trapResult())' : 'trapResult()'};
-  }
-  results[2u*thread]=(total/count)|(sign<<${bits}u)|(u32(${levels}.0*light/f32(count))<<${bits + 2}u);
+    iterations+=iter;
+    gathered+=${image ? 'imageColor(trapResult())' : 'trapResult()'};
+    return true;
+}
+fn pixelEnd(thread:u32,count:u32){
+  results[2u*thread]=(iterations/count)|(quadrant<<${bits}u)|(u32(${levels}.0*shades/f32(count))<<${bits + 2}u);
   ${image ? `
-  let color=vec3u(floor(sum/f32(count)+0.5));
-  let mean=(f32((color.r<<16u)|(color.g<<8u)|color.b)-16777216.0)/33554432.0;` : 'let mean=sum/f32(count);'}
+  let color=vec3u(floor(gathered/f32(count)+0.5));
+  let mean=(f32((color.r<<16u)|(color.g<<8u)|color.b)-16777216.0)/33554432.0;` : 'let mean=gathered/f32(count);'}
   results[2u*thread+1u]=bitcast<u32>(mean);
 }`
 
@@ -77,41 +83,38 @@ fn roundedMean(sum:vec3u,count:u32)->vec3u{
   let rest=2u*(sum%vec3u(count));
   return whole+select(vec3u(0u),vec3u(1u),(rest>vec3u(count)) | ((rest==vec3u(count)) & ((whole&vec3u(1u))==vec3u(1u))));
 }
-fn pixel(thread:u32,index:u32,count:u32){
-  var sum=vec3u(0u);
-  var label=0u;
-  for(var sub=0u;sub<count;sub++){
-    let hit=trace(index,sub);
+var<private> gathered:vec3u;
+var<private> firstCode:u32;
+fn pixelStart(){
+  gathered=vec3u(0u);
+  firstCode=0u;
+}
+fn pixelAdd(thread:u32,sub:u32,hit:vec4f)->bool{
     // 0 は脱出、1 は周期なし、それ以降は周期に 1 を足した値。
     let code=select(select(u32(hit.y),0u,hit.x>2.0),${UNKNOWN_PERIOD}u,hit.x<0.0);
-    if(code==${UNKNOWN_PERIOD}u){results[thread]=${UNKNOWN_PIXEL << 24 >>> 0}u;return;}
+    if(code==${UNKNOWN_PERIOD}u){results[thread]=${UNKNOWN_PIXEL << 24 >>> 0}u;return false;}
     let color=colors[select(code,(code-2u)%${ORBIT_PERIOD_COLORS}u+2u,code>1u)];
-    sum+=vec3u(color&255u,(color>>8u)&255u,(color>>16u)&255u);
-    if(sub==0u){label=code;}
-    if(code!=label){label=0u;}
-  }
-  let period=max(label,1u)-1u;
+    gathered+=vec3u(color&255u,(color>>8u)&255u,(color>>16u)&255u);
+    if(sub==0u){firstCode=code;}
+    if(code!=firstCode){firstCode=0u;}
+    return true;
+}
+fn pixelEnd(thread:u32,count:u32){
+  let period=max(firstCode,1u)-1u;
   if(period>=${LONG_PERIOD_PIXEL}u){results[thread]=${LONG_PERIOD_PIXEL << 24 >>> 0}u|period;return;}
-  let mean=roundedMean(sum,count);
+  let mean=roundedMean(gathered,count);
   results[thread]=mean.r|(mean.g<<8u)|(mean.b<<16u)|(period<<24u);
 }`
 
 const entryPoint = `
 @group(0) @binding(1) var<storage,read_write> results:array<u32>;
 @group(0) @binding(2) var<storage,read> params:array<f32>;
-@group(0) @binding(3) var<storage,read> retry:array<u32>;
-${tiledPixel}
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id:vec3u){
-  let listed=params[31]>0.0;
-  let thread=select(tiledPixel(id.x,u32(params[2])),id.x,listed);
-  if(thread>=u32(params[0])){return;}
-  var index=thread;
-  if(listed){index=retry[thread];}
-  pixel(thread,index,u32(params[1])*u32(params[1]));
-}`
+`
 
 const pipelines = new WeakMap()
+// 末尾の点から決める周期の判定は、重い確認を決まった反復番号で行う。画素を順に補充せず、全レーンの番号をそろえる。
+const isPooled = (period, homing, converging) => !period || homing || converging
+
 async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
@@ -120,7 +123,7 @@ async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, 
   let pipeline = cache.get(key)
   cache.delete(key)
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0 }) +
+    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, pooled: isPooled(period, homing, converging) }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
@@ -206,7 +209,9 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const output = allocate(w * rows * words * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const retry = allocate(w * rows * 4, input)
+    const pool = isPooled(period, homing, converging) ? allocate(4, input) : null
     const shared = [[1, output], [3, retry]]
+    if (pool) shared.push([7, pool])
     const source = bitmap ?? (period ? orbitPeriodColors(task, homing || converging ? task.maxIter : undefined) : null)
     if (source) {
       const buffer = allocate(source.byteLength, input)
@@ -229,7 +234,8 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
-      pass.dispatchWorkgroups(indices ? Math.ceil(size / 64) : tiledGroups(w, size))
+      if (pool) dispatchPool(device, pass, pool, size)
+      else pass.dispatchWorkgroups(indices ? Math.ceil(size / 64) : tiledGroups(w, size))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, size * words * 4)
       device.queue.submit([encoder.finish()])
