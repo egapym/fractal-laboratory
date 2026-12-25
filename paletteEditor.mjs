@@ -295,6 +295,8 @@ export function initPaletteEditor(select) {
   const previews = new Map()
   const trap = CUSTOM_ORBIT_TRAP_PALETTE
   const patterns = new Map()
+  const trapPresets = PALETTES.filter((item) => item.trapSpec && item !== trap)
+  const trapPreset = el('trap-preset')
   const channels = [...el('rgb-channels').children]
   const controls = []
   let channel = -1
@@ -304,16 +306,7 @@ export function initPaletteEditor(select) {
 
   const previewOnly = PRESETS.slice(0, PRESETS.findIndex((item) => item.id === 'gray_scale') + 1)
   for (const item of PALETTES) {
-    if (item === trap) continue
-    if (item.trapSpec) {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'btn btn-sm btn-outline-secondary'
-      button.textContent = t(item.name).replace(/^Orbit trap |^軌道トラップ：/, '').replace('(HSL)', 'HSL')
-      button.addEventListener('click', () => select(item))
-      el('trap-presets').append(button)
-      continue
-    }
+    if (item.trapSpec) continue
     const showLabel = !previewOnly.includes(item)
     const group = el(item.custom ? 'custom-swatches' : showLabel ? 'palette-labeled' : 'palette-previews')
     const ctx = swatch(group, t(item.name), () => select(item), showLabel)
@@ -322,6 +315,12 @@ export function initPaletteEditor(select) {
     previews.set(item, ctx)
     drawSwatch(item)
   }
+
+  for (const item of trapPresets) {
+    const name = t(item.name).replace(/^Orbit trap |^軌道トラップ：/, '').replace('(HSL)', 'HSL')
+    trapPreset.append(new Option(name, item.id))
+  }
+  trapPreset.addEventListener('change', () => select(getPalette(trapPreset.value)))
 
   for (const [id, name] of [['cosine_rgb', 'Cosine RGB'], ['hsl_capture', 'HSL Capture'], ['tia_triangle', 'TIA Triangle']]) {
     const ctx = swatch(el('trap-swatches'), t(name), () => {
@@ -337,7 +336,15 @@ export function initPaletteEditor(select) {
     item.renderPreview(ctx, ctx.canvas.width, ctx.canvas.height, initPallet(item, 0, 0, null, 100), 0)
   }
 
+  // 描画結果に影響する値がプリセットと同じ場合だけ、その名前を選択状態にする。
+  function matchesTrapPreset({ trapSpec, _colorPatternId }) {
+    const expected = trapSpec.shape ? { size: 1, ...trapSpec } : trapSpec
+    return trap._colorPatternId === _colorPatternId &&
+      Object.entries(expected).every(([key, value]) => trap.trapSpec[key] === value)
+  }
+
   function syncTrap() {
+    trapPreset.value = trapPresets.find(matchesTrapPreset)?.id ?? ''
     for (const [id, ctx] of patterns) {
       const active = trap._colorPatternId === id
       ctx.canvas.parentElement.setAttribute('aria-pressed', String(active))
@@ -357,7 +364,6 @@ export function initPaletteEditor(select) {
   }
 
   function sync(item, usingTrap) {
-    if (item.custom && !usingTrap) el('palette-editor').open = true
     for (const [entry, ctx] of previews) {
       ctx.canvas.parentElement.setAttribute('aria-pressed', String(!usingTrap && entry === item))
     }

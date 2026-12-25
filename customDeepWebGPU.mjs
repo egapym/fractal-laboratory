@@ -154,7 +154,8 @@ fn pixel(thread:u32, firstLane:u32){
     if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
     if(params[32]>0.0 && iter>=4u && hit.w>1.0){
       let nu=log2(escapeLog(hit))-1.0;
-      iter=u32(max(4.0,f32(iter)+1.0-ceil(nu)));
+      // 円のすぐ外の点は nu が整数に丸まる。ceil では補間色と合わず、色が 1 段ずれる。
+      iter=u32(max(4.0,f32(iter)-floor(nu)));
       light+=1.0-fract(nu);
     }
     total+=iter;
@@ -214,7 +215,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, isWide(task)] : fixed
+    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, isWide(task)] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -226,7 +227,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap }) : fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0 }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
       entryPoint(packed, deep.bufferedHistory && !rebased, parallelSamples, tiledHistory, isWide(task)),

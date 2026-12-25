@@ -387,6 +387,29 @@ fn powerDelta(a:vec2f,b:vec2f,da:vec2f,db:vec2f,value:vec2f,change:vec2f,e:vec2f
   if(abs(t)<0.35){return times(value,fit(vec2f(rich_expm1(t),0.0)));}
   return times(value,plus(raise(change),vec2f(-1.0,0.0)));
 }`
+// 脱出円のすぐ近くを通る点。画素の間隔が単精度の |z|² の刻みより狭いと、q>bailout では画素ごとの内外が決まらない。
+// 円の外へ一度出るだけで内外が分かれる式があるので、参照の |z|²-R² に差分による変化を足した符号で決める。
+const rimShader = `
+fn pairBeyond(v:vec4f)->bool{
+  let gap=pSub(pAdd(pMul(v.xy,v.xy),pMul(v.zw,v.zw)),table[u32(params[33])].yz);
+  return gap.x>0.0 || (gap.x==0.0 && gap.y>0.0);
+}
+fn beyondRim(m:u32,reach:vec2f,d:vec2f,e:i32)->bool{
+  let base=u32(params[33]);
+  let count=u32(table[base].x);
+  var low=0u;
+  var high=count;
+  while(low<high){
+    let mid=(low+high)/2u;
+    if(u32(table[base+1u+mid].x)<m){low=mid+1u;}else{high=mid;}
+  }
+  let entry=table[base+1u+min(low,max(count,1u)-1u)];
+  if(low<count && u32(entry.x)==m){
+    return plus(entry.yz,fit(vec2f(dot(2.0*reach+d*power(-e),d),f32(-e)))).x>0.0;
+  }
+  // 差分が急に大きくなった点は、参照が円から遠く、一覧にない。
+  return pairBeyond(widened(reach,lowDigits(m)+d*power(-e)));
+}`
 const wideExponential = `
 fn raise(v:vec2f)->vec2f{
   let k=plain(v)*1.4426950408889634;
@@ -485,10 +508,11 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 }
 
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
+// rim は、脱出円のすぐ近くを通る点の内外を組の精度で決め直すかどうか。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
-export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false }) {
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -536,6 +560,8 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
           if(all(state==saved)){break;}
           visits++;
           if((visits&(visits-1u))==0u){saved=state;}`)
+  // 単精度のカーネルに判定まで入れると全画素が遅くなるので、該当する画素だけを組の精度のカーネルへ回す。
+  const rimmed = (decide) => (!rim ? '' : `if(abs(q-bailout)<params[30]){${direct ? `beyond=${decide};` : 'return failed;'}}`)
   // 座標が有限なら、二乗が f32 の範囲を越えても脱出は確定している。放物線の距離は座標の二乗を使う。
   // 収束式は 1e20 に届くまで脱出とみなさず、離れた点もそのまま続ける。
   const far = (z) => (converge || (trap && !tia && trap.shape === TRAP_SHAPE.PARABOLA) ? 'if(!(q<3e38)){return failed;}' : `if(!(q<3e38)){
@@ -559,6 +585,7 @@ ${fineFunctions}
 ${extendedHelpers}
 ${rich ? richExtended : tia ? wideExponential : ''}
 ${extendedDelta(program)}
+${direct && rim ? rimShader : ''}
 ${tia ? extendedAdvance(program) : ''}
 ${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
 ${cubic ? cubicShader : ''}
@@ -648,11 +675,13 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       n++;
       ${tia ? 'fromC=z-parameter;' : ''}
       let q=dot(z,z);
+      var beyond=!(q<=bailout);
+      ${rimmed('pairBeyond(vec4f(z.x,zLow.x,z.y,zLow.y))')}
       ${locked ? 'escapeAt=n;' : ''}
-      ${trap ? `if(!(q<=bailout)){${converge ? '' : deferred ? 'escaped=true;break;' : 'trapEscape(z,parameter,n,limit);'}}else{visit(z,parameter,n);}` : ''}
+      ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;break;' : 'trapEscape(z,parameter,n,limit);'}}else{visit(z,parameter,n);}` : ''}
       if(max(abs(z.x),abs(z.y))>=1e20){return vec4f(f32(n+3u),1e20,0.0,1e30);}
       ${converge ? '' : `${far('z')}
-      if(q>bailout){return vec4f(f32(n+3u),z,q);}`}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
+      if(beyond){return vec4f(f32(n+3u),z,q);}`}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
       if(n>=limit){break;}
       ${locked || absolute ? 'continue;' : ''}
       d=z-orbit[${home}].xy${direct ? `+(zLow-lowDigits(${home}u))` : ''};
@@ -770,14 +799,16 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       let reach=orbit[m].xy;
       let point=reach+d*power(-e);
       let q=dot(point,point);
+      var beyond=!(q<=bailout);
+      ${rimmed('beyondRim(m,reach,d,e)')}
       ${tia ? 'fromC=(reach-c)+((lowDigits(m)-vec2f(params[18],params[19]))+(d*power(-e)-dc*power(-ec)));' : ''}
-      ${locked && trap ? 'if(!(q<=bailout)){let restored=separate(m,d,e);escapeAt=n;}' : ''}
+      ${locked && trap ? 'if(beyond){let restored=separate(m,d,e);escapeAt=n;}' : ''}
       ${locked ? '// 参照より極端に 0 へ近い点では、差分の桁が残らない。\n      if(q<1e-6*dot(reach,reach)){return failed;}' : ''}
-      ${trap ? `if(!(q<=bailout)){${converge ? '' : deferred ? 'escaped=true;z=point;break;' : 'trapEscape(point,parameter,n,limit);'}}else{visit(point,parameter,n);}` : ''}
+      ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;z=point;break;' : 'trapEscape(point,parameter,n,limit);'}}else{visit(point,parameter,n);}` : ''}
       // 発散が f32 の範囲を越えた点は、固定小数点での打ち切りと同じ値にする。
       if(max(abs(point.x),abs(point.y))>=1e20){return vec4f(f32(n+3u),1e20,0.0,1e30);}
       ${far('point')}
-      ${converge ? '' : `if(q>bailout){
+      ${converge ? '' : `if(beyond){
         // 差分の実数値が f32 の範囲を下回っても、参照が軸上なら仮数で象限を決められる。
         return vec4f(f32(n+3u),select(point,sign(d)*1e-30,point==vec2f(0.0)),q);
       }`}${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
@@ -862,6 +893,8 @@ function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
   params[21] = Number(!!data.wideSeed)
   params[23] = data.residuals ?? 0
   params[26] = data.plan
+  params[30] = data.rimWidth
+  params[33] = data.rim
   return params
 }
 

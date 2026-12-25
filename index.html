@@ -47,7 +47,7 @@
       <h1 class="site-title">Fractal Laboratory</h1>
       <button type="button" class="support-button" data-bs-toggle="modal" data-bs-target="#support-modal"
         data-tip-placement="header" aria-label="Support Fractal Laboratory">
-        <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21 4 13C-3 6 7 0 12 7 17 0 27 6 20 13Z"/></svg>Support
+        <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20.8C6.2 17.5 2.7 13.4 2.7 9.1 2.7 6 4.9 3.8 7.6 3.8 9.4 4 11 5 12 6.9 13 5 14.6 4 16.4 3.8 19.1 3.8 21.3 6 21.3 9.1 21.3 13.4 17.8 17.5 12 20.8Z"/></svg>Support
       </button>
       <nav class="site-nav" aria-label="Explore and learn">
         <a href="./user-guide">User Guide</a>
@@ -442,8 +442,8 @@
             </div>
             <h3 id="custom-heading"></h3>
             <div id="custom-swatches" class="swatches" role="group" aria-labelledby="custom-heading"></div>
-            <details id="palette-editor" class="palette-editor">
-              <summary>Palette editor <span id="editing-name" class="text-body-secondary small"></span></summary>
+            <div id="palette-editor" class="palette-editor" role="group" aria-labelledby="palette-editor-heading">
+              <h3 id="palette-editor-heading">Palette editor <span id="editing-name" class="text-body-secondary small"></span></h3>
               <div id="palette-fields"></div>
               <div id="wave-fields" hidden>
                 <canvas id="rgb-curves" width="720" height="180" aria-label="RGB curves"></canvas>
@@ -461,7 +461,7 @@
               <div class="editor-actions">
                 <button type="button" id="palette-editor-reset" class="btn btn-sm btn-outline-secondary">Reset Palette Editor</button>
               </div>
-            </details>
+            </div>
             <canvas id="palette-canvas" aria-label="Palette preview"></canvas>
             <div id="palette-options">
               <div class="color-adjustments">
@@ -900,7 +900,13 @@
             </div>
             <p class="form-text">Color orbits by their distance to a shape. Turn off to restore the previous palette.</p>
 <div id="orbit-trap-panel" class="d-none settings-field-stack">
-  <div id="trap-presets" class="editor-actions" role="group" aria-label="Orbit Trap"></div>
+  <div>
+    <label for="trap-preset" class="col-form-label py-0" style="font-size:0.8em">Rendering style</label>
+    <select id="trap-preset" class="form-select form-select-sm py-0"
+      title="Choose a preset shape, mode, and coloring. Custom appears when you change them.">
+      <option value="" disabled>Custom</option>
+    </select>
+  </div>
   <!-- 行1: Mode / Shape -->
   <div class="row align-items-end" id="ot-primary-controls-row">
     <div class="col-6">
@@ -998,8 +1004,8 @@
     <h3>Coloring</h3>
     <div id="trap-swatches" class="swatches" role="group" aria-label="Coloring"></div>
   </div>
-  <details id="trap-editor" class="palette-editor">
-    <summary>Palette editor</summary>
+  <div id="trap-editor" class="palette-editor" role="group" aria-labelledby="trap-editor-heading">
+    <h3 id="trap-editor-heading">Palette editor</h3>
     <div class="settings-field-stack">
       <div id="ot-pattern-settings">
         <div class="palette-color-fields align-items-end d-none" data-orbit-color-pattern="cosine_rgb">
@@ -1032,7 +1038,7 @@
         <button type="button" id="trap-editor-reset" class="btn btn-sm btn-outline-secondary">Reset Palette Editor</button>
       </div>
     </div>
-  </details>
+  </div>
 </div>
 <!-- /orbit-trap-panel -->
           </section>
@@ -1112,23 +1118,23 @@
 	                    <tr>
 	                      <td><code>c</code></td>
 	                      <td>Complex constant from the pixel position. In Julia mode, the main view center supplies the fixed components.</td>
-	                      <td><code>z*z + 0.5*c</code></td>
+	                      <td><code>z*z + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>n</code></td>
 	                      <td>Current iteration index as a real value.</td>
-	                      <td><code>z*z + c + 0.01*sin(n*z)</code></td>
+	                      <td><code>z*z + n*c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>zAt(k)</code></td>
                         <td data-copy="history-at">The z value at iteration k. It is <code>0</code> until that iteration has been reached.</td>
-	                      <td><code>z*z + c - 0.2*zAt(20)</code></td>
+	                      <td><code>z*z + c + zAt(5)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>zDelay(k)</code></td>
                         <td data-copy="history-delay">The z value from k iterations ago. It is <code>0</code> while there is insufficient
                           history.</td>
-	                      <td><code>z*z + c + 0.2*zDelay(5)</code></td>
+	                      <td><code>z*z + c + zDelay(5)</code></td>
 	                    </tr>
 	                    <tr>
                         <td colspan="3" class="small text-muted" data-copy="history-webgpu">Direct WebGPU rendering supports dynamic indices such as <code>zDelay(n/2)</code> for up to 2,048 iterations.
@@ -1143,42 +1149,42 @@
 	                    <tr>
 	                      <td><code>pi</code>, <code>e</code></td>
 	                      <td>Mathematical constants.</td>
-	                      <td><code>rotate(z*z, pi/6) + c/e</code></td>
+	                      <td><code>z*z + pi*c</code>, <code>z*z + e*c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>+ - * / ^</code>, <code>()</code></td>
 	                      <td>Arithmetic operators, power, and grouping.</td>
-	                      <td><code>z^3 - 0.2*z + c</code></td>
+	                      <td><code>z^2*(z - 1)/2 + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>x!</code></td>
 	                      <td>Factorial Γ(x + 1) for integers, fractions, and complex values. Negative integers are poles.</td>
-	                      <td><code>z! + c</code>, <code>(-0.5)!</code>, <code>(1+i)!</code></td>
+	                      <td><code>z! + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>|x|</code></td>
 	                      <td>Complex magnitude returned as a real value.</td>
-	                      <td><code>z*z + c/(1+|z|)</code></td>
+	                      <td><code>|z|^2 + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>Re(x)</code></td>
 	                      <td>Real part of a complex value.</td>
-	                      <td><code>Re(z)^2 + i*Im(z) + c</code></td>
+	                      <td><code>z*Re(z) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>Im(x)</code></td>
 	                      <td>Imaginary part of a complex value.</td>
-	                      <td><code>Re(z) + i*Im(z)^2 + c</code></td>
+	                      <td><code>z*Im(z) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>arg(x)</code></td>
 	                      <td>Angle of a complex value in radians.</td>
-	                      <td><code>z*z + c + 0.1*arg(z+c)</code></td>
+	                      <td><code>z*z + arg(c)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>abs2(x)</code></td>
 	                      <td>Squared magnitude, useful for damping without a square root.</td>
-	                      <td><code>z*z + c/(1+abs2(z))</code></td>
+	                      <td><code>abs2(z) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>conj(x)</code></td>
@@ -1188,7 +1194,7 @@
 	                    <tr>
 	                      <td><code>exp(x)</code></td>
 	                      <td>Complex exponential.</td>
-                        <td><code>exp(z*z) + c</code></td>
+                        <td><code>exp(z) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>sin(x)</code></td>
@@ -1203,42 +1209,42 @@
 	                    <tr>
 	                      <td><code>tan(x)</code></td>
 	                      <td>Complex tangent.</td>
-                        <td><code>tan(z)^2 + c</code></td>
+                        <td><code>tan(z) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>sinh(x)</code></td>
 	                      <td>Complex hyperbolic sine.</td>
-                        <td><code>sinh(z*z) + c</code></td>
+                        <td><code>sinh(z) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>cosh(x)</code></td>
 	                      <td>Complex hyperbolic cosine.</td>
-                        <td><code>cosh(z*z) + c</code></td>
+                        <td><code>cosh(z) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>tanh(x)</code></td>
 	                      <td>Complex hyperbolic tangent.</td>
-	                      <td><code>tanh(z*z) + c</code></td>
+	                      <td><code>tanh(z) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>sqrt(x)</code></td>
 	                      <td>Principal complex square root.</td>
-	                      <td><code>sqrt(z*z + c) + c</code></td>
+	                      <td><code>z*z + sqrt(c)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>atanSqrt(x)</code></td>
                         <td data-copy="atan-root">Square root using <code>atan(Im(x)/Re(x))</code> for the half-angle.</td>
-	                      <td><code>exp((z^2 + z) / atanSqrt(c^3))</code></td>
+	                      <td><code>z*z + atanSqrt(c)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>log(x)</code></td>
 	                      <td>Base-10 complex logarithm.</td>
-	                      <td><code>z*z + 0.2*log(z+c)</code></td>
+	                      <td><code>z*z + log(c)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>ln(x)</code></td>
 	                      <td>Natural complex logarithm.</td>
-	                      <td><code>z*z + 0.1*ln(z+c)</code></td>
+	                      <td><code>z*z + ln(c)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>zeta(x)</code></td>
@@ -1248,12 +1254,12 @@
 	                    <tr>
 	                      <td><code>fract(x)</code></td>
 	                      <td>Fractional part of the real and imaginary parts.</td>
-	                      <td><code>fract(z*z) + c</code></td>
+	                      <td><code>z*z + fract(c)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>mod(x,y)</code></td>
 	                      <td>Component-wise modulo.</td>
-                        <td><code>z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5*i)</code></td>
+                        <td><code>z*z + mod(c, 1+i)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>rotate(x, a)</code></td>
@@ -1263,7 +1269,7 @@
 	                        from <code>1</code> to approximately <code>i</code>.
 	                        If <code>a</code> is complex, its real part sets the angle and its imaginary part
 	                        also scales the distance from the origin by <code>exp(-Im(a))</code>.</td>
-                        <td><code>rotate(1, pi/2)</code><br /><code>rotate(z*z, pi/2) + c</code></td>
+                        <td><code>rotate(z*z, pi/2) + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>fold(x)</code></td>
@@ -1273,7 +1279,7 @@
 	                    <tr>
 	                      <td><code>boxFold(x,r)</code></td>
 	                      <td>Fold values outside the box radius r back toward the center.</td>
-	                      <td><code>boxFold(z, 1.2)^2 + c</code></td>
+	                      <td><code>boxFold(z*z, 1) + c</code></td>
 	                    </tr>
 	                  </tbody>
 	                </table>

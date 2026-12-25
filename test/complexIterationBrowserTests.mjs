@@ -104,6 +104,27 @@ async function run() {
       checks++
     }
 
+    // z0=0 の偏角が不定値になると、GPU では全画素が初回で脱出して単色になる。
+    // z*arg(z) は丸め誤差だけでも約 2 割の画素が変わるため、下限を低くする。
+    // 平方根と対数は、負の実数の虚部と、初回で脱出する ln(0) の扱いも CPU とそろえる。
+    for (const [iterationFunction, agreement] of [
+      ['z*arg(z) + c', 0.7], ['z*z + arg(z) + c', 0.98], ['arg(z) + c', 0.98],
+      ['z*sqrt(z-1) + c', 0.98], ['z*z + 0.1*ln(Re(c)) + c', 0.98], ['z*ln(z) + c', 1],
+    ]) {
+      const task = { ...shipTask, w: 64, h: 48, frameWidth: 64, frameHeight: 48, maxIter: 200, iterationFunction,
+        frameTopLeft: [fxp.fromNumber(-2.5), fxp.fromNumber(-1.5)],
+        frameBottomRight: [fxp.fromNumber(1.5), fxp.fromNumber(1.5)] }
+      const cpu = await new MandelbrotCustom(context).process({ ...task, trapSpec: null })
+      gpu.iterationFunction = iterationFunction
+      const actual = await gpu.calculate(64, 48, { ...task, trapSpec: null })
+      const trapped = await trap.render(task)
+      for (const [name, value] of [['escape', (i) => actual.values[i]], ['Orbit Trap', (i) => trapped.rgba[i * 4]]]) {
+        const equal = cpu.values.filter((expected, i) => value(i) === expected).length / cpu.values.length
+        assert(equal >= agreement, `${iterationFunction} ${name}: only ${(100 * equal).toFixed(1)}% of the counts agree`)
+        checks++
+      }
+    }
+
     // カスタム式を埋め込む周期パレットのシェーダーでも、特殊関数で脱出した画素を分類する。
     const periodTask = {
       ...shipTask, w: 1, h: 1, frameWidth: 1, frameHeight: 1,
@@ -506,6 +527,8 @@ async function run() {
     await density({ iterationFunction: convergingOrbit, mode: 'antibuddha', escapeRadius: 0.1 }, [])
     // 1 → erf(1)/2 → erf(erf(1)/2)/2。最後の2点は同じセルに入る。
     await density({ iterationFunction: 'converge(1, integral(t,0,z,8,exp(-t*t))/sqrt(pi), z, 0.25)', mode: 'buddha' }, [16 * 32 + 16, 16 * 32 + 18])
+    // 原点から始まる軌道の偏角。arg(0)=0 なので 0 → 1 → 2 と進み、次で脱出する。
+    await density({ iterationFunction: 'z+arg(z)+1', escapeRadius: 2.5, mode: 'buddha' }, [16 * 32 + 18, 16 * 32 + 20])
     const vertical = [8, 10, 12, 14].map((y) => y * 32 + 16)
     await density({ mode: 'buddha' }, vertical)
     await density({ iterationFunction: 'Z+I+1e-3*Re(zDelay (02))', mode: 'buddha' }, vertical)

@@ -170,7 +170,7 @@ Costs vary with formula complexity, zoom, orbit length and the amount of CPU ref
 - Hi-DPI toggle
 - Smooth coloring toggle and Escape Radius input
 - Supersampling selector (OFF, 2x2, 4x4, 8x8, 16x16, 32x32)
-- In **Coloring**, select a swatch. Hover over a swatch to see its name. Expand **Palette editor** to adjust it. Presets stay fixed. The first edit selects the corresponding **Custom** swatch. Edits from Mandelbrot through Pure W/B share one RGB waves slot. Stripe and Grid share the **Two-Color Pattern** slot. Convergence Basins has its own slot. Both Orbit Period presets share one slot with **Show labels**. Permalinks retain these settings. Older links that also stored a maximum period still open, and that value is ignored. **Reset Palette Editor** restores all customizations in that editor without changing the current view.
+- In **Coloring**, select a swatch. Hover over a swatch to see its name. Use **Palette editor** to adjust it. Presets stay fixed. The first edit selects the corresponding **Custom** swatch. Edits from Mandelbrot through Pure W/B share one RGB waves slot. Stripe and Grid share the **Two-Color Pattern** slot. Convergence Basins has its own slot. Both Orbit Period presets share one slot with **Show labels**. Permalinks retain these settings. Older links that also stored a maximum period still open, and that value is ignored. **Reset Palette Editor** restores all customizations in that editor without changing the current view.
 - **Stripe** and **Grid** accept conditions using iteration count `n` and sign code `s` (1 for matching signs, 2 for opposite signs). For example, `n % 6 < 3 && s == 1` combines bands with the sign test. Use arithmetic, comparisons, parentheses, `!`, `&&` and `||`. Press Enter or leave the field to apply.
 - **Orbit Period** palettes have saturation and lightness sliders. **Convergence Basins** has a saturation slider. **RGB waves** starts with Mandelbrot. The source palette supplies the RGB curves. Adjust amplitude, median, phase and cycles together or per channel. For solid colors, increase amplitude from zero to introduce waves.
 
@@ -183,7 +183,7 @@ Costs vary with formula complexity, zoom, orbit length and the amount of CPU ref
 
 ### Orbit Trap Controls
 
-- Enable **Orbit Trap** and choose a preset or adjust the shape and mode. Its **Coloring** swatches change only the color pattern. Expand its **Palette editor** to adjust colors and cycles. Switch Orbit Trap off to return to the previous palette.
+- Enable **Orbit Trap** and choose Cross, HSL or TIA from **Rendering style**, or adjust the shape and mode. Its **Coloring** swatches change only the color pattern. Use its **Palette editor** to adjust colors and cycles. Switch Orbit Trap off to return to the previous palette.
 - Shape selector: ring, cross, point, line, parabola, triangle, square, bitmap
 - Data mode selector: closest, farthest, average, first capture, TIA, N-th step
 - Size, angle, color pattern, center position, threshold, start iteration controls

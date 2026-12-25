@@ -7,6 +7,7 @@ import { isAutonomousIteration, isAutonomousStep } from './customFunctionParser.
 import { kernelProgram, makeDeltas, richLimit } from './customPerturbation.mjs'
 import { CUBIC_STRIDE, CUBIC_VALUES, cubicStep, describeMap, makeJets, mergeCubic, usesCubic, writeCubic } from './rebasedCubic.mjs'
 import { toNumber } from './fxp.mjs'
+import { splitPair } from './pairedFloatWgsl.mjs'
 import { planHistory } from './rebasedHistory.mjs'
 import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
@@ -37,6 +38,8 @@ export const FIRST_LEVEL = 2
 export const NEVER = -(2 ** 22)
 // 始点からの距離が、参照との差のこの倍率（log2）より短い点で、始点へ戻ったかどうかを調べる。
 export const HOME_GAP = 20
+// 参照点の脱出円からの距離がこの幅に収まる反復は、|z|²-R² を渡す。参照から離れたとみなす差分（2^-4）より広く取る。
+const RIM = 2 ** -3
 // 高精度の記録が必要だが省いた反復の印。
 export const UNRECORDED = 2 ** 100
 
@@ -782,6 +785,13 @@ export function prepareRebase(deep, reference, trap = null, tail = 0, returns = 
   return data
 }
 
+// 脱出円との前後を組の精度で決め直す、|z|² の幅。2^-20 は、f32 の座標から求めた |z|² の相対誤差に余裕を足した値。
+// 円の外へ出れば必ず発散する二次式は 0、画素の間隔が f32 で足りる広い画面は負の値を返し、決め直さない。
+function rimWidth({ quadratic, bailout }, { c }, exponent) {
+  if (bailout === Infinity || (quadratic && bailout >= 4 && Math.hypot(...c) ** 2 < bailout)) return 0
+  return exponent > 12 ? bailout * 2 ** -20 : -1
+}
+
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
 function buildRebase(deep, reference, trap, tail, returns) {
@@ -824,7 +834,8 @@ function buildRebase(deep, reference, trap, tail, returns) {
   const escape = Math.sqrt(bailout) * (1 - 2 ** -14)
   // 画像のトラップは画素の境目で値が跳ぶので、差分がごく小さい範囲だけを飛ばす。
   const curve = !(trap && isBitmapTrap(trap)) && usesCubic(program, orbit.length, exponent) ? makeJets(program, parameterOperations(program.ops)) : null
-  const near = [], points = [], steps = { m: [], e: [], cubic: curve && [], series: null }
+  const rimmed = rimWidth(deep, reference, exponent)
+  const near = [], rim = [], points = [], steps = { m: [], e: [], cubic: curve && [], series: null }
   const series = curve && trap ? makeSeries(trap.mode, trapMeasure(trap, c)) : null, traced = []
   const local = new Float64Array(SERIES_VALUES), carried = new Float64Array(SERIES_VALUES)
   // 軌道の途中の点を使わない描画では、先頭の反復をまとめて飛ばせる。画面全体の差分がこの幅に収まる間だけ使う。
@@ -842,6 +853,9 @@ function buildRebase(deep, reference, trap, tail, returns) {
     points.push(x, y, top, 0)
     // 画面全体の差がごく小さいまま参照が脱出円を越えたら、どの画素もここまでに脱出している。
     const size = Math.hypot(x, y)
+    // 円をかすめる画素の内外は、f64 の軌道からも決まらない倍率がある。固定小数点のまま引く。
+    if (rimmed > 0 && Math.abs(size - Math.sqrt(bailout)) < RIM)
+      rim.push(n, ...extended(fixed[n][0] ** 2n + fixed[n][1] ** 2n - deep.fixedRadius ** 2n, 2 * precision), 0)
     // 閉じた参照は、最後の点が始点と同じなので続きが要らない。
     const ended = n >= last && (orbit.period || n >= task.maxIter || size > 1024 * escape || (size > 1.001 * escape && spread < -20))
     if (ended) break
@@ -970,7 +984,8 @@ function buildRebase(deep, reference, trap, tail, returns) {
   const residualBase = low + extraBase
   const planBase = residualBase + Math.ceil(residuals.length / 4)
   const valueBase = planBase + (plan ? plan.table.length / 4 : 0)
-  const prefixBase = valueBase + values.length / 4
+  const rimBase = valueBase + values.length / 4
+  const prefixBase = rimBase + 1 + rim.length / 4
   let size = prefixBase + (prefix?.values.length ?? 0) / 4
   const bases = levels.map(({ length }) => {
     const at = size
@@ -984,6 +999,7 @@ function buildRebase(deep, reference, trap, tail, returns) {
   table.set(residuals, residualBase * 4)
   if (plan) table.set(plan.table, planBase * 4)
   table.set(values, valueBase * 4)
+  table.set([rim.length / 4, ...splitPair(bailout), 0, ...rim], rimBase * 4)
   if (prefix) table.set(prefix.values, prefixBase * 4)
   // f32 の軌道に足すと f64 相当になる下位の桁。周期の判定にだけ使う。
   for (let n = 0; n <= last; n++) {
@@ -1007,5 +1023,5 @@ function buildRebase(deep, reference, trap, tail, returns) {
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases, low, stride, cubic: !!curve, valued: stored ? valueBase : 0, exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points), table, bases, low, stride, cubic: !!curve, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

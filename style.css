@@ -1393,15 +1393,6 @@ kbd {
   border-radius: .45rem;
 }
 
-.palette-editor summary {
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.palette-editor[open] summary {
-  margin-block-end: var(--settings-gap);
-}
-
 .settings-field-stack > :is(.palette-editor, .editor-actions),
 #ot-color-pattern-group .swatches {
   margin-block: 0;
@@ -1619,6 +1610,19 @@ kbd {
 
 .support-button .tool-icon {
   color: var(--accent);
+  fill: transparent;
+  transition: color .25s ease, fill .25s ease;
+}
+
+.support-button:is(:hover, :focus-visible) .tool-icon {
+  color: #f43f8e;
+  fill: #f43f8e;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .support-button .tool-icon {
+    transition: none;
+  }
 }
 
 .support-button:hover {

@@ -36,6 +36,10 @@ test('WebGPU evaluates a repeated c-only special function once per orbit', () =>
   const nested = prepareOrbitIteration(compileIterationToWGSL('zeta(z+zeta(c+c))+z'))
   assert.equal(nested.setup.match(/complexZeta\(/g)?.length, 1)
   assert.equal(nested.iteration.step.match(/complexZeta\(/g)?.length, 1)
+  // 原点を分ける偏角の関数も、c だけの式なら軌道ごとに一度の計算に含める。
+  const angle = prepareOrbitIteration(compileIterationToWGSL('zeta(arg(c)+2)+z'))
+  assert.match(angle.setup, /complexZeta\(.*complexArg\(/)
+  assert.doesNotMatch(angle.iteration.step, /complexArg\(/)
 })
 
 test('WebGPU does not hoist special function arguments that change or carry formula state', () => {

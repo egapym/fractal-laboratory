@@ -42,9 +42,9 @@ async function checkJuliaNavigationPreview(doc, gpu, passed) {
   for (const mode of ['normal', 'TIA']) {
     if (mode === 'TIA') {
       const previous = canvas.toDataURL()
-      const tia = [...doc.querySelectorAll('#trap-presets button')].find(button => button.textContent.trim() === 'TIA')
-      if (!tia) throw new Error('Missing TIA palette')
-      tia.click()
+      const preset = doc.getElementById('trap-preset')
+      preset.value = 'orbit_trap_tia'
+      preset.dispatchEvent(new win.Event('change', { bubbles: true }))
       await waitFor(() => hasRenderedPixels(doc, 'julia-canvas') && canvas.toDataURL() !== previous, 'TIA source image missing')
       await delay(650)
     }

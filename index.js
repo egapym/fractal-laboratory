@@ -10823,7 +10823,6 @@ function reset() {
     custom.resetTrapSpec()
     for (const editor of Object.values(customPaletteEditors)) editor.set()
     paletteComponent.restorePalette({ id: selectedPreset?.palette })
-    for (const editor of document.querySelectorAll('.palette-editor')) editor.open = false
     _applyOrbitTrapSpecToUI(custom.trapSpec)
     document.getElementById('ot-bitmap-file').value = ''
     const preview = document.getElementById('ot-bitmap-preview')

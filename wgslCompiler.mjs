@@ -48,6 +48,28 @@ fn rotateByDirection(value: vec2<f32>, direction: vec2<f32>) -> vec2<f32> {
   );
 }
 
+// GPU の atan2 は、実部が -0 のときに虚軸上の符号が逆になる。
+// 原点の対数は CPU でも発散するため、atan2(0, 0) の不定値（NaN など）を有限値へ置き換えない。
+fn complexLogArg(z: vec2<f32>) -> f32 {
+  if (z.x == 0.0 && z.y != 0.0) { return sign(z.y) * 1.5707963267948966; }
+  return atan2(z.y, z.x);
+}
+
+// 偏角だけを使う式では、原点で CPU と同じ 0 を返す。
+fn complexArg(z: vec2<f32>) -> f32 {
+  if (z.x == 0.0 && z.y == 0.0) { return 0.0; }
+  return complexLogArg(z);
+}
+
+// 桁落ちしない側の成分から、もう一方を求める。負の実数では虚部を正にする。
+fn complexSqrt(z: vec2<f32>) -> vec2<f32> {
+  let large = sqrt(0.5 * (length(z) + abs(z.x)));
+  if (large == 0.0) { return vec2<f32>(0.0); }
+  let small = 0.5 * abs(z.y) / large;
+  let root = select(vec2<f32>(small, large), vec2<f32>(large, small), z.x >= 0.0);
+  return vec2<f32>(root.x, select(root.y, -root.y, z.y < 0.0));
+}
+
 ${COMPLEX_FACTORIAL_WGSL}
 ${COMPLEX_ZETA_WGSL}
 `
@@ -446,6 +468,17 @@ function astToWGSL(node, tokensTable) {
     return '0.0'
   }
 
+  // 対数とべき乗で使う偏角。実部が -0 になりうるのは計算結果だけなので、
+  // 変数そのものと、符号が結果に影響しない偶数べきでは、分岐のない atan2 を使う。
+  function argumentExpr(full, exponent) {
+    const isVariable = /^(?:\w+|vec2<f32>\(c\.x, c\.y\))$/.test(full)
+    const [real, imag] = ['x', 'y'].map((which) => tryNumericValue(exponent && comp(exponent, which)))
+    const isEvenPower = real.ok && real.value % 2 === 0 && imag.ok && imag.value === 0
+    if (!isVariable && !isEvenPower) return `complexLogArg(${full})`
+    const [x, y] = getVec2Args(full) ?? [`${full}.x`, `${full}.y`]
+    return `atan2(${y.trim()}, ${x.trim()})`
+  }
+
   // 型付きノードから実数スカラー式を安全に取り出す。
   // 純粋な実数と判断できない場合は null を返す。
   function extractRealScalarFromTN(tn) {
@@ -732,7 +765,7 @@ function astToWGSL(node, tokensTable) {
       }
       case 'complexArg': {
         const a = argNodes[0]
-        return { expr: `atan2(${comp(a, 'y')}, ${comp(a, 'x')})`, kind: 'scalar' }
+        return { expr: `complexArg(vec2<f32>(${comp(a, 'x')}, ${comp(a, 'y')}))`, kind: 'scalar' }
       }
       case 'complexAbs2': {
         const a = argNodes[0]
@@ -983,14 +1016,15 @@ function astToWGSL(node, tokensTable) {
       case 'complexLog': {
         const a = argNodes[0]
         const full = a.kind === 'vec2' ? a.expr : `vec2<f32>(${a.expr}, 0.0)`
-        // 純実数または純虚数なら、より単純な log / atan 形を使う
+        // 実数の定数または純虚数なら、より単純な log / atan 形を使う
         const realScalar = extractRealScalarFromTN(a)
         const imagScalar = extractImagScalarFromTN(a)
-        if (realScalar) {
-          // log(real) は虚部 0 の形で表せる
+        const fixedReal = tryNumericValue(realScalar)
+        if (fixedReal.ok && fixedReal.value !== 0) {
+          // 負の定数では虚部が π になる。符号の決まらない実数は下の一般形で扱う。
           return makeVec2FromChildren(
-            { expr: `log(max(${realScalar}, ${SAFE_EPS}))`, kind: 'scalar' },
-            { expr: `0.0`, kind: 'scalar' },
+            { expr: `log(max(abs(${realScalar}), ${SAFE_EPS}))`, kind: 'scalar' },
+            { expr: fixedReal.value < 0 ? '3.141592653589793' : '0.0', kind: 'scalar' },
           )
         }
         if (imagScalar) {
@@ -1009,7 +1043,7 @@ function astToWGSL(node, tokensTable) {
             expr: `0.5 * log(max(dot(${full}, ${full}), ${SAFE_EPS * SAFE_EPS}))`,
             kind: 'scalar',
           },
-          { expr: `atan2(${comp(a, 'y')}, ${comp(a, 'x')})`, kind: 'scalar' },
+          { expr: argumentExpr(full), kind: 'scalar' },
         )
       }
       case 'complexLog10': {
@@ -1023,7 +1057,7 @@ function astToWGSL(node, tokensTable) {
             kind: 'scalar',
           },
           {
-            expr: `atan2(${comp(a, 'y')}, ${comp(a, 'x')}) / ${log10}`,
+            expr: `${argumentExpr(full)} / ${log10}`,
             kind: 'scalar',
           },
         )
@@ -1059,7 +1093,6 @@ function astToWGSL(node, tokensTable) {
       case 'complexSqrt': {
         const a = argNodes[0]
         const full = a.kind === 'vec2' ? a.expr : `vec2<f32>(${a.expr}, 0.0)`
-        const r = `length(${full})`
         // 純実数または純虚数なら、より単純な sqrt 形を使う
         const realScalar = extractRealScalarFromTN(a)
         const imagScalar = extractImagScalarFromTN(a)
@@ -1068,7 +1101,7 @@ function astToWGSL(node, tokensTable) {
           return makeVec2FromChildren(
             { expr: `sqrt(max(${realScalar}, 0.0))`, kind: 'scalar' },
             // 負の実数では主値の虚部は正になる
-            { expr: `sqrt(max(-${realScalar}, 0.0))`, kind: 'scalar' },
+            { expr: `sqrt(max(-(${realScalar}), 0.0))`, kind: 'scalar' },
           )
         }
         if (imagScalar) {
@@ -1081,17 +1114,7 @@ function astToWGSL(node, tokensTable) {
             },
           )
         }
-        const realPart = `sqrt(max((${r} + ${comp(a, 'x')}) / 2.0, 0.0))`
-        // 虚部: r ≈ a.x の場合（z が正の実軸付近）は (r - a.x) で桁落ちが生じる
-        // a.x >= 0 のとき: abs(y)/sqrt(2*(r+x)) が等価かつ数値的に安定（r+x は桁落ちしない）
-        // a.x < 0  のとき: r - a.x = r + |x| なので元の式のまま安定
-        // WGSL の select(false_val, true_val, condition) で分岐
-        const imagPart =
-          `sign(${comp(a, 'y')}) * select(` +
-          `sqrt(max((${r} - ${comp(a, 'x')}) / 2.0, 0.0)), ` +
-          `abs(${comp(a, 'y')}) / sqrt(max(2.0 * (${r} + ${comp(a, 'x')}), ${SAFE_EPS})), ` +
-          `(${comp(a, 'x')}) >= 0.0)`
-        return makeVec2FromChildren({ expr: realPart, kind: 'scalar' }, { expr: imagPart, kind: 'scalar' })
+        return { expr: `complexSqrt(${full})`, kind: 'vec2' }
       }
       case 'complexAtanSqrt':
       case 'atanSqrt': {
@@ -1127,7 +1150,7 @@ function astToWGSL(node, tokensTable) {
         const safeLen = `max(length(${fullBase}), ${SAFE_EPS})`
         // 角度 A と大きさ mag の式を組み立てる。
         // 0 との乗算は後段で壊れやすいため、最初から省いた形を作る。
-        const baseAtan = `atan2(${comp(base, 'y')}, ${comp(base, 'x')})`
+        const baseAtan = argumentExpr(fullBase, expNode)
         const baseLog = `log(${safeLen})`
         const wrap = (s) => `(${s})`
         const A_parts = []
@@ -1159,7 +1182,7 @@ function astToWGSL(node, tokensTable) {
         const safeLen = `max(length(${fullBase}), ${SAFE_EPS})`
         const expX = comp(expN, 'x')
         const expY = comp(expN, 'y')
-        const baseAtan = `atan2(${comp(base, 'y')}, ${comp(base, 'x')})`
+        const baseAtan = argumentExpr(fullBase, expN)
         const baseLog = `log(${safeLen})`
         // complexPower と同様に底 0 を特別扱いする
         const isZeroBase = `(length(${fullBase}) < ${SAFE_EPS})`
@@ -1243,18 +1266,13 @@ function astToWGSL(node, tokensTable) {
                     kind: 'scalar',
                   },
                   {
-                    expr: `atan2(${comp(a, 'y')}, ${comp(a, 'x')})`,
+                    expr: argumentExpr(full),
                     kind: 'scalar',
                   },
                 )
               }
-              case 'sqrt': {
-                const full = a.kind === 'vec2' ? a.expr : `vec2<f32>(${a.expr}, 0.0)`
-                const r = `length(${full})`
-                const realPart = `sqrt(max((${r} + ${comp(a, 'x')}) / 2.0, 0.0))`
-                const imagPart = `sign(${comp(a, 'y')}) * sqrt(max((${r} - ${comp(a, 'x')}) / 2.0, 0.0))`
-                return makeVec2FromChildren({ expr: realPart, kind: 'scalar' }, { expr: imagPart, kind: 'scalar' })
-              }
+              case 'sqrt':
+                return { expr: `complexSqrt(${a.expr})`, kind: 'vec2' }
               default:
                 return { expr: `${name}(length(${a.expr}))`, kind: 'scalar' }
             }
@@ -1808,8 +1826,8 @@ export function jsExprToWGSL_ast(expr) {
   // 安全策として、複雑な式では後段の強い文字列置換を避ける。
   // 少し冗長でも、壊れた WGSL を出さないことを優先する。
   const vec2Count = (wgsl.match(/vec2<f32>/g) || []).length
-  if (wgsl.includes(String(SAFE_EPS)) || wgsl.includes('1e-') || wgsl.includes('max(') || wgsl.includes('convergenceDivide(') || vec2Count > 3) {
-    // 指数表記、max()、多重 vec2、SAFE_EPS を含む式では強い再書換えを避ける
+  if (wgsl.includes(String(SAFE_EPS)) || wgsl.includes('1e-') || wgsl.includes('max(') || wgsl.includes('complexSqrt(') || wgsl.includes('convergenceDivide(') || vec2Count > 3) {
+    // 指数表記、max()、complexSqrt()、多重 vec2、SAFE_EPS を含む式では強い再書換えを避ける
     return ensureVec2Wrapper(wgsl)
   }
   // 生成後の後処理として、明らかな vec2 の入れ子だけを保守的に畳む
@@ -2169,6 +2187,7 @@ function validateVariables(expr) {
     'complexCosh',
     'complexTanh',
     'complexArg',
+    'complexLogArg',
     'complexAbs2',
     'complexFract',
     'complexMod',
@@ -2329,7 +2348,7 @@ const ORBIT_CONSTANT_NAMES = new Set([
   'c', 'x', 'y', 'vec2', 'f32',
   'abs', 'acos', 'asin', 'atan', 'atan2', 'ceil', 'clamp', 'cos', 'cosh', 'dot', 'exp', 'exp2',
   'floor', 'fract', 'length', 'log', 'log2', 'max', 'min', 'pow', 'round', 'select', 'sign',
-  'sin', 'sinh', 'sqrt', 'tan', 'tanh', 'trunc', 'complexZeta',
+  'sin', 'sinh', 'sqrt', 'tan', 'tanh', 'trunc', 'complexArg', 'complexLogArg', 'complexSqrt', 'complexZeta',
 ])
 
 export function prepareOrbitIteration(iteration, { privateScope = false, legacyFactorial = true } = {}) {

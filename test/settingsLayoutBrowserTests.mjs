@@ -119,7 +119,8 @@ async function checkSettings(width, height, url) {
       rect('iterationFunction').bottom <= rect('max-iterations').top, 'Formula is not under Fractal Type')
     assert(!get('anim-enable') && rect('animation-panel').height > 0, 'Animation settings unavailable')
     assert(!get('palette-dropdown') && !doc.querySelector('[data-palette="mandelbrot_custom"]'), 'Old palettes')
-    assert(!get('palette-editor').open && !get('trap-editor').open, 'Editors must start collapsed')
+    assert(!doc.querySelector('#settings details') && rect('palette-fields').height > 0 &&
+      rect('palette-editor-reset').height > 0, 'Palette editor should be visible without expanding it')
     const swatches = get('palette-swatches').querySelectorAll('button')
     assert(swatches[0].dataset.palette === 'mandelbrot' && swatches[8].dataset.palette === 'gray_scale',
       'Unexpected palette range')
@@ -283,12 +284,7 @@ async function checkSettings(width, height, url) {
       input.dispatchEvent(new Event(event, { bubbles: true }))
     }
     choose('mandelbrot')
-    assert(!get('palette-editor').open, 'Preset expanded the editor')
     choose('rgb_waves')
-    assert(get('palette-editor').open, 'Custom palette did not expand the editor')
-    get('palette-editor').open = false
-    choose('rgb_waves')
-    assert(get('palette-editor').open, 'Reselecting a custom palette did not reopen the editor')
     assert(canvas.toDataURL() === image, 'RGB waves should start with Mandelbrot colors')
     for (const button of swatches) {
       const id = button.dataset.palette
@@ -308,9 +304,7 @@ async function checkSettings(width, height, url) {
       assert(selected() === customId, 'Missing custom palette for ' + id)
       choose(id)
       assert(get('palette-fields').querySelector('input').value === initial, 'Preset changed for ' + id)
-      get('palette-editor').open = false
       choose(customId)
-      assert(get('palette-editor').open, 'Editor stayed closed for ' + customId)
       assert(get('palette-fields').querySelector('input').value === value, 'Edit lost for ' + id)
     }
     assert(get('custom-swatches').querySelectorAll('[data-palette="pattern_custom"]').length === 1 &&
@@ -351,7 +345,7 @@ async function checkSettings(width, height, url) {
     const beforeEditorReset = ['coordX', 'coordY', 'coordZoom', 'iterationFunction', 'max-iterations',
       'palette-density', 'palette-rotate', 'buddha-brightness'].map((id) => get(id).value)
     get('palette-editor-reset').click()
-    assert(selected() === 'orbit_period_custom' && get('palette-editor').open &&
+    assert(selected() === 'orbit_period_custom' &&
       get('palette-saturation').value === '0.78' && get('palette-lightness').value === '0.55' && !labels().checked,
     'Palette editor should reset the custom period settings without changing the palette selection')
     for (const [i, id] of ['coordX', 'coordY', 'coordZoom', 'iterationFunction', 'max-iterations',
@@ -377,7 +371,24 @@ async function checkSettings(width, height, url) {
     edit(get('ot-shape'), 'triangle', 'change')
     assertPair('ot-size', 'ot-angle')
     edit(get('ot-shape'), initialShape, 'change')
-    get('trap-editor').open = true
+    const presets = get('trap-preset')
+    assert(presets.selectedOptions[0].value === '' && [...presets.options].slice(1).map((option) => option.value).join() ===
+      'orbit_trap_ring,orbit_trap_cross,orbit_trap_tia', 'Unexpected Orbit Trap styles')
+    for (const [id, trapMode, pattern] of [
+      ['orbit_trap_ring', 'distance_closest', 0], ['orbit_trap_cross', 'capture_first', 1], ['orbit_trap_tia', 'tia', 2],
+    ]) {
+      const before = canvas.toDataURL()
+      edit(presets, id, 'change')
+      assert(presets.value === id && get('ot-mode').value === trapMode &&
+        get('trap-swatches').children[pattern].getAttribute('aria-pressed') === 'true', 'Style not applied: ' + id)
+      await waitFor(() => canvas.toDataURL() !== before, 'Style did not redraw: ' + id)
+      edit(get('ot-mode'), 'distance_average', 'change')
+      assert(presets.value === '', 'Edited style should be shown as custom: ' + id)
+      edit(get('ot-mode'), trapMode, 'change')
+      assert(presets.value === id, 'Style was not recognized again: ' + id)
+    }
+    get('ot-reset').click()
+    assert(presets.value === '' && get('ot-mode').value === 'distance_closest', 'Trap reset kept the style')
     const editableColor = get('ot-cosine-colors').querySelector('input')
     const originalColor = editableColor.value
     const cycles = get('ot-cosine-rgb-cycles')
@@ -388,11 +399,10 @@ async function checkSettings(width, height, url) {
     get('trap-editor-reset').click()
     assert(editableColor.value === originalColor && cycles.value === originalCycles &&
       get('ot-bitmap-bg-color').value === '#002580' && get('ot-shape').value === initialShape &&
-      get('trap-enabled').checked && get('trap-editor').open, 'Trap palette-only reset affected unrelated settings')
+      get('trap-enabled').checked, 'Trap palette-only reset affected unrelated settings')
     const trapEditor = rect('trap-editor')
     assert(trapEditor.height > 0 && get('trap-editor').scrollWidth === get('trap-editor').clientWidth,
-      'Open trap editor overflowed')
-    get('trap-editor').open = false
+      'Trap editor overflowed')
     const mode = get('ot-mode').value
     edit(get('ot-mode'), 'distance_farthest', 'change')
     get('ot-reset').click()

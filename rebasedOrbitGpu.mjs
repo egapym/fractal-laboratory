@@ -55,7 +55,8 @@ fn pixel(thread:u32,index:u32,count:u32){
     if(sub==0u && iter>=4u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
     if(params[32]>0.0 && iter>=4u && hit.w>1.0){
       let nu=log2(escapeLog(hit))-1.0;
-      iter=u32(max(4.0,f32(iter)+1.0-ceil(nu)));
+      // 円のすぐ外の点は nu が整数に丸まる。ceil では補間色と合わず、色が 1 段ずれる。
+      iter=u32(max(4.0,f32(iter)-floor(nu)));
       light+=1.0-fract(nu);
     }
     total+=iter;
@@ -111,15 +112,15 @@ fn main(@builtin(global_invocation_id) id:vec3u){
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap }, trap, period, homing, image, exact, absolute) {
+async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap, rimWidth }, trap, period, homing, image, exact, absolute) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
   const wide = isWide(deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, image, exact, absolute, degree, leap, !!trap && wide])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, image, exact, absolute, degree, leap, rimWidth > 0, !!trap && wide])
   let pipeline = cache.get(key)
   cache.delete(key)
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, exact, absolute, slots, prefix: degree, leap }) +
+    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0 }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = await device.createComputePipelineAsync({
       layout: 'auto',

@@ -8,6 +8,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { checkComplexRotateCpu } from './complexRotateTests.mjs'
 import { checkFormulaFormsCpu } from './formulaFormsCases.mjs'
 import { compileIterationFunction, functionCache, getIterationHistoryRequirements, getParsedExpression } from '../customFunctionParser.mjs'
@@ -441,6 +442,13 @@ async function main() {
     assert.ok(universal.words.length > 0 && universal.words.length % 5 === 0, 'Universal GPU opcode coverage: ' + expr)
     results.push(testRenderability(expr, opts))
   }
+
+  // 反復式ヘルプの Example 列に載せた式も、すべて描画できることを確認する。
+  const help = readFileSync(new URL('../index.html', import.meta.url), 'utf8').split('id="iteration-function-help-title"')[1].split('</table>')[0]
+  const examples = [...help.matchAll(/<td>((?:(?!<\/td>)[^])*)<\/td>\s*<\/tr>/g)].flatMap(([, cell]) =>
+    [...cell.matchAll(/<code>(.*?)<\/code>/g)].map(([, expr]) => expr)).filter((expr) => expr !== 'zDelay(n/2)')
+  assert.ok(examples.length >= 30, 'Iteration function examples not found')
+  results.push(...examples.map((expr) => testRenderability(expr)))
 
   console.log('\nSummary:\n')
   for (const r of results) {

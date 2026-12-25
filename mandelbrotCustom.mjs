@@ -518,7 +518,7 @@ export class MandelbrotCustom {
                 if (iter > ITERATION_CONFIG.MIN_ITER_FOR_SMOOTH && zq > 1) {
                   const log_zn = Math.log(zq) / 2
                   nu = Math.log(log_zn / Math.log(2)) / Math.log(2)
-                  iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.floor(iter + 1 - nu))
+                  iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.ceil(iter - nu))
                   nu = nu - Math.floor(nu)
                 }
                 totalIter += iter
@@ -562,7 +562,7 @@ export class MandelbrotCustom {
             if (iter > ITERATION_CONFIG.MIN_ITER_FOR_SMOOTH && zq > 1) {
               const log_zn = Math.log(zq) / 2
               nu = Math.log(log_zn / Math.log(2)) / Math.log(2)
-              iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.floor(iter + 1 - nu))
+              iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.ceil(iter - nu))
               nu = nu - Math.floor(nu)
             }
             smooth[offset] = Math.floor(ITERATION_CONFIG.SMOOTH_SCALE - ITERATION_CONFIG.SMOOTH_SCALE * nu)
@@ -611,7 +611,7 @@ export class MandelbrotCustom {
               if (iter > ITERATION_CONFIG.MIN_ITER_FOR_SMOOTH && zq > 1) {
                 const log_zn = Math.log(zq) / 2
                 nu = Math.log(log_zn / Math.log(2)) / Math.log(2)
-                iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.floor(iter + 1 - nu))
+                iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.ceil(iter - nu))
                 nu = nu - Math.floor(nu)
               }
               totalIter += iter
@@ -658,7 +658,7 @@ export class MandelbrotCustom {
           if (iter > ITERATION_CONFIG.MIN_ITER_FOR_SMOOTH && zq > 1) {
             const log_zn = Math.log(zq) / 2
             nu = Math.log(log_zn / Math.log(2)) / Math.log(2)
-            iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.floor(iter + 1 - nu))
+            iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.ceil(iter - nu))
             nu = nu - Math.floor(nu)
           }
           smooth[offset] = Math.floor(ITERATION_CONFIG.SMOOTH_SCALE - ITERATION_CONFIG.SMOOTH_SCALE * nu)

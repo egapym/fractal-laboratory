@@ -42,7 +42,7 @@ assert.deepEqual(readSettingsControls(document), initial, 'All controls return t
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 const modelControls = new Set(['fractalType', 'iterationFunction', 'max-iterations', 'smooth',
   'z0-real', 'z0-imag', 'escape-radius', 'palette-density',
-  'palette-density-input', 'palette-rotate-input', 'trap-enabled', 'palette-rotate', 'coordX', 'coordY', 'coordZoom',
+  'palette-density-input', 'palette-rotate-input', 'trap-enabled', 'trap-preset', 'palette-rotate', 'coordX', 'coordY', 'coordZoom',
   'buddha-toggle', 'canvas-view-normal', 'canvas-view-buddhabrot', 'jump-to', 'ot-bitmap-file'])
 for (const match of html.matchAll(/<(input|select)\b[^>]*\bid="([^"]+)"[^>]*>/gs)) {
   const id = match[2]

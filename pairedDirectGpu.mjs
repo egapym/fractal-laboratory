@@ -48,7 +48,13 @@ fn trace(point:vec4f)->vec4f{
     if(pairWide){z=advanceWide(origin,c,f32(n));}
     let q=dot(z.xz,z.xz);
     if(max(abs(z.x),abs(z.z))>=1e20 || !(q<3e38)){return vec4f(f32(n+4u),1e20,0.0,1e30);}
-    if(q>bailout){return vec4f(f32(n+4u),z.xz,q);}
+    var beyond=q>bailout;
+    // 円のすぐ近くでは、単精度の |z|² の刻みが画素の間隔より粗い。
+    if(abs(q-bailout)<=bailout*0x1p-20){
+      let gap=pSub(pAdd(pMul(z.xy,z.xy),pMul(z.zw,z.zw)),vec2f(params[26],params[27]));
+      beyond=gap.x>0.0 || (gap.x==0.0 && gap.y>0.0);
+    }
+    if(beyond){return vec4f(f32(n+4u),z.xz,q);}
   }
   return vec4f(2.0,0.0,0.0,0.0);
 }
@@ -70,7 +76,8 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     if(sub==0u && iter>=3u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
     if(params[24]>0.0 && iter>=4u && hit.w>1.0){
       let nu=log2(log2(hit.w))-1.0;
-      iter=u32(max(4.0,f32(iter)+1.0-ceil(nu)));
+      // 円のすぐ外の点は nu が整数に丸まる。ceil では補間色と合わず、色が 1 段ずれる。
+      iter=u32(max(4.0,f32(iter)-floor(nu)));
       light+=1.0-fract(nu);
     }
     total+=iter;
@@ -114,10 +121,11 @@ export async function renderPairedDirect(device, task, program, stopped, onProgr
   }
   const fixed = julia ? [task.juliaRe ?? 0, task.juliaIm ?? 0] : [0, 0]
   const initial = [task.z0Real ?? task.z0?.[0] ?? 0, task.z0Imag ?? task.z0?.[1] ?? 0]
-  const params = new Float32Array(26)
+  const params = new Float32Array(28)
   params.set([w, rows, samples, 0, ...axis(0, task.frameWidth, task.xOffset), ...axis(1, task.frameHeight, task.yOffset),
     coordinateMask(julia, task), ...splitPair(fixed[0]), ...splitPair(fixed[1]), ...splitPair(initial[0]), ...splitPair(initial[1]),
-    (task.escapeRadius ?? 4) ** 2, task.maxIter, 0, Number(!!task.smooth), Number(!!task.supersampling)])
+    (task.escapeRadius ?? 4) ** 2, task.maxIter, 0, Number(!!task.smooth), Number(!!task.supersampling),
+    ...splitPair((task.escapeRadius ?? 4) ** 2)])
   const values = new Int32Array(w * h), signs = new Int8Array(w * h)
   const smooth = task.smooth ? new Uint8ClampedArray(w * h) : null
   const { allocate, finish } = borrowDeepGpuScratch(device)

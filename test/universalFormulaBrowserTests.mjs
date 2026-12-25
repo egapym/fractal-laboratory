@@ -32,6 +32,16 @@ const shallowPowers = [
   ["shallow power 2.5", "z^2.5 + c", [0, 0], 17, '9950959691043941', '113223597716160950', 1000],
   ["shallow power 3.5", "z^3.5 + c", [0, 0], 17, '-52963277128137809', '70575216545017913', 1000],
 ]
+// 円の外へ一度出るかどうかだけで内外が分かれる画角。脱出円を無視すれば、外側の画素も内側に留まる。
+// logarithm branch だけは、対数の枝をまたぐ画素で分かれる。
+const rims = [
+  ["argument rim", "arg(z) + c", [0, 0], 25, '-33498295217672554018', '8228728512700496318', 200],
+  ["parameter power rim", "z^c + c", [0, 0], 25, '-20522014023401763512', '12972909522018420664', 200],
+  ["logarithm rim", "ln(z*z+1) + c", [0, 0], 25, '15203766363262198974', '17508267733027759980', 200],
+  ["logarithm branch", "ln(z*z+1) + c", [0, 0], 25, '-13458196108818798794', '32571966392293683396', 200],
+  ["indexed rim", "arg(z) + c + 0.01*sin(n)", [0, 0], 25, '-33170027840304556415', '8425688939121297212', 200],
+  ["deep argument rim", "arg(z) + c", [0, 0], 250, '-1942228405929720437119817437146651203056603832780027589068121319192795268489315859760649', '2473157734299644907158642131159878788839466095362895497795768348578228478809727026681323', 200],
+]
 const stopped = () => false
 const result = document.getElementById('result')
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
@@ -106,6 +116,38 @@ async function checkStable(device, view) {
   assert(stable >= 120, `${view[0]}: only ${stable} stable pixels`)
   assert(!wrong.length, `${view[0]}: ${wrong.length} of ${stable} stable pixels differ: ${wrong.slice(0, 3).join('; ')}`)
   return { name: view[0], stable }
+}
+
+// 1/1000 画素ずらしても内外が変わらない画素で、通常の配色・TIA・周期の内外と補間色を直接計算と比べる。
+async function checkRim(device, view) {
+  const task = frame(view), name = view[0], cpu = new MandelbrotCustom({ shouldStop: stopped })
+  const direct = (shift) => {
+    const moved = shifted(task, shift), deep = new CustomDeepZoom(moved, stopped)
+    return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
+  }
+  const expected = direct(0), jitter = [direct(1), direct(-1)], inside = (frame, i) => frame.values[i] === 2
+  const stable = [...expected.values.keys()].filter((i) => jitter.every((frame) => inside(frame, i) === inside(expected, i)))
+  const kept = stable.filter((i) => inside(expected, i)).length
+  assert(stable.length >= 0.95 * task.w * task.h && kept > 40 && stable.length - kept > 40, `${name}: ${kept} of ${stable.length} stable pixels are inside`)
+  const color = (frame, i) => frame.values[i] + frame.smooth[i] / 255
+  const colors = await renderCustomDeepGpu(device, task, stopped)
+  assert(colors && !colors.customCpuFallback, name + ': missing GPU frame')
+  const tia = await renderDeepOrbits(device, { ...task, trapSpec: { mode: 'tia' } }, stopped)
+  for (const [mode, actual] of [['colors', colors], ['tia', tia]]) {
+    assert(actual?.values, `${name} ${mode}: missing GPU frame`)
+    const wrong = stable.filter((i) => inside(actual, i) !== inside(expected, i))
+    assert(!wrong.length, `${name} ${mode}: ${wrong.length} of ${stable.length} stable pixels are on the wrong side`)
+    const shaded = stable.filter((i) => !inside(expected, i) && !(Math.abs(color(actual, i) - color(expected, i)) < 0.1))
+    assert(shaded.length <= 0.02 * stable.length, `${name} ${mode}: ${shaded.length} pixels have another color`)
+  }
+  // 反復番号に依存する軌道は周期を持たない。
+  if (!view[1].includes('sin(n)')) {
+    const period = await renderRebasedPeriod(device, { ...task, periodRotation: 0, showPeriodLabels: true }, stopped)
+    assert(period?.orbitPeriods, name + ' period: missing GPU frame')
+    const wrong = stable.filter((i) => period.orbitPeriods[i] > 0 && !inside(expected, i))
+    assert(!wrong.length, `${name} period: ${wrong.length} escaping pixels have a period`)
+  }
+  return { name, stable: stable.length, inside: kept }
 }
 
 // 浅い倍率の軌道モードは、CPU の倍精度と比べる。
@@ -188,6 +230,7 @@ try {
   await check('colors supersampling', () => checkColors(device, find('square root'), { supersampling: 2 }))
   await check('stable power branch', () => checkStable(device, branch))
   for (const view of shallowPowers) await check('stable ' + view[0], () => checkStable(device, view))
+  for (const view of rims) await check('rim ' + view[0], () => checkRim(device, view))
   const labels = { periodRotation: 0, showPeriodLabels: true }, tia = { trapSpec: { mode: 'tia' } }
   const cubic = ['cubic', 'z^3 + c', [0, 0]], sine = ['sine', 'sin(z) + c', [0, 0]], tanh = ['tanh', 'tanh(z*z) + c', [0, 0]]
   for (const view of [cubic, sine, tanh, find('power')]) {

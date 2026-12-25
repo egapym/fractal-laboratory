@@ -109,7 +109,7 @@ test('日本語版もアプリの入力値と作例の再現設定を保つ', ()
   const labels = app.replace(/<svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>/gs, '')
   assert.match(labels, /aria-controls="panel-navigate">移動<\/button>/)
   assert.match(labels, /aria-controls="panel-trap">軌道トラップ<\/button>/)
-  assert.equal(app.match(/<summary>パレット編集/g)?.length, 2)
+  assert.equal(app.match(/<h3 id="[^"]*-editor-heading">パレット編集/g)?.length, 2)
   assert.match(app, /ディープズームは、マンデルブロ集合、カスタム反復式、ジュリア集合、軌道トラップ、軌道周期、ブッダブロに対応しています。/)
   const zoomHelp = (html) => html.match(/id="fractal-type-zoom-help"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? ''
   const jaZoomHelp = zoomHelp(app)

@@ -287,6 +287,13 @@ fn settle(start:vec2f,c:vec2f,gap:vec2f,lap:u32,first:u32,limit:u32)->u32{
       continue;
     }
   }
+  // 収束先が脱出円の近くにある軌道は、残りの反復で円の外へ出ることがある。残りの移動量に余裕を足して調べる。
+  let edge=sqrt(params[11])*(1.0-0x1p-20)-4.0*length(v.xy)*power(i32(max(v.z,-120.0)))/(1.0-radius);
+  var near=z;
+  for(var i=0u;params[30]!=0.0 && i<period;i++){
+    if(length(near)>edge){return 0u;}
+    near=advance(near,c);
+  }
   // 微分のずれが残りの周回で積み重なる量。
   let decay=max(-log(max(radius,1e-9)),1e-5);
   for(var q=1u;q*period<=PERIODS;q++){
