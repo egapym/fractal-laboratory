@@ -5,6 +5,9 @@ import { TRAP_MODE } from './orbitTrap.mjs'
 // 一反復あたりの値に許す誤差。f32 で求める距離の丸めに合わせる。
 const TOLERANCE = 2 ** -22
 const STEP = 2 ** -17
+// 値と判定の範囲を調べる最小の半径。深い画角では差分がはるかに小さいので、倍精度で見分けられる幅まで調べる。
+// 形の大きさと閾値が等しいリングや三角形の中心では、ごく狭い範囲だけで値や判定が変わる。
+const NARROW = 2 ** -58
 const DIRECTIONS = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4 + 0.3), Math.sin(i * Math.PI / 4 + 0.3)])
 
 // 円の外側をかすめる折れ目は 8 方向の標本に掛からないので、確かめた半径より内側だけを使う。
@@ -27,8 +30,8 @@ export function makeSeries(mode, measure) {
     const value = measure(x, y), h = STEP
     let radius = 2 ** -5
     if (value === null) {
-      while (radius > 2 ** -24 && DIRECTIONS.some(([u, v]) => measure(x + radius * u, y + radius * v) !== null)) radius /= 2
-      out[FIRM] = radius > 2 ** -24 ? SHRINK * radius : 0
+      while (radius > NARROW && DIRECTIONS.some(([u, v]) => measure(x + radius * u, y + radius * v) !== null)) radius /= 2
+      out[FIRM] = radius > NARROW ? SHRINK * radius : 0
       return
     }
     const at = (u, v) => measure(x + u * h, y + v * h) ?? NaN
@@ -41,7 +44,7 @@ export function makeSeries(mode, measure) {
       return
     }
     let firm = 0
-    for (; radius > 2 ** -24; radius /= 2) {
+    for (; radius > NARROW; radius /= 2) {
       let worst = 0, same = true
       for (const [u, v] of DIRECTIONS) {
         const p = radius * u, q = radius * v, there = measure(x + p, y + q)
@@ -57,7 +60,7 @@ export function makeSeries(mode, measure) {
     out[V] = out[LAST] = value
     out[COUNT] = 1
     out[FIRM] = firm
-    if (radius > 2 ** -24) {
+    if (radius > NARROW) {
       out[G] = gx
       out[G + 1] = gy
       out[H] = xx

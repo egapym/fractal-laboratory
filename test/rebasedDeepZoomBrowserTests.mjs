@@ -4,6 +4,7 @@ import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
+import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 
 // 小さい相似形の中心を写す画角。名前、式、初期値、小数部の桁数、中心の整数、倍率の指数、中心の周期の順。
@@ -109,6 +110,25 @@ async function checkOrbits(device, view, mode) {
     : (a, b, i) => !(Math.abs(a.otData[i] - b.otData[i]) <= 1e-3 * Math.max(1, Math.abs(a.otData[i]))))
 }
 
+// 中心の軌道は周期 3 の反発点の近くに長く留まる。最後の反復がそこに当たっても、相似形の周期を答える。
+async function checkLongPeriod(device, name, maxIter, expected) {
+  const task = frame(find(name), { maxIter, periodRotation: 0, showPeriodLabels: true, periodStyle: { maxPeriod: 253 } })
+  const [actual, submissions] = await counted(device, () => renderRebasedPeriod(device, task, stopped))
+  assert(submissions > 0 && actual?.orbitPeriods, `long period ${name}: missing GPU frame`)
+  const colors = await renderCustomDeepGpu(device, { ...task, periodRotation: null }, stopped), found = {}
+  let changed = 0
+  colors.values.forEach((value, i) => {
+    const escaped = actual.rgba[4 * i] === 255 && actual.rgba[4 * i + 1] === 255
+    if (escaped === (value === 2)) changed++
+    if (!escaped) found[actual.orbitPeriods[i]] = (found[actual.orbitPeriods[i]] ?? 0) + 1
+  })
+  assert(changed <= w * h * 0.01, `long period ${name}: ${changed} pixels changed sides`)
+  // 境界に接する画素は、まだ収束していなければ周期なしになる。
+  const inside = Object.values(found).reduce((sum, count) => sum + count, 0)
+  assert(found[expected] > 0.8 * inside && Object.keys(found).every((key) => [0, expected].includes(Number(key))), `long period ${name}: ${JSON.stringify(found)}`)
+  return { name: 'long period ' + name, maxIter, changed, found, repaired: actual.repaired }
+}
+
 // 通常 Mandelbrot の専用レンダラーも、深いズームでは同じカーネルで描く。
 async function checkMandelbrot(device, view) {
   let actual
@@ -168,6 +188,15 @@ try {
   await check('colors plain', () => checkColors(device, find('ship-15'), { smooth: false }))
   for (const name of ['cubic-6', 'tricorn-6', 'cosine-15'])
     await check('period ' + name, () => checkOrbits(device, find(name), { periodRotation: 0, showPeriodLabels: true }))
+  for (const [name, maxIter, expected] of [['mandel-15', 88 * 120 + 15, 88], ['mandel-15', 1000000, 88], ['cubic-15', 200000, 101], ['ship-15', 150000, 95], ['mandel-50', 281 * 40 + 100, 0], ['mandel-50', 1000000, 0]])
+    await check('long period ' + name, () => checkLongPeriod(device, name, maxIter, expected))
+  // 全点を読み戻す経路は、長い反復を引き受けない。
+  await check('long period limits', async () => {
+    const limits = [150000, 2 ** 21].map((maxIter) => renderDeepOrbits(device, frame(find('mandel-15'), { maxIter, periodRotation: 0 }), stopped, false))
+    const [short, long] = await Promise.all(limits)
+    assert(short.customCpuFallback && long.error && !long.customCpuFallback, 'long period limits: unexpected fallback')
+    return { name: 'long period limits' }
+  })
   const trap = { size: 0.5, angle: 0.3 }
   for (const [name, trapSpec] of [
     ['cubic-15', { ...trap, mode: 'distance_average', shape: 'ring' }],
@@ -176,6 +205,26 @@ try {
     ['sinh2-15', { ...trap, mode: 'capture_first', shape: 'point', threshold: 0.7 }],
     ['mandel-15', { mode: 'tia' }],
   ]) await check('trap ' + name, () => checkOrbits(device, find(name), { trapSpec }))
+  // 閉じた参照を何周もたどる集計。形の大きさと閾値を等しくし、0 の近くを通る点が判定の境目に来るようにする。
+  const bitmapData = Uint8ClampedArray.from({ length: 4 * 64 }, (_, i) => (i % 4 === 3 ? (i * 37) % 256 : i))
+  for (const [name, trapSpec] of [
+    ['mandel-15', { mode: 'tia' }],
+    ['mandel-15', { mode: 'distance_average', shape: 'ring', size: 0.5, threshold: 0.5 }],
+    ['cubic-15', { mode: 'distance_closest', shape: 'triangle', size: 0.5 }],
+    ['cubic-15', { mode: 'capture_first', shape: 'point', threshold: 0.2, startIter: 500 }],
+    ['mandel-15', { mode: 'distance_farthest', shape: 'bitmap', size: 1.5, threshold: 0.9, bitmapData, bitmapWidth: 8, bitmapHeight: 8 }],
+  ]) await check(`long trap ${name} ${trapSpec.mode}`, () => checkOrbits(device, find(name), { maxIter: 8800, trapSpec }))
+  // 10 万回を越える反復でも、反復数・象限・補間色は通常配色と同じ値になる。
+  await check('long trap channels', async () => {
+    for (const maxIter of [1e6, 5e6]) {
+      const task = frame(find('mandel-50'), { maxIter }), colors = await renderCustomDeepGpu(device, task, stopped)
+      const actual = await renderDeepOrbits(device, { ...task, trapSpec: { mode: 'tia' } }, stopped)
+      assert(actual?.otData?.every(Number.isFinite), 'long trap channels: missing GPU frame')
+      const changed = colors.values.filter((value, i) => value !== actual.values[i] || colors.signs[i] !== actual.signs[i] || Math.abs(colors.smooth[i] - actual.smooth[i]) > 5).length
+      assert(changed <= w * h * 0.1 && Math.max(...actual.values) > 1000, `long trap channels: ${changed} changed pixels at ${maxIter}`)
+    }
+    return { name: 'long trap channels' }
+  })
   for (const name of ['mandel-15', 'mandel-50']) await check('renderer ' + name, () => checkMandelbrot(device, find(name)))
   // 全体が内側の画角は、最後の反復まで飛ばしても脱出と誤らず、一回の投入で終わる。
   await check('inside', async () => {

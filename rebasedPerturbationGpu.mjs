@@ -405,6 +405,10 @@ const PAIRED_EXPONENT = 28
 const DISPATCH_OPERATIONS = 3e12
 export const dispatchSamples = ({ task, program }) => DISPATCH_OPERATIONS / (task.maxIter * program.ops.length)
 export const MAX_DISPATCH_SAMPLES = 2 ** 20
+// 画素ごとの結果を 32 bit に詰める。反復値は 22 bit、象限は 2 bit、補間色は 8 bit。
+// 反復値が収まらない長さでは、補間色を 6 bit に減らして 24 bit を使う。
+export const isWide = (task) => task.maxIter > 2 ** 22 - 256
+export const packing = (wide) => (wide ? { bits: 24, levels: 63 } : { bits: 22, levels: 255 })
 // GPU は連続する番号を同時に進め、一番遅い画素を待つ。反復数の近い画素がまとまるよう、番号を 8×8 の正方形に割り当てる。
 export const tiledPixel = `
 fn tiledPixel(id:u32,width:u32)->u32{
@@ -494,7 +498,7 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   // 脱出後も長く続く集計は、ループを出てから行う。途中で呼ぶと、同時に進む画素が別の反復で脱出するたびに順番待ちになる。
   const deferred = tia && !converge
   // 配色の設定、収束式の初回の係数、区間の位置の順に並ぶ。
-  const seedBase = COLOR_PARAMETERS + (trap ? trapParameters(trap).length : 0)
+  const seedBase = COLOR_PARAMETERS + (trap ? trapParameters(trap).length : period ? 1 : 0)
   const levels = seedBase + (converge ? 8 : 0)
   const rich = [program, converge?.residual].some((part) => part?.ops.some(({ kind }) => isRichKind(kind)))
   // 反復番号や履歴に依存する写像は、参照と同じ番号のまま進める。
@@ -533,7 +537,7 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
         return vec4f(f32(n+3u),${z},3e38);
       }`)
   // 途中の点を使わない描画では、多項式で表せる最後の反復から始める（leap）。それ以外は、その範囲の差分だけを多項式から求める。
-  const finish = period ? 'return vec4f(2.0,f32(tailPeriod()),0.0,0.0);' : 'return vec4f(2,0,0,0);'
+  const finish = period ? `return vec4f(2.0,f32(tailPeriod(select(0u,m,params[${COLOR_PARAMETERS}]>0.0 && !apart))),0.0,0.0);` : 'return vec4f(2,0,0,0);'
   return `
 ${deltaShader(program, 0, false, false, 0, true, '', valued ? referenceValues(program) : null)}
 ${rich && !program.ops.some(({ kind }) => isRichKind(kind)) ? richFunctions : ''}

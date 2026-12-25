@@ -1,7 +1,7 @@
 // Orbit Trap と Orbit Period を、通常配色と同じ再基準化カーネルで最後まで GPU 上で求める。
 // 全反復の点を読み戻さず、画素ごとに集計した値だけを転送する。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { CustomDeepZoom, MAX_DELTA_BITS, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { CustomDeepZoom, iterationLimit, MAX_DELTA_BITS, MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
@@ -10,7 +10,7 @@ import { canRenderOrbitPeriodWebGPU, refineOnCpu } from './orbitPeriodWebGPU.mjs
 import { hexColorToRgb, orbitPeriodRgb } from './palette.js'
 import { UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchSamples, escapeLog, MAX_DISPATCH_SAMPLES, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
 // 残った標本を CPU の固定小数点で補う上限。反復数との積で決める。
@@ -19,7 +19,7 @@ const MAX_REFERENCES = 32
 // 組の精度で求め直す画素の上限。演算数の見積もりで、通常の投入の約 1/8 に抑える。
 const EXACT_OPERATIONS = 4e11
 
-const trapPixel = (image) => `${escapeLog}
+const trapPixel = (image, { bits, levels }) => `${escapeLog}
 ${image ? `
 // 画像の色は標本ごとに背景へ重ねてから平均する。
 fn imageColor(value:f32)->vec3f{
@@ -54,7 +54,7 @@ fn pixel(thread:u32,index:u32,count:u32){
     total+=iter;
     sum+=${image ? 'imageColor(trapResult())' : 'trapResult()'};
   }
-  results[2u*thread]=(total/count)|(sign<<17u)|(u32(255.0*light/f32(count))<<19u);
+  results[2u*thread]=(total/count)|(sign<<${bits}u)|(u32(${levels}.0*light/f32(count))<<${bits + 2}u);
   ${image ? `
   let color=vec3u(floor(sum/f32(count)+0.5));
   let mean=(f32((color.r<<16u)|(color.g<<8u)|color.b)-16777216.0)/33554432.0;` : 'let mean=sum/f32(count);'}
@@ -105,12 +105,13 @@ const pipelines = new WeakMap()
 async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap }, trap, period, image, exact) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, image, exact, degree, leap])
+  const wide = isWide(deep.task)
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, image, exact, degree, leap, !!trap && wide])
   let pipeline = cache.get(key)
   cache.delete(key)
   if (!pipeline) {
     const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, exact, slots, prefix: degree, leap }) +
-      (trap ? trapPixel(image) : periodPixel) + entryPoint
+      (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
@@ -130,13 +131,14 @@ export function canClassifyPeriod(view) {
   if (!julia && getQuadraticOrbitVariant(formula) === 'mandelbrot' && canRenderOrbitPeriodWebGPU({ max_iter: view.maxIter, ...view })) return false
   const program = deltaProgram(formula)
   return !!program && canShareKernel(program, formula) && view.requiredPrecision <= MAX_DELTA_BITS &&
-    (view.max_iter ?? view.maxIter) <= 100000 && (view.escapeRadius ?? 4) > 0
+    // 10 万回を超える反復は、参照を一周期で閉じられる深い画角だけで扱う。
+    (view.max_iter ?? view.maxIter) <= (view.requiredPrecision > 48 ? iterationLimit(formula, program) : MAX_ITERATIONS) && (view.escapeRadius ?? 4) > 0
 }
 
 export async function renderRebasedPeriod(device, task, stopped, borrowWorker, onProgress) {
   const quadratic = task.fractalType === 'mandelbrot' || task.fractalType === 'julia'
   const deep = new CustomDeepZoom({
-    ...task, ...(quadratic && { iterationFunction: 'z^2 + c' }), periodRotation: null, trapSpec: null, recordOrbit: true,
+    ...task, ...(quadratic && { iterationFunction: 'z^2 + c' }), periodRotation: null, trapSpec: null, recordOrbit: true, closeOrbit: true,
   }, stopped, true)
   return stopped() ? null : renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker)
 }
@@ -152,7 +154,10 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   // 画像が未設定の Bitmap は、標本の合成だけが特別な値になる。
   if (trap && isBitmapTrap(trap) && !bitmap) return null
   const image = !!bitmap && samples > 1
-  const colors = trap ? trapParameters(trap) : []
+  const { orbit, result: [reached] } = deep.references[0]
+  // 途中で打ち切った参照では、最大反復まで進められない。
+  if (reached === 2 && !orbit.period && orbit.length <= task.maxIter) return null
+  const colors = trap ? trapParameters(trap) : null
   if (bitmap) {
     const [r, g, b] = hexColorToRgb(trap.bitmapBackgroundColor)
     colors[12] = r * 65536 + g * 256 + b
@@ -167,7 +172,8 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     if (!data || stopped()) return null
     const pipeline = await pipelineFor(device, deep, data, trap, period, image, exact)
     if (stopped()) return null
-    return { pipeline, ...uploadRebased(device, allocate, deep, reference, data, colors) }
+    // 閉じた参照を何周もたどる標本だけ、短い周期との見かけの一致を除く。
+    return { pipeline, ...uploadRebased(device, allocate, deep, reference, data, colors ?? [Number(!!reference.orbit.period)]) }
   }
   try {
     const primary = await prepare(deep.references[0])
@@ -218,6 +224,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     renderer.escapeRadius = task.escapeRadius ?? 4
     renderer.iterate = (x, y) => deep.direct(x, y)
     const scratch = new Float32Array(1)
+    const { bits, levels } = packing(isWide(task))
     const one = { ...task, w: 1, h: 1, skipTopLeft: false }
     function repair(x, y) {
       const i = y * w + x
@@ -242,9 +249,9 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
             indices ??= new Uint32Array(size)
             indices[missing++] = pixel
           } else if (trap) {
-            values[dest] = value & 0x1ffff
-            signs[dest] = (value >>> 17) & 3
-            if (smooth) smooth[dest] = value >>> 19
+            values[dest] = value & ((1 << bits) - 1)
+            signs[dest] = (value >>> bits) & 3
+            if (smooth) smooth[dest] = (value >>> (bits + 2)) * (255 / levels)
             otData[dest] = numbers[2 * i + 1]
           } else {
             packed[dest] = (value | 0xff000000) >>> 0

@@ -49,7 +49,7 @@ function derivative(linearize, orbit, c, n) {
 export function makePeriodFinder(deep) {
   const { task, precision, program } = deep
   if (!deep.rebasable || !deep.autonomous || deep.mask || program.converge || program.comparisons || program.history ||
-    task.recordOrbit || task.maxIter < MIN_ITERATIONS || deep.bailout === Infinity) return null
+    (task.recordOrbit && !task.closeOrbit) || task.maxIter < MIN_ITERATIONS || deep.bailout === Infinity) return null
   const pixel = deep.span.map((v, i) => abs(v) / BigInt(deep.size[i])).reduce((a, b) => (a < b ? a : b))
   const reach = REACH * largest(deep.span)
   // 核の近くの軌道は、画面の幅の数乗根まで始点に近づく。それより遠い点では微分を求めない。

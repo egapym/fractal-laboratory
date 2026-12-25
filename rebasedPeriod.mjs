@@ -206,8 +206,10 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   return 0u;
 }
 // 最後の ${REPEATS} 周を従来と同じ順に比べる。誤差の範囲で決まらない標本だけを残す。
-fn tailPeriod()->u32{
-  for(var p=1u;p<=PERIODS;p++){
+// 長い周期の軌道は、反発する短い周期の近くに長く留まり、末尾だけが短い周期に見えることがある。
+// 閉じた参照を何周もたどる標本では、lap 回前に始点へ戻り、その後は戻っていないので、lap より短い周期は成り立たない。
+fn tailPeriod(lap:u32)->u32{
+  for(var p=max(1u,lap);p<=PERIODS;p++){
     var matched=true;
     var doubtful=false;
     for(var j=TAIL-1u;j>=TAIL-${REPEATS - 1}u*p;j--){

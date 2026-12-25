@@ -12,14 +12,14 @@ import { coordinateMask } from './sharedCalculations.mjs'
 const CPU_DELTA_BITS = 949
 // GPU は f32 に指数を整数で格納する。実際に使える範囲は参照の計算量とメモリにも依存する。
 export const MAX_DELTA_BITS = 2 ** 24 - 1
-// 軌道を使う配色と、参照の計算が重い式の最大反復回数。
+// 参照の計算が重い式の最大反復回数。
 export const MAX_ITERATIONS = 100000
-// 参照の計算が軽い多項式を通常配色で描く場合の上限。シェーダーは反復値を f32 で返すので、整数を正確に表せる範囲に収める。
+// 参照の計算が軽い多項式を、深い画角で描く場合の上限。シェーダーは反復値を f32 で返すので、整数を正確に表せる範囲に収める。
 const MAX_LONG_ITERATIONS = 2 ** 24 - 256
 // 閉じない参照を GPU へ送れる長さ。
 export const MAX_REFERENCE_LENGTH = 2 ** 20
 const lightOperations = new Set(['const', '+', '-', '*', 'abs'])
-function iterationLimit(formula, program) {
+export function iterationLimit(formula, program) {
   return program?.ops && !program.converge && canRebase(program, formula) && isAutonomousIteration(formula) &&
     program.ops.every(({ kind }) => lightOperations.has(kind)) ? MAX_LONG_ITERATIONS : MAX_ITERATIONS
 }
@@ -49,10 +49,12 @@ export function canUseDeepOrbits(view) {
   if (!period && trap.mode === 'tia') {
     const program = deltaProgram(view.iterationFunction)
     return !!program && canShareKernel(program, view.iterationFunction) &&
-      view.requiredPrecision <= MAX_DELTA_BITS && (view.max_iter ?? view.maxIter) <= MAX_ITERATIONS && Number.isFinite(view.escapeRadius ?? 4)
+      view.requiredPrecision <= MAX_DELTA_BITS && Number.isFinite(view.escapeRadius ?? 4) &&
+      // 10 万回を超える反復は、参照を一周期で閉じられる深い画角だけで扱う。
+      (view.max_iter ?? view.maxIter) <= (view.requiredPrecision > 27 ? iterationLimit(view.iterationFunction, program) : MAX_ITERATIONS)
   }
   if (!(view.requiredPrecision > (period ? 48 : 27))) return false
-  return (view.max_iter ?? view.maxIter) <= MAX_ITERATIONS && supportsDeepFormula(view)
+  return supportsDeepFormula(view)
 }
 
 function supportsDeepFormula(view) {
@@ -164,8 +166,8 @@ export class CustomDeepZoom {
       task.periodRotation == null &&
       !task.trapSpec &&
       task.requiredPrecision <= MAX_DELTA_BITS &&
-      // 通常配色の GPU 描画だけが、長い反復を扱う。
-      task.maxIter <= (gpu && allowNearby ? iterationLimit(task.iterationFunction, deltaProgram(task.iterationFunction)) : MAX_ITERATIONS)
+      // 長い反復は、閉じた参照を使える GPU 描画だけが扱う。
+      task.maxIter <= (gpu && (allowNearby || task.closeOrbit) ? iterationLimit(task.iterationFunction, deltaProgram(task.iterationFunction)) : MAX_ITERATIONS)
         ? this.selectProgram(gpu)
         : null
     // 特殊関数の級数は、参照の各点で固定小数点の軌道と合うまで項数を増やす。
@@ -179,7 +181,7 @@ export class CustomDeepZoom {
       this.historySize = this.program.dynamic && !this.bufferedHistory ? 2 ** Math.ceil(Math.log2(task.maxIter)) : 0
       this.delta = makeDelta(this.program)
       this.rebasable = gpu && canShareKernel(this.program, task.iterationFunction)
-      this.findPeriod = allowNearby ? makePeriodFinder(this) : null
+      this.findPeriod = allowNearby || task.closeOrbit ? makePeriodFinder(this) : null
       if (!terms) this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
       if (this.program.special && !this.expansionHolds()) continue
       // 項数を変える前の係数で作った区間は使えない。
@@ -245,7 +247,8 @@ export class CustomDeepZoom {
   }
 
   findPreparation(key) {
-    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key))
+    // 一周期で閉じた参照は、最大反復までの全点を読む経路では使えない。
+    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key) && (this.findPeriod || !entry.ref.orbit?.period))
     if (i < 0 || this.stopped()) return null
     const entry = this.preparations[i]
     if (i) this.preparations.unshift(this.preparations.splice(i, 1)[0])

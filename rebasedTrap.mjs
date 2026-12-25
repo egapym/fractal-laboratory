@@ -161,6 +161,9 @@ export function trapParameters(trap) {
     bitmapTrapHeight,
     // Bitmap の背景色。
     0,
+    // 中心からの隔たりがこの値を越えると、倍精度の距離が閾値を下回る。
+    // GPU では引き算の順序が変わって桁落ちするため、ここで求めておく。
+    (trap.size ?? 1) - Math.min(FAR, trap.threshold ?? FAR) + 2 ** -54 * (trap.size ?? 1),
   ]
 }
 
@@ -180,6 +183,13 @@ const DISTANCE_WGSL = {
   [TRAP_SHAPE.PARABOLA]: 'abs(r.y-r.x*r.x/select(size,1.0,size==0.0))',
   [TRAP_SHAPE.TRIANGLE]: 'triangle(p,r,size)',
   [TRAP_SHAPE.SQUARE]: 'square(abs(r)-size)',
+}
+
+// 中心からの隔たり。形の大きさと閾値が等しいと、中心の近くの点は閾値のわずかに内側に来る。
+const CENTER_WGSL = {
+  [TRAP_SHAPE.RING]: 'reach(p)',
+  [TRAP_SHAPE.CIRCLE]: 'reach(p)',
+  [TRAP_SHAPE.SQUARE]: 'max(abs(r.x),abs(r.y))',
 }
 
 // visit は一反復、visitBlock は飛ばした区間を集計に加える。どちらも反復順に呼ぶ。
@@ -264,13 +274,16 @@ fn trapEscape(start:vec2f,c:vec2f,first:u32,limit:u32){
   let visible=alpha>=10u;` : `
   let d=${DISTANCE_WGSL[trap.shape] ?? 'reach(p)'};
   let mark=0.0;`
+  // f32 の距離が閾値と等しくなる点は、中心からの隔たりを比べて、倍精度の距離と同じ側に決める。
+  const center = image ? null : CENTER_WGSL[trap.shape]
+  const within = center ? `(d<${P(5)} || (d==${P(5)} && ${center}<size && ${center}>${P(13)}))` : `d<${P(5)}`
   const step = {
     [TRAP_MODE.DISTANCE_CLOSEST]: 'if(d<trap.x){trap.x=d;trap.y=mark;}',
-    [TRAP_MODE.DISTANCE_FARTHEST]: `if(d<${P(5)}){
+    [TRAP_MODE.DISTANCE_FARTHEST]: `if(${within}){
       trap.x=max(trap.x,d);
       ${image ? 'if(visible && d>=trap.y){trap.y=d;trap.z=mark;}' : ''}
     }`,
-    [TRAP_MODE.DISTANCE_AVERAGE]: `if(d<${P(5)}){
+    [TRAP_MODE.DISTANCE_AVERAGE]: `if(${within}){
       trapPart+=d;
       trap.y+=1.0;
       ${image ? 'if(inside){trapUv+=uv;trap.z+=1.0;}' : ''}

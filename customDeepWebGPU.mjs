@@ -6,7 +6,7 @@ import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, qu
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { canRebase, directLosesPixels, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchSamples, escapeLog, MAX_DISPATCH_SAMPLES, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -130,11 +130,6 @@ fn trace(index:u32, subIndex:u32)->vec4f{
 }
 `
 const HISTORY_TILE_SIZE = 64
-
-// 画素ごとの結果を 32 bit に詰める。反復値は 22 bit、象限は 2 bit、補間色は 8 bit。
-// 反復値が収まらない長さでは、補間色を 6 bit に減らして 24 bit を使う。
-const isWide = (task) => task.maxIter > 2 ** 22 - 256
-const packing = (wide) => (wide ? { bits: 24, levels: 63 } : { bits: 22, levels: 255 })
 
 const entryPoint = (packed, buffered, parallelSamples = false, tiledHistory = false, wide = false) => `
 @group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;

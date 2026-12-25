@@ -1,5 +1,5 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { CustomDeepZoom, MAX_DELTA_BITS } from './customDeepZoom.mjs'
+import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH } from './customDeepZoom.mjs'
 import { deltaShader } from './customDeltaShader.mjs'
 import { compileIterationFunction } from './customFunctionParser.mjs'
 import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
@@ -295,15 +295,24 @@ export async function createOrbitBatch(
 }
 
 export async function renderDeepOrbits(device, task, stopped, allowCompact = true, onProgress) {
-  const deep = new CustomDeepZoom({ ...task, periodRotation: null, trapSpec: null, recordOrbit: true }, stopped, true)
-  const ref = deep.references[0]
+  const options = { ...task, periodRotation: null, trapSpec: null, recordOrbit: true }
+  // 一周期で閉じた参照は、GPU だけで集計する場合に使える。
+  let deep = new CustomDeepZoom({ ...options, closeOrbit: allowCompact }, stopped, true)
+  let ref = deep.references[0]
   const period = task.periodRotation != null
-  const fullReference = ref?.result[0] === 2 && ref.orbit.length === task.maxIter + 1
   // 一本の参照で描ける式は、点を読み戻さずに GPU で集計する。
   if (allowCompact && ref && task.requiredPrecision <= MAX_DELTA_BITS && !stopped()) {
     const result = await renderRebasedOrbits(device, deep, task, stopped, onProgress)
     if (result || stopped()) return result
   }
+  // 全点を読み戻す経路では、長い反復を現実的な時間とメモリーで扱えない。
+  if (task.maxIter > MAX_ITERATIONS)
+    return task.maxIter > MAX_REFERENCE_LENGTH ? { error: `Max iterations ${task.maxIter} is too large for this view` } : { customCpuFallback: true }
+  if (ref?.orbit.period) {
+    deep = new CustomDeepZoom(options, stopped, true)
+    ref = deep.references[0]
+  }
+  const fullReference = ref?.result[0] === 2 && ref.orbit.length === task.maxIter + 1
   // 全反復を使う TIA は、途中の点を読み戻す代わりに厳密計算の経路へ戻す。収束式の演算列は共通カーネルだけで使う。
   if (deep.program?.converge || (allowCompact && deep.rebasable && task.trapSpec?.mode === TRAP_MODE.TIA)) return { customCpuFallback: true }
   // 深い画角でも固定の旧しきい値より、周期・配色が変わらないと確認した幅を優先する。

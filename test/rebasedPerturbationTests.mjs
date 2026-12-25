@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canPerturbOnGpu, canUseDeepOrbits, CustomDeepZoom } from '../customDeepZoom.mjs'
+import { canClassifyPeriod } from '../rebasedOrbitGpu.mjs'
 import { FxP } from '../fxp.mjs'
 import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
 import { extended, FIRST_LEVEL, NEVER, prepareRebase } from '../rebasedPerturbation.mjs'
-import { summarizeTrap, trapMargin } from '../rebasedTrap.mjs'
+import { summarizeTrap, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
+import { makeSeries, SERIES_VALUES } from '../rebasedTrapSeries.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 function prepare(name, changes = {}) {
@@ -159,7 +161,7 @@ test('最大反復回数が大きくても、参照軌道は小さい相似形�
   assert.deepEqual([again.x, again.y, again.orbit.period], [reference.x, reference.y, 88])
 })
 
-test('核が近くにない画角、短い反復、軌道の配色では、閉じた参照を使わない', () => {
+test('核が近くにない画角、短い反復、全点を読む経路では、閉じた参照を使わない', () => {
   const center = (x, y) => {
     const bits = 167, unit = 1n << 167n, half = unit >> 100n
     const place = (v) => BigInt(Math.round(v * 2 ** 44)) * (unit >> 44n)
@@ -169,19 +171,49 @@ test('核が近くにない画角、短い反復、軌道の配色では、閉�
   const orbitOf = (task, color = true) => new CustomDeepZoom(task, () => false, true, undefined, color).references[0]?.orbit
   assert.equal(orbitOf(nucleusView({ maxIter: 20000, ...center(-0.7436438870371587, 0.13182590420531197) })).period, undefined)
   assert.equal(orbitOf(nucleusView({ maxIter: 1000 })).period, undefined)
-  const full = orbitOf(nucleusView({ maxIter: 20000 }), false)
+  // 通常配色で閉じた参照を保存した後も、全点を読む経路には最大反復までの軌道を渡す。
+  assert.equal(orbitOf(nucleusView({ maxIter: 20000 })).period, 88)
+  const full = orbitOf(nucleusView({ maxIter: 20000, recordOrbit: true }), false)
   assert.equal(full.period, undefined)
+  assert.ok(full.length > 89)
+  // GPU だけで集計する配色は、閉じた参照で描ける。
+  assert.equal(orbitOf(nucleusView({ recordOrbit: true, closeOrbit: true }), false).period, 88)
   const stopped = new CustomDeepZoom(nucleusView(), () => true, true, undefined, true)
   assert.ok(!stopped.references.some(({ orbit }) => orbit.period))
 })
 
-test('長い反復の GPU 描画は、軽い多項式の通常配色だけに使う', () => {
+test('長い反復の GPU 描画は、深い画角の軽い多項式だけに使う', () => {
   const view = (iterationFunction, maxIter) => ({ fractalType: 'custom', iterationFunction, requiredPrecision: 200, maxIter })
   for (const formula of ['z^2 + c', 'z^3 + c', '(|Re(z)| - i*|Im(z)|)^2 + c']) {
     assert.equal(canPerturbOnGpu(view(formula, 1000000)), true, formula)
     assert.equal(canPerturbOnGpu(view(formula, 2 ** 24)), false, formula)
   }
   for (const formula of ['exp(z) + c', 'z*z + c + 0.2*zDelay(5)', 'z - (z^3-1)/(3*z^2)']) assert.equal(canPerturbOnGpu(view(formula, 1000000)), false, formula)
-  assert.equal(canUseDeepOrbits({ ...view('z^2 + c', 1000000), periodRotation: 0 }), false)
-  assert.equal(canUseDeepOrbits({ ...view('z^2 + c', 100000), periodRotation: 0 }), true)
+  for (const supported of [canUseDeepOrbits, canClassifyPeriod]) {
+    assert.equal(supported({ ...view('z^2 + c', 1000000), periodRotation: 0 }), true)
+    assert.equal(supported({ ...view('z^2 + c', 2 ** 24), periodRotation: 0 }), false)
+    assert.equal(supported({ ...view('exp(z) + c', 1000000), periodRotation: 0 }), false)
+  }
+  for (const mode of ['tia', 'distance_closest']) {
+    const trapSpec = { mode, shape: 'ring', size: 0.5 }
+    assert.equal(canUseDeepOrbits({ ...view('z^2 + c', 1000000), trapSpec }), true)
+    assert.equal(canUseDeepOrbits({ ...view('z^2 + c', 2 ** 24), trapSpec }), false)
+    assert.equal(canUseDeepOrbits({ ...view('exp(z) + c', 1000000), trapSpec }), false)
+    assert.equal(canUseDeepOrbits({ ...view('z^2 + c', 1000000), requiredPrecision: 20, trapSpec }), false)
+  }
+})
+
+test('形の大きさと閾値が等しくても、0 の近くを通る点を含む区間を飛ばせる', () => {
+  // 0 の近くの点は、リングでは閾値のちょうど外、三角形では値が不連続になる中心のすぐ横にある。
+  const point = [1e-29, -2e-29], out = new Float64Array(SERIES_VALUES)
+  for (const [mode, shape, value] of [
+    ['distance_average', 'ring', 0], ['distance_farthest', 'ring', 0], ['distance_closest', 'triangle', 0.5 / Math.sqrt(3)],
+  ]) {
+    const trap = { mode, shape, size: 0.5, threshold: 0.5 }
+    makeSeries(mode, trapMeasure(trap, [0, 0])).expand(...point, out)
+    assert.ok(Math.abs(out[0] - value) < 1e-12, shape)
+    // 二次式と判定の範囲。リングでは、閾値の内側になる幅より狭い。
+    for (const range of [out[6], out[8]]) assert.ok(range > 2 ** -60, `${mode} ${shape}: ${range}`)
+    if (shape === 'ring') assert.ok(out[8] < 2 ** -53)
+  }
 })
