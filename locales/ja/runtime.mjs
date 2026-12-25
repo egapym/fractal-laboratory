@@ -27,9 +27,6 @@ export default {
   Saturation: '彩度',
   Lightness: '明度',
   'Show labels': '周期ラベルを表示',
-  'Maximum period': '周期判定の上限',
-  'Enter a whole number from {min} to {max}. The last valid value is still in use.':
-    '{min}〜{max}の整数を入力してください。最後に有効だった値を使っています。',
   True: '条件に合うとき',
   False: '条件に合わないとき',
   Condition: '条件式',

@@ -5,10 +5,11 @@ import { CustomDeepZoom, iterationLimit, MAX_DELTA_BITS, MAX_ITERATIONS, needsCu
 import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
-import { ORBIT_PERIOD_CPU_PIXEL, orbitPeriodLimit, REPEATS } from './orbitPeriod.mjs'
-import { canRenderOrbitPeriodWebGPU, refineOnCpu } from './orbitPeriodWebGPU.mjs'
-import { hexColorToRgb, orbitPeriodRgb } from './palette.js'
-import { UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
+import { returnsHome } from './homePeriod.mjs'
+import { homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, shortPeriodLimit } from './orbitPeriod.mjs'
+import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refineOnCpu } from './orbitPeriodWebGPU.mjs'
+import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
+import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
 import { dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
@@ -22,7 +23,6 @@ const EXACT_OPERATIONS = 4e11
 // 周期の配色は、色 24 bit と番号 8 bit を 32 bit に詰める。番号の欄には、確定できない画素と長い周期の印も入れる。
 // 長い周期では色の欄に周期を入れ、読み戻した後に色の表から色を求める。
 const UNKNOWN_PIXEL = 255
-const LONG_PERIOD_PIXEL = 253
 
 const trapPixel = (image, { bits, levels }) => `${escapeLog}
 ${image ? `
@@ -82,7 +82,7 @@ fn pixel(thread:u32,index:u32,count:u32){
     // 0 は脱出、1 は周期なし、それ以降は周期に 1 を足した値。
     let code=select(select(u32(hit.y),0u,hit.x>2.0),${UNKNOWN_PERIOD}u,hit.x<0.0);
     if(code==${UNKNOWN_PERIOD}u){results[thread]=${UNKNOWN_PIXEL << 24 >>> 0}u;return;}
-    let color=colors[code];
+    let color=colors[select(code,(code-2u)%${ORBIT_PERIOD_COLORS}u+2u,code>1u)];
     sum+=vec3u(color&255u,(color>>8u)&255u,(color>>16u)&255u);
     if(sub==0u){label=code;}
     if(code!=label){label=0u;}
@@ -109,15 +109,15 @@ fn main(@builtin(global_invocation_id) id:vec3u){
 }`
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap }, trap, period, image, exact) {
+async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap }, trap, period, homing, image, exact) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
   const wide = isWide(deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, image, exact, degree, leap, !!trap && wide])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, image, exact, degree, leap, !!trap && wide])
   let pipeline = cache.get(key)
   cache.delete(key)
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, exact, slots, prefix: degree, leap }) +
+    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, exact, slots, prefix: degree, leap }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = await device.createComputePipelineAsync({
       layout: 'auto',
@@ -154,7 +154,7 @@ export async function renderRebasedPeriod(device, task, stopped, borrowWorker, o
 export async function renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker) {
   const { w, h, trapSpec: trap } = task
   const samples = task.supersampling || 1, count = samples * samples
-  const period = task.periodRotation != null ? orbitPeriodLimit(task.periodStyle, task.maxIter) : 0
+  let period = task.periodRotation != null ? shortPeriodLimit(task.maxIter) : 0
   const bitmap = trap ? trapBitmap(trap) : null
   if (!deep.rebasable || !deep.references[0] || (deep.bailout === Infinity && !deep.program.converge) || (!period && (!trap || task.periodRotation != null)))
     return null
@@ -164,6 +164,14 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   const { orbit, result: [reached] } = deep.references[0]
   // 途中で打ち切った参照では、最大反復まで進められない。
   if (reached === 2 && !orbit.period && orbit.length <= task.maxIter) return null
+  // 参照が始点の近くへ戻る深い画角では、画素の軌道も戻る。周期の長さによらず、戻った点だけで判定できる。
+  const range = period ? homeRange(task) : 0
+  const homing = range > 0 && (!!orbit.period || returnsHome(orbit, range))
+  // 参照が長い周期に収束する画角では、画面の大半が同じ周期になる。CPU へ回さずに済むよう、その周期まで GPU で調べる。
+  if (period && !homing && reached === 2) {
+    const longest = Math.min(MAX_TAIL_PERIOD, Math.floor((task.maxIter + 1) / REPEATS))
+    period = Math.max(period, referencePeriod(orbit, longest))
+  }
   const colors = trap ? trapParameters(trap) : null
   if (bitmap) {
     const [r, g, b] = hexColorToRgb(trap.bitmapBackgroundColor)
@@ -175,12 +183,14 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   const { allocate, finish } = borrowDeepGpuScratch(device)
   let completed = false
   const prepare = async (reference, exact = false) => {
-    const data = prepareRebase(deep, reference, trap, REPEATS * period)
+    const data = homing ? prepareRebase(deep, reference, trap, 0, Math.log2(range))
+      : prepareRebase(deep, reference, trap, REPEATS * period)
     if (!data || stopped()) return null
-    const pipeline = await pipelineFor(device, deep, data, trap, period, image, exact)
+    const pipeline = await pipelineFor(device, deep, data, trap, period, homing, image, exact)
     if (stopped()) return null
-    // 閉じた参照を何周もたどる標本だけ、短い周期との見かけの一致を除く。
-    return { pipeline, ...uploadRebased(device, allocate, deep, reference, data, colors ?? [Number(!!reference.orbit.period)]) }
+    // 始点の近くとみなす範囲（log2）。戻る点を使わない場合は、閉じた参照を何周もたどる標本だけ、短い周期との見かけの一致を除く。
+    const setting = homing ? Math.log2(range) : Number(!!reference.orbit.period)
+    return { pipeline, ...uploadRebased(device, allocate, deep, reference, data, colors ?? [setting]) }
   }
   try {
     const primary = await prepare(deep.references[0])
@@ -190,10 +200,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const retry = allocate(w * rows * 4, input)
     const shared = [[1, output], [3, retry]]
-    const source = bitmap ?? (period ? Uint32Array.from({ length: period + 2 }, (_, i) => {
-      const [r, g, b] = orbitPeriodRgb(i - 1, task.periodRotation, task.periodStyle)
-      return r | (g << 8) | (b << 16)
-    }) : null)
+    const source = bitmap ?? (period ? orbitPeriodColors(task, homing ? task.maxIter : undefined) : null)
     if (source) {
       const buffer = allocate(source.byteLength, input)
       device.queue.writeBuffer(buffer, 0, source)
@@ -226,7 +233,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const smooth = trap && task.smooth ? new Uint8ClampedArray(w * h) : null
     const otData = trap && new Float32Array(w * h)
     const rgba = period ? new Uint8ClampedArray(w * h * 4) : null, packed = period && new Uint32Array(rgba.buffer)
-    const orbitPeriods = period && task.showPeriodLabels ? new Uint16Array(w * h) : null
+    const orbitPeriods = period && task.showPeriodLabels ? new Uint32Array(w * h) : null
     const renderer = new MandelbrotCustom({ shouldStop: stopped })
     renderer.escapeRadius = task.escapeRadius ?? 4
     renderer.iterate = (x, y) => deep.direct(x, y)
@@ -262,7 +269,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
             otData[dest] = numbers[2 * i + 1]
           } else {
             const long = value >>> 24 === LONG_PERIOD_PIXEL, found = long ? value & 0xffffff : value >>> 24
-            packed[dest] = ((long ? source[found + 1] : value) | 0xff000000) >>> 0
+            packed[dest] = ((long ? source[((found - 1) % ORBIT_PERIOD_COLORS) + 2] : value) | 0xff000000) >>> 0
             if (orbitPeriods) orbitPeriods[dest] = found
           }
         }

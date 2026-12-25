@@ -2398,7 +2398,7 @@ class Offscreen {
     const end = start + width
     this.buffer.data.set(answer.rgba.subarray(start * 4, end * 4), offset * 4)
     if (answer.orbitPeriods) {
-      this.orbitPeriods ??= new Uint16Array(this.buffer.width * this.buffer.height)
+      this.orbitPeriods ??= new Uint32Array(this.buffer.width * this.buffer.height)
       this.orbitPeriods.set(answer.orbitPeriods.subarray(start, end), offset)
     }
   }

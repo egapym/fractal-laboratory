@@ -342,47 +342,16 @@ async function checkSettings(width, height, url) {
       assert(rect(range.id).left >= rect(paletteFields.id).left && rect(number.id).right <= rect(paletteFields.id).right,
         'Palette adjustment overflowed')
     }
-    const maximum = get('palette-maxPeriod')
-    const maximumRange = get('palette-maxPeriod-range')
-    const maximumError = get('palette-maxPeriod-error')
-    const japanese = doc.documentElement.lang === 'ja'
-    assert(maximumRange.type === 'range' && maximumRange.min === '1' && maximumRange.max === '512' &&
-      maximumRange.step === '1' && maximum.min === maximumRange.min && maximum.max === maximumRange.max &&
-      maximum.getAttribute('aria-labelledby') === maximumRange.labels[0].id &&
-      !get('palette-maxPeriod-bounds') && rect(maximumRange.id).left >= rect(paletteFields.id).left &&
-      rect(maximum.id).right <= rect(paletteFields.id).right, 'The period limit should use an aligned, labeled slider')
-    for (const value of ['1', '512']) {
-      edit(maximumRange, value)
-      assert(maximum.value === value, 'Slider did not update the period limit')
-    }
-    edit(maximum, '128')
-    assert(maximum.validity.valid && maximumRange.value === '128', 'Numeric input did not update the period slider')
-    for (const value of ['0', '513', '12.5']) {
-      edit(maximum, value)
-      assert(maximumRange.value === '128' && maximum.getAttribute('aria-invalid') === 'true' && maximumError.offsetHeight > 0 &&
-        maximum.getAttribute('aria-describedby') === maximumError.id &&
-        maximumError.textContent === (japanese
-          ? '1〜512の整数を入力してください。最後に有効だった値を使っています。'
-          : 'Enter a whole number from 1 to 512. The last valid value is still in use.'),
-      'Invalid period limit did not preserve the last value or show actionable feedback')
-    }
-    edit(maximum, '')
-    assert(maximumError.offsetHeight === 0 && !maximum.hasAttribute('aria-describedby'),
-      'Clearing during editing should not show an error')
-    maximum.dispatchEvent(new Event('blur'))
-    assert(maximumError.offsetHeight > 0, 'An empty limit should show an error when leaving the field')
-    edit(maximumRange, '128')
-    assert(maximum.value === '128' && maximumError.offsetHeight === 0 && !maximum.hasAttribute('aria-describedby'),
-      'Using the slider should clear the numeric error')
+    assert(!get('palette-maxPeriod') && paletteFields.querySelectorAll('input[type=range]').length === 2,
+      'Orbit Period detects every period without a limit setting')
     choose('orbit_period_labels')
-    assert(get('palette-maxPeriod').value === '64', 'Period preset changed')
+    assert(get('palette-lightness').value === '0.55', 'Period preset changed')
     choose('orbit_period_custom')
-    assert(get('palette-maxPeriod').value === '128', 'Custom period limit was not retained')
+    assert(get('palette-lightness').value === '0.39', 'Custom period color was not retained')
     const beforeEditorReset = ['coordX', 'coordY', 'coordZoom', 'iterationFunction', 'max-iterations',
       'palette-density', 'palette-rotate', 'buddha-brightness'].map((id) => get(id).value)
     get('palette-editor-reset').click()
     assert(selected() === 'orbit_period_custom' && get('palette-editor').open &&
-      get('palette-maxPeriod').value === '64' && get('palette-maxPeriod-range').value === '64' &&
       get('palette-saturation').value === '0.78' && get('palette-lightness').value === '0.55' && !labels().checked,
     'Palette editor should reset the custom period settings without changing the palette selection')
     for (const [i, id] of ['coordX', 'coordY', 'coordZoom', 'iterationFunction', 'max-iterations',

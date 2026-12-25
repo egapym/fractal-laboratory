@@ -80,7 +80,7 @@
           try {
             await import(entry.dataset.module)
           } catch (error) {
-            if (result.textContent === 'Running…') result.textContent = 'FAIL: ' + (error.stack || error)
+            if (result.textContent.startsWith('Running…')) result.textContent = 'FAIL: ' + (error.stack || error)
             console.error(error)
           } finally {
             result.removeAttribute('aria-busy')

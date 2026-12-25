@@ -118,20 +118,18 @@ test('Orbit Period distinguishes the shortest period, unresolved orbits and esca
 
 test('Orbit Period recognizes long and non-power-of-two cycles only when three repeats fit', () => {
   // 一定数の異なる値を順に通るため、最短周期は試験式で指定した値と一致する。
-  for (const period of [63, 64, 65, 97, 128, 192, 253, 254, 511, 512, 513]) {
-    const formula = `mod(n+1,${period})/1024`
+  for (const period of [63, 64, 65, 97, 128, 192, 253, 254, 512, 1001, 5005]) {
+    const formula = `mod(n+1,${period})/8192`
     const evaluate = compileIterationFunction(formula)
-    for (const [maxIter, maxPeriod, expected] of [
-      [3 * period - 2, 512, 0], [3 * period - 1, undefined, period > 64 ? 0 : period],
-      [3 * period - 1, period - 1, 0], [3 * period - 1, Math.min(period, 512), period > 512 ? 0 : period],
-    ]) {
+    for (const [maxIter, expected] of [[3 * period - 2, 0], [3 * period - 1, period]]) {
       const task = {
         ...periodTask(0), fractalType: 'custom', iterationFunction: formula, maxIter, showPeriodLabels: true,
-        periodStyle: { maxPeriod },
+        // 上限を保存した旧リンクの値は、判定に影響しない。
+        periodStyle: { maxPeriod: 64 },
       }
       const labels = renderOrbitPeriod(task, context, evaluate)
       const plain = renderOrbitPeriod({ ...task, showPeriodLabels: false }, context, evaluate)
-      assert.equal(labels.orbitPeriods[0], expected, `period ${period}, cap ${maxPeriod}, maxIter ${maxIter}`)
+      assert.equal(labels.orbitPeriods[0], expected, `period ${period}, maxIter ${maxIter}`)
       assert.deepEqual(labels.rgba, Uint8ClampedArray.of(...orbitPeriodRgb(expected, 0), 255))
       assert.deepEqual(plain.rgba, labels.rgba)
       assert.equal(plain.orbitPeriods, null)
@@ -139,24 +137,32 @@ test('Orbit Period recognizes long and non-power-of-two cycles only when three r
   }
 })
 
-test('a Mandelbrot period beyond the label limit remains unresolved rather than wrapping', () => {
+test('a doubled Mandelbrot period needs only three repeats, not a label limit', () => {
   const c = -1.4011463258269462
-  const tail = []
-  let z = 0
-  for (let n = 0; n <= 1800; n++) {
-    if (n > 1800 - 768) tail.push(z)
-    z = z * z + c
+  for (const [maxIter, expected] of [[700, 0], [1800, 256]]) {
+    const result = renderOrbitPeriod({ ...periodTask(c), maxIter, showPeriodLabels: true }, context)
+    assert.equal(result.orbitPeriods[0], expected)
+    assert.deepEqual(result.rgba, Uint8ClampedArray.of(...orbitPeriodRgb(expected, 0), 255))
   }
-  assert.ok(tail.slice(256).every((value, i) => Math.abs(value - tail[i]) <= 1e-8))
-  assert.ok(tail.slice(128).some((value, i) => Math.abs(value - tail[i]) > 1e-8))
-  const result = renderOrbitPeriod({ ...periodTask(c), maxIter: 1800, showPeriodLabels: true, periodStyle: { maxPeriod: 253 } }, context)
-  assert.equal(result.orbitPeriods[0], 0)
-  assert.deepEqual(result.rgba, Uint8ClampedArray.of(...orbitPeriodRgb(0, 0), 255))
+})
+
+test('an orbit still approaching a short cycle is not mistaken for a long one', () => {
+  // 主カージオイドと周期 2 の円の内側。収束が遅く、長い間隔の点が先に一致する画素を含む。
+  let resolved = 0
+  for (let i = 0; i < 1500; i++) {
+    const angle = 0.3 + i * 0.0015, size = 0.975 + (i % 12) * 0.002
+    const re = size * (Math.cos(angle) / 2) - size * size * Math.cos(2 * angle) / 4
+    const im = size * (Math.sin(angle) / 2) - size * size * Math.sin(2 * angle) / 4
+    const period = renderOrbitPeriod({ ...periodTask(re, im), maxIter: 1000, showPeriodLabels: true }, context).orbitPeriods[0]
+    assert.ok(period <= 64, `c=${re}+${im}i: ${period}`)
+    if (period === 1) resolved++
+  }
+  assert.ok(resolved > 300, String(resolved))
 })
 
 test('the shared orbit proof preserves the shortest period and aperiodic classification', () => {
   function period(orbit) {
-    const task = { ...periodTask(0), maxIter: orbit.length - 1, showPeriodLabels: true, periodStyle: { maxPeriod: 512 } }
+    const task = { ...periodTask(0), requiredPrecision: 40, maxIter: orbit.length - 1, showPeriodLabels: true }
     return renderOrbitPeriod(task, context, null, Infinity, {
       direct(x, y, unused, record) {
         orbit.forEach(([zr, zi], n) => record(n, zr, zi))
@@ -171,19 +177,25 @@ test('the shared orbit proof preserves the shortest period and aperiodic classif
     [Array.from({ length: 780 }, (_, n) => [(n % 253) / 256, 0]), 253],
     [Array.from({ length: 1560 }, (_, n) => [(n % 512) / 512, 0]), 512],
   ]) {
-    const radius = periodSharingRadius(points, { maxPeriod: 512 })
+    const radius = periodSharingRadius(points, {})
     assert.ok(radius > 0)
     assert.equal(period(points), expected)
     const perturbed = points.map(([x, y], n) => [x + radius * (n % 2 ? 1 : -1), y + radius * (n % 3 ? -1 : 1)])
     assert.equal(period(perturbed), expected)
   }
-  assert.equal(periodSharingRadius(Array.from({ length: 310 }, (_, n) => [(n % 2) * 1e-8, 0])), 0)
-  assert.equal(periodSharingRadius(Array.from({ length: 310 }, (_, n) => [(n % 2) * (1e-8 + 1e-14), 0])), 0)
-  assert.equal(periodSharingRadius([[1, 0], [1, 0]]), 0)
-  // 2周目以降だけが許容誤差の境界にある軌道。上限1なら周期は未確定のまま安全に共有できる。
+  assert.equal(periodSharingRadius(Array.from({ length: 310 }, (_, n) => [(n % 2) * 1e-8, 0]), {}), 0)
+  assert.equal(periodSharingRadius(Array.from({ length: 310 }, (_, n) => [(n % 2) * (1e-8 + 1e-14), 0]), {}), 0)
+  assert.equal(periodSharingRadius([[1, 0], [1, 0]], {}), 0)
+  // 深い倍率で始点へ戻る軌道は、隣の画素と周期が違うことがある。始点から離れて収束する軌道は共有できる。
+  const deep = { fractalType: 'custom', iterationFunction: 'z*z+c', requiredPrecision: 85 }
+  const returning = Array.from({ length: 310 }, (_, n) => [n % 2, 0])
+  const settling = Array.from({ length: 310 }, (_, n) => [n ? 0.5 : 0, 0])
+  assert.equal(periodSharingRadius(returning, deep), 0)
+  assert.ok(periodSharingRadius(returning, { ...deep, iterationFunction: 'z*z+c+0*n' }) > 0)
+  assert.ok(periodSharingRadius(settling, deep) > 0)
+  // 2周目以降だけが許容誤差の境界にある軌道。
   const borderline2 = Array.from({ length: 9 }, (_, n) => [(n % 2) + 1e-8 * Math.floor(n / 2), 0])
-  assert.equal(periodSharingRadius(borderline2), 0)
-  assert.ok(periodSharingRadius(borderline2, { maxPeriod: 1 }) > 0)
+  assert.equal(periodSharingRadius(borderline2, {}), 0)
 })
 
 test('deep traps stop on a selected point, including an escaping capture point', () => {
@@ -231,10 +243,10 @@ test('Orbit Period supersampling averages colors across a period boundary', asyn
   const inside = orbitPeriodRgb(2, 0)
   const outside = orbitPeriodRgb(-1, 0)
   assert.deepEqual(rgba, Uint8ClampedArray.of(...inside.map((value, i) => (value + outside[i]) / 2), 255))
-  assert.deepEqual(orbitPeriods, Uint16Array.of(0))
+  assert.deepEqual(orbitPeriods, Uint32Array.of(0))
   assert.deepEqual(
     (await renderer.process({ ...periodTask(-1), showPeriodLabels: true, supersampling: 2 })).orbitPeriods,
-    Uint16Array.of(2),
+    Uint32Array.of(2),
   )
   assert.equal((await renderer.process(task)).orbitPeriods, null)
 })

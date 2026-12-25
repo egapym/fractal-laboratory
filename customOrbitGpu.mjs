@@ -7,8 +7,11 @@ import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadrati
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { renderRebasedOrbits } from './rebasedOrbitGpu.mjs'
 import { bitmapTrapVisit, calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
-import { orbitPeriodLimit, periodSharingRadius, renderOrbitPeriod, REPEATS, SHORT_ORBIT_PERIOD } from './orbitPeriod.mjs'
+import { periodSharingRadius, renderOrbitPeriod } from './orbitPeriod.mjs'
 import { createOrbitTrapSupersampler } from './palette.js'
+
+// 周期の判定で標本ごとに読み戻す点の上限。周期の長さは、この 1/3 まで調べられる。
+const PERIOD_TAIL = 4096
 
 // 差分上限で一括判定できない標本は全反復を評価し、配色に必要な点だけを読み戻す。
 // 参照から離れた標本、脱出境界付近、差分が浮動小数点で扱えない標本は再計算する。
@@ -129,10 +132,8 @@ export async function createOrbitBatch(
     params.set(m, 34 + i * 8)
   })
   if (!params.every(Number.isFinite)) return null
-  // この末尾で短周期の3周を確かめられ、長周期でも対応する最終点の対を比較できる。
-  // 3周分が足りない候補だけを CPU で再計算する。脱出済みなら最後の点だけでよい。
-  const limit = orbitPeriodLimit(deep.task.periodStyle, deep.task.maxIter)
-  const periodLength = Math.max(1, Math.min(REPEATS * limit, Math.max(REPEATS * SHORT_ORBIT_PERIOD, limit + 1)))
+  // 周期の判定に使う末尾だけを読み戻す。脱出済みなら最後の点だけでよい。
+  const periodLength = Math.min(deep.task.maxIter + 1, PERIOD_TAIL)
   const first = fixed
     ? (fixed.period ? Math.max(0, deep.task.maxIter + 1 - periodLength) : 0)
     : period && !compact ? Math.max(0, orbit.length - (ref.result[0] === 2 ? periodLength : 1)) : 0
@@ -318,7 +319,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   // 深い画角でも固定の旧しきい値より、周期・配色が変わらないと確認した幅を優先する。
   // 実際の差分が旧しきい値をわずかに超えただけで、全画面の軌道を再送しない。
   const periodRadius = allowCompact && period && fullReference &&
-    !task.skipTopLeft && Number.isFinite(deep.bailout) ? Math.min(1e-8, periodSharingRadius(ref.orbit, task.periodStyle)) : 0
+    !task.skipTopLeft && Number.isFinite(deep.bailout) ? Math.min(1e-8, periodSharingRadius(ref.orbit, task)) : 0
   const sharePeriod = periodRadius > 0 && deep.bound * 32 < periodRadius
   // 閾値・画像セル・最終の量子化をまたがない軌道配色は、全点を転送せず参照の色を共有する。
   const samples = task.supersampling || 1
@@ -370,7 +371,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const out = compact && !trapTerminal
     ? null
     : period
-      ? { rgba: new Uint8ClampedArray(w * h * 4), orbitPeriods: task.showPeriodLabels ? new Uint16Array(w * h) : null }
+      ? { rgba: new Uint8ClampedArray(w * h * 4), orbitPeriods: task.showPeriodLabels ? new Uint32Array(w * h) : null }
       : {
           values: new Int32Array(w * h),
           signs: new Int8Array(w * h),
@@ -447,7 +448,6 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
       const periodSource = period ? {
         direct: sample,
         availableFrom: 0,
-        complete: (x, py, _unused, record) => deep.direct(x + left, py + y, null, record),
       } : null
       function sample(x, py, _unused, callback) {
         const record = period ? callback : null

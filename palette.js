@@ -1014,14 +1014,13 @@ class ConvergencePalette extends NormalPalette {
   }
 }
 
-// GPU は末尾 3 周分の点を標本ごとに持つ。一つの配列は 32,768 バイトまでなので、16 バイトの点では 682 が限度になる。
-export const MAX_ORBIT_PERIOD = 512
-export const DEFAULT_ORBIT_PERIOD = 64
+// 周期の長さに上限はない。色は 65,536 種類で一巡させ、GPU へ渡す表の大きさを抑える。
+export const ORBIT_PERIOD_COLORS = 65536
 
 export function orbitPeriodRgb(period, rotate, style) {
   if (period < 0) return [255, 255, 255]
   if (period === 0) return [50, 54, 64]
-  const hue = 0.53 + (period - 1) * 0.61803398875 + rotate / 360
+  const hue = 0.53 + ((period - 1) % ORBIT_PERIOD_COLORS) * 0.61803398875 + rotate / 360
   return hslToRgb(hue - Math.floor(hue), style?.saturation ?? 0.78, style?.lightness ?? 0.55)
 }
 
@@ -1034,7 +1033,7 @@ class OrbitPeriodPalette extends NormalPalette {
     this.requiresCpu = true
     this.supportsSmooth = false
     this.colorsOrbitPeriod = true
-    this.periodStyle = { saturation: 0.78, lightness: 0.55, maxPeriod: DEFAULT_ORBIT_PERIOD }
+    this.periodStyle = { saturation: 0.78, lightness: 0.55 }
     this.showPeriodLabels = showPeriodLabels
     this.inSetColor = orbitPeriodRgb(0, 0)
   }

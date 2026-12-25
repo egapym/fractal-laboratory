@@ -146,7 +146,7 @@ export class MandelbrotCustom {
       : null
     const shared = deep?.sharedOrbit()
     // 軌道が近くても周期の比較閾値をまたぐ可能性があるときは、画素ごとに判定する。
-    if (shared && (task.periodRotation == null || periodSharingRadius(shared, task.periodStyle) > 1e-14))
+    if (shared && (task.periodRotation == null || periodSharingRadius(shared, task) > 1e-14))
       return this.uniformOrbit(task, deep, shared)
     if (task.periodRotation != null) return renderOrbitPeriod(task, this.ctx, this.compiledFunction, SAFE_SENTINEL, deep)
     if (deep) {
@@ -252,7 +252,7 @@ export class MandelbrotCustom {
       })
       const rgba = new Uint8ClampedArray(count * 4)
       new Uint32Array(rgba.buffer).fill(new Uint32Array(sample.rgba.buffer)[0])
-      const orbitPeriods = sample.orbitPeriods ? new Uint16Array(count).fill(sample.orbitPeriods[0]) : null
+      const orbitPeriods = sample.orbitPeriods ? new Uint32Array(count).fill(sample.orbitPeriods[0]) : null
       return { type: 'answer', task, rgba, orbitPeriods }
     }
     let n = 0

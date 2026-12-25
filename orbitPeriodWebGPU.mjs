@@ -3,7 +3,7 @@ import { coordinateMask } from './sharedCalculations.mjs'
 import { getPeriodFunction, getQuadraticOrbitVariant, usesIterationHistory } from './customFunctionParser.mjs'
 import {
   canMirrorPeriodRows, oppositePeriodRow, ORBIT_PERIOD_CPU_PIXEL, REPEATS, sampleAxis, TOLERANCE_SQUARED,
-  LONG_CANDIDATE_TOLERANCE_SQUARED, orbitPeriodLimit, renderOrbitPeriod, SHORT_ORBIT_PERIOD,
+  LONG_CANDIDATE_TOLERANCE_SQUARED, renderOrbitPeriod, SHORT_ORBIT_PERIOD, shortPeriodLimit,
 } from './orbitPeriod.mjs'
 import {
   orbitHistoryShader,
@@ -14,15 +14,15 @@ import {
   wgslIterationStep,
 } from './wgslCompiler.mjs'
 import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
-import { MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
+import { ORBIT_PERIOD_COLORS, orbitPeriodRgb } from './palette.js'
 
 const WORKGROUP_X = 8
 const WORKGROUP_Y = 8
-// 短周期のシェーダーは従来の履歴量を維持する。長周期は必要な画素だけ CPU で照合する。
+// 末尾の履歴は短い周期の分だけ持つ。長い周期は、途中で保存した点へ戻るかどうかで見つける。
 const TAIL_LENGTH = REPEATS * SHORT_ORBIT_PERIOD
-// 末尾の履歴より長い周期を絞るために、手前で一点ずつ保存する位置（最後の点からの反復数）。
-// 位置 d の点は、周期 d - TAIL_LENGTH + 1 〜 d の候補を末尾の点と比べられる。
-const ANCHORS = Array.from({ length: Math.ceil((MAX_ORBIT_PERIOD + 1) / TAIL_LENGTH) - 1 }, (_, i) => MAX_ORBIT_PERIOD - i * TAIL_LENGTH)
+// 48 bit 固定小数点の差がこの幅まで縮んだら、残りの反復でも同じ周期を保つ。
+const SETTLED_UNITS = 256
+const CLOSE_UNITS = Math.floor(Math.sqrt(TOLERANCE_SQUARED) * 2 ** 48)
 export const ORBIT_PERIOD_GPU_FRACTION_BITS = 48
 export const ORBIT_PERIOD_GPU_MAX_ESCAPE_RADIUS = 64
 const pipelines = new WeakMap()
@@ -36,7 +36,12 @@ const BOUNDARY = NEEDS_CPU + 1
 const UNCERTAINTY = NEEDS_CPU + 2
 const LIMIT = NEEDS_CPU + 3
 const NON_FINITE = NEEDS_CPU + 4
+// 確定した長い周期は、この値に周期を足して返す。CPU へ回す理由の番号と重ならない。
+const LONG_PERIOD = 512
+// 8 bit に収まらない周期の印。色の欄に周期を入れ、読み戻した後に色を求める。
+export const LONG_PERIOD_PIXEL = 253
 const MAX_READBACK_TILES = 4
+const MAX_ROW_GROWTH = 32
 const READBACK_BATCH_BYTES = 8 * 1024 * 1024
 
 const hardwareGpu = (device) => !device.adapterInfo?.isFallbackAdapter &&
@@ -67,13 +72,13 @@ struct Params {
 
 `
 
-function fixedIteration(variant, mask, hardware, long) {
+function fixedIteration(variant, mask, hardware) {
   const verifyBoundary = variant !== 'mandelbrot'
-  // 長い周期を調べない設定では、手前の点を保存する分岐も省く。
-  const anchors = !verifyBoundary && long ? ANCHORS : []
   // SwiftShader では折り返し式の誤差追跡より、従来の CPU 補正が速い。
   const certifyLateEscape = verifyBoundary && (hardware || variant === 'tricorn')
   const foldImag = variant === 'fold_imag_conjugate'
+  const square = `let ri = ${variant?.startsWith('burning_ship') ? 'mul(magnitude(zr), magnitude(zi))' : foldImag ? 'mul(zr, magnitude(zi))' : 'mul(zr, zi)'};
+    let doubled = add(ri, ri);`
   const escaped = certifyLateEscape
     ? `if (n <= ${EARLY_ITERATIONS}u) { return 0u; } return certifiedEscape(zr, zi, uncertainty, radius);`
     : verifyBoundary ? `return select(0u, ${NEEDS_CPU}u, n > ${EARLY_ITERATIONS}u);` : 'return 0u;'
@@ -98,16 +103,39 @@ fn certifiedEscape(zr: vec2u, zi: vec2u, width: f32, radius: f32) -> u32 {
 }
 ` : ''}
 
+fn advance(z: vec4u, cr: vec2u, ci: vec2u) -> vec4u {
+  let zr = z.xy;
+  let zi = z.zw;
+  ${square}
+  return vec4u(add(add(mul(zr, zr), neg(mul(zi, zi))), cr), add(${foldImag || variant === 'tricorn' || variant === 'burning_ship_conjugate' ? 'neg(doubled)' : 'doubled'}, ci));
+}
+
+// 高位語だけで大半の点を除き、近い点だけの距離を求める。
+fn nearby(a: vec4u, b: vec4u) -> bool {
+  return a.y - b.y + 1u <= 2u && a.w - b.w + 1u <= 2u;
+}
+
 fn periodAt(re: vec2u, im: vec2u) -> u32 {
   var zr = ${mask & 4 ? 're' : 'params.z0.xy'};
   var zi = ${mask & 8 ? 'im' : 'params.z0.zw'};
   let cr = ${mask & 1 ? 'params.z0.xy' : 're'};
   let ci = ${mask & 2 ? 'params.z0.zw' : 'im'};
-  let length = min(${TAIL_LENGTH}u, max(1u, params.maxPeriod * ${REPEATS}u));
+  let length = max(1u, params.maxPeriod * ${REPEATS}u);
   let first = params.maxIter + 1u - length;
   var tail: array<vec4u, ${TAIL_LENGTH}>;
-  ${anchors.map((back, i) => `var anchor${i}: vec4u;
-  let anchorAt${i} = params.maxIter - min(params.maxIter, ${back}u);`).join('\n  ')}
+  // 収束した軌道を早く見つけるための印。間隔を倍にしながら選び直す。
+  var mark = vec4u(zr, zi);
+  var markAt = 0u;
+  var cycle = 0u;
+  var shadow = mark;
+  var checking = 0u;
+  var widest = 0.0;
+  var searching = params.maxPeriod > 0u;
+  ${verifyBoundary ? '' : `// 最後まで決まらない軌道から、長い周期の候補を拾うための印。残りの反復の 1/3 ごとに選び直す。
+  var late = mark;
+  var lateAt = 0xffffffffu;
+  var nextLate = params.maxIter - params.maxIter / 3u;
+  var candidate = false;`}
   ${certifyLateEscape ? 'var uncertainty = 8e-12; let radius = positiveFloat(params.radius);' : ''}
   for (var n = 0u; n <= params.maxIter; n++) {
     if (greater(magnitude(zr), params.radius) || greater(magnitude(zi), params.radius)) {
@@ -120,9 +148,50 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
       ${escaped}
     }
     if (n >= first) { tail[n - first] = vec4u(zr, zi); }
-    ${!anchors.length ? '' : `else if (n >= anchorAt0) {
-      // 大半の反復では、最も手前の位置との比較だけで済ませる。
-      ${anchors.map((_, i) => `if (n == anchorAt${i}) { anchor${i} = vec4u(zr, zi); }`).join('\n      ')}
+    let here = vec4u(zr, zi);
+    // 一周分の並走が終わるまで、すべての位相の差を調べる。画素ごとに一周をまとめて計算すると、
+    // 同時に進む他の画素が待つことになる。
+    if (checking > 0u) {
+      shadow = advance(shadow, cr, ci);
+      let dr = distance(zr, shadow.xy);
+      let di = distance(zi, shadow.zw);
+      widest = max(widest, dr * dr + di * di);
+      checking--;
+      if (widest > ${4 * TOLERANCE_SQUARED}) { checking = 0u; cycle = 0u; }
+      else if (checking == 0u && widest > ${TOLERANCE_SQUARED / 4}) { searching = false; }
+    }
+    if (searching && nearby(here, mark) && n > markAt) {
+      let dr = magnitude(add(zr, neg(mark.xy)));
+      let di = magnitude(add(zi, neg(mark.zw)));
+      let gap = max(dr.x, di.x);
+      if (dr.y == 0u && di.y == 0u && gap <= ${CLOSE_UNITS}u) {
+        // 閾値の内側で最初に一致した間隔を周期とし、差が十分に縮むまで確定を待つ。
+        if (cycle == 0u && n + 2u * (n - markAt) <= params.maxIter + 1u) {
+          cycle = n - markAt;
+          checking = cycle;
+          shadow = mark;
+          widest = 0.0;
+        } else if (cycle > 0u && checking == 0u && gap <= ${SETTLED_UNITS}u) {
+          return select(${LONG_PERIOD}u + cycle, cycle + 1u, cycle <= ${SHORT_ORBIT_PERIOD}u);
+        }
+      }
+    }
+    if (n == 2u * markAt + 16u) {
+      mark = here;
+      markAt = n;
+      cycle = 0u;
+      checking = 0u;
+      searching = params.maxPeriod > 0u;
+    }
+    ${verifyBoundary ? '' : `if (n >= nextLate) {
+      late = here;
+      lateAt = n;
+      let rest = (params.maxIter - n) / 3u;
+      nextLate = select(0xffffffffu, params.maxIter - rest, rest >= length);
+    } else if (n > lateAt && n - lateAt >= length && !candidate && nearby(here, late)) {
+      let dr = distance(zr, late.xy);
+      let di = distance(zi, late.zw);
+      candidate = dr * dr + di * di <= ${LONG_CANDIDATE_TOLERANCE_SQUARED};
     }`}
     if (n == params.maxIter) { break; }
     ${certifyLateEscape ? `
@@ -134,8 +203,7 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
     uncertainty = min(uncertainty, 2.0 * radius + 1e-4);
     uncertainty = (slope + uncertainty + 1e-4) * uncertainty + 8e-12;
     ` : ''}
-    let ri = ${variant?.startsWith('burning_ship') ? 'mul(magnitude(zr), magnitude(zi))' : foldImag ? 'mul(zr, magnitude(zi))' : 'mul(zr, zi)'};
-    let doubled = add(ri, ri);
+    ${square}
     zr = add(add(rr, neg(ii)), cr);
     zi = add(${foldImag || variant === 'tricorn' || variant === 'burning_ship_conjugate' ? 'neg(doubled)' : 'doubled'}, ci);
   }
@@ -155,33 +223,15 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
     }
     if (matched) { return period + 1u; }
   }
-  ${verifyBoundary ? `return ${NEEDS_CPU}u;` : !long ? 'return 1u;' : `
-  let maxLong = params.maxPeriod;
-  if (maxLong > ${SHORT_ORBIT_PERIOD}u) {
-    let end = tail[length - 1u];
-    // 同じ位相の1組が近くなければ3周は一致しない。下位候補は末尾の履歴だけで絞る。
-    for (var period = ${SHORT_ORBIT_PERIOD + 1}u; period <= min(maxLong, length - 1u); period++) {
-      let b = tail[length - 1u - period];
-      let dr = distance(end.xy, b.xy);
-      let di = distance(end.zw, b.zw);
-      if (dr * dr + di * di <= ${LONG_CANDIDATE_TOLERANCE_SQUARED}) {
-        let back = min(8u, length - 1u - period);
-        let a2 = tail[length - 1u - back];
-        let b2 = tail[length - 1u - back - period];
-        let dr2 = distance(a2.xy, b2.xy);
-        let di2 = distance(a2.zw, b2.zw);
-        if (dr2 * dr2 + di2 * di2 <= ${LONG_CANDIDATE_TOLERANCE_SQUARED}) { return ${LIMIT}u; }
-      }
-    }
-    // 末尾の履歴より長い周期は、手前で保存した点と対応する位相を比較する。
-    ${anchors.map((back, i) => `for (var period = max(length, ${back - TAIL_LENGTH + 1}u); period <= min(maxLong, ${back}u); period++) {
-      let b = tail[length - 1u - (${back}u - period)];
-      let dr = distance(anchor${i}.xy, b.xy);
-      let di = distance(anchor${i}.zw, b.zw);
-      if (dr * dr + di * di <= ${LONG_CANDIDATE_TOLERANCE_SQUARED}) { return ${LIMIT}u; }
-    }`).join('\n    ')}
+  // 長い周期の候補だけを、軌道全体を保持できる CPU で確かめる。末尾の履歴に収まる間隔は、最後の点だけで絞れる。
+  ${verifyBoundary ? `return ${NEEDS_CPU}u;` : `for (var period = ${SHORT_ORBIT_PERIOD + 1}u; period < length && !candidate; period++) {
+    let a = tail[length - 1u];
+    let b = tail[length - 1u - period];
+    let dr = distance(a.xy, b.xy);
+    let di = distance(a.zw, b.zw);
+    candidate = dr * dr + di * di <= ${TOLERANCE_SQUARED * 1.1};
   }
-  return 1u;`}
+  return select(1u, ${LIMIT}u, candidate);`}
 }
 
 `
@@ -466,16 +516,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let row = ${mirrorRows ? 'axes[params.rowMapOffset + rowIndex].x' : 'rowIndex'};
   let y = (params.width + row) * samples;`
   }
+  // 0 は脱出、1 は周期なし、それ以降は周期に 1 を足した値。色の表の添字と一致する。
   var pixelPeriod = 0u;
   var rgb = vec3u(0u);
   for (var sy = 0u; sy < samples; sy++) {
     for (var sx = 0u; sx < samples; sx++) {
-      let period = periodAt(axes[x + sx], axes[y + sy]);
-      if (period >= ${NEEDS_CPU}u) {
+      var period = periodAt(axes[x + sx], axes[y + sy]);
+      if (period >= ${NEEDS_CPU}u && period < ${LONG_PERIOD}u) {
         output[id.y * params.width + id.x] = (${ORBIT_PERIOD_CPU_PIXEL}u << 24u) | (period - ${NEEDS_CPU}u);
         return;
       }
-      let color = colors[period];
+      if (period > ${LONG_PERIOD}u) { period -= ${LONG_PERIOD - 1}u; }
+      let color = colors[select(period, (period - 2u) % ${ORBIT_PERIOD_COLORS}u + 2u, period > ${ORBIT_PERIOD_COLORS + 1}u)];
       rgb += vec3u(color & 255u, (color >> 8u) & 255u, (color >> 16u) & 255u);
       if (params.showLabels != 0u) {
         if (sx == 0u && sy == 0u) {
@@ -487,20 +539,25 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   let count = samples * samples;
-  let alpha = select(255u, max(pixelPeriod, 1u) - 1u, params.showLabels != 0u);
+  let label = max(pixelPeriod, 1u) - 1u;
+  if (params.showLabels != 0u && label >= ${LONG_PERIOD_PIXEL}u) {
+    output[id.y * params.width + id.x] = ${LONG_PERIOD_PIXEL << 24 >>> 0}u | min(label, 0xffffffu);
+    return;
+  }
+  let alpha = select(255u, label, params.showLabels != 0u);
   output[id.y * params.width + id.x] = roundedMean(rgb.r, count)
     | (roundedMean(rgb.g, count) << 8u) | (roundedMean(rgb.b, count) << 16u) | (alpha << 24u);
 }
 `
 }
 
-function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns, extraTail, long) {
+function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns, extraTail) {
   if (!pipelines.has(device)) pipelines.set(device, new Map())
   const cache = pipelines.get(device)
-  const key = JSON.stringify([variant, formula, mask, mirrorRows, sparseColumns, extraTail, long])
+  const key = JSON.stringify([variant, formula, mask, mirrorRows, sparseColumns, extraTail])
   if (!cache.has(key)) {
     const hardware = hardwareGpu(device)
-    const iteration = variant ? fixedIteration(variant, mask, hardware, long) : customIteration(formula, mask, hardware, extraTail)
+    const iteration = variant ? fixedIteration(variant, mask, hardware) : customIteration(formula, mask, hardware, extraTail)
     const module = device.createShaderModule({
       code: shaderBindings + iteration + colorShader(mirrorRows, sparseColumns),
       label: 'Orbit Period',
@@ -510,6 +567,21 @@ function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns, 
     cache.set(key, pipeline)
   }
   return cache.get(key)
+}
+
+let periodColors
+// 周期に 1 を足した番号で引く色の表。反復回数から、現れ得る周期の分だけを作る。
+export function orbitPeriodColors({ maxIter, periodRotation, periodStyle }, longest = Math.floor((maxIter + 1) / REPEATS)) {
+  const length = Math.min(longest, ORBIT_PERIOD_COLORS) + 2
+  const key = JSON.stringify([length, periodRotation, periodStyle])
+  if (periodColors?.key !== key) periodColors = {
+    key,
+    table: Uint32Array.from({ length }, (_, i) => {
+      const [r, g, b] = orbitPeriodRgb(i - 1, periodRotation, periodStyle)
+      return r | (g << 8) | (b << 16)
+    }),
+  }
+  return periodColors.table
 }
 
 function writeFixed(target, offset, value) {
@@ -562,7 +634,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     ? rowPlan.mirrors.map((target, i) => target >= 0 && oppositePeriodRow(ys, rowPlan.rows[i], target, samples))
     : null
   const renderHeight = rowPlan?.rows.length ?? h
-  const maxPeriod = orbitPeriodLimit(task.periodStyle, task.maxIter)
+  const maxPeriod = shortPeriodLimit(task.maxIter)
   const pipeline = await getPipeline(
     device,
     variant,
@@ -571,26 +643,24 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     !!rowPlan,
     !!rowPlan?.columns?.length,
     extraTail,
-    variant === 'mandelbrot' && maxPeriod > SHORT_ORBIT_PERIOD,
   )
   if (shouldStop()) return null
-  const colors = Uint32Array.from({ length: maxPeriod + 2 }, (_, i) => {
-    const [r, g, b] = orbitPeriodRgb(i - 1, task.periodRotation, task.periodStyle)
-    return r | (g << 8) | (b << 16)
-  })
+  const colors = orbitPeriodColors(task, variant ? undefined : maxPeriod)
   // 反復回数とサンプル数に合わせて分割し、停止時には次の描画命令を送らない。
   const estimate = isCubicNewton(formula) ? NEWTON_LIMIT
     : extraTail ? ADAPTIVE_CONTRACTION_ITERATIONS
     : periodFunction ? CONTRACTION_ITERATIONS : EARLY_ITERATIONS
   const steps = variant ? task.maxIter : Math.min(task.maxIter, estimate)
-  const rows = Math.min(
+  // 途中で周期が決まる画角では、最も遅い画素を待つ時間が大半になる。実測を見ながら、一度に計算する行を増やす。
+  let rows = Math.min(
     renderHeight,
     Math.max(
       1,
       Math.floor(32_000_000 / (w * samples ** 2 * steps)),
     ),
   )
-  const byteSize = w * rows * 4
+  const smallestRows = rows, largestRows = variant ? Math.min(renderHeight, rows * MAX_ROW_GROWTH) : rows
+  const byteSize = w * largestRows * 4
   const tilesPerReadback = Math.max(
     1,
     Math.min(MAX_READBACK_TILES, Math.ceil(renderHeight / rows), Math.floor(READBACK_BATCH_BYTES / byteSize)),
@@ -624,8 +694,8 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     buffers.push(buffer)
     return buffer
   }
-  const rgba = new Uint8ClampedArray(w * h * 4)
-  const orbitPeriods = task.showPeriodLabels ? new Uint16Array(w * h) : null
+  const rgba = new Uint8ClampedArray(w * h * 4), words = new Uint32Array(rgba.buffer)
+  const orbitPeriods = task.showPeriodLabels ? new Uint32Array(w * h) : null
   // 固定精度でも判定が残りやすい大きい画角では、最初の読み戻しを小さくして
   // CPU 補正を次の GPU 計算と重ねる。対称行の合成、軽い画像、ソフトGPUは従来どおり。
   const overlap = variant && variant !== 'mandelbrot' && !rowPlan && hardwareGpu(device) &&
@@ -651,6 +721,10 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
         else if (orbitPeriods) {
           orbitPeriods[i] = rgba[alpha]
           rgba[alpha] = 255
+          if (orbitPeriods[i] === LONG_PERIOD_PIXEL) {
+            const period = (orbitPeriods[i] = words[i] & 0xffffff)
+            words[i] = colors[((period - 1) % ORBIT_PERIOD_COLORS) + 2] | 0xff000000
+          }
         }
       }
       marks[y - start] = marked
@@ -681,9 +755,8 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     )
     const palette = allocate(colors.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
     const output = allocate(byteSize, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
-    const readbackRows = rows * tilesPerReadback
     const readback = allocate(
-      w * Math.min(renderHeight, readbackRows) * 4,
+      w * Math.min(renderHeight, largestRows * tilesPerReadback) * 4,
       GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     )
     const layout = pipeline.getBindGroupLayout(0)
@@ -703,7 +776,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
         cancelRefinement = true
         return null
       }
-      const count = Math.min(overlap && !y ? 2 * rows : readbackRows, renderHeight - y)
+      const count = Math.min(overlap && !y ? 2 * rows : rows * tilesPerReadback, renderHeight - y)
       const encoder = device.createCommandEncoder()
       // タイルごとの出力を同じ読み戻しバッファに集め、マッピング待ちをまとめる。
       for (let row = 0; row < count; row += rows) {
@@ -719,9 +792,13 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
         pass.end()
         encoder.copyBufferToBuffer(output, 0, readback, w * row * 4, w * tileRows * 4)
       }
+      const submitted = performance.now()
       device.queue.submit([encoder.finish()])
       const size = w * count * 4
       await readback.mapAsync(GPUMapMode.READ, 0, size)
+      const tileTime = (performance.now() - submitted) / Math.ceil(count / rows)
+      if (tileTime < 8) rows = Math.min(largestRows, rows * 2)
+      else if (tileTime > 40) rows = Math.max(smallestRows, rows >> 1)
       const pixels = new Uint8Array(readback.getMappedRange(0, size))
       if (rowPlan) {
         const rowBytes = w * 4
@@ -780,7 +857,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     }
   }
   const result = { rgba, orbitPeriods }
-  if (orbitPeriods || variant !== 'mandelbrot' || maxPeriod > SHORT_ORBIT_PERIOD) {
+  if (orbitPeriods || variant !== 'mandelbrot' || task.maxIter + 1 > REPEATS * SHORT_ORBIT_PERIOD) {
     try {
       const tail = refine(refinedRows, h, early ? Math.max(1, (navigator.hardwareConcurrency || 4) - workerLimit) : undefined)
       correctionTotalKnown = true

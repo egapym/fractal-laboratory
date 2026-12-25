@@ -292,8 +292,8 @@ async function checkDeepOrbitReadback(device) {
     copies.length = 0
     const actual = await renderDeepOrbits(counted, period, stopped, share)
     const bytes = copies.reduce((a, b) => a + b, 0)
-    // 既定の64周期を判定するために末尾の192点を使う。
-    assert(bytes === w*h*8*(share ? 1 : 192 + 1), 'Unexpected deep period transfer size')
+    // 反復が 4,096 回に満たなければ、軌道全体を周期の判定に使う。
+    assert(bytes === w*h*8*(share ? 1 : task.maxIter + 2), 'Unexpected deep period transfer size')
     for (const key of ['rgba', 'orbitPeriods'])
       assert(expected[key].every((value, i) => value === actual[key]?.[i]), 'Deep period readback parity ' + key)
   }
@@ -306,20 +306,12 @@ async function checkDeepOrbitReadback(device) {
     frameTopLeft: [new fxp.FxP(re - span, bits), new fxp.FxP(-span, bits)],
     frameBottomRight: [new fxp.FxP(re + span, bits), new fxp.FxP(span, bits)],
   }
-  for (const maxPeriod of [undefined, 1, 64, 128, 512]) {
-    const configured = maxPeriod ?? 64
-    const capped = { ...deep128, periodStyle: { maxPeriod } }
-    const direct = await cpu.process({ ...capped, directOnly: true })
-    assert(direct.orbitPeriods.every((p) => p === (configured < 128 ? 0 : 128)), 'Deep reference period 128')
-    for (const share of [false, true]) {
-      copies.length = 0
-      const actual = await renderDeepOrbits(counted, capped, stopped, share)
-      for (const key of ['rgba', 'orbitPeriods'])
-        assert(direct[key].every((v, i) => actual[key]?.[i] === v), `Deep period 128 / ${maxPeriod} ${share} ${key}`)
-      if (!share && configured <= 64) {
-        assert(copies.reduce((a, b) => a + b, 0) === w*h*8*(3*configured + 1), 'Lower cap must shrink the GPU orbit tail')
-      }
-    }
+  const direct = await cpu.process({ ...deep128, directOnly: true })
+  assert(direct.orbitPeriods.every((p) => p === 128), 'Deep reference period 128')
+  for (const share of [false, true]) {
+    const actual = await renderDeepOrbits(counted, deep128, stopped, share)
+    for (const key of ['rgba', 'orbitPeriods'])
+      assert(direct[key].every((v, i) => actual[key]?.[i] === v), `Deep period 128 / ${share} ${key}`)
   }
 
   for (const [shape, captureStep] of [['ring', 5], ['bitmap', 8], ['ring', 512]]) {

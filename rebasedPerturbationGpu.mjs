@@ -2,10 +2,10 @@ import { deltaShader, isRichKind, parameterOnly, referenceValues, richFunctions,
 import { kernelProgram } from './customPerturbation.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
-import { FIRST_LEVEL, isLocked, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
+import { FIRST_LEVEL, HOME_GAP, isLocked, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
-import { periodShader } from './rebasedPeriod.mjs'
+import { homePeriodShader, periodShader } from './rebasedPeriod.mjs'
 import { trapParameters, trapShader } from './rebasedTrap.mjs'
 import { SERIES_STRIDE, seriesShader } from './rebasedTrapSeries.mjs'
 import { historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
@@ -487,7 +487,7 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, exact = false, slots = 0, prefix = 0, leap = false }) {
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, exact = false, slots = 0, prefix = 0, leap = false }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -506,7 +506,7 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   // 収束式は許容値の近くまで残差の桁が要り、根の近くでは単精度の座標の丸めが収束回数に現れる。
   const direct = program.special || locked || converge || exact ? pairedAdvance(program, converge, locked) : null
   // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
-  const settles = period > 0 && !locked && !converge && !exact
+  const settles = period > 0 && !homing && !locked && !converge && !exact
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
   const held = parameterOnly(program)
   // 残差は参照の値に差分を足して求め、許容値の近くでも画素間の桁を保つ。
@@ -525,6 +525,10 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
       let found=follow(${z},${high},${low},${plain},parameter,n,limit);
       if(found!=0u){return vec4f(2.0,f32(found),0.0,0.0);}` : '')
   // 計算の状態が以前と完全に一致した軌道は、同じ値を繰り返すので脱出しない。比べる状態は間隔を倍にしながら選び直す。
+  // 深い倍率の周期は、始点からのずれを戻るたびに比べて求める。
+  const homeward = (offset, exponent) => (homing ? `
+          {let found=returned(${offset},${exponent},n);
+          if(found!=0u){return vec4f(2.0,f32(found),0.0,0.0);}}` : '')
   const cycle = (state) => (trap || period || locked ? '' : `
           let state=${state};
           if(all(state==saved)){break;}
@@ -554,7 +558,7 @@ ${extendedHelpers}
 ${rich ? richExtended : tia ? wideExponential : ''}
 ${extendedDelta(program)}
 ${tia ? extendedAdvance(program) : ''}
-${trap ? trapShader(trap, COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
+${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : period ? periodShader(period, { held: !!held, settles, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
 ${cubic ? cubicShader : ''}
 ${series ? seriesShader(trap.mode) : ''}
 ${period || tia || direct ? `fn lowDigits(m:u32)->vec2f{
@@ -652,7 +656,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       if(max(abs(d.x),abs(d.y))<0.015625){
         apart=false;
         m=${home}u;
-        e=0;${cycle('vec3f(d,0.0)')}
+        e=0;${homeward('d', '0')}${cycle('vec3f(d,0.0)')}
       }
       continue;
     }
@@ -781,15 +785,15 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
         continue;
       }
     }
-    if(n>=limit){break;}
+    ${homing ? '// 最後の点も、始点へ戻っていれば比べてから終える。' : 'if(n>=limit){break;}'}
     ${locked ? '' : `// 始点からの距離が参照との差より短くなったら、参照の先頭からの差分に置き換える。
     let gap=i32(orbit[m].z)+e;
-    let ended=${converge ? 'false' : 'm>=last'};
-    if(gap<3+peakExponent(d) || ended){
+    let ended=${converge ? 'false' : homing ? 'm>=last && n<limit' : 'm>=last'};
+    if(gap<${homing ? HOME_GAP : 3}+peakExponent(d) || ended){
       let pair=table[m>>1u];
       let near=select(pair.xy,pair.zw,(m&1u)==1u);
       if(gap<=100){
-        let moved=d+near*power(gap);
+        let moved=d+near*power(gap);${homeward('moved', 'e')}${homing ? 'if(n>=limit){break;}' : ''}
         if(ended || dot(moved,moved)<dot(d,d)){
           // 参照が尽きた時点で差分がまだ小さいと、始点からの距離に足した桁が残らない。
           if(gap>8+peakExponent(d))${rescue}
@@ -797,7 +801,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
           m=${home}u;${cycle('vec3f(d,f32(e))')}
         }
       }else if(ended)${rescue}
-    }`}
+    }${homing ? 'if(n>=limit){break;}' : ''}`}
   }
   ${deferred ? `if(escaped){
     trapEscape(z,parameter,n,limit);

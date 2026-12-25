@@ -65,21 +65,17 @@ assert.doesNotMatch(resetSource, /normalizeFractalTypeParams\(/,
   'Reset All must not replace the selected Fractal Type with the global default')
 console.log('PASS: all settings controls audited, reset preserves Fractal Type, legacy links, and bitmap exclusion')
 
-// 色の編集値は旧リンクと同じ並びを保ち、欠落・不正な上限を既定値へ戻す。
+// 色の編集値は旧リンクと同じ並びを保つ。周期の上限（4 番目）を保存したリンクも、上限を無視して読む。
 globalThis.document = { documentElement: { lang: 'en' } }
 const { paletteEdits, restoreEdits } = await import('../paletteEditor.mjs')
 delete globalThis.document
 const id = 'orbit_period_custom'
 const readPalette = (values) => restoreEdits(restore({ palette: { id, edits: { [id]: values } } }).palette)
-assert.deepEqual(readPalette([0.42, 0.6, true, 64]).periodStyle, { saturation: 0.42, lightness: 0.6, maxPeriod: 64 })
-assert.deepEqual(paletteEdits()[id], [0.42, 0.6, true, 64])
-assert.equal(readPalette([0.42, 0.6, true, 253]).periodStyle.maxPeriod, 253, 'Keep an explicitly saved old maximum')
-assert.deepEqual(paletteEdits()[id], [0.42, 0.6, true, 253])
-assert.equal(readPalette([0.42, 0.6, true, 512]).periodStyle.maxPeriod, 512)
-for (const invalid of [undefined, 0, 513, 64.5, '64', null]) {
-  const restored = readPalette([0.42, 0.6, true, invalid])
-  assert.equal(restored.periodStyle.maxPeriod, 64)
+for (const saved of [[], [64], [512], ['64'], [null]]) {
+  const restored = readPalette([0.42, 0.6, true, ...saved])
+  assert.deepEqual(restored.periodStyle, { saturation: 0.42, lightness: 0.6 })
   assert.equal(restored.showPeriodLabels, true)
+  assert.deepEqual(paletteEdits()[id], [0.42, 0.6, true])
 }
 assert.equal(restoreEdits({ id: 'orbit_period_labels_custom', edits: { orbit_period_labels_custom: [0.45, 0.6] } }).showPeriodLabels, true)
 restoreEdits()

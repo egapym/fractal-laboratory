@@ -1,28 +1,31 @@
 import { coordinateMask } from './sharedCalculations.mjs'
 import { fromNumber, toNumber } from './fxp.mjs'
-import { isConvergenceIteration } from './customFunctionParser.mjs'
-import { DEFAULT_ORBIT_PERIOD, MAX_ORBIT_PERIOD, orbitPeriodRgb } from './palette.js'
+import { isAutonomousIteration, isConvergenceIteration } from './customFunctionParser.mjs'
+import { homePeriod, homeReach, returnsHome } from './homePeriod.mjs'
+import { orbitPeriodRgb } from './palette.js'
 import { createFoldedOrbitPair, PAIR_TAIL_START } from './orbitPeriodSimd.mjs'
 
 export const TOLERANCE_SQUARED = 1e-16
 // 丸めの違いで候補を落とさないよう、候補抽出だけ比較幅を広げる。
 export const LONG_CANDIDATE_TOLERANCE_SQUARED = TOLERANCE_SQUARED * 1024
 export const REPEATS = 3
+// この周期までは、短い末尾だけを保持して判定する。それより長い周期は、残った画素だけ軌道全体から求める。
 export const SHORT_ORBIT_PERIOD = 64
 export const ORBIT_PERIOD_CPU_PIXEL = 254
 let cachedColorKey
 let cachedColors
 
-export function orbitPeriodLimit(style, maxIter = Infinity) {
-  const limit = style?.maxPeriod
-  const configured = Number.isInteger(limit) && limit >= 1 && limit <= MAX_ORBIT_PERIOD ? limit : DEFAULT_ORBIT_PERIOD
-  return Math.min(configured, Math.floor((maxIter + 1) / REPEATS))
-}
+// 一つの標本で保持する点の上限。反復が極端に多い場合も、Worker のメモリーを使い切らない。
+const HISTORY_LENGTH = REPEATS * 2 ** 19
+// 浮動小数点の軌道で周期点を区別できる倍率（座標のビット数）の上限。
+const ABSOLUTE_PERIOD_BITS = 48
 
-function detectPeriod(real, imag, length, first = 0) {
-  const maxPeriod = Math.min(MAX_ORBIT_PERIOD, Math.floor((length - first) / REPEATS))
+export const shortPeriodLimit = (maxIter) => Math.min(SHORT_ORBIT_PERIOD, Math.floor((maxIter + 1) / REPEATS))
+
+function detectPeriod(real, imag, length, first = 0, shortest = 1) {
+  const maxPeriod = Math.floor((length - first) / REPEATS)
   // 末尾の3周を比較し、すべての点が一致する最短の周期を採用する。
-  for (let period = 1; period <= maxPeriod; period++) {
+  for (let period = shortest; period <= maxPeriod; period++) {
     let j = length - 1
     const start = length - (REPEATS - 1) * period
     for (; j >= start; j--) {
@@ -35,9 +38,50 @@ function detectPeriod(real, imag, length, first = 0) {
   return 0
 }
 
+// 短い周期へゆっくり近づく軌道では、長い間隔の点が先に一致することがある。
+// 短い間隔の差も縮み続けていれば、その間隔を周期とする。
+function settledPeriod(real, imag, length, first, period) {
+  const gap = (n, lag) => Math.hypot(real[n] - real[n - lag], imag[n] - imag[n - lag])
+  const end = length - 1
+  let back = end - period
+  while (back - 2 * period >= first && end - back < (length - first) / 2 && gap(back - period, period) < 1e-4) back -= period
+  const before = gap(back, period)
+  if (before < 1e-12 || gap(end, period) > 0.5 * before) return period
+  for (let lag = 1; lag < period; lag++) {
+    const start = gap(back, lag)
+    // 周期が正しければ、短い間隔の差は before の数倍しか変わらない。
+    if (start >= 4 * before && gap(end, lag) < 0.5 * start) return lag
+  }
+  return period
+}
+
+function detectAnyPeriod(real, imag, length, first = 0) {
+  const period = detectPeriod(real, imag, length, first)
+  return period > SHORT_ORBIT_PERIOD ? settledPeriod(real, imag, length, first, period) : period
+}
+
+// 参照軌道の末尾から、画面の大半を占める周期を見積もる。画素ごとの判定には使わない。
+export function referencePeriod(orbit, longest) {
+  const points = orbit.slice(-REPEATS * longest)
+  return detectAnyPeriod(points.map(([x]) => x), points.map(([, y]) => y), points.length)
+}
+
+// 深い倍率では、周期点どうしの距離が比較の閾値より小さい。始点へ戻った点を相対的に比べる範囲を返す。
+// 始点が画素ごとに変わる Julia 集合と、z のほかに反復番号や履歴にも依存する式では、戻る位置に意味がない。
+export function homeRange(task) {
+  if (!(task.requiredPrecision > ABSOLUTE_PERIOD_BITS)) return 0
+  const custom = task.fractalType === 'custom' || task.fractalType === 'julia-custom'
+  if (coordinateMask(task.fractalType === 'julia' || task.fractalType === 'julia-custom', task) ||
+      (custom && task.iterationFunction && !isAutonomousIteration(task.iterationFunction))) return 0
+  return homeReach(task.requiredPrecision)
+}
+
 // 比較の閾値から十分離れている場合に限り、座標差を含んでも同じ周期になる。
-export function periodSharingRadius(orbit, style) {
-  const length = REPEATS * orbitPeriodLimit(style, orbit.length - 1)
+// 始点へ戻る軌道は、近くにあっても付随する円ごとに周期が違うので共有できない。
+export function periodSharingRadius(orbit, task) {
+  const range = homeRange(task)
+  if (range && returnsHome(orbit, 2 * range)) return 0
+  const length = REPEATS * Math.floor(Math.min(orbit.length, HISTORY_LENGTH) / REPEATS)
   if (length < REPEATS) return 0
   const first = orbit.length - length
   const tolerance = Math.sqrt(TOLERANCE_SQUARED)
@@ -46,7 +90,7 @@ export function periodSharingRadius(orbit, style) {
     largestCoordinate = Math.max(largestCoordinate, Math.abs(orbit[n][0]), Math.abs(orbit[n][1]))
   if (!Number.isFinite(largestCoordinate)) return 0
   const roundoff = 32 * Number.EPSILON * largestCoordinate
-  let rejectionMargin = Infinity
+  let rejectionMargin = Infinity, budget = 2 ** 25
   for (let period = 1; period <= Math.floor(length / REPEATS); period++) {
     // 不成立の余裕が既知の最小値を下回らない場合、この候補を最後まで比較しても証明は強くならない。
     const rejectedAt = (tolerance + rejectionMargin) ** 2
@@ -56,6 +100,8 @@ export function periodSharingRadius(orbit, style) {
       const dr = orbit[n][0] - orbit[n - period][0]
       const di = orbit[n][1] - orbit[n - period][1]
       largestDistance = Math.max(largestDistance, dr * dr + di * di)
+      // 共有できるかどうかを調べる時間が、画素ごとの判定を上回らないようにする。
+      if (!--budget) return 0
       if (largestDistance > TOLERANCE_SQUARED && largestDistance >= rejectedAt &&
           Math.sqrt(largestDistance) - tolerance >= rejectionMargin) break
     }
@@ -113,7 +159,7 @@ function createQuadraticSampler(task, first, real, imag, customAxis) {
 
 let foldedOrbitPair
 const getFoldedOrbitPair = () => {
-  if (foldedOrbitPair === undefined) foldedOrbitPair = createFoldedOrbitPair(REPEATS * MAX_ORBIT_PERIOD)
+  if (foldedOrbitPair === undefined) foldedOrbitPair = createFoldedOrbitPair(REPEATS * SHORT_ORBIT_PERIOD)
   return foldedOrbitPair
 }
 
@@ -143,7 +189,7 @@ function createBurningShipSampler(task, first, real, imag, imagFactor) {
   const bailout = (task.escapeRadius ?? 4) ** 2
   const last = real.length - 1
 
-  // SIMD の採否は反復の長さで決める。長周期対応で末尾の履歴が伸びても、従来のしきい値（447反復）を保つ。
+  // SIMD の採否は反復の長さで決める。
   const pairKernel = task.w * (task.supersampling || 1) >= 2 && task.maxIter >= 447 && task.maxIter < 0x7fffffff
     ? getFoldedOrbitPair() : null
 
@@ -394,10 +440,16 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
   const positions = size => Array.from({ length: size * samples }, (_, i) => (i + (samples > 1 ? 0.5 : 0)) / samples)
   const xs = deep ? positions(w) : sampleAxis(task.frameTopLeft[0], task.frameBottomRight[0], task.xOffset, w, task.frameWidth, samples, fixed)
   const ys = deep ? positions(h) : sampleAxis(task.frameTopLeft[1], task.frameBottomRight[1], task.yOffset, h, task.frameHeight, samples, fixed)
-  const length = Math.max(1, REPEATS * orbitPeriodLimit(task.periodStyle, maxIter))
+  const history = Math.min(maxIter + 1, HISTORY_LENGTH)
+  const length = deep || fixed ? history : Math.max(1, REPEATS * shortPeriodLimit(maxIter))
   const first = maxIter + 1 - length
   const real = new Float64Array(length)
   const imag = new Float64Array(length)
+  const range = homeRange(task)
+  const start = [task.z0Real ?? 0, (fixed ? -1 : 1) * (task.z0Imag ?? 0)]
+  const deepPeriod = (from = 0) => (range
+    ? homePeriod(real, imag, length, first ? from : Math.max(1, from), start, range) : null) ??
+    detectAnyPeriod(real, imag, length, from)
   const record = (n, zr, zi) => {
     if (n < first) return
     real[n - first] = zr
@@ -407,20 +459,8 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
     const result = deep.direct(x, y, null, record)
     if (result[4]) return 0
     if (result[0] !== 2) return -1
-    const availableFrom = Math.max(0, (deep.availableFrom ?? 0) - first)
-    if (!availableFrom) return null
-    // GPU の短い末尾で周期が確定すれば、長い軌道を読み戻したり再計算したりしない。
-    const period = detectPeriod(real, imag, length, availableFrom)
-    if (period || !deep.complete) return period
-    const end = length - 1
-    for (let p = Math.floor((length - availableFrom) / REPEATS) + 1; p <= Math.floor(length / REPEATS); p++) {
-      const dr = real[end] - real[end - p]
-      const di = imag[end] - imag[end - p]
-      if (dr * dr + di * di > LONG_CANDIDATE_TOLERANCE_SQUARED) continue
-      const complete = deep.complete(x, y, null, record)
-      return complete[4] ? 0 : complete[0] === 2 ? null : -1
-    }
-    return 0
+    // GPU から読み戻した軌道は、末尾だけのことがある。
+    return deepPeriod(Math.max(0, (deep.availableFrom ?? 0) - first))
   } : fixed
     ? createFixedSampler(task, scale, (n, zr, zi) => {
       if (n < first) return
@@ -428,15 +468,37 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
       imag[n - first] = toNumber(zi, scale)
     })
     : createFloatSampler(task, iterate, sentinel, first, real, imag)
+  // 短い末尾で決まらなかった標本だけを、軌道全体を記録しながら求め直す。
+  let longTrace
+  const longPeriod = (x, y) => {
+    if (history < REPEATS * (SHORT_ORBIT_PERIOD + 1)) return 0
+    if (!longTrace) {
+      const points = [new Float64Array(history), new Float64Array(history)]
+      const sample = createFloatSampler(task, iterate, sentinel, maxIter + 1 - history, ...points)
+      longTrace = (re, im) => sample(re, im) ?? detectAnyPeriod(...points, history)
+    }
+    return longTrace(x, y)
+  }
+  const periodOf = (x, y) => {
+    const known = trace(x, y)
+    if (known !== null) return known
+    if (fixed) return deepPeriod()
+    return detectPeriod(real, imag, length) || longPeriod(x, y)
+  }
   // 同じワーカーが処理するタイル間では回転済みのパレットを共用する。
   const colorKey = JSON.stringify([periodRotation, task.periodStyle])
   if (!cachedColors || cachedColorKey !== colorKey) {
-    cachedColors = Array.from({ length: MAX_ORBIT_PERIOD + 2 }, (_, i) => orbitPeriodRgb(i - 1, periodRotation, task.periodStyle))
+    cachedColors = new Map()
     cachedColorKey = colorKey
   }
   const colors = cachedColors
+  const colorOf = (period) => {
+    let color = colors.get(period)
+    if (!color) colors.set(period, (color = orbitPeriodRgb(period, periodRotation, task.periodStyle)))
+    return color
+  }
   const rgba = task.periodGpuRgba ?? new Uint8ClampedArray(w * h * 4)
-  const orbitPeriods = task.showPeriodLabels ? task.periodGpuLabels ?? new Uint16Array(w * h) : null
+  const orbitPeriods = task.showPeriodLabels ? task.periodGpuLabels ?? new Uint32Array(w * h) : null
   const sampleCount = samples * samples
   // GPU 補正中は行のコピーを GPU 側のタイル結合に任せ、未計算の行を読まない。
   const mirror = !deep && !fixed && !task.periodGpuRgba && canMirrorPeriodRows(task, iterate?.orbitVariant)
@@ -454,8 +516,8 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
       if (samples === 1 && trace.pair && x + 1 < w && (!task.periodGpuRgba || rgba[offset + 7] === ORBIT_PERIOD_CPU_PIXEL)) {
         const pair = trace.pair(xs[x], xs[x + 1], ys[y])
         for (let i = 0; i < 2; i++) {
-          const period = pair[i]
-          const color = colors[period + 1]
+          const period = pair[i] || longPeriod(xs[x + i], ys[y])
+          const color = colorOf(period)
           const j = offset + i * 4
           rgba[j] = color[0]
           rgba[j + 1] = color[1]
@@ -475,9 +537,9 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
           for (let sx = 0; sx < samples; sx += 2) {
             const pair = trace.pair(xs[x * samples + sx], xs[x * samples + sx + 1], ys[y * samples + sy])
             for (let i = 0; i < 2; i++) {
-              const period = pair[i]
+              const period = pair[i] || longPeriod(xs[x * samples + sx + i], ys[y * samples + sy])
               if (orbitPeriods && period !== pixelPeriod) pixelPeriod = pixelPeriod === undefined ? period : 0
-              const color = colors[period + 1]
+              const color = colorOf(period)
               red += color[0]
               green += color[1]
               blue += color[2]
@@ -486,9 +548,9 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
           continue
         }
         for (let sx = 0; sx < samples; sx++) {
-          const period = trace(xs[x * samples + sx], ys[y * samples + sy]) ?? detectPeriod(real, imag, length)
+          const period = periodOf(xs[x * samples + sx], ys[y * samples + sy])
           if (orbitPeriods && period !== pixelPeriod) pixelPeriod = pixelPeriod === undefined ? period : 0
-          const color = colors[period + 1]
+          const color = colorOf(period)
           red += color[0]
           green += color[1]
           blue += color[2]

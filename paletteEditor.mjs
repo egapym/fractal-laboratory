@@ -1,5 +1,5 @@
 import {
-  CUSTOM_ORBIT_TRAP_PALETTE, defaultWaves, editableCopy, getPalette, initPallet, MAX_ORBIT_PERIOD, PALETTES, PRESETS,
+  CUSTOM_ORBIT_TRAP_PALETTE, defaultWaves, editableCopy, getPalette, initPallet, PALETTES, PRESETS,
   parseCondition, readWaves, RGB_WAVES, WavePalette, WAVE_FIELDS,
 } from './palette.js'
 import { translate as t } from './site-i18n.mjs'
@@ -55,8 +55,6 @@ function fieldsFor(item) {
     adjustment('Saturation', item.periodStyle, 'saturation')
     adjustment('Lightness', item.periodStyle, 'lightness')
     fields.push({ name: 'Show labels', obj: item, key: 'showPeriodLabels', type: 'checkbox' })
-    // 旧リンクの彩度・明度・ラベルをそのまま読めるよう、末尾に追加する。
-    adjustment('Maximum period', item.periodStyle, 'maxPeriod', 1, MAX_ORBIT_PERIOD, 1)
     return fields
   }
   if (item.convergence) {
@@ -205,13 +203,10 @@ function showAdjustment(container, item, field, changed) {
   Object.assign(range, bounds, { id: label.htmlFor, type: 'range', className: 'form-range' })
   number.setAttribute('aria-labelledby', label.id)
   container.append(label, range)
-  const isPeriodLimit = field.key === 'maxPeriod'
   const error = document.createElement('div')
   error.id = id + '-error'
   error.className = 'invalid-feedback'
-  error.textContent = isPeriodLimit
-    ? t('Enter a whole number from {min} to {max}. The last valid value is still in use.', bounds)
-    : t('Invalid value. The previous setting is still active.')
+  error.textContent = t('Invalid value. The previous setting is still active.')
   container.append(number, error)
   const markInvalid = (invalid) => {
     number.classList.toggle('is-invalid', invalid)
@@ -220,19 +215,11 @@ function showAdjustment(container, item, field, changed) {
     else number.removeAttribute('aria-describedby')
   }
   number.addEventListener('input', () => {
-    // 上限を打ち替える途中の空欄は、入力欄から離れるまでエラーにしない。
-    if (isPeriodLimit && number.value === '' && !number.validity.badInput) {
-      markInvalid(false)
-      return
-    }
     const valid = number.validity.valid && writeField(item, field, number.valueAsNumber)
     markInvalid(!valid)
     if (!valid) return
     range.value = number.value
     changed()
-  })
-  if (isPeriodLimit) number.addEventListener('blur', () => {
-    if (number.validity.valueMissing) markInvalid(true)
   })
   range.addEventListener('input', () => {
     if (!writeField(item, field, range.valueAsNumber)) return

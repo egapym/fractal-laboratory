@@ -345,7 +345,7 @@ export const renderCases = {
   'burning-ship-period-permalink': burningShipPeriodPermalink,
   'burning-ship-period-195': {
     type: 'custom', route: 'period', optIn: true, maxIter: 2000,
-    periodStyle: { saturation: 0.78, lightness: 0.55, maxPeriod: 253 },
+    periodStyle: { saturation: 0.78, lightness: 0.55 },
     expression: '(|Re(z)| - i*|Im(z)|)^2 + c', viewportSize: [1012, 606],
     fixedCenter: ['-8208836872336496908831922', '-13168654975709061288615087'],
     fixedZoom: '63550350559196687417813193824851', fixedScale: 84,
@@ -1131,7 +1131,7 @@ async function outputFingerprint(output, settings) {
     let data = output[key]
     if (data == null) continue
     // 周期の番号は、配列の型ではなく値を比べる。1 バイトに収まる結果は、以前の記録と同じ形にそろえる。
-    if (key === 'orbitPeriods' && data.every((period) => period < 256)) data = Uint8Array.from(data)
+    if (key === 'orbitPeriods') data = (data.every((period) => period < 256) ? Uint8Array : Uint32Array).from(data)
     if (!ArrayBuffer.isView(data) || data.length !== (key === 'rgba' ? size * 4 : size)) return null
     channels.push([key, data.constructor.name, data.length, await digest(data)])
   }

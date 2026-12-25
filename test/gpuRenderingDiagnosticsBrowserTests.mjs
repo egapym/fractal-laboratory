@@ -208,9 +208,11 @@ async function checkSharedOrbitRadius(device) {
   for (const name of [
     'deep-orbit-radius-period-85', 'deep-orbit-radius-period-86',
     'deep-orbit-radius-ring-85', 'deep-orbit-radius-ring-86',
-    'deep-orbit-radius-period-ss2', 'deep-orbit-radius-ring-ss2',
+    'deep-orbit-radius-period-ss2', 'deep-orbit-radius-ring-ss2', 'deep-orbit-radius-period-85 settling',
   ]) {
-    const spec = renderCases[name]
+    const [key, settling] = name.split(' ')
+    // 始点から離れた一点へ収束する式。周期を画面全体で共有できる。
+    const spec = { ...renderCases[key], ...(settling && { expression: '0.5*z+0.25+c' }) }
     const [w, h] = spec.viewportSize
     const period = spec.route === 'period'
     const task = { ...common, ...fixedZoomFrame(spec, w, h, FxP), w, h, frameWidth: w, frameHeight: h,
@@ -230,7 +232,9 @@ async function checkSharedOrbitRadius(device) {
       GPUCommandEncoder.prototype.copyBufferToBuffer = copy
     }
     const keys = period ? ['rgba', 'orbitPeriods'] : ['values', 'signs', 'smooth', 'otData']
-    if (bytes !== 8 * w * h * Math.max(1, task.supersampling) ** 2 || !actual?.[keys[0]])
+    const compact = 8 * w * h * Math.max(1, task.supersampling) ** 2
+    // 始点の近くに留まる軌道の周期は、画素ごとに求める。
+    if ((period && !settling ? bytes <= compact : bytes !== compact) || !actual?.[keys[0]])
       throw new Error(name + ': unexpected full-orbit transfer or missing GPU result')
     const points = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1], [w >> 1, h >> 1], [w - 2, h >> 1], [w >> 1, h - 2]]
     for (const [x, y] of points) {
@@ -256,7 +260,7 @@ async function checkPeriod(device, iterationFunction, julia = false, options = {
   }
   // 専用の高速化を選ぶ属性を渡さず、CPU の参照画像を作る。帯ごとにブラウザーへ制御を戻す。
   const iterate = compileIterationFunction(iterationFunction).bind(null)
-  const cpu = { rgba: new Uint8ClampedArray(w * h * 4), orbitPeriods: new Uint16Array(w * h) }
+  const cpu = { rgba: new Uint8ClampedArray(w * h * 4), orbitPeriods: new Uint32Array(w * h) }
   for (let y = 0; y < h; y += 8) {
     const tile = renderOrbitPeriod({ ...task, yOffset: y, h: Math.min(8, h - y) }, { shouldStop: stopped }, iterate, 1e20)
     cpu.rgba.set(tile.rgba, y * w * 4)

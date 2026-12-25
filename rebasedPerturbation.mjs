@@ -35,6 +35,8 @@ const MAX_REFERENCE_VALUES = 2 ** 19
 export const FIRST_LEVEL = 2
 // 0 の指数。f32 と i32 のどちらでも整数で表せる。
 export const NEVER = -(2 ** 22)
+// 始点からの距離が、参照との差のこの倍率（log2）より短い点で、始点へ戻ったかどうかを調べる。
+export const HOME_GAP = 20
 // 高精度の記録が必要だが省いた反復の印。
 export const UNRECORDED = 2 ** 100
 
@@ -768,20 +770,21 @@ function makeLead(deep, { x, y, orbit, c }, allowed, last, exponent, escape) {
 // 同じ画角の再描画では、軌道と一緒に残した表をそのまま使う。
 const prepared = new WeakMap()
 // tail は周期表示が末尾で比べる点の数。その手前までの反復は、通常の配色と同じようにまとめて飛ばせる。
-export function prepareRebase(deep, reference, trap = null, tail = 0) {
+// returns は、始点の近くとみなす範囲（log2）。軌道が始点へ戻る点を一つずつ調べる場合に渡す。
+export function prepareRebase(deep, reference, trap = null, tail = 0, returns = NEVER) {
   const { task, span, size, mask, bailout } = deep
   const key = JSON.stringify([task.iterationFunction, task.maxIter, ...span.map(String), size, mask, bailout, reference.c, trap,
-    task.supersampling || 0, tail])
+    task.supersampling || 0, tail, returns])
   const last = prepared.get(reference.orbit)
   if (last?.key === key && !deep.stopped()) return last.data
-  const data = buildRebase(deep, reference, trap, tail)
+  const data = buildRebase(deep, reference, trap, tail, returns)
   if (data && !trap?.bitmapData) prepared.set(reference.orbit, { key, data })
   return data
 }
 
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
-function buildRebase(deep, reference, trap, tail) {
+function buildRebase(deep, reference, trap, tail, returns) {
   const { orbit, c } = reference
   const { fixed, fixedC } = orbit
   if (orbit.length < 2 || !(fixed?.length >= orbit.length)) return null
@@ -870,7 +873,7 @@ function buildRebase(deep, reference, trap, tail) {
     }
     if (n === home) startSlope = clampLog(step.large)
     if (n < orbit.length - 1) lead?.push(step.lost ? 0 : Math.min(quiet, step.limit))
-    const growth = grow(step.a, step.b)
+    const growth = grow(step.a, step.b), arrived = spread
     spread = growth.peak - exponent
     if (noise && spread < 0) worst = Math.max(worst, noise(step.a, step.b, step.slope, Math.hypot(...step.b)))
     if (n >= last) {
@@ -890,7 +893,9 @@ function buildRebase(deep, reference, trap, tail) {
       const k = steps.e.length / 3
       // 次の点が脱出円に触れない幅も必要。
       const next = point(n + 1), distance = escape - Math.hypot(...next)
-      const room = (trap && !series ? Math.min(distance, TRAP_TOLERANCE, trapMargin(trap, ...next)) : distance) - singularValues(step.b)[1] * dc
+      // 始点へ戻る点を飛び越えると、その点での比較が抜ける。画面内の差より始点からずっと遠い点は、比較に使われない。
+      const passes = returns === NEVER || top >= returns + 2 || arrived < top - HOME_GAP
+      const room = !passes ? -1 : (trap && !series ? Math.min(distance, TRAP_TOLERANCE, trapMargin(trap, ...next)) : distance) - singularValues(step.b)[1] * dc
       steps.m.push(...step.a, ...step.b)
       steps.e.push(
         normalize(steps.m, k * 8, 0),
