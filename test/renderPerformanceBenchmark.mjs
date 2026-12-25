@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { cpus, release, tmpdir, totalmem, version } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -268,6 +268,10 @@ async function saveReport(report) {
   return { json, saved: relative(repo, saved) }
 }
 
+// CPU との照合には、計測する版と同じ内容を別の URL のモジュールとして読み込む。
+// 同じモジュールを使うと、照合の計算で JIT の状態が変わり、計測中の片方の版だけが遅くなる。
+const linkCheckModules = (directory, label) => symlink(label, join(directory, 'check'))
+
 /** 複数のコミット、または共有リンクを実アプリで比べる。版はページから r0、r1…として読み込む。 */
 async function compareRevisions(directory, revisions, options, signal) {
   revisions.forEach((revision, i) => { revision.label = 'r' + i })
@@ -299,6 +303,7 @@ async function compareRevisions(directory, revisions, options, signal) {
   }
   const closures = {}
   for (const { label } of revisions) closures[label] = closureHashes(await readSources(join(directory, label)))
+  await linkCheckModules(directory, labels.at(-1))
   const server = await serveDirectory(directory)
   try {
     const config = { backend: options.backends[0], workload: options.workload, maxIter: options.maxIter }
@@ -361,6 +366,7 @@ async function main() {
     }
     // 同じコード同士の計測は、環境の揺れや絶対時間を調べるために名前か型で指定された場合だけ行う。
     const affected = changed.length ? [...affectedModules(graphs, changed)] : null
+    await linkCheckModules(directory, 'after')
     server = await serveDirectory(directory)
     const results = []
     for (const backend of options.backends) {

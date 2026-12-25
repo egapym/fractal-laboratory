@@ -54,7 +54,8 @@ export function describeCheck({ error, checked, unstable, matches }) {
   if (error) return 'CPU check failed: ' + error.split('\n')[0]
   const skipped = unstable ? unstable + ' pixels change with a 1/1000 pixel shift' : ''
   if (!checked) return 'CPU check impossible: all ' + skipped
-  return (matches.after < matches.before ? 'AFTER IS LESS ACCURATE: ' : '') + 'CPU agrees with ' + Object.entries(matches).map(([name, count]) => name + ' ' + count + '/' + checked).join(', ') +
+  // 大半の画素で答えが定まらない画角では、残った数画素の優劣から正しさを判断しない。
+  return (matches.after < matches.before && checked >= unstable ? 'AFTER IS LESS ACCURATE: ' : '') + 'CPU agrees with ' + Object.entries(matches).map(([name, count]) => name + ' ' + count + '/' + checked).join(', ') +
     (skipped && ' (' + skipped + ', not counted)')
 }
 

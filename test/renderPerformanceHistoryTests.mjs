@@ -54,6 +54,7 @@ test('CPU 照合は、わずかなずれで答えが変わる画素を一致数�
   assert.equal(describeCheck({ checked: 5, unstable: 0, matches }), 'CPU agrees with before 3/5, after 5/5')
   assert.match(describeCheck({ checked: 5, unstable: 2, matches }), /after 5\/5 \(2 pixels change .* not counted\)$/)
   assert.match(describeCheck({ checked: 7, unstable: 0, matches: { before: 7, after: 0 } }), /^AFTER IS LESS ACCURATE: CPU agrees with before 7\/7, after 0\/7$/)
+  assert.match(describeCheck({ checked: 7, unstable: 57, matches: { before: 7, after: 0 } }), /^CPU agrees with before 7\/7, after 0\/7 \(57 pixels/)
   assert.match(describeCheck({ checked: 0, unstable: 7, matches: { before: 0, after: 0 } }), /impossible: all 7 pixels/)
 })
 

@@ -16,12 +16,14 @@ const SPREAD = 0.1
 // 一周で縮む割合の上限と、次の周の差を予測したときの誤差の上限。
 const CONTRACTION = 0.9
 const MISMATCH = 0.2
-// 候補の約数を調べる上限。32 以下の約数の数は、10 万までの周期では 21 個以下になる。
+// 候補の約数を調べる上限。32 以下の約数の数は、候補自身（1）を含めて、10 万までの周期では 22 個以下になる。
 const DIVISORS = 32
 const MAX_PARTS = 22
 // 約数の間隔の差は、候補の差のこの倍数より小さく、この割合以上の速さ（対数の比）で縮むことを求める。
 const PART_REACH = 100
 const PART_RATE = 0.5
+// 候補の間隔の差は、数周分をまとめた差の |m-1|/|m^k-1| 倍になる。一周で縮む割合の上限から、2/(1-0.9) 倍を越えない。
+const LAG_REACH = 20
 // 倍精度と組の精度の丸めより大きく、10^14 倍までの画角で周期点を区別できる距離。
 const FLOOR = 2 ** -42
 // 単精度の計算では、丸めがこの距離を越えたら判定を桁の多い計算に任せる。従来の許容差 1e-8 より一桁小さい。
@@ -72,7 +74,9 @@ export function convergingPeriod(real, imag, length) {
       if (after <= FLOOR || size[0] <= 16 * FLOOR ||
           (after < before && Math.log(Math.max(after, FLOOR) / Math.max(before, FLOOR)) < PART_RATE * fall)) return part
     }
-    return lag
+    // 数周分をまとめた span は、別の短い周期の倍数でも一致する。候補の間隔そのものでも戻ることを確かめる。
+    // 収束しきった軌道は丸めの分だけ揺れ続けるので、BLUR までの差は許す。
+    return distance(end + lag, end) <= Math.max(LAG_REACH * last, BLUR) ? lag : 0
   }
   let mark = 0, next = firstMark(limit), closest = Infinity, lag = 0, busy = 0
   for (let n = 1; n <= limit; n++) {
@@ -151,7 +155,8 @@ fn begin(here:vec4f,n:u32,room:u32,error:f32){
   laps[0]=here;
   noise=error;
   partCount=0u;
-  for(var j=min(${DIVISORS}u,lag);j>1u;j--){
+  // span が候補の間隔より長いときは、候補の間隔そのものも調べる。
+  for(var j=min(${DIVISORS}u,lag);j>select(1u,0u,span>lag);j--){
     if(lag%j==0u && partCount<${MAX_PARTS}u){parts[partCount]=lag/j;partCount++;}
   }
   turn=0u;
@@ -207,6 +212,7 @@ fn judge()->u32{
   for(var i=0u;i<partCount;i++){
     let before=opening[i];
     let after=closing[i];
+    if(parts[i]==checked){return select(0u,checked+1u,after<=max(${LAG_REACH}.0*max(last,noise),${BLUR}));}
     if(after>${PART_REACH}.0*max(last,noise)){continue;}
     if(after<=noise || first<=16.0*noise ||
        (after<before && log(max(after,noise)/max(before,noise))<${PART_RATE}*fall)){return parts[i]+1u;}

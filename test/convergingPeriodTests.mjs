@@ -37,6 +37,19 @@ test('a cycle keeps its smallest period next to a period doubling', () => {
     assert.equal(orbit(square, [c, 0], 3001), period, `c = ${c}`)
 })
 
+test('a candidate left by an early transient is not confirmed by a multiple of the real period', () => {
+  // 印の直後に 41 反復前とほぼ同じ点を通ってから、周期 3 に落ち着く軌道。確認する間隔 123 は 3 の倍数でもある。
+  const length = 5001, real = new Float64Array(length), imag = new Float64Array(length)
+  for (let n = 0; n < length; n++) {
+    const settled = n >= 700
+    real[n] = settled ? Math.cos(2 * Math.PI * (n % 3) / 3) : 3 * Math.sin(n * n)
+    imag[n] = settled ? Math.sin(2 * Math.PI * (n % 3) / 3) : 3 * Math.cos(n * n * 1.7)
+  }
+  real[512 + 41] = real[512] + 5e-3
+  imag[512 + 41] = imag[512]
+  assert.equal(convergingPeriod(real, imag, length), 3)
+})
+
 test('orbits without an attracting cycle have no period', () => {
   // 回転だけの軌道、カオス的な軌道、縮み方が遅すぎる軌道。
   const angle = 2 * Math.PI * (Math.sqrt(5) - 1) / 2

@@ -487,7 +487,8 @@ did not change. Pixels whose CPU result changes when the view moves by 1/1000 pi
 have no meaningful value to compare; they are counted separately. For Orbit Period,
 a pixel that the CPU cannot settle within the iteration limit is calculated again
 with ten times as many iterations. `AFTER IS LESS ACCURATE` marks changes where
-the new revision matches fewer pixels than the old one. A mismatch is a
+the new revision matches fewer pixels than the old one; it is omitted when most of
+the checked pixels have no meaningful value. A mismatch is a
 lead, not proof of a GPU error: the CPU uses double precision at shallow zoom.
 A case that only one revision can render, including one with a WGSL error, is
 reported without stopping the others. `Not measured by these cases` lists changed

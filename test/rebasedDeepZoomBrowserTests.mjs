@@ -352,6 +352,19 @@ try {
     assert(actual.repaired === 0 && known > 1000 && lost <= 0.01 * known, `settling period: ${actual.repaired} samples on CPU, ${lost}/${known} lost, ${added} added`)
     return { name: 'settling period', known, lost, added }
   })
+  // 落ち着く前に拾った 41 や 37 の間隔を、周期 3 の倍数での一致だけで確定しない。
+  await check('early candidate', async () => {
+    const [w, h] = [94, 110]
+    const task = { ...frame(find('tangent-15'), { maxIter: 5000, periodRotation: 0, showPeriodLabels: true }), w, h, frameWidth: w, frameHeight: h,
+      ...fixedZoomFrame(renderCases['uneven-tangent-period'], w, h, FxP) }
+    const row = { name: 'early candidate' }
+    const direct = renderOrbitPeriod(task, { shouldStop: stopped }, compileIterationFunction(task.iterationFunction), 1e20)
+    for (const [name, { orbitPeriods } = {}] of [['GPU', await renderRebasedPeriod(device, task, stopped)], ['CPU', direct]]) {
+      row[name] = orbitPeriods?.filter((value) => value === 3).length
+      assert(row[name] > 500 && !orbitPeriods.includes(41) && !orbitPeriods.includes(37), `early candidate: ${name} ${row[name]} pixels of period 3`)
+    }
+    return row
+  })
   // 参照を替えても進まない画角で、再投入を続けない。
   await check('retries', async () => {
     const task = frame(find('cubic-6'), { z0: [4, 0], z0Real: 4 })

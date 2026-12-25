@@ -1302,12 +1302,12 @@ function nudged(task, direction) {
  * differing に版の間で変わった値の名前を渡すと、変わっていない値ではなくその値で比べる。
  * outputs は { 名前: 描画結果 }。比べられる値を CPU が返さない経路（画像を使う Orbit Trap の色など）では null。
  */
-async function checkWithCpu(variant, spec, settings, task, outputs, pixels, differing = null) {
+async function checkWithCpu(spec, settings, task, outputs, pixels, differing = null) {
   if (!task || spec.route === 'buddha' || (spec.route === 'trap' && (!spec.deep || spec.bitmap)) || !pixels.length) return null
   const custom = settings.fractalType.includes('custom') || spec.deep
   const cpu = custom
-    ? new (await import('/' + variant + '/mandelbrotCustom.mjs')).MandelbrotCustom({ shouldStop: () => false })
-    : new (await import('/' + variant + '/mandelbrotFloat.mjs')).MandelbrotFloat({ shouldStop: () => false })
+    ? new (await import('/check/mandelbrotCustom.mjs')).MandelbrotCustom({ shouldStop: () => false })
+    : new (await import('/check/mandelbrotFloat.mjs')).MandelbrotFloat({ shouldStop: () => false })
   const tile = {
     ...task, w: 1, h: 1, directOnly: true, skipTopLeft: false, requiredPrecision: task.requiredPrecision ?? 20,
     // 倍精度の CPU 経路は、z0 ではなく成分ごとの初期値を読む。
@@ -1484,13 +1484,13 @@ async function compareCase(name, config, timer, plan) {
           difference = outputDifference(outputs.before, outputs.after, settings)
           // 中心をずらした往復では、残した画角と一致しないので照合しない。
           if (difference && (trial === 0 || !(spec.movingCenter || spec.coldPrecision))) {
-            check = await safeCheck('after', spec, settings, context.task,
+            check = await safeCheck(spec, settings, context.task,
               { before: outputs.before, after: outputs.after }, changedPixels(difference), difference.channels)
           }
         }
         if (plan.checkAll && trial === 0 && !audit && outputs.after) {
           const pixels = Array.from({ length: settings.width * settings.height }, (_, i) => i)
-          audit = await safeCheck('after', spec, settings, context.task, { after: outputs.after }, pixels)
+          audit = await safeCheck(spec, settings, context.task, { after: outputs.after }, pixels)
         }
       }
     }
@@ -1622,7 +1622,7 @@ async function sweepCase(name, config, timer, plan) {
               const difference = outputDifference(previous.output, output, settings)
               revision.difference = publicDifference(difference)
               if (difference) {
-                revision.check = await safeCheck(plan.revisions.at(-1), spec, settings, context.task,
+                revision.check = await safeCheck(spec, settings, context.task,
                   { before: previous.output, after: output }, changedPixels(difference), difference.channels)
               }
             }
