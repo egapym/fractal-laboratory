@@ -2,8 +2,8 @@
 // 引き込まれた軌道は、残りの反復で縮む量を一周分の微分から求めるため、最大反復まで進めずに判定できる。
 import { TOLERANCE_SQUARED, REPEATS, SHORT_ORBIT_PERIOD } from './orbitPeriod.mjs'
 
-// 判定できない標本を表す値。色の表では使わない。
-export const UNKNOWN_PERIOD = 255
+// 判定できない標本を表す値。色の表の添字（周期の上限 + 1 まで）と重ならない。
+export const UNKNOWN_PERIOD = 0xffff
 
 const TOLERANCE = Math.sqrt(TOLERANCE_SQUARED)
 // f32 の軌道でも十分な桁が残る距離で、周期の候補を見つける。
@@ -12,6 +12,9 @@ const NEAR = 2 ** -13
 const POINT_NOISE = 2 ** -20
 // 長周期の末尾で差分の丸めが累積するため、判定閾値の前後 5% を再計算に回す。
 const LONG_PERIOD_MARGIN = TOLERANCE * 0.05
+// さらに長い周期では、一周の間に積み重なる f32 の丸めが許容差を越え、収束した軌道も一致しなくなる。
+// 誤差の見積もりを周期に比例させ、倍精度で確かめ直す。短い周期にも広げると再計算が増え、GPU で描けない画角が出る。
+const ROUNDING_PERIOD = 253
 
 // 返り値は 0 が脱出、1 が周期なし、p+1 が周期 p。色の表の添字と一致する。
 // settles を外すと、縮小写像としての外挿をせず、最大反復まで進めて末尾の点だけで決める。
@@ -217,6 +220,7 @@ fn tailPeriod(lap:u32)->u32{
       let b=tail[j-p];
       let distance=length((a.xy-b.xy)+(a.zw-b.zw));
       var noise=tailNoise+0x1p-21*(length(a.zw)+length(b.zw))+0x1p-44;
+      if(p>${ROUNDING_PERIOD}u){noise*=f32(p)/${SHORT_ORBIT_PERIOD}.0;}
       if(p>${SHORT_ORBIT_PERIOD}u){noise+=${LONG_PERIOD_MARGIN};}
       if(!(distance<=${TOLERANCE}+noise)){
         matched=false;

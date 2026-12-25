@@ -1014,8 +1014,8 @@ class ConvergencePalette extends NormalPalette {
   }
 }
 
-// 周期値は WebGPU 結果の1バイトに収める。254 は CPU 補正マーカー、255 は不透明の値。
-export const MAX_ORBIT_PERIOD = 253
+// GPU は末尾 3 周分の点を標本ごとに持つ。一つの配列は 32,768 バイトまでなので、16 バイトの点では 682 が限度になる。
+export const MAX_ORBIT_PERIOD = 512
 export const DEFAULT_ORBIT_PERIOD = 64
 
 export function orbitPeriodRgb(period, rotate, style) {

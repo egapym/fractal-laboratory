@@ -118,12 +118,12 @@ test('Orbit Period distinguishes the shortest period, unresolved orbits and esca
 
 test('Orbit Period recognizes long and non-power-of-two cycles only when three repeats fit', () => {
   // 一定数の異なる値を順に通るため、最短周期は試験式で指定した値と一致する。
-  for (const period of [63, 64, 65, 97, 128, 192, 253, 254]) {
-    const formula = `mod(n+1,${period})/256`
+  for (const period of [63, 64, 65, 97, 128, 192, 253, 254, 511, 512, 513]) {
+    const formula = `mod(n+1,${period})/1024`
     const evaluate = compileIterationFunction(formula)
     for (const [maxIter, maxPeriod, expected] of [
-      [3 * period - 2, 253, 0], [3 * period - 1, undefined, period > 64 ? 0 : period],
-      [3 * period - 1, period - 1, 0], [3 * period - 1, Math.min(period, 253), period > 253 ? 0 : period],
+      [3 * period - 2, 512, 0], [3 * period - 1, undefined, period > 64 ? 0 : period],
+      [3 * period - 1, period - 1, 0], [3 * period - 1, Math.min(period, 512), period > 512 ? 0 : period],
     ]) {
       const task = {
         ...periodTask(0), fractalType: 'custom', iterationFunction: formula, maxIter, showPeriodLabels: true,
@@ -156,7 +156,7 @@ test('a Mandelbrot period beyond the label limit remains unresolved rather than 
 
 test('the shared orbit proof preserves the shortest period and aperiodic classification', () => {
   function period(orbit) {
-    const task = { ...periodTask(0), maxIter: orbit.length - 1, showPeriodLabels: true, periodStyle: { maxPeriod: 253 } }
+    const task = { ...periodTask(0), maxIter: orbit.length - 1, showPeriodLabels: true, periodStyle: { maxPeriod: 512 } }
     return renderOrbitPeriod(task, context, null, Infinity, {
       direct(x, y, unused, record) {
         orbit.forEach(([zr, zi], n) => record(n, zr, zi))
@@ -169,8 +169,9 @@ test('the shared orbit proof preserves the shortest period and aperiodic classif
     [Array.from({ length: 310 }, (_, n) => [0.5 * (n % 2), 0.25]), 2],
     [Array.from({ length: 310 }, (_, n) => [n * 1e-5, (n % 3) * 0.25]), 0],
     [Array.from({ length: 780 }, (_, n) => [(n % 253) / 256, 0]), 253],
+    [Array.from({ length: 1560 }, (_, n) => [(n % 512) / 512, 0]), 512],
   ]) {
-    const radius = periodSharingRadius(points, { maxPeriod: 253 })
+    const radius = periodSharingRadius(points, { maxPeriod: 512 })
     assert.ok(radius > 0)
     assert.equal(period(points), expected)
     const perturbed = points.map(([x, y], n) => [x + radius * (n % 2 ? 1 : -1), y + radius * (n % 3 ? -1 : 1)])
@@ -230,10 +231,10 @@ test('Orbit Period supersampling averages colors across a period boundary', asyn
   const inside = orbitPeriodRgb(2, 0)
   const outside = orbitPeriodRgb(-1, 0)
   assert.deepEqual(rgba, Uint8ClampedArray.of(...inside.map((value, i) => (value + outside[i]) / 2), 255))
-  assert.deepEqual(orbitPeriods, Uint8Array.of(0))
+  assert.deepEqual(orbitPeriods, Uint16Array.of(0))
   assert.deepEqual(
     (await renderer.process({ ...periodTask(-1), showPeriodLabels: true, supersampling: 2 })).orbitPeriods,
-    Uint8Array.of(2),
+    Uint16Array.of(2),
   )
   assert.equal((await renderer.process(task)).orbitPeriods, null)
 })

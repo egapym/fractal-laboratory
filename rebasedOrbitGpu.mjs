@@ -19,6 +19,11 @@ const MAX_REFERENCES = 32
 // 組の精度で求め直す画素の上限。演算数の見積もりで、通常の投入の約 1/8 に抑える。
 const EXACT_OPERATIONS = 4e11
 
+// 周期の配色は、色 24 bit と番号 8 bit を 32 bit に詰める。番号の欄には、確定できない画素と長い周期の印も入れる。
+// 長い周期では色の欄に周期を入れ、読み戻した後に色の表から色を求める。
+const UNKNOWN_PIXEL = 255
+const LONG_PERIOD_PIXEL = 253
+
 const trapPixel = (image, { bits, levels }) => `${escapeLog}
 ${image ? `
 // 画像の色は標本ごとに背景へ重ねてから平均する。
@@ -76,14 +81,16 @@ fn pixel(thread:u32,index:u32,count:u32){
     let hit=trace(index,sub);
     // 0 は脱出、1 は周期なし、それ以降は周期に 1 を足した値。
     let code=select(select(u32(hit.y),0u,hit.x>2.0),${UNKNOWN_PERIOD}u,hit.x<0.0);
-    if(code==${UNKNOWN_PERIOD}u){results[thread]=${UNKNOWN_PERIOD << 24 >>> 0}u;return;}
+    if(code==${UNKNOWN_PERIOD}u){results[thread]=${UNKNOWN_PIXEL << 24 >>> 0}u;return;}
     let color=colors[code];
     sum+=vec3u(color&255u,(color>>8u)&255u,(color>>16u)&255u);
     if(sub==0u){label=code;}
     if(code!=label){label=0u;}
   }
+  let period=max(label,1u)-1u;
+  if(period>=${LONG_PERIOD_PIXEL}u){results[thread]=${LONG_PERIOD_PIXEL << 24 >>> 0}u|period;return;}
   let mean=roundedMean(sum,count);
-  results[thread]=mean.r|(mean.g<<8u)|(mean.b<<16u)|((max(label,1u)-1u)<<24u);
+  results[thread]=mean.r|(mean.g<<8u)|(mean.b<<16u)|(period<<24u);
 }`
 
 const entryPoint = `
@@ -219,7 +226,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const smooth = trap && task.smooth ? new Uint8ClampedArray(w * h) : null
     const otData = trap && new Float32Array(w * h)
     const rgba = period ? new Uint8ClampedArray(w * h * 4) : null, packed = period && new Uint32Array(rgba.buffer)
-    const orbitPeriods = period && task.showPeriodLabels ? new Uint8Array(w * h) : null
+    const orbitPeriods = period && task.showPeriodLabels ? new Uint16Array(w * h) : null
     const renderer = new MandelbrotCustom({ shouldStop: stopped })
     renderer.escapeRadius = task.escapeRadius ?? 4
     renderer.iterate = (x, y) => deep.direct(x, y)
@@ -245,7 +252,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
         missing = 0
         for (let i = 0; i < size; i++) {
           const pixel = request ? request[i] : i, value = result[i * words], dest = y * w + pixel
-          if (trap ? !value : value >>> 24 === UNKNOWN_PERIOD) {
+          if (trap ? !value : value >>> 24 === UNKNOWN_PIXEL) {
             indices ??= new Uint32Array(size)
             indices[missing++] = pixel
           } else if (trap) {
@@ -254,8 +261,9 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
             if (smooth) smooth[dest] = (value >>> (bits + 2)) * (255 / levels)
             otData[dest] = numbers[2 * i + 1]
           } else {
-            packed[dest] = (value | 0xff000000) >>> 0
-            if (orbitPeriods) orbitPeriods[dest] = value >>> 24
+            const long = value >>> 24 === LONG_PERIOD_PIXEL, found = long ? value & 0xffffff : value >>> 24
+            packed[dest] = ((long ? source[found + 1] : value) | 0xff000000) >>> 0
+            if (orbitPeriods) orbitPeriods[dest] = found
           }
         }
         read.unmap()

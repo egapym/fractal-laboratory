@@ -20,6 +20,9 @@ const WORKGROUP_X = 8
 const WORKGROUP_Y = 8
 // 短周期のシェーダーは従来の履歴量を維持する。長周期は必要な画素だけ CPU で照合する。
 const TAIL_LENGTH = REPEATS * SHORT_ORBIT_PERIOD
+// 末尾の履歴より長い周期を絞るために、手前で一点ずつ保存する位置（最後の点からの反復数）。
+// 位置 d の点は、周期 d - TAIL_LENGTH + 1 〜 d の候補を末尾の点と比べられる。
+const ANCHORS = Array.from({ length: Math.ceil((MAX_ORBIT_PERIOD + 1) / TAIL_LENGTH) - 1 }, (_, i) => MAX_ORBIT_PERIOD - i * TAIL_LENGTH)
 export const ORBIT_PERIOD_GPU_FRACTION_BITS = 48
 export const ORBIT_PERIOD_GPU_MAX_ESCAPE_RADIUS = 64
 const pipelines = new WeakMap()
@@ -64,8 +67,10 @@ struct Params {
 
 `
 
-function fixedIteration(variant, mask, hardware) {
+function fixedIteration(variant, mask, hardware, long) {
   const verifyBoundary = variant !== 'mandelbrot'
+  // 長い周期を調べない設定では、手前の点を保存する分岐も省く。
+  const anchors = !verifyBoundary && long ? ANCHORS : []
   // SwiftShader では折り返し式の誤差追跡より、従来の CPU 補正が速い。
   const certifyLateEscape = verifyBoundary && (hardware || variant === 'tricorn')
   const foldImag = variant === 'fold_imag_conjugate'
@@ -101,8 +106,8 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
   let length = min(${TAIL_LENGTH}u, max(1u, params.maxPeriod * ${REPEATS}u));
   let first = params.maxIter + 1u - length;
   var tail: array<vec4u, ${TAIL_LENGTH}>;
-  ${verifyBoundary ? '' : `var anchor: vec4u;
-  let anchorAt = params.maxIter - min(params.maxIter, ${MAX_ORBIT_PERIOD}u);`}
+  ${anchors.map((back, i) => `var anchor${i}: vec4u;
+  let anchorAt${i} = params.maxIter - min(params.maxIter, ${back}u);`).join('\n  ')}
   ${certifyLateEscape ? 'var uncertainty = 8e-12; let radius = positiveFloat(params.radius);' : ''}
   for (var n = 0u; n <= params.maxIter; n++) {
     if (greater(magnitude(zr), params.radius) || greater(magnitude(zi), params.radius)) {
@@ -115,7 +120,10 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
       ${escaped}
     }
     if (n >= first) { tail[n - first] = vec4u(zr, zi); }
-    ${verifyBoundary ? '' : 'else if (n == anchorAt) { anchor = vec4u(zr, zi); }'}
+    ${!anchors.length ? '' : `else if (n >= anchorAt0) {
+      // 大半の反復では、最も手前の位置との比較だけで済ませる。
+      ${anchors.map((_, i) => `if (n == anchorAt${i}) { anchor${i} = vec4u(zr, zi); }`).join('\n      ')}
+    }`}
     if (n == params.maxIter) { break; }
     ${certifyLateEscape ? `
     // 折り返し・共役は距離を拡大しない。二乗の誤差を桁丸めと一緒に伝播する。
@@ -147,7 +155,7 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
     }
     if (matched) { return period + 1u; }
   }
-  ${verifyBoundary ? `return ${NEEDS_CPU}u;` : `
+  ${verifyBoundary ? `return ${NEEDS_CPU}u;` : !long ? 'return 1u;' : `
   let maxLong = params.maxPeriod;
   if (maxLong > ${SHORT_ORBIT_PERIOD}u) {
     let end = tail[length - 1u];
@@ -165,13 +173,13 @@ fn periodAt(re: vec2u, im: vec2u) -> u32 {
         if (dr2 * dr2 + di2 * di2 <= ${LONG_CANDIDATE_TOLERANCE_SQUARED}) { return ${LIMIT}u; }
       }
     }
-    // 末尾の履歴より長い周期は、一つだけ手前で保存した点と対応する位相を比較する。
-    for (var period = length; period <= maxLong; period++) {
-      let b = tail[length - 1u - (${MAX_ORBIT_PERIOD}u - period)];
-      let dr = distance(anchor.xy, b.xy);
-      let di = distance(anchor.zw, b.zw);
+    // 末尾の履歴より長い周期は、手前で保存した点と対応する位相を比較する。
+    ${anchors.map((back, i) => `for (var period = max(length, ${back - TAIL_LENGTH + 1}u); period <= min(maxLong, ${back}u); period++) {
+      let b = tail[length - 1u - (${back}u - period)];
+      let dr = distance(anchor${i}.xy, b.xy);
+      let di = distance(anchor${i}.zw, b.zw);
       if (dr * dr + di * di <= ${LONG_CANDIDATE_TOLERANCE_SQUARED}) { return ${LIMIT}u; }
-    }
+    }`).join('\n    ')}
   }
   return 1u;`}
 }
@@ -486,13 +494,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 `
 }
 
-function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns, extraTail) {
+function getPipeline(device, variant, formula, mask, mirrorRows, sparseColumns, extraTail, long) {
   if (!pipelines.has(device)) pipelines.set(device, new Map())
   const cache = pipelines.get(device)
-  const key = JSON.stringify([variant, formula, mask, mirrorRows, sparseColumns, extraTail])
+  const key = JSON.stringify([variant, formula, mask, mirrorRows, sparseColumns, extraTail, long])
   if (!cache.has(key)) {
     const hardware = hardwareGpu(device)
-    const iteration = variant ? fixedIteration(variant, mask, hardware) : customIteration(formula, mask, hardware, extraTail)
+    const iteration = variant ? fixedIteration(variant, mask, hardware, long) : customIteration(formula, mask, hardware, extraTail)
     const module = device.createShaderModule({
       code: shaderBindings + iteration + colorShader(mirrorRows, sparseColumns),
       label: 'Orbit Period',
@@ -554,6 +562,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     ? rowPlan.mirrors.map((target, i) => target >= 0 && oppositePeriodRow(ys, rowPlan.rows[i], target, samples))
     : null
   const renderHeight = rowPlan?.rows.length ?? h
+  const maxPeriod = orbitPeriodLimit(task.periodStyle, task.maxIter)
   const pipeline = await getPipeline(
     device,
     variant,
@@ -562,9 +571,9 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     !!rowPlan,
     !!rowPlan?.columns?.length,
     extraTail,
+    variant === 'mandelbrot' && maxPeriod > SHORT_ORBIT_PERIOD,
   )
   if (shouldStop()) return null
-  const maxPeriod = orbitPeriodLimit(task.periodStyle, task.maxIter)
   const colors = Uint32Array.from({ length: maxPeriod + 2 }, (_, i) => {
     const [r, g, b] = orbitPeriodRgb(i - 1, task.periodRotation, task.periodStyle)
     return r | (g << 8) | (b << 16)
@@ -616,7 +625,7 @@ export async function renderOrbitPeriodWebGPU(device, task, shouldStop = () => f
     return buffer
   }
   const rgba = new Uint8ClampedArray(w * h * 4)
-  const orbitPeriods = task.showPeriodLabels ? new Uint8Array(w * h) : null
+  const orbitPeriods = task.showPeriodLabels ? new Uint16Array(w * h) : null
   // 固定精度でも判定が残りやすい大きい画角では、最初の読み戻しを小さくして
   // CPU 補正を次の GPU 計算と重ねる。対称行の合成、軽い画像、ソフトGPUは従来どおり。
   const overlap = variant && variant !== 'mandelbrot' && !rowPlan && hardwareGpu(device) &&

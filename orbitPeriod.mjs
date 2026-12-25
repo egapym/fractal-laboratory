@@ -436,7 +436,7 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
   }
   const colors = cachedColors
   const rgba = task.periodGpuRgba ?? new Uint8ClampedArray(w * h * 4)
-  const orbitPeriods = task.showPeriodLabels ? task.periodGpuLabels ?? new Uint8Array(w * h) : null
+  const orbitPeriods = task.showPeriodLabels ? task.periodGpuLabels ?? new Uint16Array(w * h) : null
   const sampleCount = samples * samples
   // GPU 補正中は行のコピーを GPU 側のタイル結合に任せ、未計算の行を読まない。
   const mirror = !deep && !fixed && !task.periodGpuRgba && canMirrorPeriodRows(task, iterate?.orbitVariant)

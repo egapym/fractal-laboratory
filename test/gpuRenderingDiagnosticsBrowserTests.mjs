@@ -256,7 +256,7 @@ async function checkPeriod(device, iterationFunction, julia = false, options = {
   }
   // 専用の高速化を選ぶ属性を渡さず、CPU の参照画像を作る。帯ごとにブラウザーへ制御を戻す。
   const iterate = compileIterationFunction(iterationFunction).bind(null)
-  const cpu = { rgba: new Uint8ClampedArray(w * h * 4), orbitPeriods: new Uint8Array(w * h) }
+  const cpu = { rgba: new Uint8ClampedArray(w * h * 4), orbitPeriods: new Uint16Array(w * h) }
   for (let y = 0; y < h; y += 8) {
     const tile = renderOrbitPeriod({ ...task, yOffset: y, h: Math.min(8, h - y) }, { shouldStop: stopped }, iterate, 1e20)
     cpu.rgba.set(tile.rgba, y * w * 4)

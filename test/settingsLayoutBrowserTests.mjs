@@ -346,24 +346,24 @@ async function checkSettings(width, height, url) {
     const maximumRange = get('palette-maxPeriod-range')
     const maximumError = get('palette-maxPeriod-error')
     const japanese = doc.documentElement.lang === 'ja'
-    assert(maximumRange.type === 'range' && maximumRange.min === '1' && maximumRange.max === '253' &&
+    assert(maximumRange.type === 'range' && maximumRange.min === '1' && maximumRange.max === '512' &&
       maximumRange.step === '1' && maximum.min === maximumRange.min && maximum.max === maximumRange.max &&
       maximum.getAttribute('aria-labelledby') === maximumRange.labels[0].id &&
       !get('palette-maxPeriod-bounds') && rect(maximumRange.id).left >= rect(paletteFields.id).left &&
       rect(maximum.id).right <= rect(paletteFields.id).right, 'The period limit should use an aligned, labeled slider')
-    for (const value of ['1', '253']) {
+    for (const value of ['1', '512']) {
       edit(maximumRange, value)
       assert(maximum.value === value, 'Slider did not update the period limit')
     }
     edit(maximum, '128')
     assert(maximum.validity.valid && maximumRange.value === '128', 'Numeric input did not update the period slider')
-    for (const value of ['0', '254', '12.5']) {
+    for (const value of ['0', '513', '12.5']) {
       edit(maximum, value)
       assert(maximumRange.value === '128' && maximum.getAttribute('aria-invalid') === 'true' && maximumError.offsetHeight > 0 &&
         maximum.getAttribute('aria-describedby') === maximumError.id &&
         maximumError.textContent === (japanese
-          ? '1〜253の整数を入力してください。最後に有効だった値を使っています。'
-          : 'Enter a whole number from 1 to 253. The last valid value is still in use.'),
+          ? '1〜512の整数を入力してください。最後に有効だった値を使っています。'
+          : 'Enter a whole number from 1 to 512. The last valid value is still in use.'),
       'Invalid period limit did not preserve the last value or show actionable feedback')
     }
     edit(maximum, '')

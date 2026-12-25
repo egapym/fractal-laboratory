@@ -252,7 +252,7 @@ export class MandelbrotCustom {
       })
       const rgba = new Uint8ClampedArray(count * 4)
       new Uint32Array(rgba.buffer).fill(new Uint32Array(sample.rgba.buffer)[0])
-      const orbitPeriods = sample.orbitPeriods ? new Uint8Array(count).fill(sample.orbitPeriods[0]) : null
+      const orbitPeriods = sample.orbitPeriods ? new Uint16Array(count).fill(sample.orbitPeriods[0]) : null
       return { type: 'answer', task, rgba, orbitPeriods }
     }
     let n = 0

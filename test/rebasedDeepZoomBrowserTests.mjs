@@ -1,9 +1,12 @@
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
+import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
 import { renderDeepOrbits } from '../customOrbitGpu.mjs'
-import { FxP } from '../fxp.mjs'
+import { fromNumber, FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
+import { renderOrbitPeriod } from '../orbitPeriod.mjs'
+import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
 import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 
@@ -111,8 +114,8 @@ async function checkOrbits(device, view, mode) {
 }
 
 // 中心の軌道は周期 3 の反発点の近くに長く留まる。最後の反復がそこに当たっても、相似形の周期を答える。
-async function checkLongPeriod(device, name, maxIter, expected) {
-  const task = frame(find(name), { maxIter, periodRotation: 0, showPeriodLabels: true, periodStyle: { maxPeriod: 253 } })
+async function checkLongPeriod(device, name, maxIter, expected, maxPeriod = 253) {
+  const task = frame(find(name), { maxIter, periodRotation: 0, showPeriodLabels: true, periodStyle: { maxPeriod } })
   const [actual, submissions] = await counted(device, () => renderRebasedPeriod(device, task, stopped))
   assert(submissions > 0 && actual?.orbitPeriods, `long period ${name}: missing GPU frame`)
   const colors = await renderCustomDeepGpu(device, { ...task, periodRotation: null }, stopped), found = {}
@@ -127,6 +130,31 @@ async function checkLongPeriod(device, name, maxIter, expected) {
   const inside = Object.values(found).reduce((sum, count) => sum + count, 0)
   assert(found[expected] > 0.8 * inside && Object.keys(found).every((key) => [0, expected].includes(Number(key))), `long period ${name}: ${JSON.stringify(found)}`)
   return { name: 'long period ' + name, maxIter, changed, found, repaired: actual.repaired }
+}
+
+// 主カージオイドに付く周期 period の円。1 バイトに収まらない周期も、両方の GPU 経路で CPU と同じ番号になる。
+async function checkBulb(device, period) {
+  let turn = Math.round(period * 0.382)
+  for (const divides = (a, b) => (b ? divides(b, a % b) : a); divides(turn, period) > 1;) turn++
+  const angle = 2 * Math.PI * turn / period, radius = Math.sin(angle / 2) / period ** 2
+  // 接点から、境界に垂直な向きへ半径だけ外に出た点を中心にする。
+  const slope = [Math.sin(2 * angle) - Math.sin(angle), Math.cos(angle) - Math.cos(2 * angle)], size = Math.hypot(...slope)
+  const center = [Math.cos(angle) / 2 - Math.cos(2 * angle) / 4 + slope[1] / size * radius, Math.sin(angle) / 2 - Math.sin(2 * angle) / 4 - slope[0] / size * radius]
+  const corner = (sign) => center.map((value, i) => fromNumber(value + sign * 1.3 * radius * (i ? 1 : w / h), 80))
+  const task = { ...frame(find('mandel-15'), { maxIter: 20000, periodRotation: 0, showPeriodLabels: true, periodStyle: { maxPeriod: 512 } }),
+    requiredPrecision: 32, frameTopLeft: corner(-1), frameBottomRight: corner(1) }
+  const row = { name: 'period bulb', period }
+  for (const [fractalType, render] of [['mandelbrot', renderOrbitPeriodWebGPU], ['custom', (gpu, view) => renderRebasedPeriod(gpu, view, stopped)]]) {
+    const actual = await render(device, { ...task, fractalType })
+    const iterate = fractalType === 'custom' ? compileIterationFunction(task.iterationFunction).bind(null) : null
+    const expected = renderOrbitPeriod({ ...task, fractalType }, { shouldStop: stopped }, iterate, 1e20)
+    assert(actual?.orbitPeriods, `period bulb ${fractalType}: missing GPU frame`)
+    const changed = expected.orbitPeriods.filter((value, i) => value !== actual.orbitPeriods[i]).length
+    const count = expected.orbitPeriods.filter((value) => value === period).length
+    assert(count > w * h * 0.1 && changed <= 1, `period bulb ${fractalType} ${period}: ${changed} changed labels, ${count} expected`)
+    row[fractalType] = changed
+  }
+  return row
 }
 
 // 通常 Mandelbrot の専用レンダラーも、深いズームでは同じカーネルで描く。
@@ -188,6 +216,16 @@ try {
   await check('colors plain', () => checkColors(device, find('ship-15'), { smooth: false }))
   for (const name of ['cubic-6', 'tricorn-6', 'cosine-15'])
     await check('period ' + name, () => checkOrbits(device, find(name), { periodRotation: 0, showPeriodLabels: true }))
+  for (const name of ['quartic-50', 'ship-50']) {
+    const maxPeriod = 512, period = find(name).at(-1)
+    await check('period long ' + name, async () => {
+      // 桁数の多い直接計算は遅いので、判定に要る周回数だけで比べる。
+      const row = await checkOrbits(device, find(name), { maxIter: 6 * period, periodRotation: 0, showPeriodLabels: true, periodStyle: { maxPeriod } })
+      const { found } = await checkLongPeriod(device, name, 40 * period + 7, period, maxPeriod)
+      return { ...row, found }
+    })
+  }
+  for (const period of [192, 320, 400, 512]) await check('period bulb ' + period, () => checkBulb(device, period))
   for (const [name, maxIter, expected] of [['mandel-15', 88 * 120 + 15, 88], ['mandel-15', 1000000, 88], ['cubic-15', 200000, 101], ['ship-15', 150000, 95], ['mandel-50', 281 * 40 + 100, 0], ['mandel-50', 1000000, 0]])
     await check('long period ' + name, () => checkLongPeriod(device, name, maxIter, expected))
   // 全点を読み戻す経路は、長い反復を引き受けない。

@@ -1128,8 +1128,10 @@ async function outputFingerprint(output, settings) {
     : ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'orbitPeriods', 'densityR', 'densityG', 'densityB']
   const channels = []
   for (const key of keys) {
-    const data = output[key]
+    let data = output[key]
     if (data == null) continue
+    // 周期の番号は、配列の型ではなく値を比べる。1 バイトに収まる結果は、以前の記録と同じ形にそろえる。
+    if (key === 'orbitPeriods' && data.every((period) => period < 256)) data = Uint8Array.from(data)
     if (!ArrayBuffer.isView(data) || data.length !== (key === 'rgba' ? size * 4 : size)) return null
     channels.push([key, data.constructor.name, data.length, await digest(data)])
   }

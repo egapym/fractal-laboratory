@@ -370,7 +370,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const out = compact && !trapTerminal
     ? null
     : period
-      ? { rgba: new Uint8ClampedArray(w * h * 4), orbitPeriods: task.showPeriodLabels ? new Uint8Array(w * h) : null }
+      ? { rgba: new Uint8ClampedArray(w * h * 4), orbitPeriods: task.showPeriodLabels ? new Uint16Array(w * h) : null }
       : {
           values: new Int32Array(w * h),
           signs: new Int8Array(w * h),

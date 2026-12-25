@@ -306,7 +306,7 @@ async function checkDeepOrbitReadback(device) {
     frameTopLeft: [new fxp.FxP(re - span, bits), new fxp.FxP(-span, bits)],
     frameBottomRight: [new fxp.FxP(re + span, bits), new fxp.FxP(span, bits)],
   }
-  for (const maxPeriod of [undefined, 1, 64, 128, 253]) {
+  for (const maxPeriod of [undefined, 1, 64, 128, 512]) {
     const configured = maxPeriod ?? 64
     const capped = { ...deep128, periodStyle: { maxPeriod } }
     const direct = await cpu.process({ ...capped, directOnly: true })

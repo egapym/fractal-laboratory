@@ -75,7 +75,8 @@ assert.deepEqual(readPalette([0.42, 0.6, true, 64]).periodStyle, { saturation: 0
 assert.deepEqual(paletteEdits()[id], [0.42, 0.6, true, 64])
 assert.equal(readPalette([0.42, 0.6, true, 253]).periodStyle.maxPeriod, 253, 'Keep an explicitly saved old maximum')
 assert.deepEqual(paletteEdits()[id], [0.42, 0.6, true, 253])
-for (const invalid of [undefined, 0, 254, 64.5, '64', null]) {
+assert.equal(readPalette([0.42, 0.6, true, 512]).periodStyle.maxPeriod, 512)
+for (const invalid of [undefined, 0, 513, 64.5, '64', null]) {
   const restored = readPalette([0.42, 0.6, true, invalid])
   assert.equal(restored.periodStyle.maxPeriod, 64)
   assert.equal(restored.showPeriodLabels, true)
