@@ -168,8 +168,9 @@ export function canTaper(deep) {
 /**
  * 参照軌道を last 反復まで進め、orbit に倍精度の点を並べる。
  * visit は各点を調べ、軌道を閉じられたときに true を返す。戻り値は終わり方と、そのときの点。
+ * 一反復ごとに中断できる。続けて進める場合は finishTrace、画面へ制御を返しながら進める場合は traceAhead を使う。
  */
-export function traceReference(deep, orbit, frame, last, visit) {
+export function* traceReference(deep, orbit, frame, last, visit) {
   const { precision, task, mask } = deep, program = kernelProgram(deep.program)
   const linearize = makeLinearizer(program), spread = makeSpread(mask)
   const unit = Math.ceil(precision / (program.special ? SPECIAL_STEPS : STEPS))
@@ -185,6 +186,7 @@ export function traceReference(deep, orbit, frame, last, visit) {
   let checkpoint = z, checkpointBits = bits, checkpointIndex = 0
   for (let n = 0; n < last; n++) {
     if (!(n & 127) && deep.stopped()) return { kind: 'stopped' }
+    yield
     let need = precision
     if (!exact) {
       const step = linearize(x, y, c[0], c[1], 0, n)
@@ -241,4 +243,27 @@ export function traceReference(deep, orbit, frame, last, visit) {
     }
   }
   return { kind: 'finished' }
+}
+
+export function finishTrace(steps) {
+  for (;;) {
+    const { done, value } = steps.next()
+    if (done) return value
+  }
+}
+
+// 一度に続けて計算する時間（ミリ秒）。これを超えたら画面の更新と操作に制御を返す。
+const SLICE = 40
+
+/** 制御を返しながら最後まで進める。途中で止まったら null を返す。 */
+export async function traceAhead(steps, stopped) {
+  for (;;) {
+    const until = performance.now() + SLICE
+    do {
+      const { done, value } = steps.next()
+      if (done) return value
+    } while (performance.now() < until)
+    await new Promise((resolve) => setTimeout(resolve))
+    if (stopped()) return null
+  }
 }

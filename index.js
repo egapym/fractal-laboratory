@@ -21,12 +21,12 @@ import {
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
 } from './buddhaPalettes.mjs'
 import { compileIterationFunction, getIterationHistoryRequirements, MAX_DYNAMIC_HISTORY, getQuadraticOrbitVariant, isConvergenceIteration, stepIterationNumber, usesIterationHistory } from './customFunctionParser.mjs'
-import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDecimalString } from './decimalText.mjs'
+import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDecimalString, parseLongDecimal } from './decimalText.mjs'
 import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
 import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_LONG_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
-import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, MAX_LINK_SCALE } from './settingsState.mjs'
+import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
 import { initPaletteEditor, paletteEdits, waveSettings } from './paletteEditor.mjs'
@@ -1692,33 +1692,7 @@ class Mandelbrot {
 
   // キャンバス整数座標 x, y を固定小数点の複素数へ変換する
   canvas2complex(x, y) {
-    // スケールが大きい場合に備え、x と y は整数へ丸めておく
-    x = Math.round(x)
-    y = Math.round(y)
-    const w = fxp.fromNumber(this.width, this.precision)
-    const h = fxp.fromNumber(this.height, this.precision)
-    const scale = this.zoom.multiply(w).divide(fxp.fromNumber(4, this.precision))
-    const center = this.center
-
-    // scale が実質 0 なら、以降の 0 除算を避けるため中心へ寄せる
-    try {
-      // 0 以下の scale は不正として中心へ寄せる
-      if (scale.bigInt <= 0n) {
-        return [center[0], center[1]]
-      }
-    } catch (_e) {
-      // bigIntValue が取れない場合はそのまま後段に任せる
-    }
-
-    const r = fxp
-      .fromNumber(x, this.precision)
-      .subtract(w.divide(fxp.fromNumber(2, this.precision)))
-      .divide(scale)
-    const i = fxp
-      .fromNumber(y, this.precision)
-      .subtract(h.divide(fxp.fromNumber(2, this.precision)))
-      .divide(scale)
-    return [r.add(center[0]), i.add(center[1])]
+    return fxp.canvasPoint(this, x, y)
   }
 }
 
@@ -1961,28 +1935,7 @@ class JuliaRenderer {
 
   /** キャンバス座標を複素数 (FxP) へ変換する */
   canvas2complex(x, y) {
-    x = Math.round(x)
-    y = Math.round(y)
-    const p = this.precision
-    const w = fxp.fromNumber(this.width, p)
-    const h = fxp.fromNumber(this.height, p)
-    // 乗算前に zoom の scale を他の値へ合わせる
-    const zoom = this.zoom.withScale(p)
-    const scale = zoom.multiply(w).divide(fxp.fromNumber(4, p))
-    try {
-      if (scale.bigInt <= 0n) return [this.center[0], this.center[1]]
-    } catch (_e) {}
-    const cx = this.center[0].withScale(p)
-    const cy = this.center[1].withScale(p)
-    const r = fxp
-      .fromNumber(x, p)
-      .subtract(w.divide(fxp.fromNumber(2, p)))
-      .divide(scale)
-    const i = fxp
-      .fromNumber(y, p)
-      .subtract(h.divide(fxp.fromNumber(2, p)))
-      .divide(scale)
-    return [r.add(cx), i.add(cy)]
+    return fxp.canvasPoint(this, x, y)
   }
 
   _revokeJobToken() {
@@ -7421,10 +7374,14 @@ function moveMainView(center, zoom) {
   updatePermalink()
 }
 
+// これより長い座標は、変換の間に画面が止まる。
+const LONG_COORDINATE_TEXT = 2 ** 17
+let coordinateRequest = 0
+
 /**
  * 入力欄の座標をフラクタル表示へ適用する
  */
-function applyCoordinates() {
+async function applyCoordinates() {
   try {
     const xStr = document.getElementById('coordX').value.trim()
     const yStr = document.getElementById('coordY').value.trim()
@@ -7449,9 +7406,16 @@ function applyCoordinates() {
     const zoom = parseDecimalString(zoomStr, zoomScale)
     // 一度に深い倍率を入力しても、中心の下位桁を現在の表示精度で切り捨てない。
     const currentScale = Math.max(fractal.center[0].scale, (zoom?.bits() ?? 0) + 72)
-    const x = parseDecimalString(xStr, currentScale)
+    // 数百万桁の変換は秒単位かかるので、間で画面へ制御を返す。その間に別の操作で画角が変わったら、適用をやめる。
+    const long = Math.max(xStr.length, yStr.length) > LONG_COORDINATE_TEXT
+    const parse = long ? parseLongDecimal : parseDecimalString
+    const { center: before, zoom: beforeZoom } = fractal, request = ++coordinateRequest
+    const pending = parse(xStr, currentScale)
+    const x = long ? await pending : pending
     // UI は「上 = 正の虚数」表示のため、内部座標系（上 = 負の虚数）に戻すため符号を反転する。
-    const y = parseDecimalString(negateDecimalString(yStr), currentScale)
+    const pendingY = parse(negateDecimalString(yStr), currentScale)
+    const y = long ? await pendingY : pendingY
+    if (long && (request !== coordinateRequest || fractal.center !== before || fractal.zoom !== beforeZoom)) return
 
     if (!x || !y || !zoom || (zoom.bigInt > 0n && !canRepresentZoom(zoom, fractal.width, fractal.height, [x, y]))) {
       alert(t('Invalid coordinate values. Please enter valid numbers.'))
@@ -10861,14 +10825,18 @@ let permalinkBackoffUntil = 0
 const languageLinks = Array.from(document.querySelectorAll('a[data-language-link]'))
 function updateLanguageLinks(sourceHref) {
   if (!languageLinks.length) return
-  const params = new URL(sourceHref, window.location.href).searchParams.get('params')
+  const params = readLinkParams(new URL(sourceHref, window.location.href))
   for (const link of languageLinks) {
     const target = new URL(link.href)
-    if (params) target.searchParams.set('params', params)
-    else target.searchParams.delete('params')
+    writeLinkParams(target, params)
     if (link.href !== target.href) link.href = target.href
   }
 }
+
+// # の後だけが違うリンクを開いても、ブラウザーはページを読み直さない。
+window.addEventListener('hashchange', () => {
+  if (new URLSearchParams(window.location.hash.slice(1)).has('params')) window.location.reload()
+})
 
 updateLanguageLinks(window.location.href)
 for (const link of languageLinks) {
@@ -10936,8 +10904,7 @@ function updatePermalink() {
   // 読み戻せない桁数の座標は、数 MB の URL になるだけなので書き込まない。
   if (fractal.precision > MAX_LINK_SCALE) return
   const url = new URL(window.location)
-  const p = url.searchParams
-  p.delete('orbitTrapBitmapUrl')
+  url.searchParams.delete('orbitTrapBitmapUrl')
   const params = {
     center: fractal.center,
     zoom: fractal.zoom,
@@ -10981,7 +10948,7 @@ function updatePermalink() {
   if (spec.threshold === Infinity) spec.threshold = 0
   params.orbitTrap = { trapSpec: spec, colorPattern: custom._colorPatternId, patternSettings: custom.patternSettings }
 
-  p.set('params', encodeSettings(params))
+  writeLinkParams(url, encodeSettings(params))
   pendingPermalinkHref = url.toString()
   _flushPendingPermalinkUpdate()
 }
@@ -11286,7 +11253,7 @@ function initNativeCanvasSave(canvas) {
 // 読み込み時に URL のパーマリンクを確認する
 async function init() {
   // 初期化がブラウザー履歴を更新する前に、受け取ったリンクを保持する。
-  const params = new URL(window.location).searchParams.get('params')
+  const params = readLinkParams(new URL(window.location))
   applyingSettings = true
   initUI()
   initSettingsNavigation()

@@ -153,3 +153,39 @@ function exponent(number) {
 export function fromJSON(json) {
 	return new FxP(BigInt(json.bigInt), json.scale)
 }
+
+// これより長い割る数では、上位だけから商を求める方が速い。
+const LONG_DIVISOR = 1n << 8192n
+const magnitude = (v) => (v < 0n ? -v : v)
+const hexBits = (v) => v.toString(16).length * 4
+
+/**
+ * a / b と同じ整数を返す。割る数が長く商が短いときは、上位だけの商を求めてから、一度の掛け算で厳密に直す。
+ * @param {bigint} a
+ * @param {bigint} b
+ * @returns {bigint}
+ */
+export function divideLong(a, b) {
+  const divisor = magnitude(b)
+  if (divisor < LONG_DIVISOR) return a / b
+  const value = magnitude(a), size = hexBits(divisor), quotientBits = Math.max(0, hexBits(value) - size) + 8
+  const drop = size - quotientBits - 64
+  if (drop < size / 2) return a / b
+  let quotient = (value >> BigInt(drop)) / (divisor >> BigInt(drop))
+  let rest = value - quotient * divisor
+  for (; rest < 0n; rest += divisor) quotient--
+  for (; rest >= divisor; rest -= divisor) quotient++
+  return (a < 0n) === (b < 0n) ? quotient : -quotient
+}
+
+/** キャンバスの整数座標を、view の中心と倍率で複素平面の固定小数点座標にする。 */
+export function canvasPoint({ width, height, precision, zoom, center }, x, y) {
+  const middle = center.map((v) => v.withScale(precision)), one = BigInt(precision)
+  // 一単位あたりの画素数 zoom * width / 4。
+  const scale = (zoom.withScale(precision).bigInt * BigInt(width)) >> 2n
+  // scale が実質 0 なら、0 除算を避けるため中心へ寄せる。
+  if (scale <= 0n) return middle
+  // 中央からの距離を半画素の整数で持つ。
+  return [[x, width], [y, height]].map(([at, size], i) =>
+    middle[i].add(new FxP(divideLong(BigInt(2 * Math.round(at) - size) << BigInt(2 * precision - 1), scale), precision, one)))
+}

@@ -4,7 +4,7 @@
  */
 
 import { functionCache } from './customFunctionParser.mjs'
-import { needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import * as fxp from './fxp.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { MandelbrotFloat } from './mandelbrotFloat.mjs'
@@ -68,6 +68,12 @@ async function processTask(message) {
     previousFractalType = message.fractalType
   }
 
+  // 長い反復は、標準の式も共通の計算でまとめて進める。
+  if (message.maxIter > MAX_ITERATIONS) {
+    const result = await renderLong(message)
+    if (result) return result
+  }
+
   // カスタム系は専用実装を使う
   // 高精度の Julia とトラップも共通の固定小数点評価器を使う。
   const implPromise =
@@ -86,6 +92,20 @@ async function processTask(message) {
   ctx.initTask(message.jobToken)
   ctx.resetStats()
   return await impl.process(message)
+}
+
+// 参照を閉じられない画角では null を返し、一反復ずつの計算に任せる。使う画面だけがモジュールを読み込む。
+async function renderLong(message) {
+  const { asLongTask, canRenderLong, longSampler } = await import('./rebasedCpu.mjs')
+  if (!canRenderLong(message)) return null
+  ctx.initTask(message.jobToken)
+  ctx.resetStats()
+  const task = asLongTask(message)
+  const longSample = longSampler(task, () => ctx.shouldStop(message.jobToken))
+  if (!longSample) return null
+  const result = await (await mandelbrotCustom).process({ ...task, longSample })
+  result.task = message
+  return result
 }
 
 const RESULT_ARRAYS = ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba', 'orbitPeriods']

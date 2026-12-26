@@ -141,6 +141,9 @@ export class MandelbrotCustom {
       }
     }
 
+    // 長い反復は、参照に沿ってまとめて進める。
+    if (task.longSample) return this.renderDeepSamples(task, task.longSample)
+
     const deep = needsCustomDeepZoom(task)
       ? new CustomDeepZoom({ ...task, iterationFunction: this.deepFormula }, () => this.ctx.shouldStop(task.jobToken))
       : null

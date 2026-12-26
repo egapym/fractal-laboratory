@@ -1,12 +1,12 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH } from './customDeepZoom.mjs'
+import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH, prepareSlowReference } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase } from './rebasedPerturbation.mjs'
-import { dispatchPool, dispatchSamples, escapeLog, EXACT_COUNT, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchPool, dispatchSamples, escapeLog, EXACT_COUNT, isFine, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, STRICT_START, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -232,6 +232,9 @@ fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index
 }`
 
 const pipelines = new WeakMap()
+// 丸めの積もり方と、脱出も収束もしない画素を調べる反復数。収束式は一反復ごとの手間が大きいので、上限が長い場合だけ調べる。
+const isStrict = (task, program) => task.maxIter > (program.converge ? MAX_ITERATIONS : STRICT_START)
+
 async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = false, rebased = null, exact = false) {
   const { program, historySize, task } = deep
   const extended = task.requiredPrecision > 200
@@ -242,7 +245,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task)] : fixed
+    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), isFine(deep)] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -254,7 +257,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), packed }) : fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), fine: isFine(deep), packed }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
       (rebased ? pooledPoint(packed, isWide(task), isVast(task)) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task))),
@@ -322,6 +325,10 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   const shared = task.group && !direct ? sharedRebase(task, stopped) : null
   if (stopped()) return null
   if (shared) task = { ...task, precision: task.group.precision, sharedReference: shared.reference }
+  else {
+    task = await prepareSlowReference(task, stopped)
+    if (!task) return null
+  }
   const deep = new CustomDeepZoom(task, stopped, true, undefined, true)
   const reference = deep.insideReference ?? deep.references[0]
   if (stopped()) return null
@@ -383,7 +390,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   if (stopped()) return null
   // 長い反復は一本の参照で進める場合だけ現実的な時間で終わる。画素ごとの補正が前提の経路には進まない。
   const long = task.maxIter > MAX_ITERATIONS && !deep.insideReference && primaryParameters[13] !== iterationCap(task)
-  const cut = long && reference.result[0] === 2 && !reference.orbit.period && !reference.orbit.junction && reference.orbit.length <= task.maxIter
+  const cut = long && !deep.program.converge && reference.result[0] === 2 && !reference.orbit.period && !reference.orbit.junction && reference.orbit.length <= task.maxIter
   if (long && (cut || !rebased)) {
     if (!task.finalOnly) return { customCpuFallback: true }
     throw new Error('Custom deep zoom requires a shorter orbit')

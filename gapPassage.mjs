@@ -259,7 +259,11 @@ function makeFlow({ formula, bits, c, period, base, entry, need, stopped }) {
     if (now < wide * 0.7) inside = true
     if (inside && now >= wide) { passed = true; break }
   }
-  if (!passed) return null
+  if (!passed) {
+    // 三つ以上の周期点が並ぶ所では、抜けずに、そのうちの吸引的な点へ落ち着くことがある。
+    const near = all.reduce((best, [p, q], i) => (Math.hypot(x - p, y - q) < Math.hypot(x - all[best][0], y - all[best][1]) ? i : best), 0)
+    return Math.hypot(x - all[near][0], y - all[near][1]) < 2 ** -10 && at(speed, zeros[near])[0] < 0n ? { settled: outer(zeros[near]) } : null
+  }
   // 出口は、入口と同じだけ周期点から離れた点にする。
   const last = place([-Math.hypot(...begun), 0], [x, y])
   follow([x, y], last)
@@ -336,12 +340,13 @@ function advances(terms, from) {
 
 /**
  * 隙間の入口 entry から、反対側の出口までをまとめる。half は、画面の幅の半分に当たる c の差。
+ * 抜けずに落ち着く軌道では、その周期点を settled に返す。
  * 戻り値は、周期の回数 rounds、出口の点 point、画素ごとのずれを出口へ移す係数。まだ入口が遠すぎれば short を返す。
  */
 export function crossGap(options) {
   const { bits, half, c, entry, need } = options
   const flow = makeFlow({ ...options, need: need + 8 })
-  if (!flow || flow.short) return flow
+  if (!flow?.time) return flow
   const { C, at, v, time, start } = flow
   let exit = flow.finish, rounds
   for (let k = 0; ; k++) {

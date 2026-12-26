@@ -29,6 +29,24 @@ export function fxpToDecimalString({ bigInt, scale }, precision) {
 
 /** 十進文字列（指数表記を含む）を、小数点以下 scale ビットの固定小数点数にする。読めない文字列は null。 */
 export function parseDecimalString(text, scale = 60) {
+  const steps = parseSteps(text, scale)
+  for (;;) {
+    const { done, value } = steps.next()
+    if (done) return value
+  }
+}
+
+/** parseDecimalString と同じ値を、途中で画面へ制御を返しながら求める。数百万桁では一段が数百ミリ秒かかる。 */
+export async function parseLongDecimal(text, scale = 60) {
+  const steps = parseSteps(text, scale)
+  for (;;) {
+    const { done, value } = steps.next()
+    if (done) return value
+    await new Promise((resolve) => setTimeout(resolve))
+  }
+}
+
+function* parseSteps(text, scale) {
   const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text.trim())
   if (!match || !(match[2] || match[3])) return null
   const [, sign, whole, fraction = '', power = '0'] = match
@@ -36,8 +54,10 @@ export function parseDecimalString(text, scale = 60) {
   // 整数と 10 の冪を別に求めてから、一度だけ割る。
   const digits = BigInt(whole + fraction)
   if (digits && !(Math.abs(exponent) <= MAX_EXPONENT)) return null
-  const shifted = digits << BigInt(scale)
-  const value = !digits ? 0n : exponent >= 0 ? shifted * 10n ** BigInt(exponent) : shifted / 10n ** BigInt(-exponent)
+  yield
+  const shifted = digits << BigInt(scale), power10 = digits ? 10n ** BigInt(Math.abs(exponent)) : 1n
+  yield
+  const value = exponent >= 0 ? shifted * power10 : shifted / power10
   return new FxP(sign === '-' ? -value : value, scale)
 }
 

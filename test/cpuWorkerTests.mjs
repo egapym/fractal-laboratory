@@ -120,6 +120,11 @@ try {
     ],
   })
   assert(stopped.answers[0].values.includes(0), 'Revoked job continued to completion')
+  // 10 万回を超える反復は別のモジュールで進める。反復数と内側の判定は、一反復ずつの計算と変わらない。
+  const long = { ...base, xOffset: 14, fractalType: 'mandelbrot', useTrap: false, maxIter: 150000 }
+  const [answer] = (await send({ type: 'batch', tasks: [long] })).answers, plain = await new MandelbrotFloat({ shouldStop: () => false }).process(long)
+  assert(answer.values.includes(2) && answer.values.some((value) => value > 3), 'Long iteration view is flat')
+  assert(answer.values.every((value, i) => value === plain.values[i]) && answer.signs.every((sign, i) => sign === plain.signs[i]), 'Long iteration values')
   const next = await send({ type: 'batch', tasks: [{ ...base, fractalType: 'mandelbrot', useTrap: false }] })
   equal(await new MandelbrotFloat({ shouldStop: () => false }).process(base), next.answers[0])
   document.querySelector('#result').textContent =

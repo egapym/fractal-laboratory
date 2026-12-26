@@ -4,7 +4,7 @@ import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } 
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
 import { buildBla, canShareTrajectory, deltaProgram, kernelProgram, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
 import { closeRepeated, makeCycleFinder } from './cycleReference.mjs'
-import { canTaper, makeSpread, traceReference } from './deepReference.mjs'
+import { canTaper, finishTrace, makeSpread, traceAhead, traceReference } from './deepReference.mjs'
 import { FxP, toNumber } from './fxp.mjs'
 import { makePeriodFinder } from './periodicReference.mjs'
 import { canRebase, canShareKernel, makeLinearizer } from './rebasedPerturbation.mjs'
@@ -26,7 +26,10 @@ const MAX_HEAVY_LENGTH = 2 ** 17
 const lightOperations = new Set(['const', '+', '-', '*', 'abs'])
 export const isLight = ({ ops, converge }) => !converge && ops.every(({ kind }) => lightOperations.has(kind))
 export function iterationLimit(formula, program, orbits = false) {
-  if (!program?.ops || program.converge || !canRebase(program, formula) || !isAutonomousIteration(formula)) return MAX_ITERATIONS
+  if (!program?.ops || !canRebase(program, formula)) return MAX_ITERATIONS
+  // 収束式は、参照が途中で終わっても絶対座標で続けられる。
+  if (program.converge) return orbits ? MAX_ITERATIONS : MAX_LONG_ITERATIONS
+  if (!isAutonomousIteration(formula)) return MAX_ITERATIONS
   if (orbits) return isLight(program) ? MAX_ORBIT_ITERATIONS : MAX_ITERATIONS
   return MAX_LONG_ITERATIONS
 }
@@ -312,7 +315,7 @@ export class CustomDeepZoom {
         return
       }
       this.addReference(x, y, false, record)
-      if (key) this.savePreparation(key, this.references[0], bound)
+      if (key && !this.task.traceLater) this.savePreparation(key, this.references[0], bound)
       return
     }
     const { orbit, c, result } = cached.ref
@@ -561,7 +564,20 @@ export class CustomDeepZoom {
       }
       return this.findCycle?.(points, n, spread) ?? false
     }
-    const end = traceReference(this, orbit, frame, last, visit)
+    const steps = traceReference(this, orbit, frame, last, visit), { traceLater, traced } = this.task
+    // 後で少しずつ進める場合は、計算を始めずに渡す。
+    if (traceLater) {
+      Object.assign(traceLater, { steps, orbit, last })
+      return inside
+    }
+    let end
+    if (traced && !traced.used && traced.last === last && traced.orbit.fixedC.every((v, i) => v === frame.c[i])) {
+      // 計算済みの軌道は、点を写さずに置き換える。
+      traced.used = true
+      orbit.ready = traced.orbit
+      orbit = traced.orbit
+      end = traced.end
+    } else end = finishTrace(steps)
     if (end.kind === 'escaped') return escaped(end.n, end.x, end.y, end.point)
     if (end.kind === 'overflow') return overflow(end.n)
     if (end.kind === 'pole') return [end.n + 4, 0, end.x, -end.y, true]
@@ -607,8 +623,11 @@ export class CustomDeepZoom {
   }
 
   addReference(x, y, supplemental = false, record) {
-    const orbit = []
-    const result = this.direct(x, y, orbit, record, supplemental || record ? null : this.findPeriod)
+    let orbit = []
+    // 補助の参照も、反復の上限まで点を並べられない長さでは、周期で閉じないと使えない。
+    const closes = !record && (!supplemental || (this.rebasable && this.task.maxIter > this.referenceLimit))
+    const result = this.direct(x, y, orbit, record, closes ? this.findPeriod : null)
+    orbit = orbit.ready ?? orbit
     if (orbit.period) [x, y] = this.locate(orbit.fixedC)
     const c = (orbit.period ? orbit.fixedC : this.frame(x, y).c).map((v) => this.number(v))
     const bla =
@@ -772,4 +791,22 @@ export class CustomDeepZoom {
     }
     return inside
   }
+}
+
+// この桁数を超える参照は、一反復に数ミリ秒以上かかる。
+const SLOW_PRECISION = 2 ** 15
+
+/**
+ * 極端に深い画角の参照を、画面の更新と操作を止めずに計算しておく。
+ * 戻り値の設定で作った CustomDeepZoom は、計算済みの軌道をそのまま使う。途中で止まったら null を返す。
+ */
+export async function prepareSlowReference(task, stopped, options = {}) {
+  if (!(task.requiredPrecision > SLOW_PRECISION) || task.requiredPrecision > MAX_DELTA_BITS || task.sharedReference) return task
+  const later = {}
+  new CustomDeepZoom({ ...task, ...options, traceLater: later }, stopped, true, undefined, true)
+  if (stopped()) return null
+  if (!later.steps) return task
+  const end = await traceAhead(later.steps, stopped)
+  if (!end || end.kind === 'stopped' || stopped()) return null
+  return { ...task, traced: { orbit: later.orbit, last: later.last, end } }
 }

@@ -2,6 +2,7 @@ import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
 import { renderDeepOrbits } from '../customOrbitGpu.mjs'
+import { parseDecimalString } from '../decimalText.mjs'
 import { fromNumber, FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
@@ -254,6 +255,42 @@ async function checkOrdinary(device) {
   }
   return row
 }
+const around = (formula, re, im, digits, options) => {
+  const bits = Math.ceil(digits * Math.log2(10)) + 60, fixed = (text) => parseDecimalString(text, bits).bigInt
+  const half = (2n << BigInt(bits)) / 10n ** BigInt(digits), corner = (sign) => [new FxP(fixed(re) + sign * half, bits), new FxP(fixed(im) + sign * half * BigInt(h) / BigInt(w), bits)]
+  return { ...passage(['', formula, '0', '0', 20, digits], options), precision: bits, requiredPrecision: bits - 48, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+}
+// 参照から長く離れて進む画素。単精度の軌道は脱出せずに同じ点へ戻ることがあり、内側と誤る。
+// 中心をわずかに動かしても倍精度の結果が変わらない画素だけを比べる。それ以外は、境界の細部で決まらない。
+async function checkFreeOrbits(device, [formula, re, im, digits]) {
+  const task = around(formula, re, im, digits, { maxIter: 3e6 }), started = performance.now()
+  const image = await renderCustomDeepGpu(device, task, stopped), ms = Math.round(performance.now() - started), step = compileIterationFunction(formula)
+  const from = task.frameTopLeft.map((v) => v.toNumber()), to = task.frameBottomRight.map((v) => v.toNumber())
+  const run = (a, b, limit) => {
+    let x = 0, y = 0, n = 0
+    for (; n < limit && x * x + y * y <= 16; n++) [x, y] = step(x, y, a, b, n)
+    return x * x + y * y <= 16 ? 2 : n + 3
+  }
+  let settled = 0, wrong = 0
+  image.values.forEach((value, i) => {
+    const a = from[0] + (to[0] - from[0]) * (i % w) / w, b = from[1] + (to[1] - from[1]) * Math.floor(i / w) / h
+    // 内側と判定された画素は、遅れて脱出しないことも確かめる。
+    const limit = value === 2 ? 100000 : 20000, expected = run(a, b, limit)
+    if (expected === 2 || run(a * (1 + 1e-14), b, limit) !== expected || run(a, b * (1 - 1e-14), limit) !== expected) return
+    settled++
+    if (value !== expected) wrong++
+  })
+  assert(settled > 100 && wrong <= settled * 0.01, `free orbits ${formula}: ${wrong} of ${settled} pixels differ`)
+  return { name: 'free orbits ' + formula, settled, wrong, ms }
+}
+// 周期点が重なる尖点と、始点へ戻らない収束式。反復の上限によらず描け、先に脱出や収束が決まった画素は内側に変わらない。
+async function checkCusp(device, name, [formula, re, im, digits], maxIter) {
+  const started = performance.now(), image = await renderCustomDeepGpu(device, around(formula, re, im, digits, { maxIter }), stopped), ms = Math.round(performance.now() - started)
+  const short = await renderCustomDeepGpu(device, around(formula, re, im, digits, { maxIter: 1e5 }), stopped)
+  const lost = short.values.filter((value, i) => value !== 2 && image.values[i] === 2).length
+  assert(image.values && !lost, `${name}: ${lost} finished pixels became interior`)
+  return { name, kinds: new Set(image.values).size, ms }
+}
 // 桁数だけが多い画角。-2 の画素は、距離の 4 を底とする対数だけ反復して脱出する。
 async function checkDepth(device, digits) {
   // 実軸の上の画素は必ず内側になるので、画素の列が軸に重ならない倍率にする。
@@ -345,6 +382,11 @@ try {
   })
   for (const view of passages) await check('passage ' + view[0], () => checkPassage(device, view))
   await check('passage vast', () => checkVastPassage(device))
+  for (const view of [['conj(z)^2 + c', '0.27163622529215070', '0.29091045529958370', 8], ['conj(z)^2 + c', '-0.02380207017880244', '0.27902875353610829', 8]])
+    await check('free orbits ' + view[1], () => checkFreeOrbits(device, view))
+  await check('cusp cosine', () => checkCusp(device, 'cusp cosine', ['cos(z) + c', '-1.5707963267938966192313216916397514420985846996875529104874722961539', '0', 17], 1e9))
+  await check('cusp cosine side', () => checkCusp(device, 'cusp cosine side', ['cos(z) + c', '-1.5707963267948966192313216916397514420985846996875529104874722961539', '0.000000000001', 19], 1e60))
+  await check('converge long', () => checkCusp(device, 'converge long', ['converge(z, (2/3)*z + (c - (2/3)*(c-1)*z)/(3*z^2+(c-1)), z^3+(c-1)*z-c, 1e-5)', '0.33220358977370945', '1.60845738210674449', 6], 1e60))
   await check('ordinary', () => checkOrdinary(device))
   for (const digits of [1000, 10000]) await check('depth ' + digits, () => checkDepth(device, digits))
   for (const name of ['mandel-15', 'mandel-50']) await check('renderer ' + name, () => checkMandelbrot(device, find(name)))

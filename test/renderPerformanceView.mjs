@@ -1,7 +1,7 @@
 // 共有リンクを各版の実アプリで開き、描画の時間・完了・画像を比べる。
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { decodePermalinkSettings } from '../settingsState.mjs'
+import { decodePermalinkSettings, readLinkParams, writeLinkParams } from '../settingsState.mjs'
 import { DECISIVE_PAIRS, judge } from './renderPerformanceAnalysis.mjs'
 import { describeDifference, number, signed } from './renderPerformanceReport.mjs'
 
@@ -26,7 +26,7 @@ export function instrumentApp(path, body) {
 export function parsePermalink(link) {
   let encoded = link
   try {
-    encoded = new URL(link).searchParams.get('params')
+    encoded = readLinkParams(new URL(link))
   } catch {
     // URL でなければ、params の値として読む。
   }
@@ -54,7 +54,9 @@ async function openView(page, origin, label, encoded, plan) {
   page.takeMessages()
   const result = {}
   try {
-    await page.navigate(origin + '/' + label + '/index.html?params=' + encodeURIComponent(encoded))
+    const url = new URL(origin + '/' + label + '/index.html')
+    writeLinkParams(url, encoded)
+    await page.navigate(url.href)
     await page.waitUntil('Boolean(globalThis.__benchmark) && __benchmark.fractal.jobId > 0')
     Object.assign(result, await page.evaluate('import(' + JSON.stringify(origin + '/renderPerformanceBrowser.mjs') +
       ').then((module) => module.measureView(' + JSON.stringify(plan) + '))'))

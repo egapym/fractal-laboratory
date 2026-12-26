@@ -1,14 +1,16 @@
 // 極端に深い画角と長い反復で使う、参照の桁削減・周期点・隙間の写像・文字列の変換を確かめる。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDecimalString } from '../decimalText.mjs'
-import { CustomDeepZoom } from '../customDeepZoom.mjs'
-import { FxP } from '../fxp.mjs'
+import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDecimalString, parseLongDecimal } from '../decimalText.mjs'
+import { CustomDeepZoom, prepareSlowReference } from '../customDeepZoom.mjs'
+import { canvasPoint, divideLong, FxP } from '../fxp.mjs'
 import { crossGap } from '../gapPassage.mjs'
 import { getPalette, initPallet, usedColorTable } from '../palette.js'
-import { prepareRebase } from '../rebasedPerturbation.mjs'
+import { asLongTask, canRenderLong, longSampler } from '../rebasedCpu.mjs'
+import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
+import { isAnalytic, prepareRebase } from '../rebasedPerturbation.mjs'
 import { decodeCount, EXACT_COUNT } from '../rebasedPerturbationGpu.mjs'
-import { decodePermalinkSettings, encodeSettings } from '../settingsState.mjs'
+import { decodePermalinkSettings, decodeSettings, encodeSettings, readLinkParams, writeLinkParams } from '../settingsState.mjs'
 
 const running = () => false
 const read = (text, bits) => parseDecimalString(text, bits).bigInt
@@ -127,4 +129,103 @@ test('共有リンクは、上限を渡した画角だけ長い反復を保つ',
   assert.equal(decodePermalinkSettings(encoded).max_iter, 100_000)
   assert.equal(decodePermalinkSettings(encoded, () => 1e300).max_iter, 1e100)
   assert.equal(decodePermalinkSettings(encoded, () => 1e300).zoom.bigInt, settings.zoom.bigInt)
+})
+
+test('長い座標の共有リンクは二進で短くなり、サーバーへ送られない場所に入る', () => {
+  const settings = view('z^2 + c', `-0.${'123456789'.repeat(1200)}`, `0.0${'987654321'.repeat(1200)}`, 10000)
+  const [x, y] = settings.frameTopLeft, json = ({ bigInt, scale }) => ({ bigInt: String(bigInt), scale })
+  const params = { center: [json(x), json(y)], zoom: json(parseDecimalString('1e10000', 33300)), max_iter: 1000, note: '式「z」' }
+  const encoded = encodeSettings(params), plain = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ ...params, note: '' }))))
+  assert.deepEqual(decodeSettings(encoded), params)
+  assert.deepEqual(decodePermalinkSettings(encoded).center, params.center)
+  // 以前の形式の長いリンクも読める。
+  assert.deepEqual(decodePermalinkSettings(plain).zoom, params.zoom)
+  assert.ok(encoded.length < plain.length / 3, `${encoded.length} / ${plain.length}`)
+  const url = new URL('https://example.com/ja/?gpu=1')
+  writeLinkParams(url, encoded)
+  assert.equal(url.search, '?gpu=1')
+  assert.equal(readLinkParams(new URL(url.href)), encoded)
+  writeLinkParams(url, 'e30=')
+  assert.equal(url.href, 'https://example.com/ja/?gpu=1&params=e30%3D')
+  assert.equal(readLinkParams(url), 'e30=')
+  // 壊れた位置や長さは受け付けない。
+  const broken = (text) => '_' + btoa(JSON.stringify({ center: params.center.map(() => ({ bigInt: '1', scale: 1 })), zoom: { bigInt: text, scale: 10 } }) + '\0ab')
+  assert.equal(decodePermalinkSettings(broken('@0:2:4')).zoom.bigInt, String(0x6162 << 4))
+  for (const text of ['@0:3:0', '@9:1:0', '@0:0:0', '@0:1:999999', '@0:1']) assert.throws(() => decodePermalinkSettings(broken(text)), text)
+})
+
+test('長い座標の換算は、全桁の計算と一致する', async () => {
+  const text = `-0.${'31415926535'.repeat(3000)}e-3`
+  assert.equal((await parseLongDecimal(text, 120000)).bigInt, parseDecimalString(text, 120000).bigInt)
+  const long = (seed, bits) => BigInt('0x' + seed.repeat(Math.ceil(bits / 4 / seed.length))) >> 3n
+  for (const [a, b] of [[long('9ab3', 30000), long('7c1', 29900)], [long('f', 20000), long('f', 19960)], [long('13', 9000), long('ef', 26000)], [long('5d', 60000), long('b7', 9000)]])
+    for (const [p, q] of [[a, b], [-a, b], [a, -b], [b * 5n, b], [b * -5n + 1n, b], [0n, b]]) assert.equal(divideLong(p, q), p / q)
+  // 倍率 1 では、幅 4 が複素平面の 4 に当たる。
+  const one = 1n << 60n, center = [new FxP(one / 2n, 60), new FxP(-one, 60)]
+  const at = canvasPoint({ width: 8, height: 6, precision: 60, zoom: new FxP(one, 60), center }, 0, 6)
+  assert.deepEqual(at.map((v) => v.toNumber()), [-1.5, 0.5])
+  assert.equal(canvasPoint({ width: 8, height: 6, precision: 60, zoom: new FxP(0n, 60), center }, 0, 6)[0].toNumber(), 0.5)
+})
+
+test('制御を返しながら進めた参照は、続けて進めた参照と同じになる', async () => {
+  const task = view('z^2 + c', '-2', '0', 10500, { maxIter: 3000 }), ready = await prepareSlowReference(task, running)
+  assert.ok(ready.traced)
+  const [a, b] = [task, ready].map((one) => new CustomDeepZoom(one, running, true).references[0])
+  assert.equal(b.orbit, ready.traced.orbit)
+  assert.deepEqual([...b.orbit], [...a.orbit])
+  assert.deepEqual([b.result, b.orbit.cycle, b.orbit.junction], [a.result, a.orbit.cycle, a.orbit.junction])
+  assert.equal(await prepareSlowReference(view('z^2 + c', '-2', '0', 10500, { maxIter: 3000 }), () => true), null)
+  const shallow = view('z^2 + c', '-2', '0', 100)
+  assert.equal(await prepareSlowReference(shallow, running), shallow)
+})
+
+test('退化した周期点の近くでも、参照が短く閉じる', () => {
+  // cos(z) + c の尖点。周期点が三つ重なるので、普通のニュートン法は途中で進まなくなる。
+  const edge = '-1.57079632679'
+  for (const [re, im, digits] of [[`${edge}3896619231321691639751442098584699687552910487472296153908`, '0', 17], [`${edge}4896619231321691639751442098584699687552910487472296153908`, '0.000000000001', 19]]) {
+    const { orbit } = reference(view('cos(z) + c', re, im, digits, { maxIter: 1e60 }))
+    assert.ok(orbit.length < 300000, `${re}: ${orbit.length}`)
+    assert.ok(orbit.junction || orbit.period || orbit.cycle || orbit.gaps, `${re}: open reference`)
+  }
+})
+
+test('CPU の長い反復は、一反復ずつ進めた結果と同じになる', () => {
+  const step = { 'z^3 + c': ([x, y], [a, b]) => [x * (x * x - 3 * y * y) + a, y * (3 * x * x - y * y) + b], 'z^2 + c': ([x, y], [a, b]) => [x * x - y * y + a, 2 * x * y + b], 'conj(z)^2 + c': ([x, y], [a, b]) => [x * x - y * y + a, b - 2 * x * y] }
+  for (const [formula, re, im, digits, options] of [
+    ['z^2 + c', '-0.74364388703', '0.13182590421', 5, { fractalType: 'mandelbrot' }], ['z^2 + c', '0.25', '0', 6, {}],
+    ['conj(z)^2 + c', '0.27163622529215070', '0.29091045529958370', 5, {}], ['z^3 + c', '0.589725', '0.558833', 4, {}], ['z^2 + c', '-0.75', '0.0001', 5, {}],
+  ]) {
+    const maxIter = 400000, task = view(formula, re, im, digits, { maxIter, ...options, requiredPrecision: 28 })
+    assert.ok(canRenderLong(task), formula)
+    const sample = longSampler(asLongTask(task), running), corner = task.frameTopLeft.map((v) => v.toNumber()), far = task.frameBottomRight.map((v) => v.toNumber())
+    let inside = 0, escaped = 0
+    for (let i = 0; i < 64; i++) {
+      const px = (i % 8) * 4 + 1, py = (i >> 3) * 4 + 2, c = [px, py].map((v, k) => corner[k] + (far[k] - corner[k]) * v / 32)
+      const run = (d) => { let z = [0, 0], n = 0; while (n < maxIter && z[0] ** 2 + z[1] ** 2 <= 16) z = step[formula](z, [d[0], d[1]]), n++; return z[0] ** 2 + z[1] ** 2 <= 16 ? 2 : n + 3 }
+      // 初期値をわずかに動かしただけで変わる画素は、倍精度では決まらない。
+      const expected = run(c), other = run([c[0] * (1 + 2e-15), c[1] * (1 - 2e-15)])
+      const actual = sample(px, py, running)[0]
+      if (expected === 2) inside++
+      else escaped++
+      if (expected === other) assert.equal(actual, expected, `${formula} ${re} at ${px},${py}`)
+    }
+    assert.ok(inside + escaped === 64)
+  }
+})
+
+test('CPU の長い反復は、停止した参照を残さず、扱えない画角を断る', () => {
+  const task = view('z^3 + c', '0.38490017945', '0', 8, { maxIter: 1e9 }), other = { ...task, maxIter: 2e9 }
+  let calls = 0
+  assert.equal(longSampler(other, () => ++calls === 1), null)
+  assert.ok(longSampler(other, running))
+  const flat = { ...task, frameBottomRight: task.frameTopLeft }
+  assert.equal(canRenderLong(flat), false)
+  for (const options of [{ maxIter: 1000 }, { trapSpec: {} }, { periodRotation: 0 }, { requiredPrecision: 400 }, { iterationFunction: 'z^2 + c + 0.1*zDelay(1)' }]) assert.equal(canRenderLong({ ...task, ...options }), false, JSON.stringify(options))
+})
+
+test('z について正則な式かどうかを、式の書き方によらず見分ける', () => {
+  for (const [formula, expected] of [
+    ['z^2 + c', true], ['cos(z) + c', true], ['c*exp(z)', true], ['z*z + 0.5/c', true], ['c*(z+1/z)', true],
+    ['conj(z)^2 + c', false], ['(|Re(z)| - i*|Im(z)|)^2 + c', false], ['z*z + c/(1+abs2(z))', false], ['boxFold(z^2, 1)^2 + c', false],
+  ]) assert.equal(isAnalytic(kernelProgram(deltaProgram(formula))), expected, formula)
 })

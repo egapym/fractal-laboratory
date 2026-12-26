@@ -111,13 +111,19 @@ function solve(deep, start, bits, c, period, budget) {
     if (best && largest(best.g) > largest(g) >> 8n) best = pick([best, stride(3n), stride(4n), stride(5n)])
     if (!best || largest(best.g) >= largest(g)) {
       // 二つの周期点の中間では微分が消える。周期点までの距離はずれの平方根の程度なので、その周りから選び直す。
-      if (stalls++ >= MAX_STALLS || (budget.left -= 24 * period) < 0) return null
-      const [value, exponent] = extended(largest(g), bits), half = Math.floor(exponent / 2)
-      const reach = Math.sqrt(Math.abs(value) * 2 ** (exponent - 2 * half))
-      best = pick(Array.from({ length: 24 }, (_, i) => {
-        const size = reach * 2 ** (Math.floor(i / 8) - 1), angle = (i % 8) * Math.PI / 4
-        return step(fixedPoint(size * Math.cos(angle), half, bits), fixedPoint(size * Math.sin(angle), half, bits))
-      }))
+      if (stalls++ >= MAX_STALLS) return null
+      const [value, exponent] = extended(largest(g), bits)
+      best = null
+      // 三つ以上が重なりかけた所では、距離はずれの三乗根、四乗根の程度になる。
+      for (let order = 2; order <= 4 && !(best && largest(best.g) < largest(g) >> 1n); order++) {
+        if ((budget.left -= 24 * period) < 0) return null
+        const share = Math.floor(exponent / order), reach = (Math.abs(value) * 2 ** (exponent - order * share)) ** (1 / order)
+        const found = pick(Array.from({ length: 24 }, (_, i) => {
+          const size = reach * 2 ** (Math.floor(i / 8) - 1), angle = (i % 8) * Math.PI / 4
+          return step(fixedPoint(size * Math.cos(angle), share, bits), fixedPoint(size * Math.sin(angle), share, bits))
+        }))
+        if (found && !(best && largest(best.g) <= largest(found.g))) best = found
+      }
       if (!best) return null
     }
     ;({ z, g } = best)
@@ -184,13 +190,15 @@ export function makeCycleFinder(deep) {
   if (task.requiredPrecision < (task.maxIter > deep.referenceLimit ? 28 : 48)) return null
   const first = precision >= DEEP_PRECISION ? FAST_START : GAP_FIRST
   const screen = Math.max(...deep.span.map((v) => extended(v, precision)[1]))
+  // 並んだ周期点のうち、前に見つけた吸引的な点。軌道の位置によって、ニュートン法が別の点へ進むことがある。
+  const pulls = new Map()
   return (orbit, count, spread) => {
     const n = count - 1, from = orbit.gaps ? orbit.gaps.at(-1).at + 1 : 0
     // 区間の表は 1 + 2^k の倍数で区切るので、合流点もその番号に置く。隙間の入口はどの番号でもよい。
     const aligned = !(n & (n - 1)), later = from > 0 && count - from >= GAP_START && !((count - from) & (count - from - 1))
-    if (n < first || !(aligned || later) || count * MIN_REPEATS > task.maxIter || orbit.gaps?.length >= MAX_GAPS) return false
+    if (n < first || !(aligned || later) || (count * MIN_REPEATS > task.maxIter && task.maxIter <= deep.referenceLimit) || orbit.gaps?.length >= MAX_GAPS) return false
     for (const period of candidates(orbit, count, from)) {
-      const closed = attach(deep, orbit, count, period, spread, screen, n < SLOW_START, aligned)
+      const closed = attach(deep, orbit, count, period, spread, screen, n < SLOW_START, aligned, pulls)
       if (closed) return closed
       if (deep.stopped()) return false
     }
@@ -198,7 +206,7 @@ export function makeCycleFinder(deep) {
   }
 }
 
-function attach(deep, orbit, n, period, spread, screen, fastOnly, aligned) {
+function attach(deep, orbit, n, period, spread, screen, fastOnly, aligned, pulls) {
   const { precision } = deep, budget = { left: MAX_WORK * Math.max(n, 512) }
   const end = orbit.fixed.at(-1)
   // 合流点での画面の大きさ。周期点がこれより遠いと、反発的な周期では画素の区別が残らない。
@@ -218,17 +226,31 @@ function attach(deep, orbit, n, period, spread, screen, fastOnly, aligned) {
     if (!found?.slope) return false
     bits = next
   }
-  const near = distance(found.z) <= (passage(found.slope) < Infinity ? reach : reach - REACH), { growth, size } = multiplier(found.slope)
+  const pull = pulls.get(period)
+  if (pull && multiplier(found.slope).growth > 0 && passage(found.slope) < Infinity) found = solve(deep, pull, bits, orbit.fixedC.map((v) => rescale(v, precision, bits)), period, budget) ?? found
+  if (!found.slope) return false
+  let near = distance(found.z) <= (passage(found.slope) < Infinity ? reach : reach - REACH), { growth, size } = multiplier(found.slope)
+  // 回りながら近づくだけの中立に近い点は、軌道が抜けていくこともあるので覚えない。
+  if (growth < -size / 8) pulls.set(period, found.z)
   // 近づく周期では差が縮むので、合流点での丸めは残らない。離れる周期は、画面が中立な点の近くにある場合だけ使う。
   // 中立に近い周期では伸び縮みの向きが丸めに埋もれるので、実際に間を抜けるかどうかを先に調べる。
   if (!near && growth > -(2 ** -20) * size) {
     const gap = openGap(deep, orbit, n, period, found, bits)
-    if (gap) return gap.wait ? false : gap
+    if (gap && !gap.settled) return gap.wait ? false : gap
+    if (gap) {
+      // 並んだ周期点のうち、軌道が落ち着く方を選び直す。
+      found = solve(deep, gap.settled, bits, orbit.fixedC.map((v) => rescale(v, precision, bits)), period, budget)
+      if (!found?.slope) return false
+      near = distance(found.z) <= reach
+      ;({ growth, size } = multiplier(found.slope))
+    }
   }
   // 隙間を一度抜けるまでは、参照に沿って進めた方が正確になる。周期点からの差は、画素どうしの差よりずっと大きい。
   const once = !near && Math.abs(growth) < size / 8 ? 1.25 * passage(found.slope) * period : 0
   if (n < once && once < Math.min(OWN_LENGTH, deep.referenceLimit)) return false
-  if (!aligned || !(away < Math.log2(NEAR)) || (fastOnly && !(repels && precision >= DEEP_PRECISION)) || (!near && growth > 0 && !crossesNeutral(deep, found, bits, orbit.fixedC, period, budget))) return false
+  // 参照を延ばせる長さが尽きる手前では、もう少し遠い周期点も使う。
+  const nearby = Math.log2(NEAR) + (2 * n > deep.referenceLimit && deep.task.maxIter > deep.referenceLimit ? 2 : 0)
+  if (!aligned || !(away < nearby) || (fastOnly && !(repels && precision >= DEEP_PRECISION)) || (!near && growth > 0 && !crossesNeutral(deep, found, bits, orbit.fixedC, period, budget))) return false
   if (deep.stopped()) return false
   closeOrbit(deep, orbit, n, found.points, pack(end.map((v, i) => extended(v - found.z[i], precision))), found.slope)
   return true
@@ -252,6 +274,7 @@ function openGap(deep, orbit, n, period, found, precision) {
     if (!gap) return false
     // 今の点は周期点から遠く、必要な桁が得られない。もっと近づいてから調べ直す。
     if (gap.short) return { wait: true }
+    if (gap.settled) return { settled: gap.settled.map((v) => rescale(v, bits, precision)) }
     const { linear } = gap, shift = Math.max(...linear.m.map(Math.abs))
     // 隣の画素との遅れの差より、回数の誤差を十分小さくする。
     const wanted = shift > 0 ? Math.max(GAP_NEED, Math.ceil(Math.log2(pixel) - Math.log2(shift) - linear.e + 24)) : GAP_NEED

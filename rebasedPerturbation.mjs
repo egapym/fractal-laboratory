@@ -102,6 +102,19 @@ function parameterOperations(ops) {
   return fixed.slice(4)
 }
 
+// 一反復の写像が z について正則かどうかを、数点での微分がコーシー・リーマンの関係を満たすことで決める。
+const analytic = new WeakMap()
+export function isAnalytic(program) {
+  if (!analytic.has(program)) {
+    const linearize = makeLinearizer(program), signs = [[1, 1], [1, -1], [-1, 1], [-1, -1]]
+    analytic.set(program, signs.every(([p, q], i) => {
+      const { a } = linearize(p * (0.37 + 0.55 * i), q * (0.53 + 0.21 * i), 0.31, -0.23, 0, 1), size = Math.hypot(...a)
+      return Math.hypot(a[0] - a[3], a[1] + a[2]) <= 1e-9 * size
+    }))
+  }
+  return analytic.get(program)
+}
+
 // 前進モードの自動微分。二次の剰余、折り返しまでの距離、f32 での桁落ちも同じ順序で伝播する。
 // stored があれば、差分の式が読む値を f64 で求めて渡す。GPU で求め直す場合より、値の丸めを大きく許せる。
 export function makeLinearizer({ ops, output }, stored = null, plan = null) {
@@ -1228,5 +1241,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

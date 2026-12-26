@@ -13,9 +13,9 @@ const MAX_LINK_ITERATIONS = 100_000
 const MAX_LINK_SAMPLES = 10_000_000
 const MAX_AUTO_SAMPLE_ITERATIONS = 10_000_000_000
 
-// 倍率 10^12000 程度までの座標。倍率は小数点以下と同じ桁数の整数部を持つので、文字数はその二倍になる。
-export const MAX_LINK_SCALE = 40_000
-const MAX_LINK_DIGITS = 25_000
+// 倍率 10^39000 程度までの座標。倍率は小数点以下と同じ桁数の整数部を持つので、文字数はその二倍になる。
+export const MAX_LINK_SCALE = 130_000
+const MAX_LINK_DIGITS = 80_000
 
 function isFixedPoint(value) {
   return Number.isInteger(value?.scale) && value.scale >= 0 && value.scale <= MAX_LINK_SCALE &&
@@ -78,9 +78,55 @@ export function writeSettingsControls(document, values) {
   return changed
 }
 
+// これより長い座標は、十進の文字列にせず二進のまま並べる。
+const LONG_DIGITS = 1000
+// 二進の座標を含む符号の印。以前の符号は必ず「{」の Base64（e）で始まる。
+const PACKED = '_'
+
+// 整数を「符号・位置・長さ・末尾の 0 のビット数」とバイト列に分ける。
+function packInteger(text, parts, offset) {
+  const negative = text.startsWith('-')
+  let hex = BigInt(negative ? text.slice(1) : text).toString(16)
+  // 10 の冪のように末尾に 0 が続く値は、その分を数だけで表す。
+  const zeros = hex.length - hex.replace(/0+$/, '').length
+  hex = hex.slice(0, hex.length - zeros)
+  if (hex.length % 2) hex = '0' + hex
+  const bytes = Uint8Array.from({ length: hex.length / 2 }, (_, i) => parseInt(hex.slice(2 * i, 2 * i + 2), 16))
+  parts.push(bytes)
+  return `${negative ? '-' : ''}@${offset}:${bytes.length}:${4 * zeros}`
+}
+
+function unpackInteger(text, bytes) {
+  const match = /^(-?)@(\d{1,7}):(\d{1,6}):(\d{1,6})$/.exec(text)
+  if (!match) return text
+  const [offset, length, zeros] = match.slice(2).map(Number)
+  if (!length || offset + length > bytes.length || zeros > 2 * MAX_LINK_SCALE) throw new Error('Invalid permalink coordinates')
+  const hex = Array.from(bytes.subarray(offset, offset + length), (v) => v.toString(16).padStart(2, '0')).join('')
+  return match[1] + (BigInt('0x' + hex) << BigInt(zeros))
+}
+
+/** 設定を文字列にする。長い座標がなければ、以前と同じ JSON の Base64 になる。 */
 export function encodeSettings(params) {
-  const bytes = new TextEncoder().encode(JSON.stringify(params))
-  return encodeBytes(bytes)
+  const parts = []
+  let size = 0
+  const json = JSON.stringify(params, (key, value) => {
+    if (key !== 'bigInt' || typeof value !== 'string' || value.length <= LONG_DIGITS || !/^-?\d+$/.test(value)) return value
+    const packed = packInteger(value, parts, size)
+    size += parts.at(-1).length
+    return packed
+  })
+  const text = new TextEncoder().encode(json)
+  if (!size) return encodeBytes(text)
+  const bytes = new Uint8Array(text.length + 1 + size)
+  bytes.set(text)
+  // JSON は 0 のバイトを含まないので、座標との区切りに使える。
+  let at = text.length + 1
+  for (const part of parts) {
+    bytes.set(part, at)
+    at += part.length
+  }
+  // URL の中で別の文字に置き換えられない Base64 にする。
+  return PACKED + encodeBytes(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
 function encodeBytes(bytes) {
@@ -92,6 +138,14 @@ function encodeBytes(bytes) {
 }
 
 export function decodeSettings(encoded) {
+  if (encoded.startsWith(PACKED)) {
+    const binary = atob(encoded.slice(1).replaceAll('-', '+').replaceAll('_', '/'))
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0)), end = bytes.indexOf(0)
+    if (end < 0) throw new Error('Invalid permalink')
+    const numbers = bytes.subarray(end + 1)
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, end)),
+      (key, value) => (key === 'bigInt' && typeof value === 'string' ? unpackInteger(value, numbers) : value))
+  }
   const binary = atob(encoded)
   // 旧 Permalink では Latin-1 の btoa(JSON.stringify(...)) を使っていた。
   try {
@@ -101,4 +155,21 @@ export function decodeSettings(encoded) {
   } catch {
     return JSON.parse(binary)
   }
+}
+
+// サーバーは長い URL を受け付けない（Node の既定では 16 KB）。これより長い設定は、サーバーへ送られない # の後へ置く。
+const MAX_QUERY_LENGTH = 6000
+
+/** 共有リンクの URL から設定の文字列を読む。なければ null。 */
+export function readLinkParams(url) {
+  return new URLSearchParams(url.hash.slice(1)).get('params') ?? url.searchParams.get('params')
+}
+
+/** 設定の文字列を URL に入れる。null なら取り除く。 */
+export function writeLinkParams(url, encoded) {
+  const long = encoded?.length > MAX_QUERY_LENGTH
+  if (encoded && !long) url.searchParams.set('params', encoded)
+  else url.searchParams.delete('params')
+  if (long) url.hash = 'params=' + encodeURIComponent(encoded)
+  else if (new URLSearchParams(url.hash.slice(1)).has('params')) url.hash = ''
 }
