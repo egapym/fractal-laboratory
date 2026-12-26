@@ -107,6 +107,12 @@ const escaped = (iteration, x, y, point) => [
   -terminal(y, point?.[1]),
 ]
 
+// 参照の軌道に並ぶ点の数へ、写像でまとめて抜けた反復数を足す。抜けた一歩は、点の数に一つ含まれている。
+function addPassages([value, ...rest], gaps, maxIter) {
+  const total = gaps.reduce((sum, { exact, count: [m, e] }) => sum + (exact || m * 2 ** e) - 1, value)
+  return value === inside[0] || total - 4 >= maxIter ? inside : [total, ...rest]
+}
+
 export class CustomDeepZoom {
   constructor(task, stopped, gpu = false, recordReference, allowNearby = false) {
     this.task = task
@@ -638,7 +644,7 @@ export class CustomDeepZoom {
     if (supplemental) this.references.splice(1, 0, reference)
     else this.references.unshift(reference)
     if (this.references.length > 8) this.references.pop()
-    return result
+    return orbit.gaps ? addPassages(result, orbit.gaps, this.task.maxIter) : result
   }
 
   // どの画素の軌道も、有限回で同じ周期にちょうど乗る式を調べる（z0=1 の z²、c → 1 → c を繰り返す c/z^(c/z) など）。
@@ -682,6 +688,8 @@ export class CustomDeepZoom {
   sample(x, y) {
     if (!this.program || this.extended || this.program.converge) return this.direct(x, y)
     for (const reference of this.references) {
+      // 写像でまとめて抜けた区間は、一反復ずつの差分ではたどれない。
+      if (reference.orbit?.gaps) continue
       const result = this.perturb(reference, x, y)
       if (result) return result
     }

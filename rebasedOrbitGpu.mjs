@@ -11,7 +11,7 @@ import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refin
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
-import { dispatchPool, dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { COLOR_PARAMETERS, dispatchPool, dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, POOL_BYTES, rebasedShader, repairCost, tiledGroups, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
 // 残った標本を CPU の固定小数点で補う上限。反復数との積で決める。
@@ -30,12 +30,12 @@ const trapPixel = (image, { bits, levels }) => `${escapeLog}
 ${image ? `
 // 画像の色は標本ごとに背景へ重ねてから平均する。
 fn imageColor(value:f32)->vec3f{
-  let shade=u32(params[46]);
+  let shade=u32(params[${COLOR_PARAMETERS + 12}]);
   let back=vec3f(f32(shade>>16u),f32((shade>>8u)&255u),f32(shade&255u));
   if(!(value< -0.5)){return back;}
   let code=u32(-value-1.0);
   let uv=vec2f(f32(code/4096u),f32(code%4096u))/4095.0;
-  let size=vec2u(u32(params[42]),u32(params[43]));
+  let size=vec2u(u32(params[${COLOR_PARAMETERS + 8}]),u32(params[${COLOR_PARAMETERS + 9}]));
   let cell=min(vec2u(uv*vec2f(size)),size-1u);
   let color=bitmap[cell.y*size.x+cell.x];
   let alpha=color>>24u;
@@ -209,7 +209,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const output = allocate(w * rows * words * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const retry = allocate(w * rows * 4, input)
-    const pool = isPooled(period, homing, converging) ? allocate(4, input) : null
+    const pool = isPooled(period, homing, converging) ? allocate(POOL_BYTES, input) : null
     const shared = [[1, output], [3, retry]]
     if (pool) shared.push([7, pool])
     const source = bitmap ?? (period ? orbitPeriodColors(task, homing || converging ? task.maxIter : undefined) : null)

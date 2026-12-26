@@ -168,8 +168,9 @@ function memoParameter(evaluate) {
   }
 }
 
-export function fixedFormula(formula, precision) {
-  const m = fixedMath(precision)
+// folds を渡すと、折り目のどちら側の式を使ったかを記録し、同じ側の式で計算し直せる。
+export function fixedFormula(formula, precision, folds = null) {
+  const m = fixedMath(precision, folds)
   const { unit, zero, one, add, sub, product, divide, real, check, functions, abs } = m
   const parsed = getParsedIteration(formula)
   let forms
@@ -343,6 +344,9 @@ export function fixedFormula(formula, precision) {
         return m.power(base, exponent, false)
       }
     }
+    // 実数の絶対値は、折り目として扱う。
+    if (folds && t.name === 'complexAbs' && t.args[0].type === 'tuple' && t.args[0].items[1].type === 'number' && !Number(t.args[0].items[1].value))
+      return (f) => functions.abs(a(f)[0])
     const operation = forms && t.name === 'complexDivide' ? functions.convergenceDivide : functions[t.name]
     if (!operation) throw new Error(`Unsupported fixed-point operation: ${t.name}`)
     const evaluate = (f) => {

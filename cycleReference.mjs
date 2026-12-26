@@ -2,9 +2,11 @@
 // 内側の吸引周期、尖点や円の付け根のすり抜け、スパイラルの中心（反発的な周期）を、同じ手順で扱う。
 // 画素は合流点で周期点からの差分に乗り換え、周期を 2^k 回まとめた写像で進むので、反復回数の対数で描ける。
 import { fixedFormula } from './customFixedFormula.mjs'
+import { makeFolds } from './customFixedMath.mjs'
+import { kernelProgram } from './customPerturbation.mjs'
 import { FixedOrbit, fixedPoint, readNumber } from './deepReference.mjs'
 import { crossGap } from './gapPassage.mjs'
-import { extended } from './rebasedPerturbation.mjs'
+import { extended, isAnalytic, makeLinearizer } from './rebasedPerturbation.mjs'
 
 // 中立に近い周期は、短い軌道なら一反復ずつ進めた方が正確なので、この反復まで待つ。
 const SLOW_START = 4096
@@ -48,11 +50,13 @@ const pack = (values) => {
 }
 
 // f^period を bits 桁で評価する道具。周期点の近くの差分商から、乗数と 1 の差も桁落ちなしに求める。
-function makeReturn(deep, bits, c, period, points) {
-  const { evaluate } = fixedFormula(deep.task.iterationFunction, bits), escape = deep.bailout * 1.01
+// signs を渡すと、折り目では常にその側の式を使う。
+function makeReturn(deep, bits, c, period, points, signs = null) {
+  const folds = signs && makeFolds(), { evaluate } = fixedFormula(deep.task.iterationFunction, bits, folds), escape = deep.bailout * 1.01
   const step = 1n << BigInt(bits - Math.floor(bits / 3))
   const go = (start) => {
     const frame = { z: start, c, n: 0, history: [] }
+    folds?.start(signs)
     points.length = 0
     for (; frame.n < period; frame.n++) {
       points.push(frame.z)
@@ -88,8 +92,8 @@ function newtonStep(slope, g, bits) {
 }
 
 // 周期点を求める。乗数が 1 に近いと周期点が重なりかけて収束が遅いので、広い歩幅も試す。
-function solve(deep, start, bits, c, period, budget) {
-  const points = [], tools = makeReturn(deep, bits, c, period, points)
+function solve(deep, start, bits, c, period, budget, signs = null) {
+  const points = [], tools = makeReturn(deep, bits, c, period, points, signs)
   const accepted = 1n << BigInt(SLACK)
   const largest = (v) => v.reduce((most, x) => (x < 0n ? -x : x) > most ? (x < 0n ? -x : x) : most, 0n)
   let z = start, g = tools.gap(z), stalls = 0
@@ -163,6 +167,30 @@ function candidates(orbit, n, from) {
   return found.reverse().slice(0, MAX_CANDIDATES)
 }
 
+// 隙間をゆっくり抜ける軌道の、一周期の写像。折り目の側を軌道に合わせて固定すると、共役や絶対値を含む式の多くは、
+// 正則な写像か、その共役になる。共役の写像は二度続けると正則になるので、周期を 2 倍にして、隙間の写像を使えるようにする。
+function smoothReturn(deep, orbit, n, period) {
+  const program = kernelProgram(deep.program), linearize = makeLinearizer(program), c = orbit.fixedC.map((v) => deep.number(v))
+  let m = [1, 0, 0, 1]
+  for (let k = n - period; k < n; k++) {
+    const { a, lost } = linearize(...orbit[k], ...c, 0, k)
+    if (lost) return null
+    m = [a[0] * m[0] + a[1] * m[2], a[0] * m[1] + a[1] * m[3], a[2] * m[0] + a[3] * m[2], a[2] * m[1] + a[3] * m[3]]
+  }
+  const size = Math.hypot(...m) * 1e-6, turned = Math.hypot(m[0] + m[3], m[1] - m[2]) <= size
+  if (!turned && !(Math.hypot(m[0] - m[3], m[1] + m[2]) <= size)) return null
+  const whole = turned ? 2 * period : period
+  if (n < 2 * whole + (orbit.gaps?.at(-1).at ?? 0)) return null
+  // 一周期ごとの歩みがそろっている軌道だけを、抜ける途中とみなす。
+  const step = [0, 1].map((k) => [0, 1].map((i) => orbit[n - k * whole][i] - orbit[n - (k + 1) * whole][i]))
+  if (!(Math.hypot(step[0][0] - step[1][0], step[0][1] - step[1][1]) < Math.hypot(...step[0]) / 4)) return null
+  const folds = makeFolds(), { evaluate } = fixedFormula(deep.task.iterationFunction, deep.precision, folds)
+  const frame = { z: orbit.fixed.at(-1), c: orbit.fixedC, n: 0, history: [] }
+  folds.start()
+  for (; frame.n < whole; frame.n++) if (!(frame.z = evaluate(frame))) return null
+  return { period: whole, signs: folds.signs }
+}
+
 // 画面の端まで c を動かしたときの乗数の変化が、中立からのずれと同程度かどうか。
 function crossesNeutral(deep, found, bits, c, period, budget) {
   if ((deep.mask & 3) === 3) return false
@@ -198,11 +226,34 @@ export function makeCycleFinder(deep) {
     const aligned = !(n & (n - 1)), later = from > 0 && count - from >= GAP_START && !((count - from) & (count - from - 1))
     if (n < first || !(aligned || later) || (count * MIN_REPEATS > task.maxIter && task.maxIter <= deep.referenceLimit) || orbit.gaps?.length >= MAX_GAPS) return false
     for (const period of candidates(orbit, count, from)) {
+      const smooth = isAnalytic(kernelProgram(deep.program)) ? null : smoothReturn(deep, orbit, n, period)
+      if (smooth) {
+        const passed = passFolded(deep, orbit, count, smooth)
+        if (passed) return passed
+        if (deep.stopped()) return false
+      }
       const closed = attach(deep, orbit, count, period, spread, screen, n < SLOW_START, aligned, pulls)
       if (closed) return closed
       if (deep.stopped()) return false
     }
     return false
+  }
+}
+
+// 折り目の側を固定した写像で、隙間を抜ける。周期点は実際の軌道が通る所にはなくてよい。
+function passFolded(deep, orbit, n, { period, signs }) {
+  const { precision } = deep, budget = { left: MAX_WORK * Math.max(n, 512) }, end = orbit.fixed.at(-1)
+  let bits = Math.min(precision, 256), z = end.map((v) => rescale(v, precision, bits))
+  for (;;) {
+    const found = solve(deep, z, bits, orbit.fixedC.map((v) => rescale(v, precision, bits)), period, budget, signs)
+    if (!found?.slope || !(sizeOf(end.map((v, i) => v - rescale(found.z[i], bits, precision)), precision) < GAP_REACH)) return null
+    if (bits >= precision) {
+      const gap = openGap(deep, orbit, n, period, found, bits, signs)
+      return gap?.gap ? gap : null
+    }
+    const next = Math.min(precision, 2 * bits)
+    z = found.z.map((v) => rescale(v, bits, next))
+    bits = next
   }
 }
 
@@ -257,19 +308,20 @@ function attach(deep, orbit, n, period, spread, screen, fastOnly, aligned, pulls
 }
 
 // 参照が周期点の間を抜けるまでの長い区間を、一つの写像に置き換える。戻り値の gap に、抜けた後の点と画素の差の変化を入れる。
-function openGap(deep, orbit, n, period, found, precision) {
+function openGap(deep, orbit, n, period, found, precision, signs = null) {
   const { slope, z } = found, size = multiplier(slope)
   // 抜けるまでの回数は、乗数と 1 の差に反比例する。
   const length = Math.max(0, -Math.log2(size.size) - size.exponent) + 3
   if (length + Math.log2(period) < MIN_GAP) return false
   const { task } = deep, half = deep.span.map((v, i) => (deep.mask & (1 << i) ? 0n : v / 2n))
   const pixel = Math.max(deep.size[0], deep.size[1]) / 2
-  let need = GAP_NEED
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const bits = Math.ceil(Math.max(precision, deep.precision, need) + 3 * length + 64), raise = (v) => rescale(v, deep.precision, bits)
+  // 折り目のある式で一度分かった桁は、次に近づいたときの初めの値にする。
+  let { need = GAP_NEED, slack = 0 } = (signs && deep.gapNeed) || {}
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const bits = Math.ceil(Math.max(precision, deep.precision, need, slack) + 3 * length + 64), raise = (v) => rescale(v, deep.precision, bits)
     const gap = crossGap({
       formula: task.iterationFunction, bits, c: orbit.fixedC.map(raise), period, base: z.map((v) => rescale(v, precision, bits)),
-      entry: orbit.fixed.at(-1).map(raise), half: half.map(raise), need, stopped: deep.stopped,
+      entry: orbit.fixed.at(-1).map(raise), half: half.map(raise), need, stopped: deep.stopped, signs, ...(slack && { slope: 30 + slack }),
     })
     if (!gap) return false
     // 今の点は周期点から遠く、必要な桁が得られない。もっと近づいてから調べ直す。
@@ -277,11 +329,27 @@ function openGap(deep, orbit, n, period, found, precision) {
     if (gap.settled) return { settled: gap.settled.map((v) => rescale(v, bits, precision)) }
     const { linear } = gap, shift = Math.max(...linear.m.map(Math.abs))
     // 隣の画素との遅れの差より、回数の誤差を十分小さくする。
-    const wanted = shift > 0 ? Math.max(GAP_NEED, Math.ceil(Math.log2(pixel) - Math.log2(shift) - linear.e + 24)) : GAP_NEED
+    let wanted = shift > 0 ? Math.max(GAP_NEED, Math.ceil(Math.log2(pixel) - Math.log2(shift) - linear.e + 24)) : GAP_NEED
+    // 折り目や共役のある式では、c を動かす向きによって画素の動きの大きさが違う。小さい方の動きも誤差に埋もれないようにする。
+    const moves = [[0, 1], [2, 3]].filter((_, i) => half[i]).map(([i, j]) => Math.hypot(linear.m[i], linear.m[j])), weak = Math.min(...moves)
+    const extra = signs ? Math.max(0, Math.ceil(Math.log2(shift / weak)) || 0, gap.precise - 30) : 0
+    if (extra > 4) {
+      // 入口での歩みと画面の幅の比から見積もり、求め直す回数を減らす。
+      const entry = 2 * sizeOf(orbit.fixed.at(-1).map((v, i) => v - rescale(z[i], precision, deep.precision)), deep.precision)
+      wanted = Math.max(wanted + extra, gap.precise, entry - Math.min(...half.filter(Boolean).map((v) => extended(v, deep.precision)[1])) + 30)
+      if (extra > slack + 4) {
+        slack = Math.max(extra, wanted - 40)
+        need = 0
+        deep.gapNeed = { need: wanted, slack }
+      }
+    }
     if (wanted > need) {
       need = wanted
       continue
     }
+    // 隙間へ何度も戻る軌道は、間の飛び回りで画素ごとにばらばらになる。折り目との前後を調べるのは最初の一度だけにする。
+    if (orbit.gaps) gap.guards = []
+    else if (gap.guards.some(({ values }) => values[0] < -(2 ** -12))) return false
     const rounds = gap.rounds * BigInt(period)
     if (rounds < BigInt(MIN_REPEATS * n)) return false
     const count = extended(rounds, 0), point = gap.point.map((v) => rescale(v, bits, deep.precision))

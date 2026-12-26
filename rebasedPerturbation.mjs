@@ -89,7 +89,7 @@ function singularValues(m, o = 0) {
 }
 
 const pairs = new Set(['+', '-', '*', '/', 'max', 'hypot', 'logr', 'angle', 'powr'])
-function parameterOperations(ops) {
+export function parameterOperations(ops) {
   const fixed = [false, false, true, true]
   for (const { kind, a, b } of ops) {
     if (historyKinds.has(kind)) {
@@ -115,6 +115,9 @@ export function isAnalytic(program) {
   return analytic.get(program)
 }
 
+// f32 で桁を保って表せる、最も小さい値の目安。
+const FAINT = 2 ** -100
+
 // 前進モードの自動微分。二次の剰余、折り返しまでの距離、f32 での桁落ちも同じ順序で伝播する。
 // stored があれば、差分の式が読む値を f64 で求めて渡す。GPU で求め直す場合より、値の丸めを大きく許せる。
 export function makeLinearizer({ ops, output }, stored = null, plan = null) {
@@ -136,6 +139,8 @@ export function makeLinearizer({ ops, output }, stored = null, plan = null) {
     limit = Math.min(limit, norm[i] ? Math.max(0, distance - 2 * drift) / norm[i] / 2 : distance > 2 * drift ? Infinity : 0)
     // 引き算で桁が落ちた境界は、f32 に丸めた参照値では左右を決められない。
     if (distance < error[i] * share && error[i] > 8 * distance) folded = true
+    // 折り目に近すぎる参照は、f32 では 0 になり、左右が残らない。c だけで決まる分岐も、境界の位置がずれる。
+    if (distance > 0 && distance < FAINT) folded = true
   }
   // c だけで決まる演算は、同じ参照の間は値も微分も変わらない。最初の一回だけ計算する。
   const constant = [], variable = []
@@ -974,7 +979,7 @@ function rimWidth({ quadratic, bailout }, { c }, exponent) {
 const DETACHED = 0.1
 
 // 隙間を抜ける写像の係数を、GPU が読む 4 個ずつの行に並べる。
-function gapValues({ start, exit, count, exact, period, pace, reach, phase, delay, series, linear, square, half }) {
+function gapValues({ start, exit, count, exact, period, pace, reach, phase, delay, series, linear, square, half }, guardBase, guardCount) {
   // 遅れの係数は画面の端を ±1 とした値なので、c の差の仮数と指数に直す。
   const [[u, p], [w, q]] = half, top = Math.max(-p, -q), x = 2 ** Math.max(-1000, -p - top) / u, y = 2 ** Math.max(-1000, -q - top) / w
   const [a, b, c, d] = linear.m, [e, f, g, h, i, j] = square.m
@@ -987,8 +992,14 @@ function gapValues({ start, exit, count, exact, period, pace, reach, phase, dela
     a * x, c * y, b * x, d * y,
     e * x * x, f * x * x, g * x * y, h * x * y,
     i * y * y, j * y * y, linear.e + top, square.e + 2 * top,
-    phase, 0, 0, 0,
+    phase, guardBase, guardCount, 0,
   ]
+}
+
+// 隙間を抜ける間に折り目をまたがないための条件を、GPU が読む 2 行ずつに並べる。
+function guardValues({ guards, half }) {
+  const [[u, p], [w, q]] = half, top = Math.max(-p, -q), x = 2 ** Math.max(-1000, -p - top) / u, y = 2 ** Math.max(-1000, -q - top) / w
+  return guards.flatMap(({ values: [margin, a, b], slope, exponent }) => [margin, a * x, b * y, slope, top, Math.max(-1e6, Math.min(1e6, exponent)), 0, 0])
 }
 
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
@@ -1043,6 +1054,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
   const lead = !trap && !program.history && exponent < 900 && (tail ? tail < task.maxIter : !task.recordOrbit) ? [] : null
   let last = orbit.length - 1, spread = Infinity, startSlope = 0
   const point = (n) => orbit[n] ?? orbit.tail[n - orbit.length]
+  const folds = program.ops.some(({ kind }) => kind === 'abs')
   const pending = [], gaps = orbit.gaps && new Map(orbit.gaps.map((gap) => [gap.at, gap]))
   for (let n = 0; ; n++) {
     if (!(n & 127) && deep.stopped()) return null
@@ -1099,6 +1111,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
     }
     // 履歴の点の差分は展開係数に含められない。
     let mode = step.mode === 2 && program.history ? 1 : step.mode
+    // 倍精度でも 0 になるほど軸に近い点。
+    if (!mode && !gap && folds && fixed.at(n).some((v, i) => v && !point(n)[i])) mode = 1
     if (!mode && !gap && finest > PLAIN_EXPONENT && step.large < TINY_DERIVATIVE) {
       // 差分は始点からの距離までしか育たない。参照の先頭へ戻った直後だけは任意の大きさになる。
       // δc より十分小さくなる積は消えても影響しない。
@@ -1199,7 +1213,10 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
   const valueBase = planBase + (plan ? plan.table.length / 4 : 0)
   const rimBase = valueBase + values.length / 4
   const prefixBase = rimBase + 1 + rim.length / 4
-  const gapBase = prefixBase + (prefix?.values.length ?? 0) / 4, gapRows = (orbit.gaps ?? []).flatMap(gapValues)
+  const gapBase = prefixBase + (prefix?.values.length ?? 0) / 4, passages = orbit.gaps ?? []
+  const guardBases = [gapBase + passages.length * GAP_ROWS]
+  for (const { guards } of passages) guardBases.push(guardBases.at(-1) + 2 * guards.length)
+  const gapRows = [...passages.flatMap((gap, k) => gapValues(gap, guardBases[k], gap.guards.length)), ...passages.flatMap(guardValues)]
   orbit.gaps?.forEach(({ at }, k) => {
     points[4 * at + 3] = -(GAP_MARK + 2 * (gapBase + k * GAP_ROWS))
   })

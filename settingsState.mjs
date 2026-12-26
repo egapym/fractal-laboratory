@@ -13,9 +13,10 @@ const MAX_LINK_ITERATIONS = 100_000
 const MAX_LINK_SAMPLES = 10_000_000
 const MAX_AUTO_SAMPLE_ITERATIONS = 10_000_000_000
 
-// 倍率 10^39000 程度までの座標。倍率は小数点以下と同じ桁数の整数部を持つので、文字数はその二倍になる。
-export const MAX_LINK_SCALE = 130_000
-const MAX_LINK_DIGITS = 80_000
+// 倍率 10^57000 程度までの座標。二進で並べると、Julia の座標を含めても MAX_LINK_LENGTH に収まる。
+// 倍率は小数点以下と同じ桁数の整数部を持つので、文字数はその二倍になる。
+export const MAX_LINK_SCALE = 190_000
+const MAX_LINK_DIGITS = 115_000
 
 function isFixedPoint(value) {
   return Number.isInteger(value?.scale) && value.scale >= 0 && value.scale <= MAX_LINK_SCALE &&

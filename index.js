@@ -407,8 +407,8 @@ function zoomOutPrecision(zoom, precision) {
 
 // 座標の入力欄に表示する小数の上限桁数。これより深い画角では、表示から元の中心へは戻せない。
 const MAX_COORDINATE_DIGITS = 100_000
-// 長い反復を保つ共有リンクの、倍率の下限（二進の桁数）。画面の幅を掛けると、差分で描く画角になる。
-const MIN_LONG_LINK_ZOOM = 56
+// 長い反復を保つ共有リンクの、倍率の下限（二進の桁数）。幅が 256 画素以上なら、手順の数に上限のある描画で扱う画角になる。
+const MIN_LONG_LINK_ZOOM = 16
 
 function canRepresentZoom(zoom, width, height, center) {
   if (zoom.bigInt <= 0n) return false
@@ -11336,7 +11336,8 @@ function restorePermalinkTrapSpec(custom, source) {
   custom.updateTrapSpec(spec)
 }
 
-// 深い画角の GPU 描画は、反復の上限によらず決まった手順の数で終わる。その描画で開くリンクだけ、長い反復を保つ。
+// 参照に沿って進める GPU 描画は、反復の上限によらず決まった手順の数で終わる。その描画で開くリンクだけ、長い反復を保つ。
+// CPU 描画は、参照を閉じられない画角で一反復ずつの計算に戻り、終わる保証がないので含めない。
 function linkIterationLimit({ zoom, fractalType, iterationFunction, controls, palette: colors }) {
   if (!navigator.gpu || controls?.gpu === false || bitLength(BigInt(zoom.bigInt)) - zoom.scale <= MIN_LONG_LINK_ZOOM) return 0
   if (colors?.trap && colors.id === colors.trap) return 0

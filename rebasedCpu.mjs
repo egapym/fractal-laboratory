@@ -3,8 +3,9 @@
 import { compileIterationFunction } from './customFunctionParser.mjs'
 import { CustomDeepZoom, isLight, iterationLimit, MAX_ITERATIONS } from './customDeepZoom.mjs'
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
+import { compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from './orbitWasm.mjs'
 import { FIRST_LEVEL, makeLinearizer, prepareRebase } from './rebasedPerturbation.mjs'
-import { encodeCount, isVast } from './rebasedPerturbationGpu.mjs'
+import { CAPTURED, encodeCount, GAP_REACH, isVast } from './rebasedPerturbationGpu.mjs'
 import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
 
 const inside = [2, 0, 0, 0]
@@ -13,15 +14,17 @@ const LARGE = 1e20
 const MAX_PRECISION = 320
 // 桁落ちを補う点がある式では、倍精度の差分が桁を保てる倍率に限る。
 const MAX_PLAIN_PRECISION = 48
-// 参照との差がこれより大きくなった画素は、絶対座標で進める。
-const FREE = 2 ** -4
-// 離れた画素が始点へ戻ったとみなす距離。
-const HOME = 2 ** -6
+// 参照との差が free より大きくなった画素は、絶対座標で進める。始点までの距離が home より短くなれば、参照の先頭に戻す。
+// 絶対座標でまとめて進める方が一反復はずっと速い。倍精度の桁が画素の間隔より十分に細かい画角では、早めに離れて遅めに戻る。
+const NEARBY = { free: 2 ** -4, home: 2 ** -6 }, SHALLOW = { free: 2 ** -8, home: 2 ** -12 }
+const SHALLOW_PRECISION = 40
 // 一標本に使う手順の上限。周期に捕まったことを確かめられず、脱出もしない画素は、集合の境界のすぐそばにある。
-const STEP_LIMIT = 2 ** 21
+const STEP_LIMIT = 2 ** 22
 // 合流点へ戻った回数がこの値の 2 の冪倍になるたびに、吸引的な周期に捕まったかどうかを調べる。
 const FIRST_LAP = 8
 const MAX_TRIAL = 2 ** 17
+// 折り目の反対側へ分かれた画素のために、画素自身の軌道から足す参照の上限。
+const MAX_REFERENCES = 12
 
 export function canRenderLong(task) {
   if (!(task.maxIter > MAX_ITERATIONS) || task.trapSpec || task.periodRotation != null || task.convergenceSupersampling) return false
@@ -56,7 +59,7 @@ export function longSampler(task, asked) {
   if (saved?.key !== key) {
     const whole = { ...task, iterationFunction: formulaOf(task), xOffset: 0, yOffset: 0, w: task.frameWidth, h: task.frameHeight, supersampling: 0, finalOnly: false }
     const deep = new CustomDeepZoom(whole, stopped, true, undefined, true)
-    const sample = stopped() ? null : makeSampler(deep)
+    const sample = stopped() ? null : sampleAll(deep)
     if (stopped()) return null
     saved = { key, sample }
   }
@@ -64,18 +67,46 @@ export function longSampler(task, asked) {
   return sample && ((x, y) => sample(x + task.xOffset, y + task.yOffset, stopped))
 }
 
-function makeSampler(deep) {
-  const { task, bailout, mask, step, delta } = deep, ref = deep.references[0]
+// 参照を順に試す。どの参照でも決まらない画素は、その画素の軌道を参照に加える。
+function sampleAll(deep) {
+  const first = makeSampler(deep, deep.references[0])
+  if (!first) return null
+  const samplers = [first]
+  return (x, y, stopped) => {
+    for (const sampler of samplers) {
+      const found = sampler(x, y, stopped)
+      if (found) return found
+    }
+    if (stopped()) return inside
+    if (samplers.length < MAX_REFERENCES) {
+      deep.addReference(x, y, true)
+      const sampler = makeSampler(deep, deep.references.find((ref) => ref.x === x && ref.y === y))
+      if (sampler) {
+        // 決まらない画素は続けて現れるので、新しい参照から試す。
+        samplers.splice(1, 0, sampler)
+        const found = sampler(x, y, stopped)
+        if (found) return found
+      }
+    }
+    return deep.direct(x, y)
+  }
+}
+
+function makeSampler(deep, ref) {
+  const { task, bailout, mask, step, delta } = deep
   if (!ref || !deep.rebasable || !(bailout < Infinity)) return null
   const { c, result } = ref
   let { orbit } = ref
-  if (orbit.gaps || (result[0] === 2 && !orbit.period && !orbit.junction && orbit.length <= task.maxIter)) return null
+  if (result[0] === 2 && !orbit.period && !orbit.junction && orbit.length <= task.maxIter) return null
   const data = prepareRebase(deep, ref)
   if (!data || (data.records && !isLight(deep.program) && task.requiredPrecision > MAX_PLAIN_PRECISION)) return null
   // 脱出した参照は、画素が離れるまで延ばした点を続けて持つ。
   if (orbit.tail) orbit = Object.assign([...orbit, ...orbit.tail], { fixed: orbit.fixed })
   const { table, bases, last, loop, cubic } = data, stride = 4 * data.stride, max = task.maxIter
   const advance = compileIterationFunction(task.iterationFunction), linearize = makeLinearizer(kernelProgram(deep.program))
+  const { free, home } = task.requiredPrecision > SHALLOW_PRECISION ? NEARBY : SHALLOW
+  // 離れた後の反復をまとめて進める。使えない環境では一反復ずつ進める。
+  const kernel = compileOrbit(kernelProgram(deep.program))
   const vast = isVast(task), code = vast ? encodeCount : (n) => n
   // c の差分に掛ける係数は、画素の間隔を 1 前後にそろえた単位で表されている。
   const unit = 2 ** data.exponent, start = orbit[0], junction = loop?.join ?? -1
@@ -87,6 +118,8 @@ function makeSampler(deep) {
     const scale = 2 ** data.points[4 * m + 2]
     return [table[2 * m] * scale, table[2 * m + 1] * scale]
   }
+  const gaps = new Map((orbit.gaps ?? []).map((gap) => [gap.at, gap])), gate = orbit.gaps?.[0]
+  const near = gate ? Math.min(GAP_REACH, 0.6 * gate.reach) * Math.hypot(...gate.start.m) * 2 ** gate.start.e : 0
   const fits = (at, size) => (table[at + 10] > size ? 1 : cubic && table[at + 34] > size && table[at + 35] < size ? 2 : 0)
   // 区間の表の写像を差分に当てる。dx・dy を書き換える。
   let dx = 0, dy = 0
@@ -162,6 +195,40 @@ function makeSampler(deep) {
     return m
   }
 
+  // 周期点の間を抜けるまでの反復をまとめて進める。GPU の passGap と同じ計算を倍精度で行う。
+  // 0 は入口から離れすぎている、1 は抜けた、2 は脱出しない、3 は折り目をまたぐので、この参照では決まらない。
+  let passed = 0
+  const passGap = (gap, cx, cy, state) => {
+    const { start, exit, count, exact, period, pace, reach, phase, delay, series: terms, linear, square, half, guards } = gap
+    const [rx, ry] = over([dx, dy], start.m).map((v) => v * 2 ** -start.e)
+    if (Math.max(Math.abs(rx), Math.abs(ry)) >= 0.5) return 0
+    const at = [Math.log1p(2 * rx + rx * rx + ry * ry) / 2, Math.atan2(ry, 1 + rx)]
+    if (Math.hypot(...at) > reach) return 0
+    const sum = (list, v) => list.reduceRight((total, term) => times([term[0] + total[0], term[1] + total[1]], v), [0, 0])
+    const ahead = sum(pairs(delay), at)
+    const [X, Y] = [cx, cy].map((v, i) => v * 2 ** -half[i][1] / half[i][0])
+    if (!state.strayed) for (const { values: [margin, a, b], slope, exponent } of guards) {
+      const side = a * X + b * Y, across = ahead[1] ? slope * ahead[1] * 2 ** Math.max(-1000, Math.min(1000, exponent)) : 0
+      if (!(margin + side + across >= 1e-5 * (Math.abs(margin) + Math.abs(side) + Math.abs(across)))) return 3
+    }
+    const turned = phase + ahead[1]
+    if (Math.abs(turned) > CAPTURED && turned * state.drift > 0 && Math.abs(state.drift) > CAPTURED / 2 && Math.abs(turned) > Math.abs(state.drift)) return 2
+    state.drift = turned
+    if (dx === state.x && dy === state.y) return 2
+    if (!(++state.entries & (state.entries - 1))) Object.assign(state, { x: dx, y: dy })
+    const { m: l } = linear, { m: s } = square, a = 2 ** linear.e, b = 2 ** square.e
+    const late = [
+      ahead[0] + a * (l[0] * X + l[2] * Y) + b * (s[0] * X * X + s[2] * X * Y + s[4] * Y * Y),
+      ahead[1] + a * (l[1] * X + l[3] * Y) + b * (s[1] * X * X + s[3] * X * Y + s[5] * Y * Y),
+    ]
+    // 虚数方向の遅れが大きい画素は、周期点の間を抜けずにその周りを回り続ける。
+    if (!(Math.abs(late[1]) < 0.5 * pace)) return 2
+    const turns = Math.floor(late[0] + 0.5)
+    ;[dx, dy] = times(sum(pairs(terms), [(late[0] - turns) / pace, late[1] / pace]), exit.m).map((v) => v * 2 ** exit.e)
+    passed = Math.max(0, (exact || count[0] * 2 ** count[1]) - turns * period)
+    return 1
+  }
+
   return (px, py, stopped) => {
     const cx = mask & 1 ? 0 : (px - ref.x) * step[0], cy = mask & 2 ? 0 : (py - ref.y) * step[1]
     // z0 だけを画素に対応させる式では、差分の初期値も画素の座標から決める。
@@ -172,6 +239,7 @@ function makeSampler(deep) {
     const escape = (n, x, y) => [code(n + 3), Math.min(x * x + y * y, 1e30), x || Math.sign(dx) * Number.MIN_VALUE, -(y || Math.sign(dy) * Number.MIN_VALUE), false]
     let m = 0, n = 0, rung = 0, laps = 0, apart = false, x = 0, y = 0, work = 0
     let markX = 1e10, markY = 0, markN = 0, closest = 1e30, closestAt = 0, next = 64
+    const state = { strayed: false, drift: 0, entries: 0, x: NaN, y: NaN }
     // 同じ所へ戻るまでの反復数を測り、手順の数が 2 の冪に達するたびに、その周期に捕まったかどうかを確かめる。
     // 参照に沿う間も調べる。周期ごとに参照の先頭へ戻る画素は、離れている時間がほとんどない。
     const caught = () => {
@@ -180,9 +248,11 @@ function makeSampler(deep) {
         closest = size / 2
         closestAt = n - markN
       }
-      if (work < next) return false
+      return work >= next && trapped()
+    }
+    const trapped = () => {
       next = 2 * work
-      if (closest < 1e-3 && closestAt <= MAX_TRIAL && 40 * closestAt <= work && settles(advance, linearize, x, y, re, im, closestAt, bailout)) return true
+      if (closest < 1e-3 && closestAt <= MAX_TRIAL && 40 * closestAt <= work && settles(advance, linearize, kernel, x, y, re, im, closestAt, bailout)) return true
       markX = x
       markY = y
       markN = n
@@ -190,9 +260,41 @@ function makeSampler(deep) {
       closestAt = 0
       return false
     }
+    // 離れた画素が隙間の入口か参照の先頭へ戻れば、参照との差に直す。
+    const back = () => {
+      for (const [at, reach] of gate ? [[gate.at, near], [0, home]] : [[0, home]]) {
+        const ax = x - orbit[at][0], ay = y - orbit[at][1]
+        if (!(Math.abs(ax) < reach && Math.abs(ay) < reach)) continue
+        dx = ax
+        dy = ay
+        m = at
+        apart = false
+        state.strayed = true
+        return
+      }
+    }
     for (;;) {
       if ((++work & 4095) === 0 && stopped()) return inside
       if (work > STEP_LIMIT) return inside
+      if (apart && kernel) {
+        const { words, run } = kernel
+        words.set([x, y, re, im, bailout, start[0], start[1], home, markX, markY, closest, closestAt, n - markN])
+        if (gate) words.set([...orbit[gate.at], near], ORBIT.GATE_X)
+        else words[ORBIT.GATE] = 0
+        const done = run(Math.min(4096 - (work & 4095), Math.max(1, next - work), max - n)), end = words[ORBIT.STATE]
+        if (end === RESTED) return inside
+        x = words[ORBIT.X]
+        y = words[ORBIT.Y]
+        closest = words[ORBIT.CLOSEST]
+        closestAt = words[ORBIT.CLOSEST_AT]
+        n += done
+        work += done - 1
+        if (end === ESCAPED) return Math.abs(x) < LARGE && Math.abs(y) < LARGE ? escape(n, x, y) : [code(n + 3), 1e30, LARGE, 0]
+        if (n >= max) return inside
+        if (end === RETURNED) back()
+        if (work >= next && trapped()) return inside
+        continue
+      }
       if (apart) {
         const point = advance(x, y, re, im, n)
         if (point[0] === x && point[1] === y) return inside
@@ -202,14 +304,24 @@ function makeSampler(deep) {
         const q = x * x + y * y
         if (!(q <= bailout)) return Math.abs(x) < LARGE && Math.abs(y) < LARGE ? escape(n, x, y) : [code(n + 3), 1e30, LARGE, 0]
         if (n >= max) return inside
-        const ax = x - start[0], ay = y - start[1]
-        if (ax < HOME && ax > -HOME && ay < HOME && ay > -HOME) {
-          dx = ax
-          dy = ay
-          m = 0
-          apart = false
-        }
+        back()
         if (caught()) return inside
+        continue
+      }
+      const gap = gaps.get(m)
+      if (gap) {
+        const done = passGap(gap, cx, cy, state)
+        if (done === 2) return inside
+        if (done === 3) return null
+        if (done) {
+          n += passed
+          if (n >= max) return inside
+          m++
+        } else {
+          x = orbit[m][0] + dx
+          y = orbit[m][1] + dy
+          apart = true
+        }
         continue
       }
       const size = Math.log2(Math.max(Math.abs(dx), Math.abs(dy))) + 0.5
@@ -257,7 +369,7 @@ function makeSampler(deep) {
       const q = x * x + y * y, far = Math.max(Math.abs(dx), Math.abs(dy))
       if (!(q <= bailout)) return Math.abs(x) < LARGE && Math.abs(y) < LARGE ? escape(n, x, y) : [code(n + 3), 1e30, LARGE, 0]
       if (n >= max || caught()) return inside
-      if (far >= FREE) {
+      if (far >= free) {
         apart = true
         continue
       }
@@ -268,11 +380,17 @@ function makeSampler(deep) {
           dx = ax
           dy = ay
           m = 0
+          state.strayed = true
         } else if (m >= last) apart = true
       }
     }
   }
 }
+
+const over = (a, b) => { const s = b[0] ** 2 + b[1] ** 2; return [(a[0] * b[0] + a[1] * b[1]) / s, (a[1] * b[0] - a[0] * b[1]) / s] }
+const times = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+// 複素係数の並びを、一つずつの組にそろえる。
+const pairs = (list) => (Array.isArray(list[0]) && list[0].length === 2 ? list : Array.from({ length: list.flat().length / 2 }, (_, k) => list.flat().slice(2 * k, 2 * k + 2)))
 
 // (1+J) の作用素ノルムの二乗から 1 を引いた値の半分。負なら、周期点のそばの差はどの向きにも縮む。
 function growth([a, b, c, d]) {
@@ -282,9 +400,14 @@ function growth([a, b, c, d]) {
 
 // いまの点の近くの周期点をニュートン法で求め、周期点を中心とする円板で一周期の写像が縮むかどうかを決める。
 // 式の値だけを使うので、どの式にも使える。GPU のカーネルの settlingShader と同じ考え方による。
-function settles(advance, linearize, x, y, re, im, period, bailout) {
+function settles(advance, linearize, kernel, x, y, re, im, period, bailout) {
   // 一周回った点のずれと、一周期の写像から恒等写像を引いた微分。
   const turn = (a, b) => {
+    if (kernel) {
+      const { words } = kernel, k = ORBIT.SLOPE
+      words.set([a, b, re, im, bailout])
+      return kernel.turn(period) ? { miss: [words[0] - a, words[1] - b], j: [words[k] - 1, words[k + 1], words[k + 2], words[k + 3] - 1] } : null
+    }
     let u = a, v = b, p = 1, q = 0, r = 0, s = 1
     for (let k = 0; k < period; k++) {
       const { a: m } = linearize(u, v, re, im, 0, k), point = advance(u, v, re, im, 0)
@@ -326,8 +449,6 @@ function settles(advance, linearize, x, y, re, im, period, bailout) {
 
 // z について正則な写像では、二つの周期点が並ぶ所でも、比 (z-p1)/(z-p2) の等高線の内側から出ないことを使える。
 function contracts(j, first, miss, x, y, away, slack) {
-  const over = (a, b) => { const s = b[0] ** 2 + b[1] ** 2; return [(a[0] * b[0] + a[1] * b[1]) / s, (a[1] * b[0] - a[0] * b[1]) / s] }
-  const times = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
   const mu = [j[0], j[2]], size = Math.hypot(...mu), change = first.map((v, i) => v - j[i])
   if (Math.hypot(j[0] - j[3], j[1] + j[2]) > 0.01 * size + slack || Math.hypot(change[0] - change[3], change[1] + change[2]) > 0.02 * Math.hypot(change[0], change[2]) + slack) return false
   const at = [x, y], line = times(mu, at), rest = over([miss[0] - line[0], miss[1] - line[1]], at)

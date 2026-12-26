@@ -205,7 +205,10 @@ async function checkMandelbrot(device, view) {
 // 尖点と円の付け根のすぐ外を抜ける画角。最後は中心のずれの大きさと、画素の幅を決める倍率の桁。
 const passages = [
   ['cusp', 'z^2 + c', '0.25', '0', 10, 14.3], ['cubic cusp', 'z^3 + c', '0.38490017945975050967276585366797163709840116751532', '0', 10, 14.3],
-  ['exponential cusp', 'c*exp(z)', '0.36787944117144232159552377016146086744581113103177', '0', 8, 11.3], ['valley', 'z^2 + c', '-0.75', '1', 5, 11],
+  ['exponential cusp', 'c*exp(z)', '0.36787944117144232159552377016146086744581113103177', '0', 8, 11.3],
+  // 折り目に接する尖点。隙間を抜ける間は、参照と同じ側の式で進む。
+  ['folded cusp', '(|Re(z)| - i*|Im(z)|)^2 + c', '0.25', '0', 8, 11.3], ['conjugate cusp', 'conj(z)^2 + c', '0.25', '0', 8, 11.3],
+  ['valley', 'z^2 + c', '-0.75', '1', 5, 11],
 ]
 function passage([name, formula, re, im, near, depth], options) {
   const bits = Math.ceil(depth * Math.log2(10)) + 80, one = 1n << BigInt(bits)
@@ -399,6 +402,18 @@ try {
       assert(actual?.values.every((value) => value === 2), 'inside: escaped pixels in ' + formula)
       assert(submissions === 1, `inside: ${submissions} submissions for ${formula}`)
       row[formula] = submissions
+    }
+    return row
+  })
+  // 参照から分岐の境界までの距離が単精度で 0 になる深さでも、境界は参照の位置へずれない。
+  await check('faint branch', async () => {
+    const row = { name: 'faint branch' }
+    for (const [near, depth] of [[60, 60.2], [160, 160.2]]) {
+      const task = passage(['', 'iflt(Re(c),0,0,5)+0.01*z', '0', '0', near, depth], { maxIter: 128 })
+      const actual = await renderCustomDeepGpu(device, task, stopped), deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+      const expected = Array.from({ length: w }, (_, x) => deep.direct(x, 5)[0]), line = [...actual.values.slice(5 * w, 6 * w)]
+      row[near] = line.findIndex((value) => value !== line[0])
+      assert(row[near] > 0 && line.every((value, x) => value === expected[x]), `faint branch ${near}: the boundary is at ${row[near]}`)
     }
     return row
   })

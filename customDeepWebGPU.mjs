@@ -6,7 +6,7 @@ import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, qu
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase } from './rebasedPerturbation.mjs'
-import { dispatchPool, dispatchSamples, escapeLog, EXACT_COUNT, isFine, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, STRICT_START, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isFine, isResumable, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, STRICT_START, tiledGroups, tiledPixel, TURN_BUDGET, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -143,6 +143,13 @@ fn pixelStart(){
   shades=0.0;
   quadrant=0u;
 }
+// 途中の画素の集計を、次の投入へ引き継ぐ。
+fn pixelKeep()->vec4u{return vec4u(iterations,bitcast<u32>(shades),quadrant,0u);}
+fn pixelRestore(kept:vec4u){
+  iterations=kept.x;
+  shades=bitcast<f32>(kept.y);
+  quadrant=kept.z;
+}
 fn pixelAdd(thread:u32,sub:u32,hit:vec4f)->bool{
   if(hit.x<0.0){results[thread]=0u;return false;}
   var iter=u32(hit.x);
@@ -232,6 +239,10 @@ fn main(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_index
 }`
 
 const pipelines = new WeakMap()
+// 途中の状態を残せるカーネルに一度に渡す標本の上限。結果の置き場所の大きさだけで決まる。
+const MAX_RESUMABLE_SAMPLES = 2 ** 22
+// 一回の投入で各レーンが回る回数と、目標の時間（ms）。
+const FIRST_TURNS = 2 ** 11, MAX_TURNS = 2 ** 20, TURN_TIME = 250
 // 丸めの積もり方と、脱出も収束もしない画素を調べる反復数。収束式は一反復ごとの手間が大きいので、上限が長い場合だけ調べる。
 const isStrict = (task, program) => task.maxIter > (program.converge ? MAX_ITERATIONS : STRICT_START)
 
@@ -398,11 +409,13 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   if (direct && !rebased?.prefix) return renderPairedDirect(device, task, paired, stopped, onProgress)
   // 収束式の演算列は共通カーネルだけで使う。前計算できない画角は局所モデルで描く。
   if (deep.program?.converge && !rebased) return renderCustomDeepGpu(device, { ...task, localOnly: true }, stopped, onProgress)
-  const longest = deep.rebasable ? Math.max(rowSize, dispatchSamples(deep) * stride / samples ** 2) : Infinity
+  // 途中の状態を残せるカーネルは投入の長さを別に決められるので、画面を分けない。
+  const resumable = !!rebased && isResumable(task, deep.program, isStrict(task, deep.program), packed)
+  const longest = resumable ? Infinity : deep.rebasable ? Math.max(rowSize, dispatchSamples(deep) * stride / samples ** 2) : Infinity
   const rows = Math.min(
     h,
     Math.floor(
-      Math.min(deep.rebasable ? MAX_DISPATCH_SAMPLES : 524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, rebased ? Infinity : Math.max(rowSize, available * 16), longest) /
+      Math.min(resumable ? MAX_RESUMABLE_SAMPLES : deep.rebasable ? MAX_DISPATCH_SAMPLES : 524288, 64 * device.limits.maxComputeWorkgroupsPerDimension, rebased ? Infinity : Math.max(rowSize, available * 16), longest) /
         rowSize,
     ),
   )
@@ -415,7 +428,10 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   const renderer = new MandelbrotCustom({ shouldStop: stopped })
   // 不連続な枝を選んだ後の差分には画素の間隔が残らないので、分岐を含む式は固定小数点で補う。
   const jumps = deep.program?.ops?.some(({ kind }) => kind === 'choose' || kind === 'fract' || kind === 'angle')
-  const repair = (x, y) => (jumps ? deep.direct(x, y) : deep.sample(x, y))
+  const repair = (x, y) => {
+    const result = jumps ? deep.direct(x, y) : deep.sample(x, y)
+    return isVast(task) && result[0] > EXACT_COUNT ? [encodeCount(result[0]), ...result.slice(1)] : result
+  }
   renderer.iterate = repair
   const { bits, levels } = packing(isWide(task))
   const values = new Int32Array(w * h),
@@ -434,7 +450,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
     const retry = allocate(packed ? capacity * 4 : 4, input)
     const lanes = Math.min(capacity, available)
     const history = deep.bufferedHistory ? allocate(historyBytes * lanes, GPUBufferUsage.STORAGE) : null
-    let refs, settings, pool
+    let refs, settings, pool, parked, turns = FIRST_TURNS
     function upload(ref, axes, seed) {
       const params = ref === reference && !seed ? primaryParameters.slice() : parameters(deep, ref)
       if (seed) {
@@ -462,8 +478,12 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       settings = upload.settings
       const entries = [...upload.entries, { binding: 1, resource: { buffer: output } }]
       if (packed) entries.push({ binding: 3, resource: { buffer: retry } })
-      pool ??= allocate(4, input)
+      pool ??= allocate(POOL_BYTES, input | GPUBufferUsage.COPY_SRC)
       entries.push({ binding: 7, resource: { buffer: pool } })
+      if (resumable) {
+        parked ??= allocate(PARKED_BYTES, GPUBufferUsage.STORAGE)
+        entries.push({ binding: 8, resource: { buffer: parked } })
+      }
       return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
     }
     const rebaseGroup = rebased && bindRebased(reference, rebased)
@@ -484,7 +504,58 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
         device.queue.writeBuffer(retry, 0, indices)
         device.queue.writeBuffer(settings, 31 * 4, new Float32Array([1]))
       }
+      if (rebasing && resumable) await advance(count)
+      if (stopped()) return null
       const encoder = device.createCommandEncoder()
+      if (!(rebasing && resumable)) dispatch(encoder, count, indices)
+      encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
+      device.queue.submit([encoder.finish()])
+      await read.mapAsync(GPUMapMode.READ, 0, count * bytes)
+      const data = read.getMappedRange(0, count * bytes)
+      return packed ? new Uint32Array(data) : new Float32Array(data)
+    }
+    // 全レーンが同じ回数で中断する投入を繰り返し、すべての画素を終える。長い軌道の画素だけが残って他のレーンが空くことも、
+    // GPU を長く占有することもない。結果を待つ間に GPU が止まらないよう、次の投入を先に積んでおく。
+    async function advance(count) {
+      const reports = Array.from({ length: 2 }, () => allocate(POOL_BYTES, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)), sent = []
+      // 残りの画素の数は一つ前の投入までしか分からない。多めのレーンを動かしても結果は変わらない。
+      let left = count, last = performance.now()
+      const submit = (k) => {
+        const report = reports[k & 1], used = turns
+        device.queue.writeBuffer(settings, TURN_BUDGET * 4, new Float32Array([used]))
+        const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass()
+        pass.setPipeline(pipeline)
+        pass.setBindGroup(0, group)
+        dispatchPool(device, pass, pool, left, k)
+        pass.end()
+        encoder.copyBufferToBuffer(pool, 0, report, 0, POOL_BYTES)
+        device.queue.submit([encoder.finish()])
+        const arrived = report.mapAsync(GPUMapMode.READ).then(() => {
+          const [started, ...parked] = new Uint32Array(report.getMappedRange())
+          report.unmap()
+          return { fresh: Math.max(0, count - started), parked: parked[~k & 1], used }
+        })
+        // 途中でやめたときに残る待ちは、バッファの破棄で失敗する。
+        arrived.catch(() => {})
+        sent.push(arrived)
+      }
+      for (let k = 0; ; k++) {
+        submit(k)
+        if (!k) continue
+        const { fresh, parked, used } = await sent.shift()
+        const now = performance.now(), ratio = TURN_TIME / Math.max(1, now - last)
+        last = now
+        if (stopped()) return
+        if (!(fresh + parked)) {
+          await sent.shift()
+          return
+        }
+        left = fresh ? Infinity : parked
+        // 一回の投入がおよそ決まった時間で終わるように、回数を合わせる。
+        turns = Math.round(Math.min(MAX_TURNS, Math.max(FIRST_TURNS / 16, used * Math.min(4, Math.max(0.25, ratio)))))
+      }
+    }
+    function dispatch(encoder, count, indices) {
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
@@ -493,11 +564,6 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
       if (rebasing) dispatchPool(device, pass, pool, count)
       else pass.dispatchWorkgroups(tiled ? tiledGroups(w, count) : Math.ceil(Math.min(count, lanes) * parallel / 64))
       pass.end()
-      encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
-      device.queue.submit([encoder.finish()])
-      await read.mapAsync(GPUMapMode.READ, 0, count * bytes)
-      const data = read.getMappedRange(0, count * bytes)
-      return packed ? new Uint32Array(data) : new Float32Array(data)
     }
     const scratch = new Float32Array(1)
     for (let y = 0; y < h; y += rows) {

@@ -2,11 +2,16 @@
 // 一周期分の写像 F を、dw/dt=v(w) を時間 1 だけ進める流れとみなす。t=∫dw/v(w) が反復の回数になるので、
 // 10^100 回の反復も積分の両端だけから求まる。F は値だけを円周上で標本化して級数に直すので、式の形には依存しない。
 import { fixedFormula } from './customFixedFormula.mjs'
+import { makeFolds } from './customFixedMath.mjs'
 import { fixedPoint, readNumber } from './deepReference.mjs'
 
 const MAX_TERMS = 72, MAX_POINTS = 8
+// 桁が多いと一項ごとの計算が重い。項を減らし、周期点へもっと近づいてから使う。
+const LONG_NEED = 160, LONG_TERMS = 48
 const DELAY_TERMS = 10, ADVANCE_TERMS = 4
 const PATH_STEPS = 4000
+// 折り目をまたがないことを確かめる、道の途中の点の数と、条件の数の上限。
+const GUARD_STEPS = 24, MAX_GUARDS = 512
 // 遅れの係数を求めるときの、回数の誤差の上限（2 の冪）。
 const SLOPE_NEED = 30
 // 周期点の間隔に対する、流れの主要部だけで表せる距離。
@@ -38,6 +43,11 @@ export function scaled(value, bits) {
   const drop = BigInt(Math.max(0, top - 60))
   return { m: value.map((v) => Number(v >> drop) * 2 ** (Number(drop) - top)), e: top - bits }
 }
+// 計算の丸めだけが残った成分を 0 にする。折り目の線上の画素は余裕がちょうど 0 なので、残りの符号で反対側とみなさない。
+const quiet = (values, digits) => {
+  const least = Math.max(...values.map(Math.abs)) * 2 ** -digits
+  return values.map((v) => (Math.abs(v) < least ? 0 : v))
+}
 const log2Size = (value, bits) => {
   const { m, e } = scaled(value, bits)
   return e === -Infinity ? e : Math.log2(Math.hypot(...m)) + e
@@ -68,12 +78,13 @@ function smallRoots(c) {
 
 /**
  * 一周期の写像を流れに直す。base は周期点の近く、entry は隙間に入る点。need は、反復回数の誤差の上限（2^-need）。
- * 戻り値の time は、二点の間を進む回数を返す。
+ * signs は、絶対値などの折り目で使う側。戻り値の time は、二点の間を進む回数を返す。
  */
-function makeFlow({ formula, bits, c, period, base, entry, need, stopped }) {
-  const { evaluate, math } = fixedFormula(formula, bits), C = complexMath(bits), shift = BigInt(bits)
+function makeFlow({ formula, bits, c, period, base, entry, need, stopped, signs = null }) {
+  const folds = signs && makeFolds(), { evaluate, math } = fixedFormula(formula, bits, folds), C = complexMath(bits), shift = BigInt(bits)
   const cycle = (z) => {
     const frame = { z, c, n: 0, history: [] }
+    folds?.start(signs)
     for (; frame.n < period; frame.n++) {
       if (!(frame.n & 127) && stopped()) return null
       if (!(frame.z = evaluate(frame))) return null
@@ -129,8 +140,10 @@ function makeFlow({ formula, bits, c, period, base, entry, need, stopped }) {
   let decay = -24
   for (let k = 2; k < 8; k++) decay = Math.max(decay, log2Size(rough(k), bits) / (k - 1))
   if (!(decay < 0.5)) return null
-  const terms = Math.max(6, Math.ceil((need + 8) / (2 - decay)) + 2)
-  if (terms > MAX_TERMS) return { short: true }
+  let terms = Math.max(6, Math.ceil((need + 8) / (2 - decay)) + 2)
+  // 速度の級数の係数は、次数の階乗の程度で育つ。桁が多いときは、その分だけ項を足す。
+  if (need > LONG_NEED) while (terms <= LONG_TERMS && terms * (2 - decay - Math.log2(Math.max(1, terms / 17))) < need + 8) terms++
+  if (terms > (need > LONG_NEED ? LONG_TERMS : MAX_TERMS)) return { short: true }
   const read = sample(Math.min(4 * terms, Math.max(terms + 4, Math.ceil((need + 8) / Math.max(0.5, -decay)) + 4)))
   if (!read) return null
   const f = Array.from({ length: terms + 1 }, (_, k) => read(k))
@@ -247,6 +260,8 @@ function makeFlow({ formula, bits, c, period, base, entry, need, stopped }) {
   }
   const wide = Math.hypot(...place0)
   let [x, y] = place0, inside = false, passed = false
+  // 道の途中の点と、そこまでに回った角度。
+  const track = [{ point: place0, angles: angles.slice() }]
   for (let k = 0; k < PATH_STEPS; k++) {
     const go = field(x, y), gap = Math.min(...all.map(([p, q]) => Math.hypot(x - p, y - q)))
     const h = 0.08 * gap / Math.hypot(...go)
@@ -255,6 +270,7 @@ function makeFlow({ formula, bits, c, period, base, entry, need, stopped }) {
     if (!(Number.isFinite(nx) && Number.isFinite(ny))) return null
     follow([x, y], [nx, ny])
     ;[x, y] = [nx, ny]
+    track.push({ point: [x, y], angles: angles.slice() })
     const now = Math.hypot(x, y)
     if (now < wide * 0.7) inside = true
     if (inside && now >= wide) { passed = true; break }
@@ -276,20 +292,47 @@ function makeFlow({ formula, bits, c, period, base, entry, need, stopped }) {
   }
   const pi = math.pi()
   const angle = ([a, b]) => Math.atan2(...((s) => [s.m[1], s.m[0]])(scaled([a, b], bits)))
-  // 入口 from から出口 to までの反復回数。
-  const time = (from, to, passing = true) => {
+  // 入口 from から出口 to までの反復回数。途中の点では、そこまでに回った角度を stop に渡す。
+  const time = (from, to, passing = true, stop = null) => {
     let sum = C.sub(at(area, to), at(area, from))
     for (let i = 0; i < zeros.length; i++) {
       const before = C.sub(from, zeros[i]), after = C.sub(to, zeros[i])
-      const drift = C.div(after, C.sub(finish, zeros[i])), moved = C.div(before, C.sub(start, zeros[i]))
-      const along = angles[i] + angle(drift) - angle(moved)
+      const drift = C.div(after, C.sub(stop?.at ?? finish, zeros[i])), moved = C.div(before, C.sub(start, zeros[i]))
+      const along = (stop?.angles ?? angles)[i] + angle(drift) - angle(moved)
       const step = C.sub(log(after), log(before)), turns = Math.round(((passing ? along : angle(C.div(after, before))) - readNumber(step[1], bits)) / (2 * Math.PI))
       step[1] += 2n * BigInt(turns) * pi
       sum = C.add(sum, C.mul(weights[i], step))
     }
     return sum
   }
-  return { C, cycle, inner, outer, start, finish, v, speed, at, time, radius, terms, zeros, weights, log }
+  // 折り目までの余裕。符号は、使っている側に留まる向きを正とする。
+  const margins = folds && ((x) => (cycle(outer(x)) ? folds.values : null))
+  // 道の途中の点を、入口から出口まで並べる。周期点から遠い所では、距離の比をそろえて選ぶ。
+  const stops = () => {
+    const picked = [], add = (point) => picked.push(point.map((value) => fixedPoint(value, spread, bits)))
+    const decades = Math.log2(begin / wide), far = Math.min(GUARD_STEPS, Math.ceil(decades / 2))
+    const between = (from, to) => {
+      const near = clock(from), rate = Math.hypot(...clock(to)) / Math.hypot(...near)
+      for (let k = 0; k < far; k++) add(place([near[0] * rate ** (k / far), near[1]], from))
+    }
+    if (far > 0) between(first, place0)
+    for (let k = 0; k < GUARD_STEPS; k++) add(track[Math.floor(k * (track.length - 1) / (GUARD_STEPS - 1))].point)
+    if (far > 0) between(last, [x, y])
+    return picked
+  }
+  // 入口から、道のそばの点 w までの反復回数。
+  const until = (w) => {
+    const part = scaled(w, bits), scale = 2 ** Math.max(-1000, Math.min(1000, part.e - spread)), [p, q] = part.m.map((value) => value * scale)
+    let turned = track[0]
+    if (Math.hypot(p, q) >= wide) {
+      // 入口と出口のどちら側にいるかを、向きで決める。
+      const toward = ([a, b]) => (p * a + q * b) / Math.hypot(a, b)
+      if (toward(last) > toward(first)) turned = { point: last, angles }
+      else if (begin > wide) turned = { point: first, angles: angles.map(() => 0) }
+    } else for (const stop of track) if (Math.hypot(p - stop.point[0], q - stop.point[1]) < Math.hypot(p - turned.point[0], q - turned.point[1])) turned = stop
+    return time(start, w, true, { at: turned.point.map((value) => fixedPoint(value, spread, bits)), angles: turned.angles })
+  }
+  return { C, cycle, inner, outer, start, finish, v, speed, at, time, radius, terms, zeros, weights, log, margins, stops, until }
 }
 
 // 倍精度の複素数の級数。
@@ -298,12 +341,13 @@ const quotient = ([a, b], [c, d]) => { const s = c * c + d * d; return [(a * c +
 
 // 入口から w·e^y へずれた点が、何周期ぶん先にいるかを y の多項式で表す。y を使うと、大きなずれでも少ない項で足りる。
 // reach は、省いた項の誤差が 2^-10 周期に収まる |y| の上限。
-function delays(speedAt, from) {
+function delays(speedAt, from, center) {
   const count = 32, size = 0.5, values = Array.from({ length: count }, (_, j) => {
     const turn = 2 * Math.PI * j / count, grow = Math.exp(size * Math.cos(turn)), side = size * Math.sin(turn)
     const at = product(from, [grow * Math.cos(side), grow * Math.sin(side)])
-    return quotient(at, speedAt(at))
+    return quotient(at, speedAt([center[0] + at[0], center[1] + at[1]]))
   })
+  const large = Math.max(...values.map((value) => Math.hypot(...value)))
   const terms = Array.from({ length: DELAY_TERMS + 3 }, (_, k) => {
     let x = 0, y = 0
     values.forEach(([a, b], j) => {
@@ -312,14 +356,14 @@ function delays(speedAt, from) {
       y += a * d + b * c
     })
     const scale = 1 / (count * size ** k * (k + 1))
-    return [x * scale, y * scale]
+    return [x, y].map((value) => (Math.abs(value) < large * 2 ** -44 ? 0 : value * scale))
   })
   const reach = Math.min(size, ...terms.slice(DELAY_TERMS).map((v, k) => (2 ** -11 / Math.hypot(...v)) ** (1 / (DELAY_TERMS + k + 1))))
   return { delay: terms.slice(0, DELAY_TERMS), reach }
 }
 
-// 遅れ s·pace だけ先へ進んだ点の、出口からのずれを、出口の点に対する比で表す。
-function advances(terms, from) {
+// 遅れ s·pace だけ先へ進んだ点の、出口からのずれを、出口の位置 scale に対する比で表す。
+function advances(terms, from, scale) {
   const pace = 1 / Math.hypot(...quotient(terms.reduceRight((sum, v) => { const [a, b] = product(sum, from); return [a + v[0], b + v[1]] }, [0, 0]), from))
   const x = [from]
   for (let k = 0; k < ADVANCE_TERMS; k++) {
@@ -335,7 +379,52 @@ function advances(terms, from) {
     }
     x.push(sum.map((v) => v * pace / (k + 1)))
   }
-  return { pace, series: x.slice(1).map((v) => quotient(v, from)) }
+  return { pace, series: x.slice(1).map((v) => quiet(quotient(v, scale), 44)) }
+}
+
+// 画素の軌道が、道の途中で折り目をまたがない条件を並べる。c の差を画面の端で ±1、入口のずれを進んだ時間の虚部で表す。
+// 一行は [参照の余裕, c の差による変化 2 個, 時間の虚部による変化の仮数と指数]。和が正なら、その折り目をまたがない。
+function guardRows(flow, plain, sides, bits, latest) {
+  const { C, at, v } = flow, rows = []
+  // 画素の道は、時間の虚部だけ横へずれる。道の進み具合の差は、折り目との関係を変えない。
+  const across = (of, w, turn) => C.add(w, C.mul(at(of.v, w), [0n, turn]))
+  // 時間の虚部が goal になる所まで、道を横切って寄せる。
+  const settle = (of, w, goal) => {
+    for (let k = 0, before = Infinity; k < 16; k++) {
+      const turn = goal - of.until(w)[1], size = bitLength(turn)
+      if (!turn || size >= before) break
+      before = size
+      w = across(of, w, turn)
+    }
+    return w
+  }
+  for (let w of flow.stops()) {
+    w = settle(flow, w, 0n)
+    const own = flow.margins(w)
+    if (!own) return null
+    const begun = plain.until(plain.inner(flow.outer(w)))[1]
+    const moved = sides.map((side) => {
+      if (!side) return own
+      // 桁を抑えた写像どうしで比べ、打ち切りの誤差を打ち消す。
+      return side.margins(settle(side, side.inner(flow.outer(w)), begun))
+    })
+    // 横へずらす幅は、余裕の変化が一次式で足りる小ささにする。
+    const shift = Math.max(-bits, Math.floor(log2Size(w, bits) - log2Size(at(v, w), bits)) - 40)
+    const beyond = flow.margins(across(flow, w, 1n << BigInt(bits + shift)))
+    if (!beyond || moved.some((values) => !values)) return null
+    own.forEach((margin, k) => {
+      const change = moved.map((values) => values[k] - margin), slope = beyond[k] - margin
+      // 参照の側が既に折り目の向こうにある。
+      const size = [margin, ...change].reduce((most, value) => Math.max(most, bitLength(value)), 0)
+      const part = scaled([slope, 0n], bits), values = quiet([margin, ...change].map((value) => readNumber(value, size)), 56)
+      const row = { values, slope: part.m[0], exponent: part.m[0] ? part.e - shift - (size - bits) : 0 }, last = rows.at(-1)
+      // 余裕が画素ごとの変化よりずっと大きい行と、同じ値を二度読む行は省く。
+      const most = Math.abs(values[1]) + Math.abs(values[2]) + Math.abs(row.slope) * 2 ** Math.min(1000, row.exponent + latest)
+      if (values[0] > 8 * most || (last && last.exponent === row.exponent && last.slope === row.slope && last.values.every((value, i) => value === values[i]))) return
+      rows.push(row)
+    })
+  }
+  return rows.length > MAX_GUARDS ? null : rows
 }
 
 /**
@@ -364,8 +453,10 @@ export function crossGap(options) {
   if (!(error < -need)) return { short: true }
   const point = flow.outer(exit)
   // c を動かしたときの遅れを、画面の端までの一次と二次の係数で表す。
+  const beside = new Map()
   const late = (u, w) => {
-    const moved = makeFlow({ ...options, need: SLOPE_NEED, c: [c[0] + BigInt(u) * half[0], c[1] + BigInt(w) * half[1]] })
+    const moved = makeFlow({ ...options, need: options.slope ?? SLOPE_NEED, c: [c[0] + BigInt(u) * half[0], c[1] + BigInt(w) * half[1]] })
+    beside.set(u + 3 * w, moved)
     return moved?.time && C.sub([rounds << BigInt(bits), 0n], moved.time(moved.inner(entry), moved.inner(point)))
   }
   const own = late(0, 0), read = (u, w) => { const value = late(u, w); return value && C.sub(value, own) }
@@ -392,8 +483,17 @@ export function crossGap(options) {
   const speeds = v.map((value) => { const { m, e } = scaled(value, bits); return m.map((x) => (e < -1000 ? 0 : x * 2 ** e)) })
   const speedAt = (x) => speeds.reduceRight((sum, value) => { const [a, b] = product(sum, x); return [a + value[0], b + value[1]] }, [0, 0])
   const number = (value) => { const { m, e } = scaled(value, bits); return m.map((x) => x * 2 ** e) }
-  const place = (value) => { const { m, e } = scaled(value, bits); return { m, e: e + flow.radius } }
-  const from = number(start), to = number(exit)
+  const place = (value) => { const { m, e } = scaled(value, bits); return { m: quiet(m, 56), e: e + flow.radius } }
+  // 入口と出口のずれは、すり抜ける周期点の重心から測る。周期点が座標軸に対称なら重心も軸の上に来て、
+  // 軸の上の画素の計算に、打ち消し合うはずの成分の丸めが残らない。
+  const middle = C.ratio(flow.zeros.reduce((sum, x) => C.add(sum, x)), BigInt(flow.zeros.length))
+  const [from, leave] = [start, exit].map((value) => C.sub(value, middle)), to = number(exit), delay = delays(speedAt, number(from), number(middle))
+  // 入口のずれが取りうる、最も大きい時間の差（2 の冪）。
+  const latest = Math.log2(delay.reach) + log2Size(from, bits) - log2Size(at(v, start), bits)
+  const guards = flow.margins ? guardRows(flow, beside.get(0), [half[0] ? beside.get(1) : null, half[1] ? beside.get(3) : null], bits, latest) : []
+  if (!guards) return null
+  // 時間の誤差が、折り目までの余裕より十分小さくなる桁を求める。
+  const precise = guards.reduce((most, { slope, exponent }) => (slope ? Math.max(most, Math.ceil(Math.log2(Math.abs(slope)) + exponent) + 20) : most), 0)
   // 周期点の集まりから見た、入口での時間の虚部。遠くでは 0 に近づくように、極の寄与だけを足す。
   const phase = readNumber(flow.zeros.reduce((sum, x, i) => {
     const near = C.div(C.sub(start, x), start)
@@ -401,9 +501,9 @@ export function crossGap(options) {
   }, C.zero)[1], bits)
   return {
     rounds, point, error, terms: flow.terms, zeros: flow.zeros.length,
-    start: place(start), exit: place(exit), ...delays(speedAt, from), ...advances(speeds, to),
+    start: place(from), exit: place(leave), ...delay, ...advances(speeds, to, number(leave)),
     // 画面の端を ±1 とした c の差に対する遅れ。[実部, 虚部] を、軸ごとと積の順に並べる。
     linear: pack(linear), square: pack([square[0], cross, square[1]]),
-    phase, slope: quotient(speedAt(to), speedAt(from)), speed: { m: speedAt(to), e: flow.radius },
+    phase, guards, precise, slope: quotient(speedAt(to), speedAt(number(start))), speed: { m: speedAt(to), e: flow.radius },
   }
 }

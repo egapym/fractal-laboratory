@@ -7,13 +7,34 @@ export function fixedEscapeCheck(radius) {
     ((x < innerMin || x > inner || y < innerMin || y > inner) && x * x + y * y > limit)
 }
 
+// 絶対値などの折り目で、どちら側の式を使ったかを順に記録し、近くの点でも同じ側の式を使わせる。
+// 折り目をまたぐ点も、同じ側の式を延ばした値になる。一つの側に留まる軌道は、折り目のない写像の軌道として扱える。
+export function makeFolds() {
+  const folds = { signs: [], values: [], at: 0, replay: false, side, start }
+  // signs を渡すとその側の式を使い、渡さなければ実際の側を記録する。
+  function start(signs = null) {
+    folds.replay = !!signs
+    folds.signs = signs ?? []
+    folds.values = []
+    folds.at = 0
+  }
+  function side(x) {
+    const sign = folds.replay ? folds.signs[folds.at++] : x < 0n ? -1 : 1
+    if (!folds.replay) folds.signs.push(sign)
+    folds.values.push(sign < 0 ? -x : x)
+    return sign
+  }
+  return folds
+}
+
 // 深いズーム用の固定小数点演算。乗算と除算のたびに小数部の桁をそろえる。
-export function fixedMath(precision) {
+export function fixedMath(precision, folds = null) {
   const bits = BigInt(precision)
   const unit = 1n << bits
   const zero = [0n, 0n],
     one = [unit, 0n]
   const abs = (x) => (x < 0n ? -x : x)
+  const foldAbs = folds ? (x) => (folds.side(x) < 0 ? -x : x) : abs
   const mul = (a, b) => (a * b) >> bits
   // 級数は負の積もゼロ方向に丸める。2の冪の分は先に落として、残りの小さい整数だけで割る。
   const truncateProduct = (a, b) => {
@@ -187,7 +208,9 @@ export function fixedMath(precision) {
     return hyperbolic ? [mul(c, sh), mul(s, ch)] : [mul(s, ch), mul(c, sh)]
   }
   const mod = (x, y) => (y === 0n ? 0n : x - y * (x / y + (x % y !== 0n && x < 0n !== y < 0n ? -1n : 0n)))
-  const fold = (x, r) => (x > r ? 2n * r - x : x < -r ? -2n * r - x : x)
+  const fold = folds
+    ? (x, r) => (folds.side(x - r) > 0 ? 2n * r - x : folds.side(x + r) < 0 ? -2n * r - x : x)
+    : (x, r) => (x > r ? 2n * r - x : x < -r ? -2n * r - x : x)
   const functions = {
     complexAdd: add,
     complexSubtract: sub,
@@ -201,8 +224,8 @@ export function fixedMath(precision) {
     complexAbs2: norm,
     complexArg: arg,
     complexConj: ([x, y]) => [x, -y],
-    complexFold: (a) => a.map(abs),
-    complexBoxFold: (a, b) => a.map((x) => fold(x, abs(b[0]))),
+    complexFold: (a) => a.map(foldAbs),
+    complexBoxFold: (a, b) => a.map((x) => fold(x, foldAbs(b[0]))),
     complexFract: (a) => a.map((x) => mod(x, unit)),
     complexMod: (a, b) => a.map((v, i) => mod(v, b[i])),
     complexRotate: (a, [x, y]) => product(a, polar(exp(-y), x)),
@@ -217,7 +240,7 @@ export function fixedMath(precision) {
     complexTanh: (a) => trig(a, false, true, true),
     complexSqrt: (a) => polar(sqrt(magnitude(a)), arg(a) / 2n),
     complexAtanSqrt: ([x, y]) => polar(sqrt(magnitude([x, y])), arg(x < 0n ? [-x, -y] : [x, y]) / 2n),
-    abs,
+    abs: foldAbs,
     'Math.sin': (x) => sincos(x)[1],
     'Math.cos': (x) => sincos(x)[0],
     'Math.exp': exp,

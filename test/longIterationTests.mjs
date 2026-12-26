@@ -3,14 +3,16 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDecimalString, parseLongDecimal } from '../decimalText.mjs'
 import { CustomDeepZoom, prepareSlowReference } from '../customDeepZoom.mjs'
+import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { canvasPoint, divideLong, FxP } from '../fxp.mjs'
 import { crossGap } from '../gapPassage.mjs'
 import { getPalette, initPallet, usedColorTable } from '../palette.js'
+import { compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from '../orbitWasm.mjs'
 import { asLongTask, canRenderLong, longSampler } from '../rebasedCpu.mjs'
 import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
-import { isAnalytic, prepareRebase } from '../rebasedPerturbation.mjs'
+import { isAnalytic, makeLinearizer, prepareRebase } from '../rebasedPerturbation.mjs'
 import { decodeCount, EXACT_COUNT } from '../rebasedPerturbationGpu.mjs'
-import { decodePermalinkSettings, decodeSettings, encodeSettings, readLinkParams, writeLinkParams } from '../settingsState.mjs'
+import { decodePermalinkSettings, decodeSettings, encodeSettings, MAX_LINK_SCALE, readLinkParams, writeLinkParams } from '../settingsState.mjs'
 
 const running = () => false
 const read = (text, bits) => parseDecimalString(text, bits).bigInt
@@ -154,6 +156,16 @@ test('長い座標の共有リンクは二進で短くなり、サーバーへ�
   for (const text of ['@0:3:0', '@9:1:0', '@0:0:0', '@0:1:999999', '@0:1']) assert.throws(() => decodePermalinkSettings(broken(text)), text)
 })
 
+test('最も深い共有リンクも、Julia の座標を含めて長さの上限に収まる', () => {
+  // 桁の並びに偏りのない座標。
+  const digits = (seed) => { let v = BigInt(seed), text = ''; while (text.length < MAX_LINK_SCALE / 4) { v = (v * 6364136223846793005n + 1442695040888963407n) % (1n << 64n); text += (v >> 8n).toString(16).padStart(14, '0') } return BigInt('0x' + text) % (1n << BigInt(MAX_LINK_SCALE)) }
+  const at = (bigInt) => ({ bigInt: String(bigInt), scale: MAX_LINK_SCALE }), view = (seed) => ({ zoom: at(digits(seed) << BigInt(MAX_LINK_SCALE - 60)), center: [at(digits(seed + 1)), at(-digits(seed + 2))] })
+  const settings = { ...view(1), juliaView: view(4), max_iter: 1000 }, restored = decodePermalinkSettings(encodeSettings(settings))
+  assert.deepEqual([restored.zoom, restored.center, restored.juliaView], [settings.zoom, settings.center, settings.juliaView])
+  const over = { ...settings, juliaView: null, center: settings.center.map((v) => ({ ...v, scale: MAX_LINK_SCALE + 1 })) }
+  assert.throws(() => decodePermalinkSettings(encodeSettings(over)), /Invalid permalink coordinates/)
+})
+
 test('長い座標の換算は、全桁の計算と一致する', async () => {
   const text = `-0.${'31415926535'.repeat(3000)}e-3`
   assert.equal((await parseLongDecimal(text, 120000)).bigInt, parseDecimalString(text, 120000).bigInt)
@@ -210,6 +222,63 @@ test('CPU の長い反復は、一反復ずつ進めた結果と同じになる'
       if (expected === other) assert.equal(actual, expected, `${formula} ${re} at ${px},${py}`)
     }
     assert.ok(inside + escaped === 64)
+  }
+})
+
+test('生成した反復ループは、一反復ずつの評価と同じ点と微分になる', () => {
+  let seed = 7
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647 * 2 - 1
+  for (const formula of ['z^2 + c', 'z^3 + c', 'cos(z) + c', 'c*exp(z)', 'conj(z)^2 + c', '(|Re(z)| - i*|Im(z)|)^2 + c', 'z^2.5 + c', 'z*log(z) + c', 'sinh(z)/z + c', 'tanh(z) + c', 'arg(z) + z^2 + c', 'z^2 + c + 0.1*fract(z)', 'conj(z)/(z + 2) + c']) {
+    const program = kernelProgram(deltaProgram(formula)), { words, run, turn } = compileOrbit(program), next = compileIterationFunction(formula), linearize = makeLinearizer(program)
+    const near = (actual, expected, what) => actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) <= 1e-12 * (1 + Math.hypot(...expected)), `${formula} ${what}: ${actual} / ${expected}`))
+    for (let i = 0; i < 40; i++) {
+      const [x, y, a, b] = [random(), random(), random(), random()], first = next(x, y, a, b, 0), second = next(...first, a, b, 1)
+      if (!second.every((v) => Math.abs(v) < 1e6)) continue
+      words.set([x, y, a, b, 1e30, 99, 99, 0, 99, 99, 1e30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+      assert.equal(run(2), 2)
+      near([words[ORBIT.X], words[ORBIT.Y]], second, 'point')
+      const p = linearize(x, y, a, b, 0, 0).a.slice(), q = linearize(...first, a, b, 0, 1).a.slice()
+      words.set([x, y, a, b, 1e30])
+      assert.ok(turn(2))
+      near([...words.slice(ORBIT.SLOPE, ORBIT.SLOPE + 4)], [q[0] * p[0] + q[1] * p[2], q[0] * p[1] + q[1] * p[3], q[2] * p[0] + q[3] * p[2], q[2] * p[1] + q[3] * p[3]], 'slope')
+    }
+  }
+  // 止まる理由と、止まるまでの反復数。
+  const { words, run } = compileOrbit(kernelProgram(deltaProgram('z^2 + c')))
+  const start = (x, c, home, gate = [0, 0, 0]) => words.set([x, 0, c, 0, 16, 0, 0, home, 99, 99, 1e30, 0, 0, 0, 0, 0, 0, 0, ...gate])
+  start(1, 1, 0)
+  assert.deepEqual([run(100), words[ORBIT.STATE], words[ORBIT.X]], [2, ESCAPED, 5])
+  start(0.5, 0.25, 0)
+  run(100)
+  assert.equal(words[ORBIT.STATE], RESTED)
+  start(1, -1, 1e-3)
+  assert.deepEqual([run(100), words[ORBIT.STATE]], [1, RETURNED])
+  start(1, 1, 0, [5, 0, 1e-3])
+  assert.deepEqual([run(100), words[ORBIT.STATE], words[ORBIT.X]], [2, ESCAPED, 5])
+  start(1, 1, 0, [2, 0, 1e-3])
+  assert.deepEqual([run(100), words[ORBIT.STATE], words[ORBIT.X]], [1, RETURNED, 2])
+  // 履歴を読む式は、一反復ずつの評価に任せる。
+  assert.equal(compileOrbit(kernelProgram(deltaProgram('z^2 + c + 0.1*zDelay(1)'))), null)
+})
+
+test('折り目を含む式の尖点も隙間の写像で抜け、CPU で描ける', () => {
+  const step = { '(|Re(z)| - i*|Im(z)|)^2 + c': ([x, y], [a, b]) => [x * x - y * y + a, b - 2 * Math.abs(x * y)], 'conj(z)^2 + c': ([x, y], [a, b]) => [x * x - y * y + a, b - 2 * x * y] }
+  for (const [formula, re] of [['(|Re(z)| - i*|Im(z)|)^2 + c', '0.25000001'], ['conj(z)^2 + c', '0.25000001']]) {
+    const task = view(formula, re, '0', 11, { maxIter: 200000 }), { orbit } = reference(task)
+    assert.equal(orbit.gaps?.length, 1, `${formula} ${re}`)
+    const sample = longSampler(task, running), corner = task.frameTopLeft.map((v) => v.toNumber()), far = task.frameBottomRight.map((v) => v.toNumber())
+    let compared = 0
+    for (let i = 0; i < 64; i++) {
+      // 実軸の上の行も含める。画面は下が虚部の正の向きなので、符号を戻す。
+      const px = (i % 8) * 4 + 1, py = (i >> 3) * 4, c = [px, py].map((v, k) => corner[k] + (far[k] - corner[k]) * v / 32)
+      c[1] = -c[1]
+      const run = (d) => { let z = [0, 0], n = 0; while (n < 200000 && z[0] ** 2 + z[1] ** 2 <= 16) z = step[formula](z, d), n++; return z[0] ** 2 + z[1] ** 2 <= 16 ? 2 : n + 3 }
+      const expected = run(c)
+      if (expected !== run([c[0] * (1 + 2e-15), c[1] * (1 - 2e-15)])) continue
+      compared++
+      assert.equal(sample(px, py, running)[0], expected, `${formula} ${re} at ${px},${py}`)
+    }
+    assert.ok(compared > 20, `${formula} ${re}: ${compared}`)
   }
 })
 
