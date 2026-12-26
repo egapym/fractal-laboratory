@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { defaultWaves, editableCopy, PRESETS, parseCondition, getPalette, initPallet, readWaves, RGB_WAVES, waveColor } from '../palette.js'
+import { defaultWaves, editableCopy, PRESETS, parseCondition, getPalette, initPallet, readWaves, renderColorTable, RGB_WAVES, waveColor } from '../palette.js'
 
 test('余弦波の色はチャンネル、位相、周期数を反映する', () => {
   const waves = defaultWaves()
@@ -61,4 +61,19 @@ test('初期RGB波形はMandelbrotと一致し、各プリセットの編集開�
     copy.waves[1].phase = 360
     assert.ok(copy.getColor(0, -180).every(Number.isFinite))
   }
+})
+
+test('the color table is written as RGBA with the next color and smooth alpha in the overlay', () => {
+  const table = new Uint8ClampedArray(Array.from({ length: 24 }, (_, i) => i * 10 + 5))
+  const values = new Int32Array([0, 2, 3, 5])
+  const smooth = new Uint8Array([0, 127, 128, 255])
+  const base = new Uint8ClampedArray(16), overlay = new Uint8ClampedArray(16)
+  renderColorTable(base, overlay, values, smooth, null, table, true)
+  // 表の外側は透明な黒として扱う。
+  const color = (i, channel) => table[i * 4 + channel] ?? 0
+  assert.deepEqual([...base], [...values].flatMap((i) => [0, 1, 2, 3].map((channel) => color(i, channel))))
+  assert.deepEqual([...overlay], [...values].flatMap((i, k) => [color(i + 1, 0), color(i + 1, 1), color(i + 1, 2), smooth[k]]))
+  const untouched = overlay.slice()
+  renderColorTable(base, overlay, values, smooth, null, table, false)
+  assert.deepEqual(overlay, untouched)
 })

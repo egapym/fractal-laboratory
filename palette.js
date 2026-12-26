@@ -156,6 +156,8 @@ function toSRGB(r, g, b) {
   return [toSRGBComponent(r), toSRGBComponent(g), toSRGBComponent(b)]
 }
 
+const uint32View = ({ buffer, byteOffset, byteLength }) => new Uint32Array(buffer, byteOffset, byteLength >> 2)
+
 // 事前計算済み lookup buffer を使う通常パレットの基底クラス。
 // 派生クラスは getColor(v, rotate) だけ実装すればよい。
 class NormalPalette {
@@ -170,18 +172,18 @@ class NormalPalette {
    * Offscreen.render() から呼ばれる。
    */
   renderPixels(bufferData, smoothData, values, smooth, _signs, lookupBuffer, withSmooth) {
+    // 1 画素の RGBA を 32 bit でまとめて書く。ブラウザーの動作環境はすべてリトルエンディアンで、最上位が不透明度になる。
+    const pixels = uint32View(bufferData)
+    const colors = uint32View(lookupBuffer)
+    if (!withSmooth) {
+      for (let i = 0; i < values.length; i++) pixels[i] = colors[values[i]]
+      return
+    }
+    const smoothPixels = uint32View(smoothData)
     for (let i = 0; i < values.length; i++) {
       const iter = values[i]
-      bufferData[i * 4] = lookupBuffer[iter * 4]
-      bufferData[i * 4 + 1] = lookupBuffer[iter * 4 + 1]
-      bufferData[i * 4 + 2] = lookupBuffer[iter * 4 + 2]
-      bufferData[i * 4 + 3] = lookupBuffer[iter * 4 + 3]
-      if (withSmooth) {
-        smoothData[i * 4] = lookupBuffer[iter * 4 + 4]
-        smoothData[i * 4 + 1] = lookupBuffer[iter * 4 + 5]
-        smoothData[i * 4 + 2] = lookupBuffer[iter * 4 + 6]
-        smoothData[i * 4 + 3] = smooth[i]
-      }
+      pixels[i] = colors[iter]
+      smoothPixels[i] = (colors[iter + 1] & 0xffffff) | (smooth[i] << 24)
     }
   }
 

@@ -45,11 +45,13 @@ async function handleMessage(msg) {
   if (msg.data.type === 'batch') {
     if (msg.data.trapSpec) trapSpec = msg.data.trapSpec
     const answers = []
-    for (const task of msg.data.tasks) {
+    const { shared } = msg.data
+    for (const tile of msg.data.tasks) {
+      const task = shared ? { ...shared, ...tile } : tile
       task.trapSpec = task.useTrap ? trapSpec : null
       answers.push(await processTask(parseMessage({ data: task })))
     }
-    sendResult({ type: 'batch-answer', answers }, answers)
+    sendResult({ type: 'batch-answer', answers }, answers, !shared)
     return
   }
   const message = parseMessage(msg)
@@ -86,7 +88,32 @@ async function processTask(message) {
   return await impl.process(message)
 }
 
-function sendResult(result, answers = [result]) {
+const RESULT_ARRAYS = ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba', 'orbitPeriods']
+
+// 小さなバッファを1つずつ転送すると受信側の復元が重いため、バッチの結果を1つのバッファへまとめる。
+function packAnswers(answers) {
+  const align = (bytes) => (bytes + 7) & ~7
+  let size = 0
+  for (const answer of answers) {
+    for (const name of RESULT_ARRAYS) if (answer[name]) size += align(answer[name].byteLength)
+  }
+  const buffer = new ArrayBuffer(size)
+  let offset = 0
+  for (const answer of answers) {
+    for (const name of RESULT_ARRAYS) {
+      const source = answer[name]
+      if (!source) continue
+      const packed = new source.constructor(buffer, offset, source.length)
+      packed.set(source)
+      answer[name] = packed
+      offset += align(source.byteLength)
+    }
+  }
+  return buffer
+}
+
+// 共通設定をまとめて受け取ったバッチでは、送信側が保持しているタスクを返さない。
+function sendResult(result, answers = [result], includeTask = true) {
   // TypedArray のバッファを転送してコピーを避ける
   try {
     const transfers = []
@@ -96,10 +123,12 @@ function sendResult(result, answers = [result]) {
       delete answer.task.periodGpuRgba
       delete answer.task.periodGpuLabels
       delete answer.task.tiaGpuUncertain
-      for (const name of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba', 'orbitPeriods']) {
-        if (answer[name]?.buffer) transfers.push(answer[name].buffer)
+      if (!includeTask) delete answer.task
+      if (includeTask) {
+        for (const name of RESULT_ARRAYS) if (answer[name]?.buffer) transfers.push(answer[name].buffer)
       }
     }
+    if (!includeTask) transfers.push(packAnswers(answers))
     if (transfers.length > 0) postMessage(result, transfers)
     else postMessage(result)
   } catch (_e) {

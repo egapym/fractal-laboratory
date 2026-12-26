@@ -357,16 +357,8 @@ const ANIMATION_CONSTANTS = {
 const PROGRESS_INDICATOR_CONSTANTS = {
   MIN_HIDDEN_INTERVAL_MS: 500,
   UPDATE_INTERVAL_MS: 100,
-  CANVAS_QUIET_MS: 200,
-  CANVAS_DELAY_MAX_ZOOM: 100_000_000_000n,
-}
-
-function canvasStatusRequestAt(zoom, requestedAt) {
-  if (requestedAt == null) return
-  const limit = PROGRESS_INDICATOR_CONSTANTS.CANVAS_DELAY_MAX_ZOOM
-  const whole = zoom.bigIntValue()
-  // 深い倍率では比較用の巨大な固定小数点を作らず、境界と同じ整数部の場合だけ小数部も照合する。
-  if (whole < limit || (whole === limit && zoom.bigInt === (limit << zoom.bigScale))) return requestedAt
+  // 間隔の空いたホイール操作も、ひと続きの操作として扱う。
+  QUIET_MS: 400,
 }
 
 // 精度と計算まわりの定数
@@ -739,7 +731,6 @@ class MyWorker {
     if (!this.busy && this.taskqueue.length > 0) {
       this.busy = true
       const first = this.taskqueue.pop()
-      this._activeTrapSpec = first.trapSpec
       const tasks = [first]
       // タイルごとの座標計算を保ち、メッセージをまとめて送る。
       // 重いタイルは個別に処理し、描画結果の反映や中断を遅らせない。
@@ -763,10 +754,14 @@ class MyWorker {
           this._trapBitmap = first.trapSpec.bitmapData
         }
       }
+      // 同じジョブのタイルは位置と大きさだけが異なる。共通の設定を1回だけ送り、
+      // 応答にもタスクを含めず、メインスレッドでの複製と復元を減らす。
+      this._activeTasks = tasks
       const msg = {
         type: 'batch',
         trapSpec,
-        tasks: tasks.map((task) => ({ ...task, trapSpec: undefined, useTrap: !!task.trapSpec })),
+        shared: { ...first, trapSpec: undefined, useTrap: !!first.trapSpec },
+        tasks: tasks.map(({ taskNumber, xOffset, yOffset, w, h }) => ({ taskNumber, xOffset, yOffset, w, h })),
       }
       if (this.workerReady && this.worker) {
         this.worker.postMessage(msg)
@@ -796,10 +791,12 @@ class MyWorker {
 
   onAnswer(answer) {
     if (answer.type === 'batch-answer') {
-      for (const result of answer.answers) {
-        result.task.trapSpec = this._activeTrapSpec
+      const tasks = this._activeTasks
+      this._activeTasks = null
+      answer.answers.forEach((result, i) => {
+        result.task = tasks[i]
         this.resulthandler(result)
-      }
+      })
     } else {
       this.resulthandler(answer)
     }
@@ -1052,6 +1049,12 @@ class Mandelbrot {
       }
       // GPU で配色すると CPU の otData は同期されないため、表示中の RGBA 画像を CPU のパレットで再描画しない。
       if (useOrbitTrapGpu || convergence || periodRotation != null) return
+      // GPU は全画素を1枚に描くため、CPU の段階描画のように下の段から重ねる必要はない。
+      if (this.jobLevel < 0) {
+        const screen = this.offscreens.includes(this.activeGpuScreen) ? this.activeGpuScreen : this.offscreens[this.offscreens.length - 1]
+        screen?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
+        return
+      }
       const lastScreenNr = this.jobLevel < 1 ? this.offscreens.length : this.jobLevel - 1
       for (let screenNr = 0; screenNr <= lastScreenNr; screenNr++) {
         this.offscreens[screenNr]?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
@@ -1062,13 +1065,13 @@ class Mandelbrot {
   _revokeJobToken() {
     if (this.jobToken) {
       if (this.mandelbrotCustomGpu?.newTask === this.jobToken) this.mandelbrotCustomGpu.newTask = null
-      URL.revokeObjectURL(this.jobToken)
+      releaseJobToken(this.jobToken)
       this.jobToken = null
     }
   }
 
-  _createJobToken() {
-    this.jobToken = URL.createObjectURL(new Blob())
+  _createJobToken(usesWorker = true) {
+    this.jobToken = createJobToken(usesWorker)
   }
 
   _canUseOrbitPeriodGpu() {
@@ -1333,33 +1336,8 @@ class Mandelbrot {
       console.warn('onResult: error while checking for all-zero values', e)
     }
 
-    // 結果バッファを画面用バッファへ反映する
-    // TODO: 全幅タスク向けの高速経路はまだ最適化の余地あり
     const offscreen = this.offscreens[this.jobLevel]
-    for (let row = 0; row < task.h; row++) {
-      const offset = (task.yOffset + row) * offscreen.buffer.width + task.xOffset
-      if (answer.rgba) {
-        offscreen.writeRgbaTileRow(answer, row, offset)
-        continue
-      }
-      offscreen.values.set(answer.values.subarray(row * task.w, (row + 1) * task.w), offset)
-      if (this.smooth) {
-        offscreen.smooth.set(answer.smooth.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-      if (answer.signs) {
-        offscreen.signs.set(answer.signs.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-      if (answer.zreal) {
-        offscreen.zreal.set(answer.zreal.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-      if (answer.zimag) {
-        offscreen.zimag.set(answer.zimag.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-      // Orbit trapデータを格納
-      if (answer.otData) {
-        offscreen.otData.set(answer.otData.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-    }
+    offscreen.writeTile(answer, this.smooth)
 
     this.tasksLeft--
     this.progress.update()
@@ -1381,7 +1359,7 @@ class Mandelbrot {
 
   startNextOrbitTrapGpuJob(resetCaches) {
     this._revokeJobToken()
-    this._createJobToken()
+    this._createJobToken(this.paletteComponent.palette.trapSpec.mode === 'tia')
 
     const screen = this.offscreens[this.offscreens.length - 1]
     this.activeGpuScreen = screen
@@ -1453,7 +1431,7 @@ class Mandelbrot {
 
   startNextGpuJob(resetCaches) {
     this._revokeJobToken()
-    this._createJobToken()
+    this._createJobToken(false)
 
     const screen = getMainGpuRenderScreenForState(this)
     this.activeGpuScreen = screen
@@ -1504,7 +1482,7 @@ class Mandelbrot {
 
   startNextCustomGpuJob(resetCaches, periodRotation = null) {
     this._revokeJobToken()
-    this._createJobToken()
+    this._createJobToken(periodRotation != null)
 
     // 通常倍率の Mandelbrot もこの直接描画を使う。全画面・Hi DPI 操作中は軽量なオフスクリーンを保持する。
     const screen =
@@ -1582,9 +1560,13 @@ class Mandelbrot {
     if (this.activeGpuViewRevision !== this.viewRevision) {
       if (answer.isFinished) {
         this.progress.finish({ showRenderTime: false })
+        armGpuInteractiveRedraw()
       }
       return
     }
+
+    if ((answer.periodGpuError || answer.customGpuError || answer.customCpuFallback || answer.fallbackToCpu) &&
+      restartPendingGpuInteractiveRedraw()) return
 
     if (answer.periodGpuError) {
       console.warn('Orbit Period GPU rendering failed:', answer.periodGpuError)
@@ -1609,6 +1591,7 @@ class Mandelbrot {
     if (answer.error) {
       console.error('GPU rendering error:', answer.error)
       this.progress.finish({ showRenderTime: false })
+      armGpuInteractiveRedraw()
       return
     }
 
@@ -1629,6 +1612,7 @@ class Mandelbrot {
         updatePermalink()
       }
       reapplyPendingInteractiveTransform()
+      if (answer.isFinished) armGpuInteractiveRedraw()
       return
     }
 
@@ -1661,6 +1645,7 @@ class Mandelbrot {
       this.permalinkUpdated = true
       updatePermalink()
     }
+    if (answer.isFinished) armGpuInteractiveRedraw()
   }
 
   async render(resetCaches, { finalFrameOnly = false, startedAt = Date.now(), canvasInteractionAt } = {}) {
@@ -1685,10 +1670,7 @@ class Mandelbrot {
     const periodRotation = this.paletteComponent.palette.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
     if ((periodRotation != null) !== (this._periodRotation != null) || this.paletteComponent.palette.trapSpec?.mode === 'tia') this._updatePrecision()
     this._periodRotation = periodRotation
-    // Mandelbrot は深い倍率でも連続操作中の再描画があるため、最後の入力から表示を待つ。
-    this.canvasInteractionAt = this.fractalType === 'mandelbrot'
-      ? canvasInteractionAt
-      : canvasStatusRequestAt(this.zoom, canvasInteractionAt)
+    this.canvasInteractionAt = canvasInteractionAt
     this._skippedPixels = false
     this._periodStyleKey = JSON.stringify(this.paletteComponent.palette.periodStyle)
     this._showPeriodLabels = !!this.paletteComponent.palette.showPeriodLabels
@@ -1783,6 +1765,11 @@ class JuliaRenderer {
     this.height = 0
     this.interactivePreviewFrame = null
     this.interactivePreviewTransform = null
+    // 実行中の GPU ジョブと、その完了を待っている操作中の描画
+    this.runningGpuJob = null
+    this.previewAtJobStart = null
+    this.deferredRender = null
+    this.deferredRenderTimer = null
 
     // Julia 側は極端な並列化が不要なので、メインより少ないワーカー数にする
     const workerCount = Math.max(2, navigator.hardwareConcurrency || 2)
@@ -1801,7 +1788,12 @@ class JuliaRenderer {
   }
 
   /** 共有 PaletteComponent から最新設定を取り込む */
-  syncSettings() {
+  syncSettings(duringGesture = false) {
+    const { palette: source, density, rotate, exp } = this.paletteComponent
+    const inputs = [source, density, rotate, exp, this.max_iter]
+    // 移動や拡大では配色が変わらない。反復の上限が大きいと表の作成だけで数 ms かかるため、操作中は使い回す。
+    if (duringGesture && this._paletteInputs?.every((value, i) => value === inputs[i])) return
+    this._paletteInputs = inputs
     this.palette = palette.initPallet(
       this.paletteComponent.palette,
       this.paletteComponent.density,
@@ -1856,7 +1848,8 @@ class JuliaRenderer {
         ? this.offscreens.length - 1
         : this.jobLevel - 1
     this.interactivePreviewTransform = null
-    for (let i = 0; i <= lastScreenNr; i++) {
+    // GPU は全画素を最後の1枚に描く。下の段から重ねるのは CPU の段階描画だけでよい。
+    for (let i = this._canUseGpu() ? lastScreenNr : 0; i <= lastScreenNr; i++) {
       this.offscreens[i]?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
     }
   }
@@ -1986,14 +1979,17 @@ class JuliaRenderer {
   }
 
   _revokeJobToken() {
+    clearTimeout(this.deferredRenderTimer)
+    this.deferredRender = null
+    this.runningGpuJob = null
     if (this.jobToken) {
       if (this.juliaGpu?.newTask === this.jobToken) this.juliaGpu.newTask = null
-      URL.revokeObjectURL(this.jobToken)
+      releaseJobToken(this.jobToken)
       this.jobToken = null
     }
   }
-  _createJobToken() {
-    this.jobToken = URL.createObjectURL(new Blob())
+  _createJobToken(usesWorker = true) {
+    this.jobToken = createJobToken(usesWorker)
   }
 
   _canUseGpu() {
@@ -2132,12 +2128,14 @@ class JuliaRenderer {
 
   startNextOrbitTrapGpuJob() {
     this._revokeJobToken()
-    this._createJobToken()
+    this._createJobToken(this.paletteComponent.palette.trapSpec.mode === 'tia')
 
     const screen = this.offscreens[this.offscreens.length - 1]
     const w = screen.buffer.width
     const h = screen.buffer.height
     this.jobLevel = this.offscreens.length - 1
+    this.runningGpuJob = this.jobToken
+    this.jobStartedAt = Date.now()
 
     if (this.progress) this.progress.start(null, { backend: 'WebGPU', canvasInteractionAt: this.canvasInteractionAt })
     const frameTopLeft = this.canvas2complex(0, 0)
@@ -2200,12 +2198,14 @@ class JuliaRenderer {
 
   startNextGpuJob() {
     this._revokeJobToken()
-    this._createJobToken()
+    this._createJobToken(this._periodRotation != null)
 
     const screen = this.offscreens[this.offscreens.length - 1]
     const w = screen.buffer.width
     const h = screen.buffer.height
     this.jobLevel = this.offscreens.length - 1
+    this.runningGpuJob = this.jobToken
+    this.jobStartedAt = Date.now()
 
     if (this.progress) this.progress.start(null, { backend: 'WebGPU', canvasInteractionAt: this.canvasInteractionAt })
 
@@ -2259,30 +2259,7 @@ class JuliaRenderer {
     if (task.jobToken !== this.jobToken) return
     const offscreen = this.offscreens[this.jobLevel]
     if (!offscreen) return
-    for (let row = 0; row < task.h; row++) {
-      const offset = (task.yOffset + row) * offscreen.buffer.width + task.xOffset
-      if (answer.rgba) {
-        offscreen.writeRgbaTileRow(answer, row, offset)
-        continue
-      }
-      offscreen.values.set(answer.values.subarray(row * task.w, (row + 1) * task.w), offset)
-      if (this.smooth && answer.smooth) {
-        offscreen.smooth.set(answer.smooth.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-      if (answer.signs) {
-        offscreen.signs.set(answer.signs.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-      if (answer.zreal) {
-        offscreen.zreal.set(answer.zreal.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-      if (answer.zimag) {
-        offscreen.zimag.set(answer.zimag.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-      // Orbit trapデータを格納 (Julia)
-      if (answer.otData) {
-        offscreen.otData.set(answer.otData.subarray(row * task.w, (row + 1) * task.w), offset)
-      }
-    }
+    offscreen.writeTile(answer, this.smooth)
     this.tasksLeft--
     if (this.progress) this.progress.update()
     if (this.tasksLeft === 0) {
@@ -2295,6 +2272,10 @@ class JuliaRenderer {
 
   onGpuUpdate(answer) {
     if (answer.jobToken !== this.jobToken) return
+
+    // CPU へ切り替える代わりに、待っている最新の表示を描く。
+    if ((answer.periodGpuError || answer.customGpuError || answer.customCpuFallback || answer.fallbackToCpu) &&
+      this._startDeferredRender()) return
 
     if (answer.periodGpuError) {
       console.warn('Julia Orbit Period GPU rendering failed:', answer.periodGpuError)
@@ -2323,12 +2304,14 @@ class JuliaRenderer {
 
     const offscreen = this.offscreens[this.offscreens.length - 1]
     if (!offscreen) return
+    const movedSinceStart = this._previewSinceJobStart()
     this.interactivePreviewTransform = null
+    this.previewAtJobStart = null
 
     if (answer.tiaDiagnostics) this.progress?.setBackend(answer.tiaDiagnostics.corrected === answer.tiaDiagnostics.pixels ? 'CPU' : answer.tiaDiagnostics.corrected ? 'WebGPU + CPU' : 'WebGPU')
     if (answer.rgba) {
       offscreen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
-      if (answer.isFinished) this.progress?.finish()
+      this._gpuFramePresented(answer, movedSinceStart)
       return
     }
 
@@ -2340,17 +2323,55 @@ class JuliaRenderer {
     if (answer.otData) offscreen.otData.set(answer.otData)
 
     offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
-    if (answer.isFinished) this.progress?.finish()
+    this._gpuFramePresented(answer, movedSinceStart)
   }
 
-  async render({ canvasInteractionAt } = {}) {
+  _gpuFramePresented(answer, movedSinceStart) {
+    // 描画中に動かした分は、完成した画像に重ねて現在の表示位置へ合わせる。
+    if (movedSinceStart) {
+      const { scale, tx, ty } = movedSinceStart
+      this.previewTransform(scale, tx, ty, { drag: scale === 1 })
+    }
+    if (!answer.isFinished) return
+    this.runningGpuJob = null
+    this.progress?.finish()
+    this._startDeferredRender()
+  }
+
+  _previewSinceJobStart() {
+    const now = this.interactivePreviewTransform
+    const start = this.previewAtJobStart
+    if (!now || now === start) return null
+    if (!start) return now
+    const scale = now.scale / start.scale
+    return { scale, tx: now.tx - scale * start.tx, ty: now.ty - scale * start.ty }
+  }
+
+  _startDeferredRender() {
+    const options = this.deferredRender
+    if (!options) return false
+    this.render({ ...options, waitForRunningJob: false })
+    return true
+  }
+
+  async render({ canvasInteractionAt, waitForRunningJob = canvasInteractionAt != null } = {}) {
     if (!this.canvas.width || !this.canvas.height) return
+    // 操作中は実行中の GPU 描画を待ち、取り消し続けて画面が更新されなくなるのを防ぐ。
+    if (waitForRunningJob && this.runningGpuJob && this.runningGpuJob === this.jobToken) {
+      this.progress?.supersedeCanvasStatus()
+      this.deferredRender = { canvasInteractionAt }
+      clearTimeout(this.deferredRenderTimer)
+      this.deferredRenderTimer = setTimeout(() => this._startDeferredRender(),
+        Math.max(0, GPU_INTERACTIVE_STALL_LIMIT_MS - (Date.now() - this.jobStartedAt)))
+      return
+    }
     // 手動座標・配色・リサイズなどは以前のジェスチャーの変形を引き継がない。
     if (canvasInteractionAt == null) this.interactivePreviewTransform = null
+    this.previewAtJobStart = this.interactivePreviewTransform
     if (!this.offscreens || this.offscreens.length === 0) this.initOffscreens()
     this.jobId++
     this._updatePrecision()
-    this.canvasInteractionAt = canvasStatusRequestAt(this.zoom, canvasInteractionAt)
+    this.canvasInteractionAt = canvasInteractionAt
     // 実行中ジョブがあれば中断する
     this._revokeJobToken()
     this.taskqueue.length = 0
@@ -2368,6 +2389,31 @@ class JuliaRenderer {
   }
 }
 
+let gpuJobSerial = 0
+
+// Worker は Blob URL の取り消しを同期リクエストで検出して計算を中断する。
+// GPU だけで完結するジョブは番号の比較で足りるため、ブラウザープロセスとの同期通信を伴う URL を作らない。
+function createJobToken(usesWorker) {
+  return usesWorker ? URL.createObjectURL(new Blob()) : `gpu:${++gpuJobSerial}`
+}
+
+function releaseJobToken(token) {
+  if (token.startsWith('blob:')) URL.revokeObjectURL(token)
+}
+
+// 1行が短いタイルでは、行ごとに subarray を作るより要素を直接写す方が速い。
+function copyTile(target, targetWidth, source, { xOffset, yOffset, w, h }) {
+  for (let row = 0, from = 0; row < h; row++) {
+    let to = (yOffset + row) * targetWidth + xOffset
+    if (w > 64) {
+      target.set(source.subarray(from, from + w), to)
+      from += w
+    } else {
+      for (const end = from + w; from < end;) target[to++] = source[from++]
+    }
+  }
+}
+
 class Offscreen {
   constructor(canvas, scale, first, last) {
     this.canvas = canvas
@@ -2381,6 +2427,7 @@ class Offscreen {
     this.offscreen.height = Math.ceil(this.canvas.height / scale)
     this.offscreencontext = this.offscreen.getContext('2d')
     this.buffer = this.offscreencontext.createImageData(this.offscreen.width, this.offscreen.height)
+    this.rgba = new Uint32Array(this.buffer.data.buffer)
     this.values = new Int32Array(this.buffer.width * this.buffer.height)
     this.smooth = new Uint8Array(this.buffer.width * this.buffer.height)
     this.signs = new Int8Array(this.buffer.width * this.buffer.height)
@@ -2396,15 +2443,24 @@ class Offscreen {
     this.smoothbuffer = this.smoothscreencontext.createImageData(this.smoothscreen.width, this.smoothscreen.height)
   }
 
-  writeRgbaTileRow(answer, row, offset) {
-    const width = answer.task.w
-    const start = row * width
-    const end = start + width
-    this.buffer.data.set(answer.rgba.subarray(start * 4, end * 4), offset * 4)
-    if (answer.orbitPeriods) {
-      this.orbitPeriods ??= new Uint32Array(this.buffer.width * this.buffer.height)
-      this.orbitPeriods.set(answer.orbitPeriods.subarray(start, end), offset)
+  /** CPU の1タイル分の結果を画面用バッファへ反映する */
+  writeTile(answer, withSmooth) {
+    const { task } = answer
+    const width = this.buffer.width
+    if (answer.rgba) {
+      copyTile(this.rgba, width, new Uint32Array(answer.rgba.buffer, answer.rgba.byteOffset, task.w * task.h), task)
+      if (answer.orbitPeriods) {
+        this.orbitPeriods ??= new Uint32Array(width * this.buffer.height)
+        copyTile(this.orbitPeriods, width, answer.orbitPeriods, task)
+      }
+      return
     }
+    copyTile(this.values, width, answer.values, task)
+    if (withSmooth && answer.smooth) copyTile(this.smooth, width, answer.smooth, task)
+    if (answer.signs) copyTile(this.signs, width, answer.signs, task)
+    if (answer.zreal) copyTile(this.zreal, width, answer.zreal, task)
+    if (answer.zimag) copyTile(this.zimag, width, answer.zimag, task)
+    if (answer.otData) copyTile(this.otData, width, answer.otData, task)
   }
 
   renderRgba(rgba, showPeriodLabels = false, orbitPeriods = this.orbitPeriods) {
@@ -2510,6 +2566,8 @@ class ProgressMonitor {
     this.activeTimeElementId = timeElementId
     this.lastHiddenAt = Number.NEGATIVE_INFINITY
     this.finishedAt = null
+    this.lastStartAt = Number.NEGATIVE_INFINITY
+    this.quietSince = null
     this.completed = true
     this.showTimer = null
     this.finishTimer = null
@@ -2527,6 +2585,11 @@ class ProgressMonitor {
     this.backend = backend
     this.canvasInteractionAt = canvasInteractionAt
     this.canvasStatusSuperseded = false
+    // スライダーなどで描画が続くときも、途中の Render time を次々に表示しない。
+    const now = Date.now()
+    const consecutive = now - this.lastStartAt < PROGRESS_INDICATOR_CONSTANTS.QUIET_MS
+    this.quietSince = canvasInteractionAt ?? (consecutive ? now : null)
+    this.lastStartAt = now
     if (timeElementId) ProgressMonitor.statusOwner = this
     this.activeTimeElementId = timeElementId
     this.stage = stage
@@ -2624,9 +2687,7 @@ class ProgressMonitor {
       this._showBackend()
       ProgressMonitor.statusOwner = null
     }
-    const wait = this.canvasInteractionAt == null
-      ? 0
-      : this.canvasInteractionAt + PROGRESS_INDICATOR_CONSTANTS.CANVAS_QUIET_MS - Date.now()
+    const wait = this.quietSince == null ? 0 : this.quietSince + PROGRESS_INDICATOR_CONSTANTS.QUIET_MS - Date.now()
     if (wait > 0) this.finishTimer = window.setTimeout(publish, wait)
     else publish()
   }
@@ -2667,7 +2728,7 @@ class ProgressMonitor {
   }
 
   _showWithCooldown() {
-    // 浅い操作では最後に隠した時刻と直近の入力のうち新しい方から 500ms 待つ。
+    // 操作中は最後に隠した時刻と直近の入力のうち新しい方から 500ms 待つ。
     const hiddenSince = Math.max(this.lastHiddenAt, this.canvasInteractionAt ?? Number.NEGATIVE_INFINITY)
     const wait = PROGRESS_INDICATOR_CONSTANTS.MIN_HIDDEN_INTERVAL_MS - (Date.now() - hiddenSince)
     if (!this.indicator.hidden || (wait <= 0 && this.canvasInteractionAt == null)) {
@@ -3923,7 +3984,7 @@ function getCurrentJuliaCFromMain() {
   }
 }
 
-function syncJuliaRendererSettingsFromMain() {
+function syncJuliaRendererSettingsFromMain(duringGesture = false) {
   if (!juliaState?.renderer) return null
   const renderer = juliaState.renderer
   renderer.max_iter = fractal.max_iter
@@ -3938,7 +3999,7 @@ function syncJuliaRendererSettingsFromMain() {
     renderer.fractalType = 'julia'
     renderer.iterationFunction = 'z^2 + c'
   }
-  renderer.syncSettings()
+  renderer.syncSettings(duringGesture)
   const juliaC = getCurrentJuliaCFromMain()
   if (juliaPinnedOrbit && (renderer.juliaCRe !== juliaC.re || renderer.juliaCIm !== juliaC.im ||
     renderer.juliaComponents !== juliaC.components)) {
@@ -4175,7 +4236,7 @@ function transformRealtimeBuddhaView(drag, previous, current, factor = 1) {
   // ポインターを押したまま止まった場合も、通常の進捗付きで描画を進められる。
   if (drag.pointers.size) {
     clearTimeout(drag.renderTimer)
-    drag.renderTimer = setTimeout(() => startRealtimeBuddhaRender(drag), GPU_WHEEL_FINAL_REDRAW_DELAY_MS)
+    drag.renderTimer = setTimeout(() => startRealtimeBuddhaRender(drag), BUDDHA_REDRAW_DELAY_MS)
   }
   // 移動中は通常の重ね合わせ更新処理が呼ばれない。固定した軌道は再投影し、ホバー位置はジェスチャーを追従させる。
   if (kind === 'main' && mainOrbitHoverActive) {
@@ -4249,7 +4310,7 @@ function initRealtimeBuddhaDrag(canvas, kind) {
     clearTimeout(drag.wheelTimer)
     drag.wheelTimer = setTimeout(() => {
       if (realtimeBuddhaDrag === drag && !drag.pointers.size) finishRealtimeBuddhaDrag()
-    }, GPU_WHEEL_FINAL_REDRAW_DELAY_MS)
+    }, BUDDHA_REDRAW_DELAY_MS)
   }, { capture: true, passive: false })
   // ポインターイベントで処理するときは旧タッチ移動ハンドラーを抑止する。
   for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'click']) {
@@ -4933,7 +4994,7 @@ async function startBuddhaRender({
         timeElementId: 'renderTimeValue',
         backend: buddhaRunner.devicePromise ? 'WebGPU' : 'CPU',
         continuous,
-        canvasInteractionAt: canvasStatusRequestAt(targetRenderer.zoom, navigation?.interactionAt),
+        canvasInteractionAt: navigation?.interactionAt,
         stage: 'samples',
       })
     }
@@ -6159,12 +6220,18 @@ const COORDINATE_GRID_MAJOR_TARGET_PX = 240
 const COORDINATE_GRID_MINOR_DIVISIONS = 10
 const COORDINATE_GRID_MAX_LINES = 600
 
+// 格子を描いたままの重ね合わせキャンバス
+const paintedCoordinateGrids = new Set()
+
 function _getCoordinateGridCanvas(isJulia = false) {
   return document.getElementById(isJulia ? 'julia-coordinate-grid-canvas' : 'coordinate-grid-canvas')
 }
 
 function _clearCoordinateGridCanvas(isJulia = false) {
   const overlayCanvas = _getCoordinateGridCanvas(isJulia)
+  // 消去済みなら、操作のたびに寸法を読んで同期レイアウトを起こさない。
+  if (overlayCanvas && !paintedCoordinateGrids.has(overlayCanvas)) return
+  paintedCoordinateGrids.delete(overlayCanvas)
   const ownerCanvas = isJulia ? document.getElementById('julia-canvas') : canvasElement
   const size = _syncOverlayCanvasToDisplay(overlayCanvas, ownerCanvas)
   if (size) overlayCanvas.getContext('2d').clearRect(0, 0, size[0], size[1])
@@ -6254,6 +6321,7 @@ function _drawCoordinateGridForView(overlayCanvas, ownerCanvas, center, zoom) {
   const [width, height] = size
   const ctx = overlayCanvas.getContext('2d')
   ctx.clearRect(0, 0, width, height)
+  paintedCoordinateGrids.add(overlayCanvas)
 
   if (!_canDrawCoordinateGridReliably(zoom)) return
 
@@ -6416,7 +6484,7 @@ async function redraw(resetCaches, cooldown, options) {
     if (juliaBuddhabrotVisible) redrawJulia()
     await fractal.render(resetCaches, options)
     // 通常の Julia は従来どおり再描画する。
-    if (juliaState.active && !juliaBuddhabrotVisible) redrawJulia()
+    if (juliaState.active && !juliaBuddhabrotVisible) redrawJulia({ waitForRunningJob: options?.canvasInteractionAt != null })
     if (detailEnabled) _renderDetailIndicator()
   }
 }
@@ -6463,7 +6531,7 @@ function redrawJulia(options) {
     return
   }
   if (isJuliaCanvasInteractionBlockedByBuddhabrot()) return
-  const synced = syncJuliaRendererSettingsFromMain()
+  const synced = syncJuliaRendererSettingsFromMain(options?.canvasInteractionAt != null)
   if (!synced) return
   const renderer = synced.renderer
   // ピクセルサイズは resizeToCanvasSize() 済みなので、オフスクリーンだけ確認する
@@ -6688,7 +6756,10 @@ let _orbitPinDragged = false
 let _juliaPinDragged = false
 const TOUCH_CLICK_SUPPRESS_MS = 700
 const GPU_INTERACTIVE_REDRAW_INTERVAL_MS = 50
-const GPU_WHEEL_FINAL_REDRAW_DELAY_MS = 150
+// 重い描画は完了まで待ち、途中で取り消し続けて画面が更新されなくなるのを防ぐ。これより長い描画は最新の表示を優先する。
+const GPU_INTERACTIVE_STALL_LIMIT_MS = 300
+const GPU_WHEEL_FINAL_REDRAW_DELAY_MS = 80
+const BUDDHA_REDRAW_DELAY_MS = 150
 // let dragged = false
 
 function isMainRenderGpuPath() {
@@ -6699,14 +6770,14 @@ function shouldRedrawMainGpuDuringInteraction() {
   return !fractal?._canUseOrbitPeriodGpu()
 }
 
+function usesReducedGpuPreview(renderer) {
+  return renderer?.fractalType === 'mandelbrot' && (fullResUsesPhysicalPixels() || isFullscreenActive())
+}
+
 function getMainGpuRenderScreenForState(renderer) {
   const screens = renderer?.offscreens || []
   const finalScreen = screens[screens.length - 1]
-  if (
-    !renderer?.currentInteractionGpuRedraw ||
-    renderer.fractalType !== 'mandelbrot' ||
-    (!fullResUsesPhysicalPixels() && !isFullscreenActive())
-  ) {
+  if (!renderer?.currentInteractionGpuRedraw || !usesReducedGpuPreview(renderer)) {
     return finalScreen
   }
 
@@ -7013,10 +7084,9 @@ function startGpuInteractiveRedrawNow(options = {}) {
     clearPendingInteractiveRedrawState()
     return
   }
-  // 通常のカスタム式は操作中も同じ解像度・反復数で計算する。入力が増えない限り、
+  // 解像度を下げる場合を除き、操作中も最終描画と同じ条件で計算する。入力が増えない限り、
   // ホイール停止時に実行中の計算を中断して同じ画像を作り直す必要はない。
-  const finalRedraw = options.final === true ||
-    (fractal.fractalType === 'custom' && !fractal.paletteComponent.palette.requiresCpu)
+  const finalRedraw = options.final === true || !usesReducedGpuPreview(fractal)
   if (pendingInteractivePinchView) {
     fractal.setZoom(pendingInteractivePinchView.zoom)
     fractal.setCenter(pendingInteractivePinchView.center)
@@ -7032,7 +7102,7 @@ function startGpuInteractiveRedrawNow(options = {}) {
   gpuInteractiveNeedsFinalRedraw = !finalRedraw
   cancelActiveMainRender()
   // Mandelbrot の最終描画は render 開始時から計測し、操作時刻は表示の制御に使う。
-  const startedAt = options.final && fractal.fractalType === 'mandelbrot' ? undefined : gpuInteractiveRequestedAt
+  const startedAt = finalRedraw && fractal.fractalType === 'mandelbrot' ? undefined : gpuInteractiveRequestedAt
   redraw(false, 0, { startedAt, canvasInteractionAt: gpuInteractiveRequestedAt })
 }
 
@@ -7048,15 +7118,30 @@ function scheduleGpuInteractiveRedraw() {
   gpuInteractiveRedrawPending = true
   // 周期パレットでは操作中に直前の画像を変形し、GPU 再計算は操作終了時まで遅らせる。
   if (!shouldRedrawMainGpuDuringInteraction()) return
-  const now = Date.now()
-  const wait = Math.max(0, GPU_INTERACTIVE_REDRAW_INTERVAL_MS - (now - lastGpuInteractiveRedrawAt))
-  if (gpuInteractiveRedrawTimer != null) return
+  armGpuInteractiveRedraw()
+}
+
+function armGpuInteractiveRedraw() {
+  if (!gpuInteractiveRedrawPending || !shouldRedrawMainGpuDuringInteraction()) return
+  if (gpuInteractiveRedrawTimer != null) clearTimeout(gpuInteractiveRedrawTimer)
+  // 前の描画が 50 ms を超えたときは、その完了を待って次を始める。
+  const interval = fractal.progress.completed ? GPU_INTERACTIVE_REDRAW_INTERVAL_MS : GPU_INTERACTIVE_STALL_LIMIT_MS
   gpuInteractiveRedrawTimer = setTimeout(() => {
     gpuInteractiveRedrawTimer = null
     if (!gpuInteractiveRedrawPending) return
     gpuInteractiveRedrawPending = false
     startGpuInteractiveRedrawNow()
-  }, wait)
+  }, Math.max(0, interval - (Date.now() - lastGpuInteractiveRedrawAt)))
+}
+
+// CPU へ切り替わる前に保留中の移動を確定し、最新の表示で描き直す。
+function restartPendingGpuInteractiveRedraw() {
+  if (!gpuInteractiveRedrawPending || !shouldRedrawMainGpuDuringInteraction()) return false
+  if (gpuInteractiveRedrawTimer != null) clearTimeout(gpuInteractiveRedrawTimer)
+  gpuInteractiveRedrawTimer = null
+  gpuInteractiveRedrawPending = false
+  startGpuInteractiveRedrawNow()
+  return true
 }
 
 function scheduleGpuInteractiveFinalRedraw() {
@@ -8403,7 +8488,7 @@ function onMouseMove(evt) {
       dragStart = [lastX, lastY]
       _orbitPinDragged = true
       scheduleGpuInteractiveRedraw()
-      if (juliaState.active) redrawJulia()
+      if (juliaState.active) redrawJulia({ waitForRunningJob: true })
     } else {
       applyPixelDeltaToCenter(dx, dy)
 

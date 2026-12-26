@@ -77,6 +77,27 @@ try {
     }
   }
   // 長いタスクが onmessage を塞いでも、取り消されたジョブが停止すること。
+  // 共通設定を1回だけ送る形式でも、タイルごとに設定を送る形式と同じ結果を順番どおりに返す。
+  for (const settings of [
+    { fractalType: 'mandelbrot', useTrap: false },
+    { fractalType: 'mandelbrot', useTrap: false, periodRotation: 0 },
+    { fractalType: 'custom', useTrap: true, iterationFunction: 'z*z+c+0.1*zDelay(2)' },
+  ]) {
+    const common = { ...base, ...settings }
+    const tiles = Array.from({ length: 4 }, (_, i) => ({ taskNumber: i, xOffset: i * 7, yOffset: 0, w: i === 3 ? 5 : 7, h: 5 }))
+    const expected = await send({ type: 'batch', tasks: tiles.map((tile) => ({ ...common, ...tile })), trapSpec: spec })
+    const packed = await send({ type: 'batch', shared: common, tasks: tiles, trapSpec: spec })
+    assert(packed.answers.length === tiles.length, 'Incorrect shared batch response')
+    for (let i = 0; i < tiles.length; i++) {
+      assert(!packed.answers[i].task, 'Shared batch returned its task')
+      equal(expected.answers[i], packed.answers[i])
+      for (const key of ['rgba', 'orbitPeriods']) {
+        const a = expected.answers[i][key], b = packed.answers[i][key]
+        assert(a?.length === b?.length && (!a || a.every((value, k) => value === b[k])), `Shared batch ${key}`)
+      }
+    }
+  }
+
   const stoppedToken = URL.createObjectURL(new Blob())
   URL.revokeObjectURL(stoppedToken)
   const stopped = await send({

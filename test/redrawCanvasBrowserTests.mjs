@@ -246,7 +246,7 @@ try {
         throw new Error(label + ': previous Render time was not kept through drawing')
       await waitFor(completed, label + ': new Render time was not shown')
       if (notices.length || progressVisibility.some(({ canvas }) => canvas) ||
-          revealedAt - requested < 175 || revealedAt - drawnAt < 5 ||
+          revealedAt - requested < 375 || revealedAt - drawnAt < 5 ||
           Math.abs(parseInt(renderTime.textContent, 10) - (drawnAt - requested)) > 35)
         throw new Error(label + ': premature progress or incorrect elapsed time')
       passed.push('PASS: ' + label)
@@ -266,19 +266,41 @@ try {
       wheel()
       await waitFor(completed, 'Rapid wheel result was not shown')
       if (notices.length || progressVisibility.some(({ canvas }) => canvas) ||
-          timeChanges !== 1 || revealedAt - lastInput < 175)
+          timeChanges !== 1 || revealedAt - lastInput < 375)
         throw new Error('Rapid wheel exposed transient status')
       passed.push('PASS: Consecutive shallow wheel draws keep the earlier status until quiet')
 
-      // 正確に 10^11 倍のときは遅らせ、Number では区別がつかない僅かな超過でも即時表示に戻す。
-      await setZoom('100000000000')
-      await checkQuiet('Drag at exactly 10^11 delays only its status', pan)
-      await setZoom('100000000000.000001')
+      // 深い倍率でも、操作が落ち着くまで表示を待つ。
+      await setZoom('1000000000000')
+      await checkQuiet('Deep drag delays only its status', pan)
+
+      // 間隔の空いたホイール操作でも、途中の時間は表示せず最後に1回だけ表示する。
+      await setZoom('2')
       observe()
-      pan()
-      await waitFor(completed, 'Deep drag did not finish')
-      if (revealedAt - drawnAt > 45) throw new Error('Deep drag was unexpectedly delayed')
-      passed.push('PASS: Just above 10^11 the drag status is immediate')
+      for (let i = 0; i < 4; i++) {
+        if (i) await pause(280)
+        wheel()
+      }
+      await waitFor(completed, 'Spaced wheel result was not shown')
+      await pause(450)
+      if (timeChanges !== 1) throw new Error(`Spaced wheel input showed ${timeChanges} render times`)
+      passed.push('PASS: Spaced wheel input shows one render time')
+
+      // 操作時刻を持たない設定変更が続くときも、最後に1回だけ表示する。
+      await pause(450)
+      observe()
+      for (let i = 0; i < 5; i++) {
+        maxIter.value = String(50 + i)
+        change(maxIter)
+        await pause(150)
+      }
+      await waitFor(completed, 'Rapid setting result was not shown')
+      await pause(450)
+      if (timeChanges > 2) throw new Error(`Rapid setting changes showed ${timeChanges} render times`)
+      passed.push('PASS: Rapid setting changes hold intermediate render times')
+      maxIter.value = '48'
+      change(maxIter)
+      await waitFor(rendered, 'Setting was not restored')
 
       await setZoom('2')
       observe()
@@ -287,7 +309,7 @@ try {
       if (revealedAt) throw new Error('Wheel published before it could be replaced')
       await setZoom('3')
       const manualTime = renderTime.textContent
-      await pause(275)
+      await pause(475)
       if (renderTime.textContent !== manualTime || !rendered()) throw new Error('Old wheel status replaced a manual result')
       passed.push('PASS: A later manual render cancels the pending wheel status')
 
@@ -349,6 +371,33 @@ try {
         release()
         win.GPUBuffer.prototype.mapAsync = originalMap
       }
+
+      // 50 ms を超える描画でも、操作が続く間に取り消され続けず、完成した画像を順に表示する。
+      await setZoom('2')
+      win.GPUBuffer.prototype.mapAsync = async function (...args) {
+        const value = await originalMap.apply(this, args)
+        await pause(100)
+        return value
+      }
+      const activeContextDraw = context.drawImage
+      let shown = 0
+      context.drawImage = function (source, ...args) {
+        // 操作中の仮表示はキャンバス全体の写しを使い、計算結果は Offscreen の画像から描く。
+        if (args.length === 4 && source !== canvas) shown++
+        return activeContextDraw.call(this, source, ...args)
+      }
+      try {
+        for (let i = 0; i < 40; i++) {
+          wheel()
+          await pause(16)
+        }
+        if (shown < 3) throw new Error(`Slow draws were starved during continuous wheel input (${shown})`)
+        passed.push('PASS: Slow draws finish while wheel input continues')
+      } finally {
+        win.GPUBuffer.prototype.mapAsync = originalMap
+        context.drawImage = activeContextDraw
+      }
+      await setZoom('2')
     } finally {
       observer.disconnect()
       context.drawImage = draw

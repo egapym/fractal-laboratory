@@ -264,7 +264,7 @@ try {
           const workerPrototype = doc.defaultView.Worker.prototype
           const postMessage = workerPrototype.postMessage
           workerPrototype.postMessage = function (message, ...args) {
-            if (message.type === 'batch') postedTasks.push(...message.tasks)
+            if (message.type === 'batch') postedTasks.push(...message.tasks.map((task) => ({ ...message.shared, ...task })))
             return postMessage.call(this, message, ...args)
           }
           try {

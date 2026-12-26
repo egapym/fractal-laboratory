@@ -392,7 +392,7 @@ in a WebGPU-capable browser for GPU and storage integration tests.
 - Manual X (real), Y (imaginary), and Zoom text inputs
 - Apply Coordinates and Reset Coordinates below Max iterations and Julia Set
 - Render time for the main fractal includes GPU queueing, any CPU retry, coloring and the final canvas draw. During interactive GPU navigation it starts at the latest view request. Browser compositing and display refresh occur separately.
-- During canvas navigation at zoom up to 1e11, quick renders keep the previous Render time until the input settles. If rendering is still in progress after the 500 ms cooldown, the percentage and the canvas indicator appear together. The display delay is not included in Render time.
+- During canvas navigation, quick renders keep the previous Render time until 400 ms after the last input. Other renders in rapid succession, such as slider changes, also show only the last Render time. If rendering is still in progress after the 500 ms cooldown, the percentage and the canvas indicator appear together. The display delay is not included in Render time.
 
 ## Key Files
 
