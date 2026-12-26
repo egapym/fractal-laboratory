@@ -1,12 +1,12 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS } from './customDeepZoom.mjs'
+import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase } from './rebasedPerturbation.mjs'
-import { dispatchPool, dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { dispatchPool, dispatchSamples, escapeLog, EXACT_COUNT, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, rebasedShader, repairCost, tiledGroups, tiledPixel, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -130,9 +130,11 @@ fn trace(index:u32, subIndex:u32)->vec4f{
 }
 `
 const HISTORY_TILE_SIZE = 64
+// カーネルへ渡す反復の上限。f32 と u32 のどちらでも正確に表せる値にする。
+const iterationCap = ({ maxIter }) => Math.fround(Math.min(maxIter, 2 ** 31))
 
 // 標本の結果を画素ごとに集める。確定できない標本があれば、その画素は 0 とする。
-const pixelShader = (packed, wide) => (packed ? `${escapeLog}
+const pixelShader = (packed, wide, vast = false) => (packed ? `${escapeLog}
 var<private> iterations:u32;
 var<private> shades:f32;
 var<private> quadrant:u32;
@@ -145,7 +147,8 @@ fn pixelAdd(thread:u32,sub:u32,hit:vec4f)->bool{
   if(hit.x<0.0){results[thread]=0u;return false;}
   var iter=u32(hit.x);
   if(sub==0u && iter>=4u){quadrant=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
-  if(params[32]>0.0 && iter>=4u && hit.w>1.0){
+  // 対数で表した反復数には、一反復より細かい補間を付けない。
+  if(params[32]>0.0 && iter>=4u && hit.w>1.0${vast ? ` && iter<${EXACT_COUNT}u` : ''}){
     let nu=log2(escapeLog(hit))-1.0;
     // 円のすぐ外の点は nu が整数に丸まる。ceil では補間色と合わず、色が 1 段ずれる。
     iter=u32(max(4.0,f32(iter)-floor(nu)));
@@ -162,10 +165,10 @@ fn pixelAdd(thread:u32,sub:u32,hit:vec4f)->bool{results[thread]=hit;return true;
 fn pixelEnd(thread:u32,count:u32){}`)
 
 // 再基準化のカーネルは、終わったレーンで次の画素を始める。
-const pooledPoint = (packed, wide) => `
+const pooledPoint = (packed, wide, vast) => `
 @group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
 @group(0) @binding(2) var<storage,read> params:array<f32>;
-${pixelShader(packed, wide)}`
+${pixelShader(packed, wide, vast)}`
 
 const entryPoint = (packed, buffered, parallelSamples = false, tiledHistory = false, wide = false) => `
 @group(0) @binding(1) var<storage,read_write> results:array<${packed ? 'u32' : 'vec4f'}>;
@@ -239,7 +242,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, isWide(task)] : fixed
+    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task)] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -251,10 +254,10 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, packed }) : fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), packed }) : fixed
         ? quadraticShader(fixed)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
-      (rebased ? pooledPoint(packed, isWide(task)) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task))),
+      (rebased ? pooledPoint(packed, isWide(task), isVast(task)) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task))),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   if (cache.size >= 6 && !cache.has(key)) cache.delete(cache.keys().next().value)
@@ -374,13 +377,13 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
   // 折り返しのある二次式を 9 桁の固定小数点で計算できる倍率では、厳密な計算も同じくらい速い。
   const exact = compactFixed && task.maxIter <= MAX_ITERATIONS && /fold|ship/.test(fixed.variant)
   // 全画素が同じ区間に収まる場合を除き、参照の先頭へ戻せる式は一本の軌道で最後まで進める。
-  const rebased = deep.rebasable && !exact && !deep.insideReference && primaryParameters[13] !== task.maxIter
+  const rebased = deep.rebasable && !exact && !deep.insideReference && primaryParameters[13] !== iterationCap(task)
     ? shared ? fitSharedRebase(shared.data, deep, reference) : prepareRebase(deep, reference)
     : null
   if (stopped()) return null
   // 長い反復は一本の参照で進める場合だけ現実的な時間で終わる。画素ごとの補正が前提の経路には進まない。
-  const long = task.maxIter > MAX_ITERATIONS && !deep.insideReference && primaryParameters[13] !== task.maxIter
-  const cut = long && reference.result[0] === 2 && !reference.orbit.period && reference.orbit.length <= task.maxIter
+  const long = task.maxIter > MAX_ITERATIONS && !deep.insideReference && primaryParameters[13] !== iterationCap(task)
+  const cut = long && reference.result[0] === 2 && !reference.orbit.period && !reference.orbit.junction && reference.orbit.length <= task.maxIter
   if (long && (cut || !rebased)) {
     if (!task.finalOnly) return { customCpuFallback: true }
     throw new Error('Custom deep zoom requires a shorter orbit')
@@ -607,6 +610,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress) {
           }
           rebasing = 0
           if (missing * samples * samples < 4096) break
+          // ほかの経路は、反復の上限まで一反復ずつ進める。
+          if (task.maxIter > MAX_REFERENCE_LENGTH) return { customCpuFallback: true }
           // 長い履歴を共有バッファに置く経路は、全画面を一度に投入できない。
           if (deep.bufferedHistory) {
             if (missing > (height * w) / 4 && !task.finalOnly) return { customCpuFallback: true }
@@ -745,7 +750,7 @@ function parameters(deep, reference) {
     exponent - shift,
     ...c,
     deep.bailout === Infinity ? 1e30 : deep.bailout,
-    task.maxIter,
+    iterationCap(task),
     bla?.length ?? 0,
     Number(!!(deep.mask & 4)),
     Number(!!(deep.mask & 8)),
@@ -773,7 +778,7 @@ function parameters(deep, reference) {
   if (reference === deep.insideReference || covered || (
     reference === deep.references[0] && !task.readEscapeZ && !task.convergenceSupersampling && !task.recordOrbit &&
     bla?.length !== task.maxIter && orbitStaysInside(deep, reference)
-  )) params[13] = task.maxIter
+  )) params[13] = iterationCap(task)
   if (comparisons) params.set(comparisons, 34)
   steps?.forEach((m, i) => {
     params.set(m, 34 + 8 * i)

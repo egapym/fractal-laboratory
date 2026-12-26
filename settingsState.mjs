@@ -13,9 +13,13 @@ const MAX_LINK_ITERATIONS = 100_000
 const MAX_LINK_SAMPLES = 10_000_000
 const MAX_AUTO_SAMPLE_ITERATIONS = 10_000_000_000
 
+// 倍率 10^12000 程度までの座標。倍率は小数点以下と同じ桁数の整数部を持つので、文字数はその二倍になる。
+export const MAX_LINK_SCALE = 40_000
+const MAX_LINK_DIGITS = 25_000
+
 function isFixedPoint(value) {
-  return Number.isInteger(value?.scale) && value.scale >= 0 && value.scale <= 16_384 &&
-    typeof value.bigInt === 'string' && value.bigInt.length <= 8192 && /^-?\d+$/.test(value.bigInt)
+  return Number.isInteger(value?.scale) && value.scale >= 0 && value.scale <= MAX_LINK_SCALE &&
+    typeof value.bigInt === 'string' && value.bigInt.length <= MAX_LINK_DIGITS && /^-?\d+$/.test(value.bigInt)
 }
 
 function isView(value) {
@@ -29,12 +33,17 @@ function boundedInteger(value, fallback, max) {
   return Number.isFinite(number) && number >= 1 ? Math.min(max, Math.floor(number)) : fallback
 }
 
-export function decodePermalinkSettings(encoded) {
+/**
+ * 共有リンクの設定を読む。
+ * @param {string} encoded
+ * @param {(settings: object) => number} [longest] 手順に上限のある描画で扱える画角に限り、長い反復の上限を返す
+ */
+export function decodePermalinkSettings(encoded, longest) {
   if (typeof encoded !== 'string' || encoded.length > MAX_LINK_LENGTH) throw new Error('Permalink is too long')
   const settings = decodeSettings(encoded)
   if (!isView(settings)) throw new Error('Invalid permalink coordinates')
   const controls = { ...settings.controls }
-  const maxIter = boundedInteger(settings.max_iter, 1000, MAX_LINK_ITERATIONS)
+  const maxIter = boundedInteger(settings.max_iter, 1000, Math.max(MAX_LINK_ITERATIONS, longest?.(settings) ?? 0))
   const samples = boundedInteger(controls['buddha-iterations'], 3_000_000, MAX_LINK_SAMPLES)
   if (controls['buddha-iterations'] !== undefined) controls['buddha-iterations'] = String(samples)
 

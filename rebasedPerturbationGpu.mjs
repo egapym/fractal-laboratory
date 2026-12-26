@@ -2,7 +2,7 @@ import { deltaShader, isRichKind, parameterOnly, referenceValues, richFunctions,
 import { kernelProgram } from './customPerturbation.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
-import { FIRST_LEVEL, HOME_GAP, isLocked, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
+import { FIRST_LEVEL, GAP_MARK, HOME_GAP, isLocked, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { convergingShader, homePeriodShader, periodShader, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
@@ -437,11 +437,29 @@ const PAIRED_EXPONENT = 28
 // 一回の投入で進める標本の上限。長い軌道の重い式で GPU を占有し続けないようにする。
 // 投入ごとに最も長い軌道の完了を待つため、通常の画面では分けない。
 const DISPATCH_OPERATIONS = 3e12
-export const dispatchSamples = ({ task, program }) => DISPATCH_OPERATIONS / (task.maxIter * program.ops.length)
+export const dispatchSamples = ({ task, program }) => DISPATCH_OPERATIONS / (Math.min(task.maxIter, STEP_LIMIT) * program.ops.length)
 export const MAX_DISPATCH_SAMPLES = 2 ** 20
 // 画素ごとの結果を 32 bit に詰める。反復値は 22 bit、象限は 2 bit、補間色は 8 bit。
 // 反復値が収まらない長さでは、補間色を 6 bit に減らして 24 bit を使う。
 export const isWide = (task) => task.maxIter > 2 ** 22 - 256
+// 24 bit に収まらない反復数は、小さい数をそのまま、大きい数を対数で表す符号に直して返す。
+// 対数の目盛りは 2 倍ごとに 8192 で、倍精度で表せる回数まで 24 bit に収まる。
+export const EXACT_COUNT = 2 ** 23
+const COUNT_OCTAVE = 8192
+export const isVast = (task) => task.maxIter > 2 ** 24 - 256
+export const decodeCount = (code) => (code < EXACT_COUNT ? code : EXACT_COUNT * 2 ** ((code - EXACT_COUNT) / COUNT_OCTAVE))
+// 一標本に使う手順の上限。区間もはしごも使えないまま反復の上限まで進む画素で、GPU を占有し続けないようにする。
+const STEP_LIMIT = 2 ** 23
+// 隙間を抜ける軌道は、一回りが短い手順で済む。この手順で何百回も回って残る画素は、集合の境界のすぐそばにある。
+const GAP_STEP_LIMIT = 2 ** 20
+// 合流点の番号、はしごの位置と段数、周期、周期点とのずれ（仮数 2 個と指数）、反復の上限（仮数と指数）、隙間の入口の番号と係数の位置。
+const LOOP_PARAMETERS = 11
+// 隙間の入口までの距離に対する、写像へ移る差の上限。
+const GAP_REACH = 0.25
+// 一反復ずつ区別する、画素ごとの増減の上限。
+const COUNT_DETAIL = 2 ** 20
+// 周期点に捕まるかどうかを調べ始める、時間の虚部の大きさ。周期の回数で数える。戻る写像の補正は exp(-2π·6) より小さい。
+const CAPTURED = 6
 export const packing = (wide) => (wide ? { bits: 24, levels: 63 } : { bits: 22, levels: 255 })
 // GPU は連続する番号を同時に進め、一番遅い画素を待つ。反復数の近い画素がまとまるよう、番号を 8×8 の正方形に割り当てる。
 export const tiledPixel = `
@@ -540,7 +558,7 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 // converging は、許容差まで縮む前の軌道からも周期を求めるカーネル。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
-export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, packed = true, pooled = true }) {
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, packed = true, pooled = true }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -552,13 +570,15 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   const deferred = tia && !converge
   // 配色の設定、収束式の初回の係数、区間の位置の順に並ぶ。
   const seedBase = COLOR_PARAMETERS + (trap ? trapParameters(trap).length : period ? 1 : 0)
-  const levels = seedBase + (converge ? 8 : 0)
+  const loopBase = seedBase + (converge ? 8 : 0)
+  const levels = loopBase + (loop || gap || vast ? LOOP_PARAMETERS : 0)
+  const at = (k) => `params[${loopBase + k}]`
   const rich = [program, converge?.residual].some((part) => part?.ops.some(({ kind }) => isRichKind(kind)))
   // 反復番号や履歴に依存する写像は、参照と同じ番号のまま進める。
   const locked = isLocked(program)
   // 収束式は許容値の近くまで残差の桁が要り、根の近くでは単精度の座標の丸めが収束回数に現れる。
   // 半整数べきは組の精度でも平方根と積だけで済む。偏角を通す単精度の計算では、浅い倍率の画素間の差に足りない。
-  const direct = program.special || locked || converge || exact || hasHalfPower(program) ? pairedAdvance(program, converge, locked) : null
+  const direct = program.special || locked || converge || exact || gap || hasHalfPower(program) ? pairedAdvance(program, converge, locked) : null
   // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
   const settles = period > 0 && !homing && !converging && !locked && !converge && !exact
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
@@ -567,6 +587,18 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   const settled = (value) => (converge ? `
       {let rest=${value};${converging ? '\n      approach(length(rest),n);' : ''}
       if(dot(rest,rest)<=${(converge.tolerance ** 2).toExponential()}){hit=${period ? 'vec4f(2.0,1.0,0.0,0.0)' : 'vec4f(f32(n+4u),point,-2.0)'};running=false;break;}}` : '')
+  // 長い反復では、参照の先頭へ戻らない画素の繰り返しも調べる。
+  const guarded = lengthy && !trap && !period && !locked && !converge
+  // 反復数。vast では f32 に収まる符号へ直す。
+  const counted = (value) => (vast ? `countCode(${value})` : `f32(${value})`)
+  // 参照の合流点へ着いた画素は、周期点からの差分に置き換える。一周期の終わりは、合流点へ戻るだけでよい。
+  const arrive = loop ? `if(m==junction){
+        let near=-i32(${at(6)});
+        if(all(d==vec2f(0.0))){e=near;}
+        let joint=min(e,near);
+        d=d*power(joint-e)+vec2f(${at(4)},${at(5)})*power(joint-near);
+        e=joint;
+      }else if(m==last){m=junction;}` : ''
   // 単精度で続けられない点を、画素の間隔が残る範囲で組の精度に移す。
   const rescue = direct ? `{
           if(e>${PAIRED_EXPONENT}){hit=failed;running=false;break;}
@@ -594,7 +626,7 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   // 収束式は 1e20 に届くまで脱出とみなさず、離れた点もそのまま続ける。
   const far = (z, leave = (value) => `{hit=${value};running=false;break;}`) => (converge || (trap && !tia && trap.shape === TRAP_SHAPE.PARABOLA) ? `if(!(q<3e38))${leave('failed')}` : `if(!(q<3e38)){
         if(overflowed(${z}))${leave('failed')}
-        ${leave(`vec4f(f32(n+3u),${z},3e38)`)}
+        ${leave(`vec4f(${counted('n+3u')},${z},3e38)`)}
       }`)
   // 途中の点を使わない描画では、多項式で表せる最後の反復から始める（leap）。それ以外は、その範囲の差分だけを多項式から求める。
   // 決まらない周期の候補を、組の精度で続きを進めて調べ直す。
@@ -614,6 +646,42 @@ ${settles && valued ? deltaShader(program, 0, false, false, 0, true, 'Slope') : 
 ${direct ?? ''}
 @group(0) @binding(0) var<storage,read> orbit:array<vec4f>;
 @group(0) @binding(4) var<storage,read> table:array<vec4f>;
+${vast ? `// はしごで飛ばした反復数の合計。仮数と 2 の指数に分ける。n は端数だけを数える。
+var<private> leapt:vec2f;
+fn addCount(a:vec2f,b:vec2f)->vec2f{
+  if(a.x==0.0){return b;}
+  let top=max(a.y,b.y);
+  let sum=a.x*power(i32(a.y-top))+b.x*power(i32(b.y-top));
+  let shift=floor(log2(sum));
+  return vec2f(sum*power(-i32(shift)),top+shift);
+}
+${gap ? `// 隙間を抜けた反復数の合計と、画素ごとの増減。
+var<private> crossed:vec2f;
+var<private> slip:i32;` : ''}
+// 24 bit で正確に表せる合計は整数のまま、それより大きい合計は対数で返す。
+fn sumCode(sum:vec2f)->f32{
+  if(sum.y<23.0){return floor(sum.x*power(i32(sum.y))+0.5);}
+  return f32(${EXACT_COUNT})+floor(${COUNT_OCTAVE}.0*max(0.0,sum.y+log2(sum.x)-23.0)+0.5);
+}
+fn countCode(n:u32)->f32{
+  ${gap ? `let own=i32(n)+slip;
+  if(crossed.x>0.0){
+    let sum=addCount(addCount(crossed,leapt),vec2f(f32(max(own,1)),0.0));
+    if(finished(sum)){return ${ENDED}.0;}
+    // 隙間の長さは対数で表し、画素ごとの増減は一反復ずつ区別する。
+    if(leapt.x==0.0 && abs(own)<${COUNT_DETAIL}){
+      return min(f32(${2 ** 24 - 8}),max(4.0,sumCode(crossed)+f32(own)));
+    }
+    return min(f32(${2 ** 24 - 8}),sumCode(sum));
+  }` : 'let own=i32(n);'}
+  if(leapt.x==0.0 && own<${EXACT_COUNT}){return f32(max(own,4));}
+  let sum=addCount(leapt,vec2f(f32(max(own,1)),0.0));
+  return select(min(f32(${2 ** 24 - 8}),sumCode(sum)),${ENDED}.0,finished(sum));
+}
+fn finished(count:vec2f)->bool{
+  let limit=vec2f(${at(7)},${at(8)});
+  return count.y>limit.y || (count.y==limit.y && count.x>=limit.x);
+}` : ''}
 var<private> uncertain:bool;
 fn power(k:i32)->f32{return bitcast<f32>(u32(clamp(k,-127,127)+127)<<23u);}
 ${historyShader(program, slots)}
@@ -626,7 +694,7 @@ ${tia ? extendedAdvance(program) : ''}
 ${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : converging ? convergingShader(retests, converge ? converge.tolerance : null) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
 ${cubic ? cubicShader : ''}
 ${series ? seriesShader(trap.mode) : ''}
-${period || tia || direct ? `fn lowDigits(m:u32)->vec2f{
+${period || tia || direct || gap ? `fn lowDigits(m:u32)->vec2f{
   let pair=table[u32(params[17])+(m>>1u)];
   return select(pair.xy,pair.zw,(m&1u)==1u);
 }` : ''}
@@ -643,14 +711,108 @@ const orbitEnded=vec4f(${ENDED}.0);
 // 反復を終えた標本の集計。
 fn conclude(z:vec2f,d:vec2f,e:i32,apart:bool,escaped:bool,parameter:vec2f,m:u32,n:u32,limit:u32,bailout:f32)->vec4f{
   ${deferred ? `if(escaped){
-    if(max(abs(z.x),abs(z.y))>=1e20){return vec4f(f32(n+3u),1e20,0.0,1e30);}
+    if(max(abs(z.x),abs(z.y))>=1e20){return vec4f(${counted('n+3u')},1e20,0.0,1e30);}
     let q=dot(z,z);
     ${far('z', (value) => `{return ${value};}`)}
-    return vec4f(f32(n+3u),select(z,sign(d)*1e-30,(z==vec2f(0.0)) & vec2<bool>(!apart)),q);
+    return vec4f(${counted('n+3u')},select(z,sign(d)*1e-30,(z==vec2f(0.0)) & vec2<bool>(!apart)),q);
   }` : ''}
   ${finish}
 }
 ${packed ? '@group(0) @binding(3) var<storage,read> retry:array<u32>;' : ''}
+${loop ? `var<private> junction:u32;
+var<private> ladderRung:i32;
+// 差分が段の範囲に収まれば、一次式なら 1、三次式なら 2 を返す。
+fn ladderFit(rung:i32,size:f32)->u32{
+  let at=u32(${at(1)})+${stride}u*u32(rung);
+  if(table[at+2u].z>size){return 1u;}
+  ${cubic ? 'let range=table[at+8u];\n  if(range.z>size && range.w<size){return 2u;}' : ''}
+  return 0u;
+}` : ''}
+${gap ? `var<private> crossedD:vec2f;
+var<private> crossedE:i32;
+var<private> crossedN:u32;
+fn gapTimes(a:vec2f,b:vec2f)->vec2f{return vec2f(a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x);}
+fn gapOver(a:vec2f,b:vec2f)->vec2f{return vec2f(a.x*b.x+a.y*b.y,a.y*b.x-a.x*b.y)/dot(b,b);}
+// 周期点の間を抜けるまでの反復をまとめて進める。入口から離れすぎていれば 0、抜ければ 1、上限に届けば 2 を返す。
+fn passGap(at:u32,d:vec2f,e:i32,dc:vec2f,ec:i32,n:u32,limit:u32)->u32{
+  let enter=table[at];let leave=table[at+1u];let size=table[at+2u];
+  // 入口のずれを、周期点からの距離の比の対数にしてから、進み具合に直す。
+  var y=gapOver(d,enter.xy);
+  var ky=-e-i32(enter.z);
+  let empty=all(d==vec2f(0.0));
+  if(!empty && peakExponent(y)+ky>=-1){return 0u;}
+  if(!empty && ky>-30){
+    let r=y*power(ky);
+    let t=gapOver(r,r+vec2f(2.0,0.0));
+    let q=gapTimes(t,t);
+    y=2.0*(t+gapTimes(t,gapTimes(q,vec2f(1.0/3.0,0.0)+gapTimes(q,vec2f(0.2,0.0)+gapTimes(q,vec2f(1.0/7.0,0.0)+q/9.0)))));
+    ky=0;
+  }
+  if(ky==0 && length(y)>size.w){return 0u;}
+  let first=table[at+3u].xy;
+  var ahead=gapTimes(first,y);
+  if(ky==0){
+    ahead=vec2f(0.0);
+    for(var k=0u;k<5u;k++){
+      let pair=table[at+7u-k];
+      ahead=gapTimes(y,pair.xy+gapTimes(y,pair.zw+ahead));
+    }
+  }
+  // 時間の虚部が大きい所では、抜けて戻るたびに同じ量だけずれる。外へ向かってずれた画素は、周期点の周りに捕まる。
+  let phase=table[at+13u].x+select(ahead.y,0.0,ky!=0);
+  if(abs(phase)>${CAPTURED}.0 && phase*drift>0.0 && abs(drift)>${CAPTURED / 2}.0 && abs(phase)>abs(drift)){return 2u;}
+  drift=phase;
+  // 入口の差が前と同じなら、同じ道をたどり続ける。
+  let state=vec3f(d,f32(e));
+  if(all(state==entered)){return 2u;}
+  entries++;
+  if((entries&(entries-1u))==0u){entered=state;}
+  let g0=table[at+10u];let g1=table[at+11u];let g2=table[at+12u];
+  let line=vec2f(dot(g0.xy,dc),dot(g0.zw,dc));
+  let curve=g1.xy*(dc.x*dc.x)+g1.zw*(dc.x*dc.y)+g2.xy*(dc.y*dc.y);
+  let still=all(dc==vec2f(0.0));
+  let k0=select(ky,-1000000,empty);
+  let k1=select(i32(g2.z)-ec,-1000000,still);
+  let k2=select(i32(g2.w)-2*ec,-1000000,still);
+  let top=max(k0,max(k1,k2));
+  var late=ahead*power(k0-top)+line*power(k1-top)+curve*power(k2-top);
+  var kl=top;
+  var turns=0.0;
+  if(top>-30){
+    let whole=late*power(top);
+    turns=floor(whole.x+0.5);
+    late=vec2f(whole.x-turns,whole.y);
+    kl=0;
+    // 虚数方向の遅れが大きい画素は、周期点の間を抜けずにその周りを回り続ける。
+    if(!(abs(whole.y)<0.5*size.z)){return 2u;}
+    if(!(abs(turns)<16777216.0)){turns=clamp(turns,-1e30,1e30);late.x=0.0;}
+  }
+  let f=late/size.z;
+  let s0=table[at+8u];let s1=table[at+9u];
+  var out=gapTimes(s0.xy,f);
+  if(kl==0){out=gapTimes(f,s0.xy+gapTimes(f,s0.zw+gapTimes(f,s1.xy+gapTimes(f,s1.zw))));}
+  crossedD=gapTimes(out,leave.xy);
+  crossedE=-(kl+i32(enter.w));
+  let less=turns*size.x;
+  ${vast ? `if(size.y>0.0 && abs(less)<${COUNT_DETAIL}.0){slip+=i32(size.y)-i32(less);}
+  else if(abs(less)<${COUNT_DETAIL}.0){crossed=addCount(crossed,leave.zw);slip-=i32(less);}
+  else{
+    let rest=leave.z-less*power(-i32(min(leave.w,1e6)));
+    if(rest>0.0){crossed=addCount(crossed,addCount(vec2f(1e-30,leave.w-60.0),vec2f(rest,leave.w)));}
+  }
+  crossedN=n;
+  let sum=addCount(addCount(crossed,leapt),vec2f(f32(max(i32(n)+slip,1)),0.0));
+  if(finished(sum)){return 2u;}` : `let count=f32(n)+leave.z*power(i32(min(leave.w,100.0)))-less;
+  if(!(count<f32(limit))){return 2u;}
+  crossedN=u32(max(i32(n)+i32(leave.z*power(i32(leave.w)))-i32(less),i32(n)));`}
+  return 1u;
+}
+var<private> gapPoint:vec4f;
+var<private> gapNear:f32;
+var<private> drift:f32;
+var<private> entered:vec3f;
+var<private> entries:u32;` : ''}
+${guarded ? 'var<private> turns:u32;\nvar<private> resting:vec4f;' : ''}
 ${pooled ? '@group(0) @binding(7) var<storage,read_write> pool:atomic<u32>;' : ''}
 ${tiledPixel}
 // 終わったレーンで待っている画素をすぐに始め、反復数の違う画素が並んでも計算の空きを作らない。
@@ -763,6 +925,13 @@ ${packed ? `        index=thread;
   bailout=params[11];
   limit=u32(params[12]);
   last=u32(params[13]);
+  ${loop ? `junction=u32(${at(0)});ladderRung=0;` : ''}
+  ${gap ? `drift=0.0;entered=vec3f(-1e30);entries=0u;
+  {let gate=table[u32(${at(10)})];
+  gapPoint=vec4f(orbit[u32(${at(9)})].xy,lowDigits(u32(${at(9)})));
+  gapNear=min(${GAP_REACH},0.6*table[u32(${at(10)})+2u].w)*length(gate.xy)*power(i32(gate.z));}` : ''}
+  ${vast ? `leapt=vec2f(0.0);${gap ? 'crossed=vec2f(0.0);slip=0;' : ''}` : ''}
+  ${guarded ? 'turns=0u;resting=vec4f(-1e30);' : ''}
   d=pixelDelta*vec2f(params[14],params[15]);
   // 差分は d*2^-e。毎回 [1,2) に揃え、参照へ戻った後の縮小にも追従する。
   e=ec;
@@ -811,6 +980,13 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     }` : ''}
     // 参照から離れた後の反復。大半は特別な扱いが要らないので、条件を一つにまとめて続け、例外だけを後の処理で調べる。
     // 収束式は、残差を毎回調べる。
+    ${guarded ? `turns++;
+    if(turns>${(gap ? GAP_STEP_LIMIT : STEP_LIMIT) / APART_RUN}u){hit=orbitEnded;running=false;continue;}
+    // 参照から離れたまま、または周期点のそばで内側の周期に落ち着いた画素も、同じ点を繰り返すので脱出しない。
+    {let state=select(vec4f(d,f32(e),f32(m)),vec4f(z,${direct ? 'zLow' : '0.0,0.0'}),apart);
+    if(all(state==resting)){hit=orbitEnded;running=false;continue;}
+    if((turns&(turns-1u))==0u){resting=state;}}
+    ` : ''}
     if(phase==1u){
     for(var run=0u;run<${pooled ? APART_RUN : 1}u;run++){${converge ? '\n      let point=z;' : ''}${settled(direct ? 'pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz' : 'advanceResidual(z,parameter)')}
       ${tia ? 'before=z;' : ''}
@@ -830,7 +1006,9 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       ${locked ? 'escapeAt=n;' : ''}
       let q=dot(z,z);
       ${locked || absolute ? '' : `let gap=z-start.xy${direct ? '+(zLow-start.zw)' : ''};`}
-      ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ' & (max(abs(gap.x),abs(gap.y))>=0.015625)'}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
+      ${gap ? `let entry=(z-gapPoint.xy)${direct ? '+(zLow-gapPoint.zw)' : ''};
+      let arriving=max(abs(entry.x),abs(entry.y))<gapNear;` : ''}
+      ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ' & (max(abs(gap.x),abs(gap.y))>=0.015625)'}${gap ? ' & !arriving' : ''}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
         ${trap ? 'visit(z,parameter,n);' : ''}
         continue;
       }`}
@@ -838,10 +1016,18 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       var beyond=!(q<=bailout);
       ${rimmed('pairBeyond(vec4f(z.x,zLow.x,z.y,zLow.y))')}
       ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;tailZ=z;tailN=n;break;' : 'trapEscape(z,parameter,n,limit);'}}else{visit(z,parameter,n);}` : ''}
-      if(max(abs(z.x),abs(z.y))>=1e20){hit=vec4f(f32(n+3u),1e20,0.0,1e30);running=false;break;}
+      if(max(abs(z.x),abs(z.y))>=1e20){hit=vec4f(${counted('n+3u')},1e20,0.0,1e30);running=false;break;}
       ${converge ? '' : `${far('z')}
-      if(beyond){hit=vec4f(f32(n+3u),z,q);running=false;break;}`}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
+      if(beyond){hit=vec4f(${counted('n+3u')},z,q);running=false;break;}`}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
       if(n>=limit){hit=orbitEnded;running=false;break;}
+      ${gap ? `// 隙間の入口へ来た画素は、参照との差分へ戻して一度に抜けさせる。
+      if(arriving){
+        d=entry;
+        apart=false;
+        m=u32(${at(9)});
+        e=0;
+        break;
+      }` : ''}
       ${locked || absolute ? '' : `if(max(abs(gap.x),abs(gap.y))<0.015625){
         d=gap;
         apart=false;
@@ -877,6 +1063,55 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       }
     }` : ''}${locked ? `
     if(m>=last)${rescue}` : ''}
+    ${gap ? `
+    if(orbit[m].w<=${-GAP_MARK}.0){
+      let done=passGap(u32((-orbit[m].w-${GAP_MARK}.0)*0.5),d,e,dc,ec,n,limit);
+      if(done==2u){hit=orbitEnded;running=false;break;}
+      if(done==1u){
+        d=crossedD;
+        e=crossedE;
+        n=crossedN;
+        m++;
+        continue;
+      }
+      apart=true;
+      z=${direct ? 'separate(m,d,e)' : 'orbit[m].xy+d*power(-e)'};
+      break;
+    }` : ''}
+    ${loop ? `
+    // 合流点では、周期を 2^k 回まとめた写像のうち、差分が範囲に収まる最も長いものを使う。前回の段から探す。
+    if(m==junction){
+      let size=select(log2(max(abs(d.x),abs(d.y)))+0.5-f32(e),NEVER,shift== -127);
+      var rung=ladderRung;
+      while(rung>0 && ladderFit(rung,size)==0u){rung--;}
+      var fit=ladderFit(rung,size);
+      if(fit>0u){
+        while(rung+1<i32(${at(2)})){
+          let next=ladderFit(rung+1,size);
+          if(next==0u){break;}
+          rung++;
+          fit=next;
+        }
+        ladderRung=rung;
+        // 範囲に収まる区間では脱出しないので、上限をまたぐ区間に入った画素は内側と決まる。
+        ${vast ? `let count=addCount(addCount(leapt,vec2f(f32(max(n,1u)),0.0)),vec2f(${at(3)},f32(rung)));
+        if(finished(count)){hit=orbitEnded;running=false;break;}
+        leapt=addCount(leapt,vec2f(${at(3)},f32(rung)));` : `let length=u32(${at(3)})<<u32(rung);
+        if(n+length>=limit){hit=orbitEnded;running=false;break;}
+        n+=length;`}
+        let at=u32(${at(1)})+${stride}u*u32(rung);
+        let a=table[at];let b=table[at+1u];let scales=table[at+2u];
+        let ka=select(scales.x-f32(e),NEVER,shift== -127);
+        let kb=select(scales.y-f32(ec),NEVER,still);
+        let top=max(ka,kb);
+        var moved=vec2f(dot(a.xy,d),dot(a.zw,d));
+        ${cubic ? 'if(fit==2u){moved=cubicMap(a,at+3u,d,dc,power(-e-i32(scales.w)));}' : ''}
+        d=weigh(moved,ka,top)+weigh(vec2f(dot(b.xy,dc),dot(b.zw,dc)),kb,top);
+        e=select(-i32(top),ec,top<=NEVER);
+        continue;
+      }
+      ladderRung=0;
+    }` : ''}
     ${hasTable ? `
     if(m>0u && ((m-1u)&${(1 << FIRST_LEVEL) - 1}u)==0u){
       let size=select(log2(max(abs(d.x),abs(d.y)))+0.5-f32(e),NEVER,shift== -127);
@@ -915,6 +1150,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
         ${trap && !series ? 'visitBlock(at+3u,scales.w,n,length);' : ''}
         m+=length;
         n+=length;
+        ${arrive}
         skipped=true;
       }
     }` : ''}
@@ -958,6 +1194,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       }` : '{hit=failed;running=false;break;}'}
       m++;
       n++;
+      ${arrive}
       let reach=orbit[m].xy;
       let point=reach+d*power(-e);
       let q=dot(point,point);
@@ -968,11 +1205,11 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       ${locked ? '// 参照より極端に 0 へ近い点では、差分の桁が残らない。\n      if(q<1e-6*dot(reach,reach)){hit=failed;running=false;break;}' : ''}
       ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;z=point;tailZ=z;tailN=n;break;' : 'trapEscape(point,parameter,n,limit);'}}else{visit(point,parameter,n);}` : ''}
       // 発散が f32 の範囲を越えた点は、固定小数点での打ち切りと同じ値にする。
-      if(max(abs(point.x),abs(point.y))>=1e20){hit=vec4f(f32(n+3u),1e20,0.0,1e30);running=false;break;}
+      if(max(abs(point.x),abs(point.y))>=1e20){hit=vec4f(${counted('n+3u')},1e20,0.0,1e30);running=false;break;}
       ${far('point')}
       ${converge ? '' : `if(beyond){
         // 差分の実数値が f32 の範囲を下回っても、参照が軸上なら仮数で象限を決められる。
-        {hit=vec4f(f32(n+3u),select(point,sign(d)*1e-30,point==vec2f(0.0)),q);running=false;break;}
+        {hit=vec4f(${counted('n+3u')},select(point,sign(d)*1e-30,point==vec2f(0.0)),q);running=false;break;}
       }`}${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
       if(peakExponent(d)-e>=${FREE_EXPONENT}){
         apart=true;
@@ -1022,7 +1259,7 @@ function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
     data.exponent,
     ...reference.c,
     deep.bailout === Infinity ? 1e30 : deep.bailout,
-    task.maxIter,
+    Math.min(task.maxIter, 2 ** 31),
     data.last,
     Number(!!(deep.mask & 4)),
     Number(!!(deep.mask & 8)),
@@ -1056,10 +1293,16 @@ function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
   return params
 }
 
+// 周期点への合流と、f32 に収まらない反復の上限。
+function loopParameters({ maxIter }, { loop, gap }) {
+  const exponent = Math.floor(Math.log2(maxIter)), limit = [maxIter / 2 ** exponent, exponent]
+  return [...(loop ? [loop.join, loop.base, loop.rounds, loop.cycle, ...loop.shift.m, loop.shift.e] : Array(7).fill(0)), ...limit, gap?.at ?? 0, gap?.base ?? 0]
+}
+
 // 参照軌道、設定、区間の表を送る。結果と再投入の一覧は呼び出し側が用意する。
 export function uploadRebased(device, allocate, deep, reference, data, colors = []) {
   const step = deep.span.map((v, i) => toNumber(v, deep.precision - data.exponent) / deep.size[i])
-  const params = rebasedParameters(deep, reference, data, step, [...colors, ...(data.seed ?? [])])
+  const params = rebasedParameters(deep, reference, data, step, [...colors, ...(data.seed ?? []), ...(data.loop || data.gap || isVast(deep.task) ? loopParameters(deep.task, data) : [])])
   const [points, settings, table] = [data.points, params, data.table].map((values) => {
     const buffer = allocate(values.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
     device.queue.writeBuffer(buffer, 0, values)

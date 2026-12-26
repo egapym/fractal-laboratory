@@ -145,7 +145,7 @@ export function canClassifyPeriod(view) {
   const program = deltaProgram(formula)
   return !!program && canShareKernel(program, formula) && view.requiredPrecision <= MAX_DELTA_BITS &&
     // 10 万回を超える反復は、参照を一周期で閉じられる深い画角だけで扱う。
-    (view.max_iter ?? view.maxIter) <= (view.requiredPrecision > 48 ? iterationLimit(formula, program) : MAX_ITERATIONS) && (view.escapeRadius ?? 4) > 0
+    (view.max_iter ?? view.maxIter) <= (view.requiredPrecision > 48 ? iterationLimit(formula, program, true) : MAX_ITERATIONS) && (view.escapeRadius ?? 4) > 0
 }
 
 export async function renderRebasedPeriod(device, task, stopped, borrowWorker, onProgress) {

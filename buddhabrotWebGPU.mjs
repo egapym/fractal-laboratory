@@ -11,7 +11,7 @@ import { MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines, planBuddhabrotGpuBatches } from './buddhabrotGpuSampling.mjs'
 import { BUDDHA_WIDE_DENSITY_WGSL, createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { advanceRecordedTrajectories, createGpuOrbitPlayback, MAX_DEPOSIT_VISITS, ORBIT_VISIT_WORDS } from './buddhabrotGpuPlayback.mjs'
-import { BUDDHABROT_GPU_PREVIEW_INTERVAL_MS, DEFAULT_RENDER_POINT_BATCH_SIZE, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
+import { BUDDHABROT_GPU_PREVIEW_INTERVAL_MS, DEFAULT_RENDER_POINT_BATCH_SIZE, getRenderPointBatchLimit, MAX_SAMPLE_ITERATIONS, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
 import { getBuddhabrotProjection, getBuddhabrotProjectionWGSL } from './buddhabrotProjection.mjs'
 
@@ -60,7 +60,7 @@ export class BuddhabrotWebGPU {
     this.width = options.width || 800
     this.height = options.height || 600
     this.samples = options.samples || 100000
-    this.maxIter = options.maxIter || 1000
+    this.maxIter = Math.min(MAX_SAMPLE_ITERATIONS, options.maxIter || 1000)
     this.onProgress = options.onProgress || (() => {})
     this.onChunk = options.onChunk || (() => {})
     this.onComplete = options.onComplete || (() => {})
@@ -1248,7 +1248,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
     this._abortPromise = new Promise((resolve) => {
       this._abortResolve = resolve
     })
-    this.maxIter = params.maxIter ?? this.maxIter
+    this.maxIter = Math.min(MAX_SAMPLE_ITERATIONS, params.maxIter ?? this.maxIter)
     this.samples = params.samples ?? this.samples
     this.setRenderSpeed(params.renderDelay ?? this.renderDelay)
     this.setRenderPointBatchSize(params.renderPointBatchSize ?? this.renderPointBatchSize)

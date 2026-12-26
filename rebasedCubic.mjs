@@ -281,10 +281,11 @@ export function cubicStep(jets, { reach, limit, room, large, exponent, parameter
   const size = large + norm(jets.q, 0, 6) * radius + norm(jets.t, 0, 8) * radius * radius
   radius = Math.min(radius, room / (size + 1e-300))
   const usable = radius > 0 && Number.isFinite(jets.fourth + jets.mixed + jets.square) && floor < radius && ka > -300 && ka < 300 && target.slice(at).every(Number.isFinite)
-  target.push(usable ? Math.log2(radius) : -(2 ** 22), usable && floor > 0 ? Math.log2(floor) : -(2 ** 22))
+  target.push(usable ? Math.log2(radius) : NONE, usable && floor > 0 ? Math.log2(floor) : NONE)
 }
 
-const NONE = -(2 ** 22)
+// 使えない区間の印。rebasedPerturbation.mjs の NEVER と同じ値にする。
+const NONE = -(2 ** 28)
 // 区間の写像を s(A d + Q(d,d) + T(d,d,d)) とみなし、出力の大きさと変化率の上限を求める。
 export function describeMap(cubic, first, { m, x, ka, kb, exponent, still }) {
   const radius = cubic[first + 22]

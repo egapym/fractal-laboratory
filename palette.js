@@ -95,8 +95,14 @@ export function getPalette(id) {
   return BLUE_GOLD
 }
 
+// 反復数の符号は 24 bit に収まるので、それより長い表は要らない。
+const MAX_COLORS = 2 ** 24
+// これより長い表は、画面で使う色だけを描画のたびに求める。
+const WHOLE_TABLE = 2 ** 20
+
 // 色は fill に反復の番号を渡した所だけ求める。
 function createColorTable(palette, density, rotate, max_iter) {
+  max_iter = Math.min(max_iter, MAX_COLORS)
   const rgbaBuffer = new Uint8ClampedArray(max_iter * 4 + 20)
   // 0 と 1 は透明として読み飛ばす。
   // 2 と 3 は発散しなかった集合内の点の色。
@@ -130,20 +136,31 @@ function createColorTable(palette, density, rotate, max_iter) {
 
 export function initPallet(palette, density, rotate, _exp, max_iter) {
   const { rgbaBuffer, fill } = createColorTable(palette, density, rotate, max_iter)
+  if (max_iter > WHOLE_TABLE) {
+    max_iter = Math.min(max_iter, MAX_COLORS)
+    const want = (i) => { if (i >= 0 && i <= max_iter && !rgbaBuffer[i * 4 + 19]) fill(i) }
+    return Object.assign(rgbaBuffer, { want, use: (values) => useColors(values, want), whole: () => { for (let i = 0; i <= max_iter; i++) want(i) } })
+  }
   for (let i = 0; i <= max_iter; i++) fill(i)
   return rgbaBuffer
 }
 
-// 画面にある反復の色と、滑らかな配色で重ねる隣の色だけを求めた表。反復の上限が大きくても、使わない色を計算しない。
-export function usedColorTable(palette, density, rotate, max_iter, values) {
-  const { rgbaBuffer, fill } = createColorTable(palette, density, rotate, max_iter)
+// 画面にある反復の色と、滑らかな配色で重ねる隣の色を求める。
+function useColors(values, want) {
   let previous = -1
   for (let k = 0; k < values.length; k++) {
     const value = values[k]
     if (value === previous) continue
     previous = value
-    for (let i = value - 4; i <= value - 3; i++) if (i >= 0 && i <= max_iter && !rgbaBuffer[i * 4 + 19]) fill(i)
+    want(value - 4)
+    want(value - 3)
   }
+}
+
+// 画面にある反復の色と、滑らかな配色で重ねる隣の色だけを求めた表。反復の上限が大きくても、使わない色を計算しない。
+export function usedColorTable(palette, density, rotate, max_iter, values) {
+  const { rgbaBuffer, fill } = createColorTable(palette, density, rotate, max_iter)
+  useColors(values, (i) => { if (i >= 0 && i <= max_iter && !rgbaBuffer[i * 4 + 19]) fill(i) })
   return rgbaBuffer
 }
 
@@ -172,6 +189,7 @@ class NormalPalette {
    * Offscreen.render() から呼ばれる。
    */
   renderPixels(bufferData, smoothData, values, smooth, _signs, lookupBuffer, withSmooth) {
+    lookupBuffer.use?.(values)
     // 1 画素の RGBA を 32 bit でまとめて書く。ブラウザーの動作環境はすべてリトルエンディアンで、最上位が不透明度になる。
     const pixels = uint32View(bufferData)
     const colors = uint32View(lookupBuffer)
@@ -194,10 +212,13 @@ class NormalPalette {
   renderPreview(ctx, width, height, lookupBuffer) {
     const offset = 4
     const paletteSize = lookupBuffer.length / 4 - offset
-    for (let i = 0; i < paletteSize; i++) {
+    // 長い表は、横の一画素につき一色だけを使う。
+    const step = lookupBuffer.want ? Math.max(1, Math.floor(paletteSize / Math.max(1, width))) : 1
+    for (let i = 0; i < paletteSize; i += step) {
+      lookupBuffer.want?.(i)
       const colorIndex = i + offset
       const pos = Math.floor((i * width) / paletteSize)
-      const w = Math.floor(((i + 1) * width) / paletteSize) - pos
+      const w = Math.floor(((i + step) * width) / paletteSize) - pos
       const r = lookupBuffer[colorIndex * 4]
       const g = lookupBuffer[colorIndex * 4 + 1]
       const b = lookupBuffer[colorIndex * 4 + 2]

@@ -180,10 +180,16 @@ async function checkMandelbrot(device, view) {
     const deep = new CustomDeepZoom(moved, stopped)
     return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
   }
-  const row = compare('Mandelbrot renderer ' + view[0], direct(0), direct(5), actual, colorDiffers)
-  // 参照を GPU で扱えない長さでは、黒い画像を完成とせず、CPU にも渡さずに中止する。
+  const expected = direct(0), jitter = direct(5), row = compare('Mandelbrot renderer ' + view[0], expected, jitter, actual, colorDiffers)
+  // 反復の上限を 24 bit より大きくしても、すでに脱出していた画素の値は変わらない。
   actual = null
-  await renderer.process({ ...task, maxIter: 2 ** 24, jobToken: 'long', jobId: 'long' })
+  await renderer.process({ ...task, maxIter: 1e120, jobToken: 'vast', jobId: 'vast' })
+  row.vast = compare('Mandelbrot renderer vast ' + view[0], expected, jitter, actual, (a, b, i) => expected.values[i] !== 2 &&
+    // 24 bit の反復数と一緒に返す補間色は 6 bit になる。
+    (a.values[i] !== b.values[i] || a.signs[i] !== b.signs[i] || Math.abs(a.smooth[i] - b.smooth[i]) > 5)).changed
+  // 描けない長さでは、黒い画像を完成とせず、CPU にも渡さずに中止する。
+  actual = null
+  await renderer.process({ ...task, maxIter: 1e305, jobToken: 'long', jobId: 'long' })
   assert(actual?.error && !actual.values && !actual.customCpuFallback, 'Too many iterations did not stop the frame')
   // 途中で止めた描画は、古い画像を完成として通知しない。
   actual = null
@@ -193,6 +199,71 @@ async function checkMandelbrot(device, view) {
   assert(!actual, 'Stopped Mandelbrot frame returned an image')
   renderer.mandelbrotPipeline.dispose()
   return row
+}
+
+// 尖点と円の付け根のすぐ外を抜ける画角。最後は中心のずれの大きさと、画素の幅を決める倍率の桁。
+const passages = [
+  ['cusp', 'z^2 + c', '0.25', '0', 10, 14.3], ['cubic cusp', 'z^3 + c', '0.38490017945975050967276585366797163709840116751532', '0', 10, 14.3],
+  ['exponential cusp', 'c*exp(z)', '0.36787944117144232159552377016146086744581113103177', '0', 8, 11.3], ['valley', 'z^2 + c', '-0.75', '1', 5, 11],
+]
+function passage([name, formula, re, im, near, depth], options) {
+  const bits = Math.ceil(depth * Math.log2(10)) + 80, one = 1n << BigInt(bits)
+  const read = (text) => {
+    const [, sign, whole, part = ''] = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text)
+    return (sign ? -1n : 1n) * BigInt(whole + part) * one / 10n ** BigInt(part.length)
+  }
+  // im が 1 なら虚軸の向きへ、0 なら実軸の向きへ離れる。
+  const shift = one / 10n ** BigInt(near), x = read(re) + (im === '1' ? 0n : shift), y = im === '1' ? shift : 0n
+  const half = 2n * one * 1000n / BigInt(Math.round(1000 * 10 ** (depth % 1))) / 10n ** BigInt(Math.floor(depth))
+  const corner = (sign) => [new FxP(x + sign * half, bits), new FxP(y + sign * half * BigInt(h) / BigInt(w), bits)]
+  return { ...frame(find('mandel-15')), iterationFunction: formula, precision: bits, requiredPrecision: bits - 48, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), smooth: false, ...options }
+}
+// 隙間を抜ける長い反復は、まとめて進めても一反復ずつの固定小数点計算と同じ反復数になる。
+async function checkPassage(device, view) {
+  const task = passage(view, { maxIter: 1e6 }), row = { name: 'passage ' + view[0] }
+  const [near, far] = [task, { ...task, maxIter: 1e120 }].map((t) => renderCustomDeepGpu(device, t, stopped))
+  const actual = await near, vast = await far, deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+  const points = [[1, 1], [w - 2, 2], [w >> 1, h >> 1], [3, h - 2]]
+  const wrong = points.filter(([x, y]) => deep.direct(x, y)[0] !== actual.values[y * w + x])
+  assert(!wrong.length, `passage ${view[0]}: wrong iteration at ${wrong}`)
+  assert(actual.values.every((value, i) => value === 2 || value === vast.values[i]), `passage ${view[0]}: a vast limit changed escaped pixels`)
+  return { ...row, largest: Math.max(...actual.values), kinds: new Set(actual.values).size }
+}
+// 10^100 回で抜ける画角も短い時間で描け、画素ごとの違いが残る。
+async function checkVastPassage(device) {
+  const view = ['', 'z^2 + c', '0.25', '0', 200, 300], started = performance.now()
+  const image = await renderCustomDeepGpu(device, passage(view, { maxIter: 1e120 }), stopped)
+  const capped = await renderCustomDeepGpu(device, passage(view, { maxIter: 1e100 }), stopped)
+  // π×10^100 回。符号は 2^23 から先が対数になり、画素ごとの増減（入口までの数百回を含む）は一反復ずつ足される。
+  const expected = Math.log2(Math.PI) + 100 * Math.log2(10)
+  assert(image.values.every((value) => Math.abs((value - 2 ** 23) / 8192 + 23 - expected) < 0.2), 'passage vast: wrong length')
+  assert(new Set(image.values).size > 4, 'passage vast: flat image')
+  assert(capped.values.every((value) => value === 2), 'passage vast: pixels escaped before the limit')
+  return { name: 'passage vast', kinds: new Set(image.values).size, ms: Math.round(performance.now() - started) }
+}
+// 特別な点ではない境界。中央の軌道が落ち着く周期は、一周期をまとめて進められないことがある。
+async function checkOrdinary(device) {
+  const row = { name: 'ordinary' }
+  for (const [formula, re, im] of [['z^2 + c', '0.01304589231643853', '0.64335837273237906'], ['z^3 + c', '0.58972517774045741', '0.55883308390046549']]) {
+    const task = passage(['', formula, re, '0', 60, 8], { maxIter: 1e9 }), bits = task.precision
+    const y = BigInt(Math.round(Number(im) * 2 ** 52)) << BigInt(bits - 52)
+    for (const corner of [task.frameTopLeft, task.frameBottomRight]) corner[1] = new FxP(corner[1].bigInt + y, bits)
+    const image = await renderCustomDeepGpu(device, task, stopped), kinds = new Set(image.values).size
+    assert(kinds > 100, `ordinary ${formula}: ${kinds} iteration counts`)
+    row[formula] = kinds
+  }
+  return row
+}
+// 桁数だけが多い画角。-2 の画素は、距離の 4 を底とする対数だけ反復して脱出する。
+async function checkDepth(device, digits) {
+  // 実軸の上の画素は必ず内側になるので、画素の列が軸に重ならない倍率にする。
+  const task = passage(['', 'z^2 + c', '-2', '1', digits, digits + 0.02], { maxIter: 1e100 }), started = performance.now()
+  const image = await renderCustomDeepGpu(device, task, stopped)
+  // 2(4^n)|δc|/3 ≈ 4 となる n に、値の 4 と画素の位置によるずれが加わる。
+  const steps = digits * Math.log2(10) / 2, off = image.values.filter((value) => value !== 2 && Math.abs(value - 4 - steps) > 12).length
+  // 針のすぐ横には、もっと長く留まる画素が少しある。
+  assert(off <= w * h * 0.01 && !image.values.includes(2) && new Set(image.values).size > 2, `depth ${digits}: ${off} wrong iterations`)
+  return { name: 'depth ' + digits, ms: Math.round(performance.now() - started) }
 }
 
 const adapter = await navigator.gpu?.requestAdapter()
@@ -272,6 +343,10 @@ try {
     }
     return { name: 'long trap channels' }
   })
+  for (const view of passages) await check('passage ' + view[0], () => checkPassage(device, view))
+  await check('passage vast', () => checkVastPassage(device))
+  await check('ordinary', () => checkOrdinary(device))
+  for (const digits of [1000, 10000]) await check('depth ' + digits, () => checkDepth(device, digits))
   for (const name of ['mandel-15', 'mandel-50']) await check('renderer ' + name, () => checkMandelbrot(device, find(name)))
   // 全体が内側の画角は、最後の反復まで飛ばしても脱出と誤らず、一回の投入で終わる。
   await check('inside', async () => {

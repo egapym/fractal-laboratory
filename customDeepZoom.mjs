@@ -2,10 +2,12 @@ import { fixedFormula } from './customFixedFormula.mjs'
 import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
-import { buildBla, canShareTrajectory, deltaProgram, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
+import { buildBla, canShareTrajectory, deltaProgram, kernelProgram, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
+import { closeRepeated, makeCycleFinder } from './cycleReference.mjs'
+import { canTaper, makeSpread, traceReference } from './deepReference.mjs'
 import { FxP, toNumber } from './fxp.mjs'
 import { makePeriodFinder } from './periodicReference.mjs'
-import { canRebase, canShareKernel } from './rebasedPerturbation.mjs'
+import { canRebase, canShareKernel, makeLinearizer } from './rebasedPerturbation.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // 差分と画素間隔を CPU の倍精度で表現できる範囲。GPU は指数を別に保持する。
@@ -14,14 +16,19 @@ const CPU_DELTA_BITS = 949
 export const MAX_DELTA_BITS = 2 ** 24 - 1
 // 参照の計算が重い式の最大反復回数。
 export const MAX_ITERATIONS = 100000
-// 参照の計算が軽い多項式を、深い画角で描く場合の上限。シェーダーは反復値を f32 で返すので、整数を正確に表せる範囲に収める。
-const MAX_LONG_ITERATIONS = 2 ** 24 - 256
-// 閉じない参照を GPU へ送れる長さ。
+// 参照の先頭へ戻せる式を、深い画角で描く場合の上限。周期を 2^k 回まとめて進めるので、倍精度で表せる回数まで扱える。
+export const MAX_LONG_ITERATIONS = 1e300
+// 軌道の点を集計する配色で、軽い多項式に使う上限。集計は反復ごとに要るので、シェーダーの f32 で整数を表せる範囲に収める。
+const MAX_ORBIT_ITERATIONS = 2 ** 24 - 256
+// 閉じない参照を GPU へ送れる長さ。指数関数などの重い式は、参照の計算が終わる長さに抑える。
 export const MAX_REFERENCE_LENGTH = 2 ** 20
+const MAX_HEAVY_LENGTH = 2 ** 17
 const lightOperations = new Set(['const', '+', '-', '*', 'abs'])
 export const isLight = ({ ops, converge }) => !converge && ops.every(({ kind }) => lightOperations.has(kind))
-export function iterationLimit(formula, program) {
-  return program?.ops && isLight(program) && canRebase(program, formula) && isAutonomousIteration(formula) ? MAX_LONG_ITERATIONS : MAX_ITERATIONS
+export function iterationLimit(formula, program, orbits = false) {
+  if (!program?.ops || program.converge || !canRebase(program, formula) || !isAutonomousIteration(formula)) return MAX_ITERATIONS
+  if (orbits) return isLight(program) ? MAX_ORBIT_ITERATIONS : MAX_ITERATIONS
+  return MAX_LONG_ITERATIONS
 }
 
 export function needsCustomDeepZoom(task, gpu = false) {
@@ -51,18 +58,18 @@ export function canUseDeepOrbits(view) {
     return !!program && canShareKernel(program, view.iterationFunction) &&
       view.requiredPrecision <= MAX_DELTA_BITS && Number.isFinite(view.escapeRadius ?? 4) &&
       // 10 万回を超える反復は、参照を一周期で閉じられる深い画角だけで扱う。
-      (view.max_iter ?? view.maxIter) <= (view.requiredPrecision > 27 ? iterationLimit(view.iterationFunction, program) : MAX_ITERATIONS)
+      (view.max_iter ?? view.maxIter) <= (view.requiredPrecision > 27 ? iterationLimit(view.iterationFunction, program, true) : MAX_ITERATIONS)
   }
   if (!(view.requiredPrecision > (period ? 48 : 27))) return false
-  return supportsDeepFormula(view)
+  return supportsDeepFormula(view, true)
 }
 
-function supportsDeepFormula(view) {
+function supportsDeepFormula(view, orbits = false) {
   const limit = view.max_iter ?? view.maxIter
   const program = deltaProgram(view.iterationFunction)
   return (
     view.requiredPrecision <= MAX_DELTA_BITS &&
-    limit <= iterationLimit(view.iterationFunction, program) &&
+    limit <= iterationLimit(view.iterationFunction, program, orbits) &&
     (!!program || canUseLocalModel(view.iterationFunction, view.requiredPrecision, limit))
   )
 }
@@ -167,7 +174,7 @@ export class CustomDeepZoom {
       !task.trapSpec &&
       task.requiredPrecision <= MAX_DELTA_BITS &&
       // 長い反復は、閉じた参照を使える GPU 描画だけが扱う。
-      task.maxIter <= (gpu && (allowNearby || task.closeOrbit) ? iterationLimit(task.iterationFunction, deltaProgram(task.iterationFunction)) : MAX_ITERATIONS)
+      task.maxIter <= (gpu && (allowNearby || task.closeOrbit) ? iterationLimit(task.iterationFunction, deltaProgram(task.iterationFunction), !!task.closeOrbit) : MAX_ITERATIONS)
         ? this.selectProgram(gpu)
         : null
     // 特殊関数の級数は、参照の各点で固定小数点の軌道と合うまで項数を増やす。
@@ -182,6 +189,7 @@ export class CustomDeepZoom {
       this.delta = makeDelta(this.program)
       this.rebasable = gpu && canShareKernel(this.program, task.iterationFunction)
       this.findPeriod = allowNearby || task.closeOrbit ? makePeriodFinder(this) : null
+      this.findCycle = allowNearby ? makeCycleFinder(this) : null
       if (!terms) {
         if (task.sharedReference) this.adoptReference(task.sharedReference)
         else this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
@@ -251,7 +259,7 @@ export class CustomDeepZoom {
 
   findPreparation(key) {
     // 一周期で閉じた参照は、最大反復までの全点を読む経路では使えない。
-    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key) && (this.findPeriod || !entry.ref.orbit?.period))
+    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key) && (this.findPeriod || !(entry.ref.orbit?.period || entry.ref.orbit?.junction || entry.ref.orbit?.gaps)))
     if (i < 0 || this.stopped()) return null
     const entry = this.preparations[i]
     if (i) this.preparations.unshift(this.preparations.splice(i, 1)[0])
@@ -446,9 +454,20 @@ export class CustomDeepZoom {
     }
     if (fixedEscapes(initial[0], initial[1]))
       return escaped(0, real, imag, initial)
-    const last = precise ? Math.min(this.task.maxIter, MAX_REFERENCE_LENGTH) : this.task.maxIter
+    const last = precise ? Math.min(this.task.maxIter, this.referenceLimit)
+      // GPU が残した画素を一点ずつ補う計算も、有限の長さで打ち切る。
+      : this.exponent != null && this.task.maxIter > MAX_ORBIT_ITERATIONS ? MAX_REFERENCE_LENGTH : this.task.maxIter
+    // 深い画角の参照は、画素の間の差が育った分だけ桁を減らして進める。
+    if (precise && !record && canTaper(this)) return this.traceDeep(frame, orbit, last, findPeriod)
+    // 周期を探す処理が微分を使うので、長い軌道では一緒に進める。
+    const spread = precise && !record && findPeriod && this.findCycle ? makeSpread(this.mask) : null
+    const linearize = spread && makeLinearizer(kernelProgram(this.program)), center = spread && frame.c.map((v) => this.number(v))
     for (; frame.n < last; frame.n++) {
       if ((frame.n & 127) === 0 && this.stopped()) return inside
+      if (spread) {
+        const { a, b } = linearize(real, imag, center[0], center[1], 0, frame.n)
+        spread.advance(a, b)
+      }
       const previous = frame.z
       const next = this.evaluate(frame)
       if (!next) {
@@ -479,7 +498,7 @@ export class CustomDeepZoom {
       if (Math.abs(real) >= limit || Math.abs(imag) >= limit) return overflow(frame.n)
       if (escapedPoint ?? fixedEscapes(next[0], next[1]))
         return escaped(frame.n, real, imag, next)
-      const closed = precise && findPeriod?.(orbit, frame.n + 1)
+      const closed = precise && !orbit.gaps && findPeriod?.(orbit, frame.n + 1)
       if (closed) {
         orbit.length = 0
         for (const point of closed) orbit.push(point)
@@ -487,12 +506,26 @@ export class CustomDeepZoom {
         Object.assign(orbit, { fixed, fixedC, period })
         return inside
       }
+      const found = spread && this.findCycle(orbit, frame.n + 1, spread)
+      if (found?.gap) {
+        const { gap } = found
+        spread.advance(gap.across, gap.shear.m, gap.shear.e)
+        frame.n++
+        frame.z = gap.point
+        ;[real, imag] = orbit[frame.n + 1]
+        checkpoint = frame.z
+        checkpointIndex = frame.n + 1
+        continue
+      }
+      if (found) return inside
       if (reuseCycle) {
         // 脱出・非有限の判定は先に行う。丸めた参照点ではなく、元の BigInt の完全一致を調べる。
         const n = frame.n + 1
         const fixed = next[0] === previous[0] && next[1] === previous[1]
         if (fixed || (next[0] === checkpoint[0] && next[1] === checkpoint[1])) {
           const period = fixed ? 1 : n - checkpointIndex
+          // 反復の上限まで点を並べられない長さなら、一周期で閉じる。
+          if (last < this.task.maxIter && spread && closeRepeated(this, orbit, n, period)) return inside
           for (let i = n; i < last; i++) {
             if (!(i & 127) && this.stopped()) return inside
             orbit.push(orbit[i + 1 - period])
@@ -509,13 +542,53 @@ export class CustomDeepZoom {
     return inside
   }
 
+  // 閉じない参照を計算する長さの上限。
+  get referenceLimit() {
+    return this.program.ops && isLight(this.program) ? MAX_REFERENCE_LENGTH : MAX_HEAVY_LENGTH
+  }
+
+  // 桁を減らしながら参照を進め、direct と同じ形の結果を返す。
+  traceDeep(frame, orbit, last, findPeriod) {
+    const visit = (points, n, spread) => {
+      if (!findPeriod) return false
+      const closed = !points.gaps && findPeriod(points, n)
+      if (closed) {
+        const { fixed, fixedC, period } = closed
+        points.length = 0
+        for (const point of closed) points.push(point)
+        Object.assign(points, { fixed, fixedC, period })
+        return true
+      }
+      return this.findCycle?.(points, n, spread) ?? false
+    }
+    const end = traceReference(this, orbit, frame, last, visit)
+    if (end.kind === 'escaped') return escaped(end.n, end.x, end.y, end.point)
+    if (end.kind === 'overflow') return overflow(end.n)
+    if (end.kind === 'pole') return [end.n + 4, 0, end.x, -end.y, true]
+    if (end.kind === 'repeated') {
+      const { n, period } = end
+      if (findPeriod && this.findCycle && closeRepeated(this, orbit, n, period)) return inside
+      for (let i = n; i < last; i++) {
+        if (!(i & 127) && this.stopped()) return inside
+        orbit.push(orbit[i + 1 - period])
+      }
+      orbit.fixed.repeat(period, orbit.length)
+    }
+    return inside
+  }
+
   // 脱出した参照を一反復だけ延ばす。脱出円のすぐ内側に残る画素が参照から離れるまで使う。
   extendReference(orbit) {
     const { fixed, fixedC } = orbit
-    if (fixed.length > this.task.maxIter) return false
+    if (fixed.length > Math.min(this.task.maxIter, this.referenceLimit)) return false
     const next = this.evaluate({ z: fixed.at(-1), c: fixedC, n: fixed.length - 1, history: fixed })
     const pair = next?.map((v) => this.number(v))
     if (!pair || !(Math.hypot(...pair) < limit)) return false
+    // 円の外から戻って周期に落ち着いた軌道は、先へ延ばしても同じ点を繰り返す。
+    if (this.autonomous) {
+      if (orbit.rest?.every((v, i) => v === next[i])) return false
+      if (!(fixed.length & (fixed.length - 1))) orbit.rest = next
+    }
     orbit.tail ??= []
     orbit.tail.push(pair)
     fixed.push(next)
@@ -539,7 +612,7 @@ export class CustomDeepZoom {
     if (orbit.period) [x, y] = this.locate(orbit.fixedC)
     const c = (orbit.period ? orbit.fixedC : this.frame(x, y).c).map((v) => this.number(v))
     const bla =
-      this.task.recordOrbit || supplemental || this.program.converge
+      this.task.recordOrbit || supplemental || this.program.converge || orbit.junction || orbit.gaps
         ? null
         : buildBla(this.program, orbit, c, this.blaBound(), this.bailout)
     const reference = { x, y, c, orbit, bla, result }

@@ -15,16 +15,18 @@ import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotCont
 import { FixedBuddhabrotSamples, fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { CpuDensityColorMap, mapBuddhabrotFrame } from './buddhabrotCpuColorMap.mjs'
-import { BUDDHABROT_GPU_PREVIEW_INTERVAL_MS, DEFAULT_RENDER_POINT_BATCH_SIZE, getBuddhabrotRenderDelay, getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
+import { BUDDHABROT_GPU_PREVIEW_INTERVAL_MS, DEFAULT_RENDER_POINT_BATCH_SIZE, getBuddhabrotRenderDelay, getRenderPointBatchLimit, MAX_SAMPLE_ITERATIONS, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
 } from './buddhaPalettes.mjs'
 import { compileIterationFunction, getIterationHistoryRequirements, MAX_DYNAMIC_HISTORY, getQuadraticOrbitVariant, isConvergenceIteration, stepIterationNumber, usesIterationHistory } from './customFunctionParser.mjs'
+import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDecimalString } from './decimalText.mjs'
 import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
 import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
-import { canPerturbOnGpu, canUseDeepOrbits, needsCustomDeepZoom } from './customDeepZoom.mjs'
-import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
+import { deltaProgram } from './customPerturbation.mjs'
+import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_LONG_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, MAX_LINK_SCALE } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
 import { initPaletteEditor, paletteEdits, waveSettings } from './paletteEditor.mjs'
@@ -396,12 +398,17 @@ function clampNumber(value, min, max) {
 
 // 縮小では整数部の桁数が増えない。相対精度を保つため、倍率の先頭の小数ゼロを別に数える。
 function zoomOutBits(zoom) {
-  return zoom.bigInt > 0n && zoom.bigIntValue() === 0n ? zoom.scale - zoom.bigInt.toString(2).length + 1 : 0
+  return zoom.bigInt > 0n && zoom.bigIntValue() === 0n ? zoom.scale - bitLength(zoom.bigInt) + 1 : 0
 }
 
 function zoomOutPrecision(zoom, precision) {
   return Math.max(precision, zoomOutBits(zoom) + 48)
 }
+
+// 座標の入力欄に表示する小数の上限桁数。これより深い画角では、表示から元の中心へは戻せない。
+const MAX_COORDINATE_DIGITS = 100_000
+// 長い反復を保つ共有リンクの、倍率の下限（二進の桁数）。画面の幅を掛けると、差分で描く画角になる。
+const MIN_LONG_LINK_ZOOM = 56
 
 function canRepresentZoom(zoom, width, height, center) {
   if (zoom.bigInt <= 0n) return false
@@ -4981,7 +4988,7 @@ async function startBuddhaRender({
 
   buddhaRunner.width = targetWidth
   buddhaRunner.height = targetHeight
-  buddhaRunner.maxIter = targetRenderer.max_iter
+  buddhaRunner.maxIter = Math.min(MAX_SAMPLE_ITERATIONS, targetRenderer.max_iter)
   // 有限描画では完了済みの標本試行を設定した予算に対して数える。
   try {
     if (samples > 0) {
@@ -5520,10 +5527,8 @@ function _fmt(num) {
  */
 function formatFxPCoord(fxp) {
   // updateCoordinateInputs と同じ考え方で zoom 指数を求める
-  const zoomBigInt = fractal.zoom.bigIntValue()
-  const zoomStr = zoomBigInt.toString()
-  const zoomExp = zoomStr.length - 1
-  const precisionCap = 6000
+  const zoomExp = decimalExponent(fractal.zoom)
+  const precisionCap = MAX_COORDINATE_DIGITS
   const precision = Math.max(15, Math.min(fractal.precision, zoomExp + 10, precisionCap))
   return fxpToDecimalString(fxp, precision)
 }
@@ -6594,6 +6599,8 @@ function formatDecimalToScientific(decimalStr) {
 }
 
 function formatZoomValueForInput(zoom) {
+  const long = longScientific(zoom)
+  if (long) return long
   const digits = Math.max(PRECISION_CONSTANTS.DECIMAL_STRING_PRECISION, Math.ceil(zoomOutBits(zoom) * Math.LOG10E * Math.LN2) + 2)
   return formatDecimalToScientific(fxpToDecimalString(zoom, digits))
 }
@@ -6603,10 +6610,7 @@ function formatZoomValueForInput(zoom) {
  */
 function updateCoordinateInputs() {
   // ズーム量に応じて必要な桁数を決める
-  // 高精度のため、まず zoom を BigInt として取得する
-  const zoomBigInt = fractal.zoom.bigIntValue()
-  const zoomStr = zoomBigInt.toString()
-  const zoomExp = zoomStr.length - 1
+  const zoomExp = decimalExponent(fractal.zoom)
 
   // 整形済みの zoom 表記を使う
   const zoomFormatted = formatZoomValueForInput(fractal.zoom)
@@ -6614,7 +6618,7 @@ function updateCoordinateInputs() {
   // zoom の指数と現在の精度から、入力欄へ表示する桁数を決める。
   // 極端なズームでは内部の fractal.precision を優先しつつ、変換が重くなりすぎない
   // よう上限を設ける。これで深いズーム時の微小な座標差も入力欄に見える。
-  const precisionCap = 6000 // 十進変換で安全な上限桁数
+  const precisionCap = MAX_COORDINATE_DIGITS
   // 中心座標入力欄に何桁の小数を表示するか決める。
   const precision = Math.max(15, Math.min(fractal.precision, zoomExp + 10, precisionCap))
 
@@ -6642,75 +6646,6 @@ function negateDecimalString(s) {
   s = s.trim()
   if (!s || s === '0') return '0'
   return s.startsWith('-') ? s.slice(1) : `-${s}`
-}
-
-// FxP を指定精度の十進文字列へ変換する
-function fxpToDecimalString(fxp, precision) {
-  const bigInt = fxp.bigInt
-  const scale = fxp.scale
-
-  // 0 はそのまま返す
-  if (bigInt === 0n) {
-    return '0'
-  }
-
-  // 符号を分離して扱う
-  const isNegative = bigInt < 0n
-  const absBigInt = isNegative ? -bigInt : bigInt
-
-  // 整数部: bigInt / 2^scale
-  const intPart = absBigInt >> BigInt(scale)
-
-  // 小数部: (bigInt % 2^scale) / 2^scale
-  const fracMask = (1n << BigInt(scale)) - 1n
-  let fracPart = absBigInt & fracMask
-
-  // 小数部がなければ整数だけ返す
-  if (fracPart === 0n) {
-    return isNegative ? `-${intPart.toString()}` : intPart.toString()
-  }
-
-  // 小数部を十進桁へ変換する
-  // 必要なら十分な精度まで伸ばして小さい値も拾う
-  let fracStr = ''
-  // maxDigits は小数部を文字列化する際のループ上限を制御する。
-  // precision には表示すべき有効桁数が既に反映されているので、それを基準とする。
-  const maxDigits = precision
-
-  for (let i = 0; i < maxDigits; i++) {
-    fracPart *= 10n
-    const digit = fracPart >> BigInt(scale)
-    fracStr += digit.toString()
-    fracPart &= fracMask
-
-    // 十分なら早めに打ち切る
-    if (fracPart === 0n) {
-      break
-    }
-
-    // 非ゼロの有効桁が十分なら止める
-    if (i >= precision) {
-      const nonZeroMatch = fracStr.match(/[1-9]/)
-      if (nonZeroMatch) {
-        const firstNonZeroPos = nonZeroMatch.index
-        const significantDigits = fracStr.length - firstNonZeroPos
-        if (significantDigits >= 15) {
-          break // 必要な有効桁を確保できた
-        }
-      }
-    }
-  }
-
-  // 末尾の 0 を落とす
-  fracStr = fracStr.replace(/0+$/, '')
-
-  // 結果を整形する
-  let result = intPart.toString()
-  if (fracStr.length > 0) {
-    result += `.${fracStr}`
-  }
-
-  return isNegative ? `-${result}` : result
 }
 
 let lastX = canvasElement.width / 2
@@ -7446,7 +7381,7 @@ function _updateIterations(delta) {
  * @returns {boolean} 値が変わったとき true
  */
 function setIterations(value) {
-  // NaN や有限でない値を防ぐ（例: 空入力を parseInt すると NaN）
+  // 空の入力（0 になる）や有限でない値を防ぐ。
   if (!Number.isFinite(value) || value < 1) {
     // 表示は現在の有効な値へ戻す
     DOM.iterations.value = fractal.max_iter
@@ -7560,124 +7495,6 @@ function applyCoordinates() {
   }
 }
 
-// 十進文字列（指数表記を含む）を FxP へ変換する
-function parseDecimalString(str, scale = 60) {
-  try {
-    str = str.trim()
-    if (!str) return null
-
-    // 指数表記を処理する（例: "1.23e100"）
-    let mantissa = str
-    let exponent = 0
-
-    const eIndex = str.toLowerCase().indexOf('e')
-    if (eIndex !== -1) {
-      mantissa = str.substring(0, eIndex)
-      exponent = parseInt(str.substring(eIndex + 1), 10)
-      if (Number.isNaN(exponent)) return null
-    }
-
-    // 仮数部を解釈する
-    const isNegative = mantissa.startsWith('-')
-    if (isNegative) mantissa = mantissa.substring(1)
-
-    // 整数部と小数部へ分ける
-    const parts = mantissa.split('.')
-    let intPart = parts[0] || '0'
-    let fracPart = parts[1] || ''
-
-    // 指数を反映する
-    if (exponent > 0) {
-      // 小数点を右へ動かす
-      if (exponent <= fracPart.length) {
-        intPart += fracPart.substring(0, exponent)
-        fracPart = fracPart.substring(exponent)
-      } else {
-        intPart += fracPart + '0'.repeat(exponent - fracPart.length)
-        fracPart = ''
-      }
-    } else if (exponent < 0) {
-      // 小数点を左へ動かす
-      const shift = -exponent
-      if (shift < intPart.length) {
-        fracPart = intPart.substring(intPart.length - shift) + fracPart
-        intPart = intPart.substring(0, intPart.length - shift)
-      } else {
-        fracPart = '0'.repeat(shift - intPart.length) + intPart + fracPart
-        intPart = '0'
-      }
-    }
-
-    // 指定スケールの BigInt へ変換する
-    let bigInt = BigInt(intPart) << BigInt(scale)
-
-    // 小数部を加える
-    // これは fxpToDecimalString() の逆変換にあたる
-    if (fracPart.length > 0) {
-      // 先頭の 0 を数えて飛ばす
-      let leadingZeros = 0
-      while (leadingZeros < fracPart.length && fracPart[leadingZeros] === '0') {
-        leadingZeros++
-      }
-
-      if (leadingZeros < fracPart.length) {
-        // 有効な桁だけを取り出す
-        const significantPart = fracPart.substring(leadingZeros)
-
-        // スケールから使える十進桁数の上限を見積もる
-        // 2^scale ≈ 10^(scale * 0.30103) なので、約 scale * 0.30103 桁を表せる
-        const maxDecimalDigits = Math.floor(scale * 0.30103)
-
-        // 計算可能な精度内に制限する
-        const digitsToUse = Math.min(significantPart.length, maxDecimalDigits)
-
-        // 有効桁を整数として積み上げる
-        let fracValue = 0n
-        for (let i = 0; i < digitsToUse; i++) {
-          const digit = significantPart[i]
-          if (digit < '0' || digit > '9') {
-            console.error('Invalid digit:', digit)
-            return null
-          }
-          fracValue = fracValue * 10n + BigInt(digit)
-        }
-
-        // fracValue は leadingZeros 個ぶん後ろにある digitsToUse 桁を表す。
-        // したがって fracValue * 2^scale / 10^(leadingZeros + digitsToUse) で変換する。
-
-        const totalDigits = leadingZeros + digitsToUse
-
-        // scale ビット左へ寄せる
-        const numerator = fracValue << BigInt(scale)
-
-        // 10^totalDigits で分割しながら割る
-        let result = numerator
-        let remaining = totalDigits
-
-        while (remaining > 0) {
-          const chunk = Math.min(remaining, 100)
-          const divisor = 10n ** BigInt(chunk)
-          result = result / divisor
-          remaining -= chunk
-        }
-
-        // 小数部だけを取り出して整数部へ合成する
-        const fracMask = (1n << BigInt(scale)) - 1n
-        const fracBigInt = result & fracMask
-
-        bigInt = bigInt | fracBigInt
-      }
-    }
-
-    if (isNegative) bigInt = -bigInt
-
-    return fxp.fromJSON({ bigInt: bigInt.toString(), scale: scale })
-  } catch (error) {
-    console.error('Error parsing decimal string:', str, error)
-    return null
-  }
-}
-
 // 軌道の共通処理
 
 /** 現在の反復式をコンパイルし、失敗時は z^2+c に戻す。 */
@@ -7788,6 +7605,13 @@ function _fxpComplexToOrbitCss(reFxp, imFxp, ow, oh, view = null) {
   return [((dre_px + fw / 2) / fw) * ow, ((dim_px + fh / 2) / fh) * oh]
 }
 
+// 軌道の表示と Details は一反復ずつ計算するので、画面を止めない点数で打ち切る。桁数が多いほど点を減らす。
+const MAX_ORBIT_POINTS = 2 ** 20
+function orbitPointLimit(maxIter, bits = 0) {
+  const points = bits > 1000 ? Math.max(16, Math.floor(2 ** 30 / bits / Math.max(1, bits / 2 ** 15))) : MAX_ORBIT_POINTS
+  return Math.min(maxIter, points)
+}
+
 function _getOrbitBailout(renderer = fractal) {
   if (isConvergenceIteration(renderer?.iterationFunction)) return Infinity
   if (renderer?.smooth && renderer.fractalType !== 'custom' && renderer.fractalType !== 'julia-custom') {
@@ -7814,7 +7638,7 @@ function _computeOrbitHighPrec(cReFxp, cImFxp, bailout = _getOrbitBailout()) {
   // mandelbrot_high_precision は z=0 から z=z^2+c を反復し、[itersMarker, zq, seq] を返す
   // seq は z1 以降の [[z_real, z_imag, zq], ...] で、z0=[0,0] は暗黙扱い
   // iterMarker=2 は max_iter 到達、そうでなければ脱出
-  const [iterMarker, , seq] = mandelbrot_high_precision(re, im, fractal.max_iter, bailout, bigScale, prec)
+  const [iterMarker, , seq] = mandelbrot_high_precision(re, im, orbitPointLimit(fractal.max_iter, prec), bailout, bigScale, prec)
   const escaped = iterMarker !== 2
   const orbit = [[0, 0], ...seq.map(([zr, zi]) => [zr, zi])]
   return { orbit, escaped }
@@ -7830,6 +7654,7 @@ function _computeOrbitHighPrec(cReFxp, cImFxp, bailout = _getOrbitBailout()) {
  * @returns {{ orbit: Array<[number,number]>, escaped: boolean }}
  */
 function _computeOrbitPoints(z0r, z0i, cr, ci, iterFn, _complexToScreen, maxIter, bailout = _getOrbitBailout()) {
+  maxIter = Math.min(maxIter, 2 ** 20)
   const orbit = [[z0r, z0i]]
   const history = { z: [] }
   let zr = z0r,
@@ -8593,7 +8418,7 @@ function computeDetailInfoForCoordinate(reFxp, imFxp, isJulia) {
     const { orbit } = _computeOrbitPoints(re, im, cReal, cImag, iterFn, () => [], maxIter, bailout)
     const iter = orbit.length - 1
     const zFinal = orbit[orbit.length - 1] || [re, im]
-    return { re, im, reFxp, imFxp, iter, zFinal }
+    return { re, im, reFxp, imFxp, iter, zFinal, cut: iter >= MAX_ORBIT_POINTS }
   } else {
     const re = reFxp.toNumber ? reFxp.toNumber() : 0
     const im = imFxp.toNumber ? 0 - imFxp.toNumber() : 0
@@ -8616,7 +8441,7 @@ function computeDetailInfoForCoordinate(reFxp, imFxp, isJulia) {
     ))
     const iter = Math.min(fractal.max_iter, orbit.length - 1)
     const zFinal = orbit[orbit.length - 1] || [z0Real, z0Imag]
-    return { re, im, reFxp, imFxp, iter, zFinal }
+    return { re, im, reFxp, imFxp, iter, zFinal, cut: iter >= MAX_ORBIT_POINTS }
   }
 }
 
@@ -8666,7 +8491,7 @@ function formatDetailInfo(info) {
     zStr = joinReIm(zr, zi)
   }
 
-  return `${t('iter: {iterations}', { iterations: info.iter })}\nz: ${zStr}`
+  return `${t('iter: {iterations}', { iterations: `${info.cut ? '≥ ' : ''}${info.iter}` })}\nz: ${zStr}`
 }
 
 function showDetailPopup(text, isJulia = false) {
@@ -9997,8 +9822,8 @@ function initListeners() {
   })
 
   DOM.iterations.addEventListener('change', (event) => {
-    const val = parseInt(event.target.value, 10)
-    const changed = setIterations(val)
+    // 「1e100」のような指数表記も受け付ける。
+    const changed = setIterations(Math.min(MAX_LONG_ITERATIONS, Number(event.target.value)))
     if (changed && !BuddhabrotState.isViewEnabled()) {
       redraw()
       if (juliaState.active && !isJuliaCanvasInteractionBlockedByBuddhabrot()) syncJuliaRendererSettingsFromMain()
@@ -11108,6 +10933,8 @@ function _flushPendingPermalinkUpdate() {
 
 function updatePermalink() {
   if (applyingSettings) return
+  // 読み戻せない桁数の座標は、数 MB の URL になるだけなので書き込まない。
+  if (fractal.precision > MAX_LINK_SCALE) return
   const url = new URL(window.location)
   const p = url.searchParams
   p.delete('orbitTrapBitmapUrl')
@@ -11542,9 +11369,21 @@ function restorePermalinkTrapSpec(custom, source) {
   custom.updateTrapSpec(spec)
 }
 
+// 深い画角の GPU 描画は、反復の上限によらず決まった手順の数で終わる。その描画で開くリンクだけ、長い反復を保つ。
+function linkIterationLimit({ zoom, fractalType, iterationFunction, controls, palette: colors }) {
+  if (!navigator.gpu || controls?.gpu === false || bitLength(BigInt(zoom.bigInt)) - zoom.scale <= MIN_LONG_LINK_ZOOM) return 0
+  if (colors?.trap && colors.id === colors.trap) return 0
+  const formula = fractalType === 'mandelbrot' ? 'z^2 + c' : iterationFunction
+  try {
+    return typeof formula === 'string' ? iterationLimit(formula, deltaProgram(formula)) : 0
+  } catch {
+    return 0
+  }
+}
+
 function initFromParams(params) {
   try {
-    const p = decodePermalinkSettings(params)
+    const p = decodePermalinkSettings(params, linkIterationLimit)
     const normalizedFractalParams = normalizeFractalTypeParams(p)
     compileIterationFunction(normalizedFractalParams.iterationFunction)
     applyingSettings = true

@@ -5,7 +5,7 @@
  */
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
-import { getRenderPointBatchLimit, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
+import { getRenderPointBatchLimit, MAX_SAMPLE_ITERATIONS, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import { getBuddhabrotSampleSeed } from './buddhabrotSampling.mjs'
 import { buddhabrotWorkerScript, createWorkerFrom } from './workerLoader.mjs'
 
@@ -159,7 +159,7 @@ export class BuddhabrotRunner {
     this.workerCount = options.workerCount || DEFAULT_CONFIG.WORKER_COUNT
     this.width = options.width || DEFAULT_CONFIG.WIDTH
     this.height = options.height || DEFAULT_CONFIG.HEIGHT
-    this.maxIter = options.maxIter ?? DEFAULT_CONFIG.MAX_ITER
+    this.maxIter = Math.min(MAX_SAMPLE_ITERATIONS, options.maxIter ?? DEFAULT_CONFIG.MAX_ITER)
     this.samples = options.samples ?? DEFAULT_CONFIG.SAMPLES
     this.onProgress = options.onProgress || (() => {})
     this.onChunk = options.onChunk || (() => {})
@@ -315,7 +315,7 @@ export class BuddhabrotRunner {
     const startToken = ++this._startToken
     this._terminated = false
     this.resetDensity()
-    this.maxIter = params.maxIter ?? this.maxIter
+    this.maxIter = Math.min(MAX_SAMPLE_ITERATIONS, params.maxIter ?? this.maxIter)
     this.continuous = !!params.continuous
     this.samples = this.continuous ? Infinity : (params.samples ?? this.samples)
     this.width = params.width || this.width

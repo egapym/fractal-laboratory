@@ -65,7 +65,10 @@ export class FxP {
    */
   bits() {
     const n = this.bigInt >> this.bigScale
-    return n.toString(2).length - (n < 0 ? 2 : 1)
+    if (n === 0n) return 0
+    // 二進の文字列は桁数だけの長さになるので、16 進で数える。
+    const digits = (n < 0n ? -n : n).toString(16)
+    return digits.length * 4 - Math.clz32(parseInt(digits[0], 16)) + 27
     // return bits(this.bigInt >> this.bigScale)
   }
 

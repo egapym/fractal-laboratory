@@ -11,7 +11,7 @@ import { CONVERGED_FLAG, MAIN_BULBS_WGSL, coordinateMask } from './sharedCalcula
 import { WorkerContext } from './workerContext.mjs'
 import { historyDiskTest } from './customDeltaShader.mjs'
 import { renderDeepOrbits } from './customOrbitGpu.mjs'
-import { canUseDeepOrbits, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { canUseDeepOrbits, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 import { canClassifyPeriod, renderRebasedPeriod } from './rebasedOrbitGpu.mjs'
@@ -21,6 +21,8 @@ import { canClassifyPeriod, renderRebasedPeriod } from './rebasedOrbitGpu.mjs'
 // ============================================================================
 
 const USE_GPU = true
+const MAX_DIRECT_ITERATIONS = 2 ** 24 - 256
+const TOO_LONG = 'Max iterations is too large for this view'
 
 // GPU の workgroup 設定
 const WORKGROUP_CONFIG = {
@@ -229,6 +231,8 @@ export class MandelbrotCustomWebGPU {
         const result = deepOrbit
           ? await renderDeepOrbits(device, task, stopped, true, onProgress)
           : await renderCustomDeepGpu(device, task, stopped, onProgress)
+        // CPU は一反復ずつ進めるので、長い反復を任せられない。
+        if (result?.customCpuFallback && task.maxIter > MAX_REFERENCE_LENGTH) throw new RangeError(TOO_LONG)
         if (!this.shouldStop() && result) {
           this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
         }
@@ -236,7 +240,8 @@ export class MandelbrotCustomWebGPU {
       } catch (error) {
         const message = ErrorHelpers.format(error)
         if (!this.shouldStop()) {
-          this.p.onGpuUpdate({ jobToken: task.jobToken, isFinished: true, customGpuError: message })
+          const key = task.maxIter > MAX_REFERENCE_LENGTH ? 'error' : 'customGpuError'
+          this.p.onGpuUpdate({ jobToken: task.jobToken, isFinished: true, [key]: message })
         }
         return { error: message }
       }
@@ -286,7 +291,8 @@ export class MandelbrotCustomWebGPU {
       result = await this.renderDirect({
         w,
         h,
-        max_iter: task.maxIter,
+        // 浅い画角は画素ごとに一反復ずつ進める。反復数を 24 bit で返せる長さで打ち切る。
+        max_iter: Math.min(task.maxIter, MAX_DIRECT_ITERATIONS),
         refr: realOrigin,
         refi: imagOrigin,
         ddr0: realOffset,

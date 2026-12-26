@@ -103,7 +103,8 @@ export class MandelbrotWebGPU {
   }
 
   async calculate(w, h, skipTopLeft, task, onProgress) {
-    if (task.requiredPrecision > SHORT_PRECISION) {
+    // 長い反復は、浅めの画角でも周期をまとめて進める経路で描く。
+    if (task.requiredPrecision > (task.maxIter > MAX_REFERENCE_LENGTH ? 27 : SHORT_PRECISION)) {
       const result = await this.calculateDeep(task, onProgress)
       if (this.shouldStop()) return { error: 'Stopped' }
       if (result) return result

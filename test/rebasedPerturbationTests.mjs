@@ -182,13 +182,14 @@ test('核が近くにない画角、短い反復、全点を読む経路では�
   assert.ok(!stopped.references.some(({ orbit }) => orbit.period))
 })
 
-test('長い反復の GPU 描画は、深い画角の軽い多項式だけに使う', () => {
+test('長い反復の GPU 描画は、参照の先頭へ戻せる式の深い画角だけに使い、軌道の集計は軽い多項式に限る', () => {
   const view = (iterationFunction, maxIter) => ({ fractalType: 'custom', iterationFunction, requiredPrecision: 200, maxIter })
-  for (const formula of ['z^2 + c', 'z^3 + c', '(|Re(z)| - i*|Im(z)|)^2 + c']) {
+  for (const formula of ['z^2 + c', 'z^3 + c', '(|Re(z)| - i*|Im(z)|)^2 + c', 'exp(z) + c', 'z - (z^3-1)/(3*z^2)']) {
     assert.equal(canPerturbOnGpu(view(formula, 1000000)), true, formula)
-    assert.equal(canPerturbOnGpu(view(formula, 2 ** 24)), false, formula)
+    assert.equal(canPerturbOnGpu(view(formula, 1e120)), true, formula)
+    assert.equal(canPerturbOnGpu(view(formula, 1e301)), false, formula)
   }
-  for (const formula of ['exp(z) + c', 'z*z + c + 0.2*zDelay(5)', 'z - (z^3-1)/(3*z^2)']) assert.equal(canPerturbOnGpu(view(formula, 1000000)), false, formula)
+  for (const formula of ['z*z + c + 0.2*zDelay(5)']) assert.equal(canPerturbOnGpu(view(formula, 1000000)), false, formula)
   for (const supported of [canUseDeepOrbits, canClassifyPeriod]) {
     assert.equal(supported({ ...view('z^2 + c', 1000000), periodRotation: 0 }), true)
     assert.equal(supported({ ...view('z^2 + c', 2 ** 24), periodRotation: 0 }), false)

@@ -178,7 +178,12 @@ export class AnimationGpuSession {
   // 既定の配色は、フレームで使う色だけを Worker が求める。編集できる配色は、ここで作った表を渡す。
   workerColors(frame) {
     const { palette, rotate } = this.view.paletteComponent
-    if (!isFixedPalette(palette)) return { table: this.colorsFor(frame) }
+    if (!isFixedPalette(palette)) {
+      const table = this.colorsFor(frame)
+      // Worker へは関数を渡せないので、長い表も全部の色を求めてから渡す。
+      table.whole?.()
+      return { table }
+    }
     return { palette: palette.id, rotate, density: frame.paletteDensity ?? this.targetDensity, maxIter: frame.maxIter ?? this.targetMaxIter }
   }
 

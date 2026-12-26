@@ -25,6 +25,7 @@ const suites = [
   'deltaProgramTests.mjs',
   'gpuReadbackSchedulingTests.mjs',
   'homePeriodTests.mjs',
+  'longIterationTests.mjs',
   'paletteEditorTests.mjs',
   'randomIterationFunctionGeneratorTests.mjs',
   'rebasedCubicTests.mjs',

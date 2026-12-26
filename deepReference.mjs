@@ -1,0 +1,244 @@
+// 深い画角の参照軌道を、必要な桁だけで進める。
+// n 反復後の丸め誤差 ε は、c を ε/|dZ/dc| だけ動かすことと同じ影響しか持たない。画素の間の差 |dZ/dc| が育った分だけ
+// 桁を減らしても、中心の位置の誤差は画素の間隔よりずっと小さいままになる。式の微分だけを使い、式の形には依存しない。
+import { fixedFormula } from './customFixedFormula.mjs'
+import { kernelProgram } from './customPerturbation.mjs'
+import { toNumber } from './fxp.mjs'
+import { extended, makeLinearizer } from './rebasedPerturbation.mjs'
+
+// これより短い桁では、桁を替える手間に見合わない。
+const MIN_PRECISION = 1024
+// 桁数を替える段数。級数の定数を桁ごとに求め直す式では少なくする。
+const STEPS = 24, SPECIAL_STEPS = 6
+const LEAST_BITS = 192
+// 始点との差に残す桁。臨界点付近の記録は、この差から計算し直す。
+const KEPT_BITS = 192
+const GROUP = 2 ** 64
+
+const abs = (v) => (v < 0n ? -v : v)
+const bitLength = (v) => (v ? abs(v).toString(16).length * 4 : 0)
+
+// 小数部 bits 桁の値を倍精度へ直す。長い値は上位だけを変換する。
+export function readNumber(value, bits) {
+  if (bits > 1000) {
+    const top = Number(value >> BigInt(bits - 1000)) * 2 ** -1000
+    if (Math.abs(top) > 2 ** -900 || !value) return top
+  }
+  return toNumber(value, bits)
+}
+const rescale = (v, from, to) => (to > from ? v << BigInt(to - from) : v >> BigInt(from - to))
+
+// 参照軌道の固定小数点の点。全桁を残すと長い軌道でメモリーが足りなくなるので、始点との差の上位だけを残す。
+// 最後の点は、続きを計算できるように元の桁のまま持つ。
+export class FixedOrbit {
+  constructor(start, precision) {
+    this.precision = precision
+    this.start = start
+    this.parts = [0n, 0n]
+    this.scales = [0, 0]
+    this.last = start
+    this.scale = precision
+  }
+
+  get length() {
+    return this.parts.length / 2
+  }
+
+  push(point, bits = this.precision) {
+    for (let i = 0; i < 2; i++) {
+      const gap = point[i] - rescale(this.start[i], this.precision, bits)
+      // 差が 2^-64 より大きい普通の点では、桁数を数えずに済む。
+      const high = bits > 256 ? Number(gap >> BigInt(bits - 64)) : 0
+      const drop = Math.max(0, (high > 1 || high < -2 ? bits : bitLength(gap)) - KEPT_BITS)
+      this.parts.push(gap >> BigInt(drop))
+      this.scales.push(bits - drop)
+    }
+    this.last = point
+    this.scale = bits
+  }
+
+  // 末尾の period 点を、length 点になるまで繰り返す。
+  repeat(period, length) {
+    const { parts, scales } = this
+    while (this.length < length) {
+      const k = parts.length - 2 * period
+      parts.push(parts[k], parts[k + 1])
+      scales.push(scales[k], scales[k + 1])
+    }
+    this.last = this.at(length - 1)
+    this.scale = this.precision
+  }
+
+  // 負の番号は末尾の点だけを受け付ける。
+  at(n) {
+    if (n < 0) return this.last.map((v) => rescale(v, this.scale, this.precision))
+    if (n >= this.length) return undefined
+    return this.start.map((v, i) => v + rescale(this.parts[2 * n + i], this.scales[2 * n + i], this.precision))
+  }
+
+  // 始点との差を、仮数と 2 の指数で返す。
+  gap(n) {
+    return [0, 1].map((i) => extended(this.parts[2 * n + i], this.scales[2 * n + i]))
+  }
+
+  // 倍精度の点。
+  numbers(n) {
+    return this.start.map((v, i) => readNumber(v, this.precision) + readNumber(this.parts[2 * n + i], this.scales[2 * n + i]))
+  }
+
+  // 先頭の count 点を写す。move は番号と座標軸から、差に足す値（仮数と 2 の指数）を返す。
+  copy(count, move) {
+    const next = new FixedOrbit(this.start, this.precision)
+    next.parts = this.parts.slice(0, 2 * count)
+    next.scales = this.scales.slice(0, 2 * count)
+    if (move) for (let k = 2; k < 2 * count; k++) {
+      const [value, exponent] = move(k >> 1, k & 1)
+      if (!value) continue
+      // 動かす量が残した桁より小さければ、その桁まで広げてから足す。
+      const bits = Math.min(this.precision, Math.max(next.scales[k], 60 - exponent))
+      next.parts[k] = rescale(next.parts[k], next.scales[k], bits) + fixedPoint(value, exponent, bits)
+      next.scales[k] = bits
+    }
+    next.last = next.at(count - 1)
+    next.scale = this.precision
+    return next
+  }
+}
+// 参照の点を番号で読む。短い参照は、全桁の点を並べた配列のまま使う。
+export const gapAt = (fixed, n, precision) => fixed.gap?.(n) ??
+  fixed[n].map((v, i) => extended(v - fixed[0][i], precision))
+
+// 値と 2 の指数から固定小数点の整数へ戻す。小さい値の桁を落とさないよう、先に仮数を [1,2) へそろえる。
+export function fixedPoint(value, exponent, precision) {
+  if (!value) return 0n
+  const k = Math.floor(Math.log2(Math.abs(value)))
+  const shift = BigInt(exponent + k + precision - 52), mantissa = BigInt(Math.round(value * 2 ** -k * 2 ** 52))
+  return shift < 0n ? mantissa >> -shift : mantissa << shift
+}
+
+// 画素の位置による微分を、2 の指数を分けて進める。
+export function makeSpread(mask) {
+  const free = [mask & 1 ? 0 : 1, mask & 2 ? 0 : 1]
+  const spread = { m: [mask & 4 ? 1 : 0, 0, 0, mask & 8 ? 1 : 0], exponent: 0, small: 0, large: 0, advance }
+  // shift は、b の仮数に掛ける 2 の指数。
+  function advance(a, b, shift = 0) {
+    const lift = Math.max(0, shift - spread.exponent)
+    if (lift) {
+      spread.m = spread.m.map((v) => v * 2 ** -lift)
+      spread.exponent += lift
+    }
+    const [p, q, r, s] = spread.m, unit = 2 ** (shift - spread.exponent), u = unit * free[0], w = unit * free[1]
+    let m = [a[0] * p + a[1] * r + u * b[0], a[0] * q + a[1] * s + w * b[1], a[2] * p + a[3] * r + u * b[2], a[2] * q + a[3] * s + w * b[3]]
+    const outer = Math.hypot(m[0] + m[3], m[1] - m[2]), inner = Math.hypot(m[0] - m[3], m[1] + m[2])
+    const large = (outer + inner) / 2, small = Math.abs(outer - inner) / 2
+    if (!(large > 0 && large < Infinity)) {
+      spread.small = large > 0 ? -Infinity : NaN
+      spread.m = m
+      return
+    }
+    spread.large = Math.log2(large) + spread.exponent
+    spread.small = small > large * 2 ** -40 ? Math.log2(small) + spread.exponent : -Infinity
+    if (large > GROUP || large < 1 / GROUP) {
+      const shift = Math.floor(Math.log2(large)), scale = 2 ** -shift
+      m = m.map((v) => v * scale)
+      spread.exponent += shift
+    }
+    spread.m = m
+  }
+  return spread
+}
+
+const evaluators = new Map()
+function evaluatorFor(source, bits) {
+  const key = bits + ' ' + source
+  let found = evaluators.get(key)
+  if (found) evaluators.delete(key)
+  else found = fixedFormula(source, bits).evaluate
+  evaluators.set(key, found)
+  if (evaluators.size > 64) evaluators.delete(evaluators.keys().next().value)
+  return found
+}
+
+export function canTaper(deep) {
+  const program = deep.program && kernelProgram(deep.program)
+  return deep.precision >= MIN_PRECISION && !!program?.ops && deep.rebasable && deep.autonomous && !program.history &&
+    !program.comparisons && !program.converge && !deep.program.comparisons && (!deep.task.recordOrbit || !!deep.task.closeOrbit)
+}
+
+/**
+ * 参照軌道を last 反復まで進め、orbit に倍精度の点を並べる。
+ * visit は各点を調べ、軌道を閉じられたときに true を返す。戻り値は終わり方と、そのときの点。
+ */
+export function traceReference(deep, orbit, frame, last, visit) {
+  const { precision, task, mask } = deep, program = kernelProgram(deep.program)
+  const linearize = makeLinearizer(program), spread = makeSpread(mask)
+  const unit = Math.ceil(precision / (program.special ? SPECIAL_STEPS : STEPS))
+  const parameters = new Map(), c = frame.c.map((v) => deep.number(v))
+  const parameter = (bits) => {
+    let found = parameters.get(bits)
+    if (!found) parameters.set(bits, found = frame.c.map((v) => rescale(v, precision, bits)))
+    return found
+  }
+  const fixed = orbit.fixed = new FixedOrbit(frame.z, precision)
+  const bailout = deep.bailout, near = 1e-9 * bailout
+  let bits = precision, z = frame.z, [x, y] = orbit[0], exact = false
+  let checkpoint = z, checkpointBits = bits, checkpointIndex = 0
+  for (let n = 0; n < last; n++) {
+    if (!(n & 127) && deep.stopped()) return { kind: 'stopped' }
+    let need = precision
+    if (!exact) {
+      const step = linearize(x, y, c[0], c[1], 0, n)
+      // 微分の相対的な桁が残らない点を通った後は、育ち方を見積もれないので桁を減らさない。
+      if (step.lost) exact = true
+      else {
+        spread.advance(step.a, step.b)
+        if (Number.isNaN(spread.small)) exact = true
+        else if (spread.small > 0) need = Math.min(precision, Math.max(LEAST_BITS, Math.ceil((precision - spread.small) / unit) * unit))
+      }
+    }
+    const use = Math.max(bits, need)
+    // 全桁の区間では、準備済みの式を使う。特殊関数の定数は桁ごとに求め直すと重い。
+    const evaluate = use === precision ? deep.evaluate : evaluatorFor(task.iterationFunction, use)
+    let next = evaluate({ z: use > bits ? z.map((v) => rescale(v, bits, use)) : z, c: parameter(use), n, history: [] })
+    if (!next) return { kind: 'pole', n, x, y }
+    if (use > need) next = next.map((v) => rescale(v, use, need))
+    const previous = z, previousBits = bits
+    z = next
+    bits = need
+    x = readNumber(z[0], bits)
+    y = readNumber(z[1], bits)
+    orbit.push([x, y])
+    fixed.push(z, bits)
+    if (Math.abs(x) >= 1e20 || Math.abs(y) >= 1e20) return { kind: 'overflow', n, x, y }
+    const size = x * x + y * y
+    if (Math.abs(size - bailout) < near ? deep.fixedEscapes(...fixed.at(-1)) : size > bailout) return { kind: 'escaped', n, x, y, point: fixed.at(-1) }
+    const found = visit(orbit, n + 1, spread)
+    if (found?.gap) {
+      // 隙間を抜けた点から続ける。以降の桁は、隙間を抜けて育った画素の間の差から決まる。
+      const { gap } = found
+      n++
+      spread.advance(gap.across, gap.shear.m, gap.shear.e)
+      z = gap.point
+      bits = precision
+      ;[x, y] = orbit[n + 1]
+      checkpoint = z
+      checkpointBits = bits
+      checkpointIndex = n + 1
+      continue
+    }
+    if (found) return { kind: 'closed' }
+    // 残した桁の範囲で元の点へ戻った軌道は、同じ点を繰り返す。
+    const same = (point, scale) => {
+      const least = Math.min(bits, scale)
+      return point.every((v, i) => rescale(v, scale, least) === rescale(z[i], bits, least))
+    }
+    const settled = same(previous, previousBits)
+    if (settled || same(checkpoint, checkpointBits)) return { kind: 'repeated', n: n + 1, period: settled ? 1 : n + 1 - checkpointIndex }
+    if (!(n & (n + 1))) {
+      checkpoint = z
+      checkpointBits = bits
+      checkpointIndex = n + 1
+    }
+  }
+  return { kind: 'finished' }
+}
