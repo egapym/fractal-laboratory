@@ -1240,6 +1240,34 @@ export function orbitStaysInside(deep, ref, limit = 0.001, span = deep.bound) {
   return inside
 }
 
+// 差分の二次以上の項を省いても、f32 の丸めと同程度しか変わらないかを調べる。
+// limit は、GPU が標本を CPU へ戻すまでに許す差分の幅。
+export function orbitStaysLinear(deep, ref, limit) {
+  const { program, mask } = deep
+  const { orbit, c } = ref
+  if (!program?.ops || program.history || program.comparisons) return false
+  const derive = deep.quadratic ? null : makeJacobian(program)
+  const bound = Math.max(deep.bound, 1e-240)
+  const dc = (mask & 3) === 3 ? 0 : bound
+  let radius = mask & 12 ? bound : 0
+  for (let n = 0; n < orbit.length - 1; n++) {
+    let width, error
+    if (deep.quadratic) {
+      // 共役と絶対値は軸をまたいでも距離を増やさない。
+      width = 2 * Math.hypot(...orbit[n]) * radius + dc
+      error = radius * radius
+    } else {
+      const step = derive(orbit[n], c, radius, dc, n)
+      if (!step) return false
+      width = maxSingularValue(step.matrix, 0) * radius + maxSingularValue(step.matrix, 2) * dc
+      error = step.error
+    }
+    if (!(error <= width * 2 ** -20)) return false
+    radius = Math.min(limit, width)
+  }
+  return true
+}
+
 function compose(first, second) {
   return second.map((value, i) => {
     const k = i % 4,

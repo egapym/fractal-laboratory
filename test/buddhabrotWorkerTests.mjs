@@ -545,3 +545,64 @@ console.log('PASS: gradient midpoints, endpoints, final band, both band modes an
   equalDensity(await sample({ ...opts, continuous: true }), await sample(opts), true)
 }
 console.log('PASS: deep Buddha/Anti fixed-point trajectory, density, band and continuous-stop parity')
+
+// c=i の近くにある周期 121 のミニ集合の核（大きさ約 1.5e-90）。参照軌道が 0 の近くを通るので、
+// 差分の二次の項を省く GPU に成否を任せると、脱出する標本まで非脱出と判定される。
+{
+  const bits = 900n, unit = 1n << bits, period = 121, maxIter = 1000
+  const mul = ([a, b], [c, d]) => [(a * c - b * d) >> bits, (a * d + b * c) >> bits]
+  const divide = (a, [c, d]) => mul(a, [c, -d]).map(v => (v << bits) / ((c * c + d * d) >> bits))
+  let nucleus = [0n, unit]
+  for (let k = 0; k < 12; k++) {
+    let z = [0n, 0n], slope = [0n, 0n]
+    for (let n = 0; n < period; n++) {
+      slope = mul(z, slope).map((v, i) => 2n * v + (i ? 0n : unit))
+      z = mul(z, z).map((v, i) => v + nucleus[i])
+    }
+    nucleus = divide(z, slope).map((v, i) => nucleus[i] - v)
+  }
+  // 実装とは別に、900 bit の固定小数点で脱出までの点の数を数える。
+  const escapeLength = (cr, ci) => {
+    let zr = 0n, zi = 0n
+    for (let n = 0; n < maxIter; n++) {
+      [zr, zi] = [((zr * zr - zi * zi) >> bits) + cr, ((2n * zr * zi) >> bits) + ci]
+      if (zr * zr + zi * zi > 16n * unit * unit) return n
+    }
+    return null
+  }
+  globalThis.GPUBufferUsage ??= { STORAGE: 1, COPY_DST: 2, UNIFORM: 4, COPY_SRC: 8, MAP_READ: 16 }
+  const device = () => ({
+    createBuffer: options => ({ ...options, destroy() {} }), createShaderModule: () => ({}),
+    createComputePipelineAsync: async () => ({ getBindGroupLayout: () => ({}) }), queue: { writeBuffer() {} },
+  })
+  const width = 480, height = 360, projection = getBuddhabrotProjection('z^2+c')
+  const points = new Int32Array(2 * maxIter)
+  for (const [depth, insideOnly] of [[29, false], [69, false], [86, false], [89, false], [100, true]]) {
+    const scale = Math.ceil(depth * 3.33) + 120, zoom = 10n ** BigInt(depth)
+    const json = v => ({ scale, bigInt: String(v) })
+    const center = [nucleus[0], -nucleus[1]].map(v => v >> (bits - BigInt(scale)))
+    const fixedView = { center: center.map(json), zoom: json(zoom << BigInt(scale)) }
+    const opts = { width, height, maxIter, fixedView, zoom: 10 ** depth, center: { x: 0, y: -1 }, iterationFunction: 'z^2 + c' }
+    const buddha = createDeepTrajectory({ ...opts, mode: 'buddha' }, projection)
+    const anti = createDeepTrajectory({ ...opts, mode: 'antibuddha' }, projection)
+    const [re, im] = center.map(v => v << (bits - BigInt(scale)))
+    const span = 2n * unit / zoom, part = v => BigInt(v * 1024)
+    let escaped = 0, count = 0
+    for (let x = 1 / 16; x < 1; x += 1 / 8) {
+      for (let y = 1 / 16; y < 1; y += 1 / 8, count++) {
+        const length = escapeLength(re + (span * part(2 * x - 1) >> 10n),
+          -im + (span * BigInt(height) / BigInt(width) * part(1 - 2 * y) >> 10n))
+        if (length !== null) escaped++
+        assert.equal(buddha(points, x, y), length ?? 0, `Buddha, 1e${depth}`)
+        assert.equal(anti(points, x, y), length === null ? maxIter : 0, `Anti, 1e${depth}`)
+      }
+    }
+    assert.equal(escaped === 0, insideOnly, `1e${depth}: ${escaped} of ${count} samples escaped`)
+    if (depth < 60) continue
+    const batch = await buddha.prepareGpu(device(), () => false)
+    assert.equal(batch !== null, insideOnly, insideOnly ? 'A view inside the minibrot left the GPU'
+      : `1e${depth}: the GPU decided escapes without the quadratic term`)
+    batch?.dispose()
+  }
+}
+console.log('PASS: deep minibrot escapes match independent fixed-point orbits and are not discarded by the GPU')

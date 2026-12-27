@@ -8,7 +8,7 @@ import { fixedFormula } from './customFixedFormula.mjs'
 import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getParsedIteration, getQuadraticOrbitVariant, isAutonomousIteration } from './customFunctionParser.mjs'
 import { createOrbitBatch } from './customOrbitGpu.mjs'
-import { perturbationProgram } from './customPerturbation.mjs'
+import { orbitStaysLinear, perturbationProgram } from './customPerturbation.mjs'
 import { FxP, fromJSON, toNumber } from './fxp.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
@@ -579,9 +579,12 @@ export function createDeepTrajectory(opts, projection) {
       ref.orbit.every(([x, y]) => x === 0 && y === 0)) return null
     // 参照と脱出判定が一致すれば棄却する軌道では、同じ許容幅で成否だけを転送する。
     // 一致しない標本は従来どおり CPU で再計算する。
-    const batch = await createOrbitBatch(device, deep, 2 * 1024 ** 2, !keep, null, {
-      compactRadius: fixedView ? 1e-12 : 0.01,
-    })
+    const compactRadius = fixedView ? 1e-12 : 0.01
+    // 指数が 120 を超えると、GPU は差分の二次の項を省く。参照が 0 の近くを通る式ではその項が主になり、
+    // 脱出する標本まで参照と同じ非脱出と判定される。省いても変わらない参照だけに成否を任せる。
+    if (!keep && deep.exponent > 120 && !deep.program.local &&
+      !orbitStaysLinear(deep, ref, Math.min(compactRadius, 1e30 * 2 ** -deep.exponent))) return referenceFallback()
+    const batch = await createOrbitBatch(device, deep, 2 * 1024 ** 2, !keep, null, { compactRadius })
     if (!batch) return referenceFallback()
     const end = recorded - (result[0] !== 2 && !result[4] ? 1 : 0)
     const projectionScale = toNumber(scale, precision + deep.exponent + 2)
