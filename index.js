@@ -25,7 +25,8 @@ import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDe
 import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
 import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
-import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_LONG_ITERATIONS, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { checkInputLimit, clearLimitError, initInputLimits } from './inputLimits.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, checkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
@@ -6596,6 +6597,7 @@ function updateCoordinateInputs() {
   document.getElementById('coordX').value = x
   document.getElementById('coordY').value = displayY
   document.getElementById('coordZoom').value = zoomFormatted
+  for (const input of [DOM.coords.x, DOM.coords.y, DOM.coords.zoom]) clearLimitError(input)
   updateAnimationReturnButton()
 }
 
@@ -7405,6 +7407,12 @@ async function applyCoordinates() {
 
     if (!xStr || !yStr || !zoomStr) {
       alert(t('Please fill in all coordinate fields (X, Y, and Zoom)'))
+      return
+    }
+
+    const outside = [DOM.coords.x, DOM.coords.y, DOM.coords.zoom].filter((input) => !checkInputLimit(input))
+    if (outside.length) {
+      outside[0].focus()
       return
     }
 
@@ -9803,7 +9811,7 @@ function initListeners() {
 
   DOM.iterations.addEventListener('change', (event) => {
     // 「1e100」のような指数表記も受け付ける。
-    const changed = setIterations(Math.min(MAX_LONG_ITERATIONS, Number(event.target.value)))
+    const changed = setIterations(Number(event.target.value))
     if (changed && !BuddhabrotState.isViewEnabled()) {
       redraw()
       if (juliaState.active && !isJuliaCanvasInteractionBlockedByBuddhabrot()) syncJuliaRendererSettingsFromMain()
@@ -10542,6 +10550,7 @@ function initListeners() {
     })
   }
 
+  initInputLimits()
   initAnimationControls()
 
   // Orbit 表示の操作

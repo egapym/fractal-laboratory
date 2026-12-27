@@ -103,6 +103,8 @@ export default {
     'アニメーションを準備できませんでした。もう一度試しても解決しない場合は、ページを再読み込みしてください。',
   'Please fill in all coordinate fields (X, Y, and Zoom)': 'X座標、Y座標、拡大率をすべて入力してください。',
   'Invalid coordinate values. Please enter valid numbers.': '座標と拡大率には、有効な数値を入力してください。',
+  'Enter a value no greater than {limit}.': '{limit} 以下の値を入力してください。',
+  'Enter a value from -{limit} to {limit}.': '-{limit} から {limit} までの値を入力してください。',
   'Zoom must be greater than 0': '拡大率には 0 より大きい数値を入力してください。',
   'Error applying coordinates: {detail}': '座標と拡大率を反映できませんでした（詳細：{detail}）',
   'iter: {iterations}': '反復回数：{iterations}',

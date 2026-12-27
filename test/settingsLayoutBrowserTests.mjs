@@ -1,3 +1,5 @@
+import { maxZoom } from '../inputLimits.mjs'
+
 const result = document.getElementById('result')
 const assert = (condition, message) => {
   if (!condition) throw new Error(message)
@@ -8,6 +10,75 @@ async function waitFor(check, message) {
   while (!check()) {
     if (performance.now() > deadline) throw new Error(message)
     await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
+// 上限を超える値は設定へ渡らず、欄の下に理由が出る。確定すると、数値欄は直前の有効な値へ戻る。
+async function checkInputLimits(url, message) {
+  const frame = document.createElement('iframe')
+  frame.style.cssText = 'width:1280px;height:900px;border:0'
+  frame.src = url
+  const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }))
+  document.body.append(frame)
+  try {
+    await loaded
+    const doc = frame.contentDocument, get = (id) => doc.getElementById(id), { Event } = frame.contentWindow
+    await waitFor(() => get('renderTimeValue').textContent.includes('ms'), 'Initial render missing')
+    const errorOf = (id) => get(id + '-limit-error')?.textContent
+    const send = (id, type) => get(id).dispatchEvent(new Event(type, { bubbles: true }))
+    const enter = (id, value) => {
+      send(id, 'focusin')
+      get(id).value = value
+      send(id, 'input')
+    }
+    for (const [id, good, bad, limit] of [
+      ['max-iterations', '2000', '1e301', '1e300'], ['escape-radius', '5', '1e20', '1.8e19'], ['z0-real', '0.25', '-1e39', '3.4e38'],
+      ['palette-density-input', '3', '1041', '1040'], ['palette-rotate-input', '30', '181', '180'],
+      ['buddha-iterations', '100000', '1e18', '140737488355328'], ['ot-size', '0.7', '1e20', '1.8e19'],
+      ['ot-start-iter', '3', '16777217', '16777216'], ['ot-cosine-rgb-cycles', '5', '65', '64'],
+      ['anim-min-iterations', '500', '1e17', '9007199254740991'],
+    ]) {
+      enter(id, good)
+      send(id, 'change')
+      const accepted = get(id).value
+      assert(!errorOf(id) && Number(accepted) === Number(good), `${id}: rejected ${good}`)
+      enter(id, bad)
+      const error = get(id + '-limit-error')?.getBoundingClientRect(), field = get(id).getBoundingClientRect()
+      assert(!error?.height || error.top >= field.bottom - 0.5, `${id}: the error overlaps the field`)
+      assert(errorOf(id)?.includes(limit) && get(id).classList.contains('is-invalid'), `${id}: no error for ${bad}`)
+      send(id, 'change')
+      assert(get(id).value === accepted && errorOf(id), `${id}: ${get(id).value} after rejecting ${bad}`)
+      enter(id, good)
+      assert(!errorOf(id) && !get(id).classList.contains('is-invalid'), `${id}: the error remains after a valid value`)
+      send(id, 'change')
+    }
+    enter('max-iterations', '1e301')
+    send('max-iterations', 'change')
+    get('reset-palette-rotate').click()
+    assert(!errorOf('max-iterations'), 'The error remains after a reset')
+    // 直前に変えた設定の描画と URL の更新が落ち着いてから、前後を比べる。
+    const state = () => get('mandelbrot-canvas').toDataURL() + frame.contentWindow.location.href
+    const settled = async () => {
+      for (let i = 0, before = state(), same = 0; i < 40 && same < 3; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        const now = state()
+        same = now === before ? same + 1 : 0
+        before = now
+      }
+      return state()
+    }
+    const before = await settled()
+    enter('coordZoom', '1e5050444')
+    send('coordZoom', 'change')
+    get('applyCoords').click()
+    assert(errorOf('coordZoom') === message(maxZoom(get('mandelbrot-canvas').width)) && get('coordZoom').value === '1e5050444', 'coordZoom: ' + errorOf('coordZoom'))
+    assert(await settled() === before, 'A rejected zoom changed the view')
+    enter('coordZoom', '20')
+    get('applyCoords').click()
+    await waitFor(() => state() !== before, 'A valid zoom was not applied')
+    assert(!errorOf('coordZoom'), 'coordZoom: the error remains after applying')
+  } finally {
+    frame.remove()
   }
 }
 
@@ -503,6 +574,8 @@ async function checkSettings(width, height, url) {
 }
 
 try {
+  await checkInputLimits('../', (limit) => `Enter a value no greater than ${limit}.`)
+  await checkInputLimits('../ja/', (limit) => `${limit} 以下の値を入力してください。`)
   await checkSettings(1280, 1200, '../')
   await checkSettings(390, 844, '../ja/')
   result.textContent = 'PASS: shared settings, scrolling, alignment, Julia and Stop'
