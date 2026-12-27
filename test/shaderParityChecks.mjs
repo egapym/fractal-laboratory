@@ -20,10 +20,15 @@ export async function checkCustomShaderParity(device) {
       .replace('iter >= 0 && zq > 4.0', 'iter >= 0 && zq > 1.0')
       .replace('iter = i32(floor(f32(iter) + 1.0 - nu));',
         'iter = max(0, i32(floor(f32(iter) + 1.0 - nu)));')
+      // 現在の投入は一列のレーンなので、固定版の画素番号をレーン番号から求める。
+      .replace(/@workgroup_size\([^)]*\)\s*fn main\(@builtin\(global_invocation_id\) gid: vec3<u32>\) \{/,
+        '@workgroup_size(64)\nfn main(@builtin(global_invocation_id) lane: vec3<u32>) {\n  let gid = vec3u(lane.x % spec.width, lane.x / spec.width, 0u);')
       .replaceAll('u32(iter + 4)', 'u32(max(0, iter) + 4)')
       .replace('(z.y >= 0.0)', '((0.0 - z.y) >= 0.0)')
       .replaceAll('signVal, z.x, z.y)', 'signVal, z.x, 0.0 - z.y)')
   }
+  // 固定版は1画素を1レーンで計算する。
+  Object.defineProperty(baseline.pipeline, 'lockstep', { get: () => true, set() {} })
   const optimized = create()
   const expressions = [
     'z*z + c', 'sin(z) + c', 'exp(z) + c', 'exp((z^2*Im(z))) + c', 'conj(z)^2 + c',

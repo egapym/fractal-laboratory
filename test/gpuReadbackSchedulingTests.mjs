@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
+import test from 'node:test'
+import { MandelbrotWebGPU, referenceCycle } from '../mandelbrotWebGPU.mjs'
 import * as fxp from '../fxp.mjs'
 
 // 決定的な時計と GPU パスのデータで実際の制御処理を検証する。
@@ -59,3 +60,16 @@ for (const mode of ['fast', 'visible', 'stop-pass', 'stop-reference', 'final-onl
 }
 Date.now = originalNow
 console.log('PASS: deferred GPU readback, visible update cadence, completion, both Stop paths and final-only cancellation')
+
+test('参照列の周期は、末尾まで一周以上ビット単位で繰り返す場合だけ使う', () => {
+  const sequence = (values) => [Float32Array.from(values.flat()), Float32Array.from(values, ([x]) => x * x)]
+  const loop = (count, period, lead) => Array.from({ length: count }, (_, i) => (i < lead ? [i + 10, 1] : [(i - lead) % period, 2]))
+  assert.deepEqual(referenceCycle(...sequence(loop(40, 3, 5))), { period: 3, start: 5 })
+  assert.deepEqual(referenceCycle(...sequence(loop(40, 1, 0))), { period: 1, start: 0 })
+  // 一周に満たない一致や、途中で外れる列は周期とみなさない。
+  assert.equal(referenceCycle(...sequence([...loop(20, 20, 0), [0, 2]])), null)
+  assert.equal(referenceCycle(...sequence([...loop(39, 3, 0), [99, 2]])), null)
+  // -0 と 0 は計算結果が変わり得るため、同じ値とみなさない。
+  assert.equal(referenceCycle(...sequence([[0, 1], [-0, 1]])), null)
+  assert.equal(referenceCycle(new Float32Array(2), new Float32Array(1)), null)
+})

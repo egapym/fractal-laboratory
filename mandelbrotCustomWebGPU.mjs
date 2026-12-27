@@ -25,11 +25,12 @@ const USE_GPU = true
 const MAX_DIRECT_ITERATIONS = 2 ** 24 - 256
 const TOO_LONG = 'Max iterations is too large for this view'
 
-// GPU の workgroup 設定
-const WORKGROUP_CONFIG = {
-  SIZE_X: 16, // workgroup の幅
-  SIZE_Y: 8, // workgroup の高さ
-}
+// 空いたレーンが次の画素を取りに行く数。小さな画面では、余るレーンの起動を省く。
+const MAX_LANES = 16384
+const WORKGROUP_SIZE = 64
+// 終わったかどうかは塊ごとに確かめ、分岐の回数を減らす。周期の照合も同じ間隔で行う。
+const BLOCK_STEPS = 16
+const TILE = { WIDTH: 8, HEIGHT: 4 }
 
 // シェーダー用定数
 const SHADER_CONSTANTS = {
@@ -405,18 +406,11 @@ class CustomFractalPipeline {
     this.pipelineKey = null
     this.resources = null
     this.pipelineCache = new Map()
-    // GPU の占有率を上げるため 2D workgroup を使う
-    // (16, 8) は画像処理向けの無難なバランス設定
-    this.workgroupSizeX = WORKGROUP_CONFIG.SIZE_X
-    this.workgroupSizeY = WORKGROUP_CONFIG.SIZE_Y
   }
 
   async getPipeline(device, doSmooth, _bailout, supersampling, iterationFunction, colorSamples = false, maxIter, packed = false) {
-    // 収束式では反復数の近い画素を小さな矩形にまとめ、長い軌道を待つ時間を抑える。
-    const convergence = isConvergenceIteration(iterationFunction)
-    this.workgroupSizeX = convergence ? 8 : WORKGROUP_CONFIG.SIZE_X
-    this.workgroupSizeY = convergence ? 4 : WORKGROUP_CONFIG.SIZE_Y
     const historyRequirements = getIterationHistoryRequirements(iterationFunction, maxIter)
+    this.lockstep = !!historyRequirements.historySize || isConvergenceIteration(iterationFunction)
     const key = `${historyRequirements.historySize ?? 0}:${doSmooth}:${supersampling}:${colorSamples}:${packed}:${iterationFunction}`
     if (this.pipelineKey === key && this.pipeline) {
       return this.pipeline
@@ -465,6 +459,11 @@ class CustomFractalPipeline {
         },
         {
           binding: 1,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: 'storage' },
+        },
+        {
+          binding: 6,
           visibility: GPUShaderStage.COMPUTE,
           buffer: { type: 'storage' },
         },
@@ -517,23 +516,29 @@ class CustomFractalPipeline {
   generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples, detectCycle, quadratic, packed, iterationFunction) {
     const ssScale = supersampling > 0 ? supersampling : 1
     const ssSamples = ssScale * ssScale
-    const prepared = prepareOrbitIteration(iteration)
-    // 三角・指数関数を含む自律式は周期内の反復が高価。値のビット列が一致するまで省略しない。
-    const cycleMask = !quadratic && !iteration.seed && /\b(?:sin|cos|tan|exp|sinh|cosh)\(/.test(prepared.iteration.step) ? 0 : 15
+    // 次の2つは1レーンに1画素だけ割り当てる。動的な履歴は、レーンの反復番号をそろえないと配列の読み書きが遅い。
+    // 収束式は反復数がそろいやすく、補充の手間の方が高くつく。
+    const lockstep = !!historyRequirements.historySize || !!iteration.seed
+    const prepared = prepareOrbitIteration(iteration, { privateScope: true })
+    // 一反復が高価な自律式は、反復ごとに周期を照合して早く終える。軽い式では照合の方が高くつく。
+    const costly = !quadratic && !iteration.seed &&
+      (!!iteration.helpers || /\b(?:sin|cos|tan|exp|sinh|cosh|complexZeta|complexFactorial)\(/.test(prepared.iteration.step))
     const historyDeclarations = [
       ...historyRequirements.zAt.map((index) => `  var historyZAt_${index}: vec2<f32> = vec2<f32>(0.0, 0.0);`),
       ...historyRequirements.zDelay
         .filter((index) => index > 0)
         .map((index) => `  var historyZDelayStorage_${index}: array<vec2<f32>, ${index}>;`),
     ].join('\n')
-    // private 配列の初期値には依存せず、履歴不足を必ず (0, 0) にする。
-    const historyInitialize = historyRequirements.zDelay
-      .filter((index) => index > 0)
-      .map(
-        (index) =>
-          `  for (var historyInit_${index}: u32 = 0u; historyInit_${index} < ${index}u; historyInit_${index} = historyInit_${index} + 1u) { historyZDelayStorage_${index}[historyInit_${index}] = vec2<f32>(0.0, 0.0); }`,
-      )
-      .join('\n')
+    // レーンは次の標本へ使い回すため、前の軌道の履歴を消し、履歴不足を必ず (0, 0) にする。
+    const historyInitialize = [
+      ...historyRequirements.zAt.map((index) => `  historyZAt_${index} = vec2<f32>(0.0, 0.0);`),
+      ...historyRequirements.zDelay
+        .filter((index) => index > 0)
+        .map(
+          (index) =>
+            `  for (var historyInit_${index}: u32 = 0u; historyInit_${index} < ${index}u; historyInit_${index} = historyInit_${index} + 1u) { historyZDelayStorage_${index}[historyInit_${index}] = vec2<f32>(0.0, 0.0); }`,
+        ),
+    ].join('\n')
     const historyBefore = [
       ...historyRequirements.zAt.map((index) => `    if (iter == ${index}) { historyZAt_${index} = z; }`),
       ...historyRequirements.zDelay.map((index) =>
@@ -546,6 +551,47 @@ class CustomFractalPipeline {
       .filter((index) => index > 0)
       .map((index) => `    historyZDelayStorage_${index}[u32(iter) % ${index}u] = z;`)
       .join('\n')
+
+    // 収束式は原点に最も近い画素を基準にして、極の近くの桁落ちを避ける。
+    const axis = (origin, step, component) => {
+      const position = `f32(gid.${component})`
+      const offset = supersampling > 0 ? ` + offset_${component}` : ''
+      return iteration.seed
+        ? `spec.${origin} + ((${position} - spec.${step}0)${offset}) * spec.${step}`
+        : `spec.${origin} + spec.${step}0 + (${position}${offset}) * spec.${step}`
+    }
+    let totals = '', resetTotals = '', finishSample
+    if (colorSamples) {
+      totals = 'var total_rgb = vec3<f32>(0.0);'
+      resetTotals = 'total_rgb = vec3<f32>(0.0);'
+      finishSample = `total_rgb += convergenceSampleColor(result);
+    if (sampleIndex == ${ssSamples}u) {
+      let rgb = vec3<u32>(floor(total_rgb / ${ssSamples}.0 + 0.5));
+      values[idx] = bitcast<i32>(rgb.r | (rgb.g << 8u) | (rgb.b << 16u) | 0xff000000u);
+    }`
+    } else {
+      const store = (iterVal, smoothVal) => packed
+        ? `values[idx] = bitcast<i32>(${iterVal} | (result.signVal << 21u)${doSmooth ? ` | (${smoothVal} << 24u)` : ''});`
+        : `values[idx] = i32(${iterVal});
+      ${doSmooth ? `smoothValues[idx] = ${smoothVal};` : ''}
+      signsBuffer[idx] = result.signVal;
+      zrealBuffer[idx] = result.escZr;
+      zimagBuffer[idx] = result.escZi;`
+      if (supersampling > 0) {
+        // Mandelbrot の WebGPU 描画と同じ浮動小数点の平均を使うスーパーサンプリング。符号と脱出時の z は最初の標本から取る。
+        totals = 'var total_iter = 0.0;\n  var total_smooth = 0.0;\n  var captured = IterResult(0u, 0u, 0u, 0.0, 0.0);'
+        resetTotals = 'total_iter = 0.0;\n      total_smooth = 0.0;'
+        finishSample = `total_iter += f32(result.iterVal);
+    ${doSmooth ? 'total_smooth += f32(result.smoothVal);' : ''}
+    if (sampleIndex == 1u) { captured = result; }
+    if (sampleIndex == ${ssSamples}u) {
+      result = captured;
+      ${store(`u32(round(total_iter / ${ssSamples}.0))`, `u32(round(total_smooth / ${ssSamples}.0))`)}
+    }`
+      } else {
+        finishSample = store('result.iterVal', 'result.smoothVal')
+      }
+    }
 
     return `
 struct Spec {
@@ -582,6 +628,8 @@ ${getCustomFunctionWgslHelpers(iteration)}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}
 ${quadratic ? MAIN_BULBS_WGSL : ''}
 
+${prepared.declarations}
+
 struct IterResult {
   iterVal: u32,
   smoothVal: u32,
@@ -592,87 +640,22 @@ struct IterResult {
 
 // IterResult(iterValue, smoothValue, signValue, escapeZr, escapeZi) を返す。
 // signValue は集合内なら0、脱出時の両成分が同符号なら1、異符号なら2。
-fn iterate(z_init: vec2<f32>, c: vec2<f32>) -> IterResult {
-  // ユニフォームだけで決まる変換は反復の外で一度だけ評価する。
-  let iterationLimit = i32(spec.max_iter);
-  ${quadratic ? `if (all(z_init == vec2<f32>(0.0)) && spec.bailout >= 4.0 && insideMainBulbs(c)) {
-    return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
-  }` : ''}
-  ${historyDiskTest(iterationFunction, historyRequirements, 'z_init', 'spec.bailout', 'return IterResult(2u,0u,0u,0.0,0.0);')}
-  ${prepared.setup}
-  var z = z_init;
-  ${detectCycle ? 'var checkpoint = z_init;' : ''}
-  var iter: i32 = -1;
-  var zq: f32 = z.x * z.x + z.y * z.y;
-${historyDeclarations}
-${historyInitialize}
-
-  ${iteration.seed ? 'loop' : 'while (zq <= spec.bailout)'} {
-    iter = iter + 1;
-    if (iter == iterationLimit) {
-      return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
-    }
-
-    // カスタム反復式
-    let n = f32(iter);
-${historyRequirements.historySize ? 'storeOrbitPoint(u32(iter), z);' : historyBefore}
-    ${wgslIterationStep(prepared.iteration, 'z_next')}
-    ${iteration.seed ? `if (converged) {
-      let sameSign = (z.x >= 0.0) == (z.y <= 0.0);
-      return IterResult(u32(iter + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, (select(2u, 1u, sameSign) | ${CONVERGED_FLAG}u), z.x, -z.y);
-    }` : ''}
-${historyAfter}
-
-    // WGSL には isFinite がないため、自身との比較で NaN を検出し、無限大も確認する。
-    let is_valid = (z_next.x == z_next.x) && (z_next.y == z_next.y) &&
-                   abs(z_next.x) < ${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL} && abs(z_next.y) < ${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL};
-
-    if (!is_valid) {
-      // 直前の軌道点に戻さず脱出結果を保持する。
-      z = vec2<f32>(${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL}, 0.0);
-      zq = 1e30;
-      break;
-    }
-
-    ${detectCycle && iteration.seed ? `if (iter == 0) {
-      checkpoint = z_next;
-    } else if (all(bitcast<vec2u>(z_next) == bitcast<vec2u>(z))) {
-      return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
-    }` : ''}
-    ${detectCycle ? `if ((iter & ${cycleMask}) == ${cycleMask}) {
-      if (all(bitcast<vec2<u32>>(z_next) == bitcast<vec2<u32>>(checkpoint))) {
-        return IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
-      }
-      if ((iter & (iter + 1)) == 0) { checkpoint = z_next; }
-    }` : ''}
-    z = z_next;
-    zq = z.x * z.x + z.y * z.y;
-  }
-
+fn escapeResult(last: i32, z: vec2<f32>, zq: f32) -> IterResult {
+  var iter = max(0, last);
+  var smoothVal: u32 = 0u;
   // 脱出点の z の符号を求める。
   let screenY = 0.0 - z.y;
   let sameSign = (z.x >= 0.0) == (screenY >= 0.0);
   let signVal = select(2u, 1u, sameSign);
-
-  ${
-    doSmooth
-      ? `
+  ${doSmooth ? `
   // 滑らかな配色では正規化した反復回数を使う。
-  var smoothVal: u32 = 0u;
-  if (iter >= 0 && zq > 1.0) {
+  if (last >= 0 && zq > 1.0) {
     let nu = log2(log2(zq)) - 1.0;
     let nuFloor = floor(nu);
-    iter = max(0, i32(floor(f32(iter) + 1.0 - nu)));
+    iter = max(0, i32(floor(f32(last) + 1.0 - nu)));
     smoothVal = u32(floor(${SHADER_CONSTANTS.SMOOTH_SCALE} - ${SHADER_CONSTANTS.SMOOTH_SCALE} * (nu - nuFloor)));
-  }
-
-  return IterResult(u32(max(0, iter) + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), smoothVal, signVal, z.x, screenY);
-  `
-      : `
-  // 平滑化が無効なら反復回数をそのまま返す。
-  return IterResult(u32(max(0, iter) + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, signVal, z.x, screenY);
-  `
-  }
+  }` : ''}
+  return IterResult(u32(iter + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), smoothVal, signVal, z.x, screenY);
 }
 
 ${colorSamples ? `
@@ -694,84 +677,121 @@ fn convergenceSampleColor(result: IterResult) -> vec3<f32> {
   return floor(rgb * 255.0 + 0.5);
 }
 ` : ''}
-@compute @workgroup_size(${this.workgroupSizeX}, ${this.workgroupSizeY}, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let idx = gid.y * spec.width + gid.x;
-  if (gid.x >= spec.width || gid.y >= spec.height) {
-    return;
-  }
+@group(0) @binding(6) var<storage, read_write> nextPixel: atomic<u32>;
 
-  ${
-    supersampling > 0
-      ? `
-  // Mandelbrot の WebGPU 描画と同じ浮動小数点の平均を使うスーパーサンプリング
-  ${colorSamples ? 'var total_rgb = vec3<f32>(0.0);' : `
-  var total_iter: f32 = 0.0;
-  var total_smooth: f32 = 0.0;
-  var capturedSign: u32 = 0u;
-  var capturedZr: f32 = 0.0;
-  var capturedZi: f32 = 0.0;
-  `}
-  let ssScale = spec.ssScale;
-  let ss_step = 1.0 / f32(ssScale);
+const RUNNING = 0u;
+const ESCAPED = 1u;
+const CONVERGED = 2u;
+const INSIDE = 3u;
 
-  for (var sy: u32 = 0u; sy < ssScale; sy = sy + 1u) {
-    for (var sx: u32 = 0u; sx < ssScale; sx = sx + 1u) {
-      let offset_x = (f32(sx) + 0.5) * ss_step - 0.5;
-      let offset_y = (f32(sy) + 0.5) * ss_step - 0.5;
-
-      let cr = ${iteration.seed ? 'spec.refr + ((f32(gid.x) - spec.ddr0) + offset_x) * spec.ddr' : 'spec.refr + spec.ddr0 + (f32(gid.x) + offset_x) * spec.ddr'};
-      let ci = ${iteration.seed ? 'spec.refi + ((f32(gid.y) - spec.ddi0) + offset_y) * spec.ddi' : 'spec.refi + spec.ddi0 + (f32(gid.y) + offset_y) * spec.ddi'};
-	      let pixel = vec2<f32>(cr, ci);
-	      let c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), (vec2u(spec.coordinateMask) & vec2u(1u, 2u)) != vec2u(0u));
-	      let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, (vec2u(spec.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
-
-      let result = iterate(z0, c);
-      ${colorSamples ? 'total_rgb += convergenceSampleColor(result);' : `
-      total_iter = total_iter + f32(result.iterVal);
-      ${doSmooth ? 'total_smooth = total_smooth + f32(result.smoothVal);' : ''}
-      // 最初のサンプル（sy=0、sx=0）から符号と脱出時の z を取得する。
-      if (sy == 0u && sx == 0u) {
-        capturedSign = result.signVal;
-        capturedZr = result.escZr;
-        capturedZi = result.escZi;
-      }
-      `}
+// 1画素を1レーンに固定すると、SIMD の一組が最も長い軌道を待って空回りする。
+// 標本が終わったレーンは、同じ画素の次の標本か、次の画素をすぐに始める。
+@compute @workgroup_size(${WORKGROUP_SIZE})
+fn main() {
+  // ユニフォームだけで決まる変換は反復の外で一度だけ評価する。
+  let iterationLimit = i32(spec.max_iter);
+  // 反復数の近い画素を続けて渡すため、小さな矩形の順に進む。
+  let tiles = vec2u((spec.width + ${TILE.WIDTH - 1}u) / ${TILE.WIDTH}u, (spec.height + ${TILE.HEIGHT - 1}u) / ${TILE.HEIGHT}u);
+  let slots = tiles.x * tiles.y * ${TILE.WIDTH * TILE.HEIGHT}u;
+  var gid = vec2u(0u);
+  var idx = 0u;
+  var sampleIndex = ${ssSamples}u;
+  var held = false;
+  var c = vec2<f32>(0.0);
+  var z = vec2<f32>(0.0);
+  var zq = 0.0;
+  var iter = 0;
+  ${detectCycle ? 'var checkpoint = vec2<f32>(0.0);' : ''}
+  ${lockstep ? 'var taken = false;' : ''}
+${historyDeclarations}
+  ${totals}
+  loop {
+    if (sampleIndex == ${ssSamples}u) {
+      ${lockstep ? 'if (taken) { break; }' : ''}
+      let slot = atomicAdd(&nextPixel, 1u);
+      if (slot >= slots) { break; }
+      ${lockstep ? 'taken = true;' : ''}
+      let tile = slot / ${TILE.WIDTH * TILE.HEIGHT}u;
+      let inner = slot % ${TILE.WIDTH * TILE.HEIGHT}u;
+      gid = vec2u(tile % tiles.x, tile / tiles.x) * vec2u(${TILE.WIDTH}u, ${TILE.HEIGHT}u) + vec2u(inner % ${TILE.WIDTH}u, inner / ${TILE.WIDTH}u);
+      if (gid.x >= spec.width || gid.y >= spec.height) { continue; }
+      idx = gid.y * spec.width + gid.x;
+      sampleIndex = 0u;
+      ${resetTotals}
     }
-  }
+    var state = RUNNING;
+    if (!held) {
+      ${supersampling > 0 ? `let ss_step = 1.0 / f32(spec.ssScale);
+      let offset_x = (f32(sampleIndex % spec.ssScale) + 0.5) * ss_step - 0.5;
+      let offset_y = (f32(sampleIndex / spec.ssScale) + 0.5) * ss_step - 0.5;` : ''}
+      let pixel = vec2<f32>(${axis('refr', 'ddr', 'x')}, ${axis('refi', 'ddi', 'y')});
+      c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), (vec2u(spec.coordinateMask) & vec2u(1u, 2u)) != vec2u(0u));
+      z = select(vec2<f32>(spec.z0x, spec.z0y), pixel, (vec2u(spec.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
+      zq = z.x * z.x + z.y * z.y;
+      iter = 0;
+      held = true;
+      ${detectCycle ? 'checkpoint = z;' : ''}
+      ${prepared.setup}
+${historyInitialize}
+      ${iteration.seed ? '' : 'if (!(zq <= spec.bailout)) { state = ESCAPED; iter = -1; }'}
+      ${quadratic ? 'if (all(z == vec2<f32>(0.0)) && spec.bailout >= 4.0 && insideMainBulbs(c)) { state = INSIDE; }' : ''}
+      ${historyDiskTest(iterationFunction, historyRequirements, 'z', 'spec.bailout', 'state = INSIDE;')}
+    }
+    ${lockstep ? 'loop {' : ''}
+    if (state == RUNNING) {
+      // 回数を固定した塊にすると展開されて速い。上限を越えて進めた分は、下の判定で捨てる。
+      for (var k = 0u; k < ${BLOCK_STEPS}u; k++) {
+        // カスタム反復式
+        let n = f32(iter);
+${historyRequirements.historySize ? 'storeOrbitPoint(u32(iter), z);' : historyBefore}
+        ${wgslIterationStep(prepared.iteration, 'z_next')}
+        ${iteration.seed ? 'if (converged) { state = CONVERGED; break; }' : ''}
+${historyAfter}
 
-  ${colorSamples ? `
-  let rgb = vec3<u32>(floor(total_rgb / ${ssSamples}.0 + 0.5));
-  values[idx] = bitcast<i32>(rgb.r | (rgb.g << 8u) | (rgb.b << 16u) | 0xff000000u);
-  ` : `
-  let avg_iter = total_iter / ${ssSamples}.0;
-  ${packed ? `values[idx] = bitcast<i32>(u32(round(avg_iter)) | (capturedSign << 21u)
-    ${doSmooth ? `| (u32(round(total_smooth / ${ssSamples}.0)) << 24u)` : ''});` : `
-  values[idx] = i32(round(avg_iter));
-  ${doSmooth ? `smoothValues[idx] = u32(round(total_smooth / ${ssSamples}.0));` : ''}
-  signsBuffer[idx] = capturedSign;
-  zrealBuffer[idx] = capturedZr;
-  zimagBuffer[idx] = capturedZi;
-  `}
-  `}
-  `
-      : `
-  // スーパーサンプリングなし
-  let cr = ${iteration.seed ? 'spec.refr + (f32(gid.x) - spec.ddr0) * spec.ddr' : 'spec.refr + spec.ddr0 + f32(gid.x) * spec.ddr'};
-  let ci = ${iteration.seed ? 'spec.refi + (f32(gid.y) - spec.ddi0) * spec.ddi' : 'spec.refi + spec.ddi0 + f32(gid.y) * spec.ddi'};
-	  let pixel = vec2<f32>(cr, ci);
-	  let c = select(pixel, vec2<f32>(spec.juliaCr, spec.juliaCi), (vec2u(spec.coordinateMask) & vec2u(1u, 2u)) != vec2u(0u));
-	  let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, (vec2u(spec.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
+        // WGSL には isFinite がないため、自身との比較で NaN を検出し、無限大も確認する。
+        let is_valid = (z_next.x == z_next.x) && (z_next.y == z_next.y) &&
+                       abs(z_next.x) < ${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL} && abs(z_next.y) < ${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL};
+        if (!is_valid) {
+          // 直前の軌道点に戻さず脱出結果を保持する。
+          z = vec2<f32>(${SHADER_CONSTANTS.MAX_VALID_VALUE_WGSL}, 0.0);
+          zq = 1e30;
+          state = ESCAPED;
+          break;
+        }
+        ${detectCycle && iteration.seed ? `if (iter == 0) {
+          checkpoint = z_next;
+        } else if (all(bitcast<vec2u>(z_next) == bitcast<vec2u>(z))) {
+          state = INSIDE;
+          break;
+        }` : ''}
+        ${detectCycle && costly ? `if (all(bitcast<vec2u>(z_next) == bitcast<vec2u>(checkpoint))) {
+          state = INSIDE;
+          break;
+        }
+        if ((iter & (iter + 1)) == 0) { checkpoint = z_next; }` : ''}
+        z = z_next;
+        zq = z.x * z.x + z.y * z.y;
+        ${iteration.seed ? '' : 'if (!(zq <= spec.bailout)) { state = ESCAPED; break; }'}
+        iter++;
+      }
+      if (iter >= iterationLimit) {
+        state = INSIDE;
+      }${detectCycle && !costly ? ` else if (state == RUNNING) {
+        if (all(bitcast<vec2u>(z) == bitcast<vec2u>(checkpoint))) { state = INSIDE; }
+        if ((iter & (iter - 1)) == 0) { checkpoint = z; }
+      }` : ''}
+    }
+    ${lockstep ? 'if (state != RUNNING) { break; } }' : 'if (state == RUNNING) { continue; }'}
 
-  let result = iterate(z0, c);
-  ${packed ? 'values[idx] = bitcast<i32>(result.iterVal | (result.signVal << 21u) | (result.smoothVal << 24u));' : `
-  values[idx] = i32(result.iterVal);
-  ${doSmooth ? 'smoothValues[idx] = result.smoothVal;' : ''}
-  signsBuffer[idx] = result.signVal;
-  zrealBuffer[idx] = result.escZr;
-  zimagBuffer[idx] = result.escZi;
-  `}
-  `
+    var result = IterResult(${SHADER_CONSTANTS.IN_SET_INDEX}u, 0u, 0u, 0.0, 0.0);
+    if (state == ESCAPED) { result = escapeResult(iter, z, zq); }
+    ${iteration.seed ? `if (state == CONVERGED) {
+      let sameSign = (z.x >= 0.0) == (z.y <= 0.0);
+      result = IterResult(u32(iter + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, (select(2u, 1u, sameSign) | ${CONVERGED_FLAG}u), z.x, -z.y);
+    }` : ''}
+    held = false;
+    sampleIndex++;
+    ${finishSample}
   }
 }
 `
@@ -836,6 +856,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const bindGroupEntries = [
       { binding: 0, resource: { buffer: specBuffer } },
       { binding: 1, resource: { buffer: valuesBuffer } },
+      { binding: 6, resource: { buffer: resources.nextBuffer } },
     ]
 
     if (smoothBuffer) bindGroupEntries.push({ binding: 2, resource: { buffer: smoothBuffer } })
@@ -853,10 +874,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     try {
       const commandEncoder = device.createCommandEncoder()
+      commandEncoder.clearBuffer(resources.nextBuffer)
       const passEncoder = commandEncoder.beginComputePass()
       passEncoder.setPipeline(this.pipeline)
       passEncoder.setBindGroup(0, bindGroup)
-      passEncoder.dispatchWorkgroups(Math.ceil(w / this.workgroupSizeX), Math.ceil(h / this.workgroupSizeY), 1)
+      const slots = Math.ceil(w / TILE.WIDTH) * Math.ceil(h / TILE.HEIGHT) * TILE.WIDTH * TILE.HEIGHT
+      const lanes = this.lockstep ? slots : Math.min(MAX_LANES, slots / 2)
+      const groups = Math.ceil(lanes / WORKGROUP_SIZE)
+      const rows = Math.ceil(groups / (device.limits.maxComputeWorkgroupsPerDimension ?? 65535))
+      passEncoder.dispatchWorkgroups(Math.ceil(groups / rows), rows)
       passEncoder.end()
 
       // 全チャンネルを一度にマッピングする。型付きビューのために各区間を8バイト境界にそろえる。
@@ -939,6 +965,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       )
       resources.valuesBuffer = BufferHelpers.createStorageBuffer(device, byteSize)
+      resources.nextBuffer = BufferHelpers.createBuffer(device, 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
       if (!packed && !colorSamples) {
         for (const name of ['signsBuffer', 'zrealBuffer', 'zimagBuffer']) {
           resources[name] = BufferHelpers.createStorageBuffer(device, byteSize)
@@ -962,7 +989,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   disposeResources() {
     if (!this.resources) return
-    for (const name of ['specBuffer', 'valuesBuffer', 'signsBuffer', 'zrealBuffer', 'zimagBuffer', 'smoothBuffer']) {
+    for (const name of ['specBuffer', 'valuesBuffer', 'nextBuffer', 'signsBuffer', 'zrealBuffer', 'zimagBuffer', 'smoothBuffer']) {
       BufferHelpers.destroyBuffer(this.resources[name])
     }
     for (const buffer of this.resources.readBuffers || []) BufferHelpers.destroyBuffer(buffer)

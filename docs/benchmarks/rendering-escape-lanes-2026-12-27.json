@@ -1,0 +1,283 @@
+{
+  "date": "2026-12-27",
+  "baseline": "df6fde6",
+  "environment": "Apple M5 / macOS / Chrome 159.0.8154.113 (Metal, headless) / Node.js 26.15.1",
+  "notes": [
+    "direct は MandelbrotCustomWebGPU.calculate()、perturbation は MandelbrotWebGPU.process() 全体の時間（ms、中央値）。断りがなければ 754×880、Smooth。版の順番を毎回入れ替え、direct は 7 対、perturbation は 5 対。",
+    "output は values / smooth / signs（readEscapeZ の条件では zreal / zimag も）の全バイトが基準と同じかどうか。",
+    "official は test/renderPerformanceBenchmark.mjs の既定の調査。swift は同じ道具の --backend swift（出力の変化は 0 件）。"
+  ],
+  "scenes": {
+    "home": "-0.5, 1 倍, 1,000 回（home5k / home100k / home1m は反復上限）",
+    "sea": "-0.7436+0.1318i, 200 倍, 5,000 回（ss2 / ss4 は Supersampling）",
+    "spiral": "集合内が 81% の画角",
+    "cycss": "converge(0, …) の Newton 法、3 次式、8 倍, 5,000 回, SS3",
+    "bes": "Newton · Bessel Zeros, 10-2i, 960×540, 384 回",
+    "p1": "-0.7436423+0.1318265i, 1.5e5 倍, 1,000 回（b 5,000 / c 100,000 / d 5,000・SS2）",
+    "p2": "-1.7687806+0.0017697i, 1.5e6 倍, 5,000 回",
+    "p3 / p4": "-1.2506393+0.0201086i, 1e9 / 1e8 倍, 5,000 回",
+    "p5 / p7": "-0.1+0.01i, 1e6 倍, 5,000 / 30,000 回（全体が集合内）",
+    "p6": "-0.7500001+0.00001i, 2e5 倍, 5,000 回（全体が集合内、参照が周期に落ちない）",
+    "p8s": "p1 の画角, 3,000 回, SS3",
+    "p9": "-0.74364385+0.13182584i, 1e5 倍, 2,000 回",
+    "p11": "-0.75+0.0001i, 1e5 倍, 20,000 回",
+    "p14": "-0.1225+0.7449i, 1e5 倍, 3,000 回（全体が集合内）"
+  },
+  "direct": {
+    "home": {
+      "before": 2.3,
+      "after": 2.0,
+      "output": "identical"
+    },
+    "home5k": {
+      "before": 3.4,
+      "after": 1.8,
+      "output": "identical"
+    },
+    "home100k": {
+      "before": 16.8,
+      "after": 5.5,
+      "output": "identical"
+    },
+    "home1m": {
+      "before": 86.4,
+      "after": 30.0,
+      "output": "identical"
+    },
+    "sea": {
+      "before": 14.8,
+      "after": 3.8,
+      "output": "identical"
+    },
+    "spiral": {
+      "before": 15.9,
+      "after": 4.9,
+      "output": "identical"
+    },
+    "homess4": {
+      "before": 11.2,
+      "after": 4.0,
+      "output": "identical"
+    },
+    "seass2": {
+      "before": 55.3,
+      "after": 11.9,
+      "output": "identical"
+    },
+    "seass4": {
+      "before": 216.9,
+      "after": 42.3,
+      "output": "identical"
+    },
+    "ship5k": {
+      "before": 4.6,
+      "after": 2.3,
+      "output": "identical"
+    },
+    "tan": {
+      "before": 9.8,
+      "after": 4.9,
+      "output": "identical"
+    },
+    "powz": {
+      "before": 10.0,
+      "after": 5.0,
+      "output": "identical"
+    },
+    "zeta": {
+      "before": 5.7,
+      "after": 3.2,
+      "output": "identical"
+    },
+    "gamma": {
+      "before": 6.4,
+      "after": 3.4,
+      "output": "identical"
+    },
+    "julia": {
+      "before": 2.8,
+      "after": 1.5,
+      "output": "identical"
+    },
+    "cycss": {
+      "before": 21.1,
+      "after": 14.3,
+      "output": "identical"
+    },
+    "bes": {
+      "before": 10.7,
+      "after": 11.3,
+      "output": "identical"
+    },
+    "dyn": {
+      "before": 4.0,
+      "after": 3.8,
+      "output": "identical"
+    }
+  },
+  "perturbation": {
+    "p1": {
+      "before": 12.1,
+      "after": 9.2,
+      "output": "identical"
+    },
+    "p1b": {
+      "before": 12.3,
+      "after": 9.7,
+      "output": "identical"
+    },
+    "p1c": {
+      "before": 45.9,
+      "after": 35.0,
+      "output": "identical"
+    },
+    "p1d": {
+      "before": 39.2,
+      "after": 31.5,
+      "output": "identical"
+    },
+    "p2": {
+      "before": 16.0,
+      "after": 13.1,
+      "output": "identical"
+    },
+    "p3": {
+      "before": 25.2,
+      "after": 21.6,
+      "output": "identical"
+    },
+    "p4": {
+      "before": 18.4,
+      "after": 15.4,
+      "output": "identical"
+    },
+    "p5": {
+      "before": 68.6,
+      "after": 4.5,
+      "output": "identical"
+    },
+    "p6": {
+      "before": 69.8,
+      "after": 52.4,
+      "output": "identical"
+    },
+    "p7": {
+      "before": 395.7,
+      "after": 7.8,
+      "output": "identical"
+    },
+    "p8s": {
+      "before": 73.3,
+      "after": 56.2,
+      "output": "identical"
+    },
+    "p9": {
+      "before": 11.0,
+      "after": 8.5,
+      "output": "identical"
+    },
+    "p11": {
+      "before": 265.6,
+      "after": 201.2,
+      "output": "identical"
+    },
+    "p14": {
+      "before": 42.8,
+      "after": 7.4,
+      "output": "identical"
+    }
+  },
+  "blockSteps": {
+    "note": "perturbation の塊の長さ（ms）。p5 は集合内、ほかは境界。",
+    "16": {
+      "p1": 10.7,
+      "p1d": 40.9,
+      "p4": 20.1,
+      "p5": 3.5
+    },
+    "32": {
+      "p1": 9.4,
+      "p1d": 34.9,
+      "p4": 17.5,
+      "p5": 4.0
+    },
+    "64": {
+      "p1": 8.5,
+      "p1d": 31.4,
+      "p4": 16.1,
+      "p5": 4.4
+    },
+    "128": {
+      "p1": 9.1,
+      "p1d": 30.1,
+      "p4": 15.4,
+      "p5": 5.7
+    }
+  },
+  "official": {
+    "slower": 1,
+    "faster": 28,
+    "outputChanged": 0,
+    "failed": 0,
+    "same": 8,
+    "noSignOfChange": 228,
+    "formula-bessel-far": {
+      "before": 11.1,
+      "after": 12.2
+    },
+    "julia": {
+      "before": 2.46,
+      "after": 1.6
+    },
+    "mandelbrot-direct": {
+      "before": 1.52,
+      "after": 1.2
+    },
+    "burning-ship": {
+      "before": 1.93,
+      "after": 1.4
+    },
+    "formula-invariant-zeta-ss2": {
+      "before": 7.97,
+      "after": 4.15
+    },
+    "deep-trap-standard-control-ss2": {
+      "before": 1.99,
+      "after": 0.94
+    },
+    "mandelbrot": {
+      "before": 4.84,
+      "after": 4.22
+    },
+    "boundary-mandel-6": {
+      "before": 6.33,
+      "after": 5.69
+    }
+  },
+  "swift": {
+    "mandelbrot-direct": {
+      "before": 7.73,
+      "after": 27.2
+    },
+    "custom": {
+      "before": 20.8,
+      "after": 39.6
+    },
+    "julia": {
+      "before": 31.6,
+      "after": 46.1
+    },
+    "newton": {
+      "before": 13.8,
+      "after": 25.1
+    },
+    "mandelbrot": {
+      "before": 60.6,
+      "after": 52.7
+    },
+    "deep-inside-control": {
+      "before": 18.3,
+      "after": 5.93
+    }
+  }
+}

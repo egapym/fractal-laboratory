@@ -528,7 +528,7 @@ async function checkMandelbrotReuse() {
     await pipeline.beforeRun({ ...params, doSmooth: false, supersampling: 2 })
     assert(pipeline.valuesBuffer === original.get('valuesBuffer'), 'Shader change reallocated pixel storage')
     await pipeline.beforeRun({ ...params, w: 3, h: 3, indices: new Uint32Array(9) })
-    assert(pipeline.valuesBuffer.size === 36 && pipeline.indexBuffer.size === 36, 'Resize retained wrong buffer size')
+    assert(pipeline.valuesBuffer.size === 36 && pipeline.indexBuffer.size === 36 + 8, 'Resize retained wrong buffer size')
     await device.queue.onSubmittedWorkDone()
     assert(errors.length === 0, errors.join('\n'))
   } finally {
@@ -581,6 +581,31 @@ async function checkReferenceBoundaryAndFinalReadback() {
         stats.push({ zoom, finalOnly, reads })
       }
     }
+    // 参照列の周期から集合内を早く確定しても、反復上限まで計算した場合と全チャンネルが一致すること。
+    const calculate = renderer.calculate_reference
+    let cycles = 0
+    for (const [re, im, zoom, supersampling] of [[-1.0001, 0.0001, 1e6, 0], [-0.7436423, 0.1318265, 1.5e5, 0], [-0.7436423, 0.1318265, 1.5e5, 2]]) {
+      const cx = fxp.fromNumber(re, 80), cy = fxp.fromNumber(im, 80), half = fxp.fromNumber(2 / zoom, 80)
+      const task = { w: 95, h: 95, frameWidth: 95, frameHeight: 95, xOffset: 0, yOffset: 0,
+        frameTopLeft: [cx.subtract(half), cy.subtract(half)], frameBottomRight: [cx.add(half), cy.add(half)],
+        maxIter: 3000, precision: 80, smooth: true, supersampling, escapeRadius: 4,
+        fractalType: 'mandelbrot', resetCaches: true, paramHash: 'cycle', skipTopLeft: false, finalOnly: true }
+      const outputs = []
+      for (const shortcut of [true, false]) {
+        renderer.calculate_reference = async (...args) => {
+          const ref = await calculate.apply(renderer, args)
+          if (shortcut && ref.cycle) cycles++
+          return shortcut ? ref : { ...ref, cycle: null }
+        }
+        await renderer.process({ ...task, jobToken: crypto.randomUUID(), jobId: crypto.randomUUID() })
+        assert(output?.isFinished && !output.error, 'Reference cycle render failed')
+        outputs.push(output)
+      }
+      equal(outputs[0], outputs[1])
+      if (zoom === 1e6) assert(outputs[0].values.every(value => value === 2), 'Interior view must stay inside')
+    }
+    renderer.calculate_reference = calculate
+    assert(cycles > 0, 'Fixture no longer has a periodic reference')
     console.info('Preparation readback comparison', stats)
     globalThis.animationReadbackComparison = stats
   } finally {

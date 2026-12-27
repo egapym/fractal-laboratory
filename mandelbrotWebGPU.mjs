@@ -11,10 +11,31 @@ import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
 import { smoothen, WorkerContext } from './workerContext.mjs'
 
 const USE_GPU = true
+// 空いたレーンが次の画素を取りに行く数。
+const MAX_LANES = 16384
+// 終わったかどうかは塊ごとに確かめ、分岐の回数を減らす。短いと次の画素を取る手間が、長いと待ち時間が勝る。
+const BLOCK_STEPS = 64
+const MAX_REFERENCE_PERIOD = 4096
 // 一反復ずつ進めても、区間を飛ばす計算より速いことがある精度の上限。
 const SHORT_PRECISION = 64
 // 従来の摂動計算は差分の単位 2^-precision を f32 で持つ。これより深いと 0 になり、全画素が内側になる。
 const MAX_SINGLE_PRECISION = 126
+
+/** 参照列の末尾がビット単位で繰り返す周期と、その始まり。 */
+export function referenceCycle(points, bounds) {
+  const z = new Uint32Array(points.buffer, points.byteOffset, points.length)
+  const b = new Uint32Array(bounds.buffer, bounds.byteOffset, bounds.length)
+  const last = b.length - 1
+  const same = (i, j) => b[i] === b[j] && z[2 * i] === z[2 * j] && z[2 * i + 1] === z[2 * j + 1]
+  for (let period = 1; period <= Math.min(MAX_REFERENCE_PERIOD, last >> 1); period++) {
+    if (!same(last, last - period)) continue
+    let i = last - 1
+    while (i >= period && same(i, i - period)) i--
+    // 一周以上続けて一致した列だけを周期とみなす。
+    if (last - i >= period) return { period, start: Math.max(0, i + 1 - period) }
+  }
+  return null
+}
 
 export class MandelbrotWebGPU {
   /**
@@ -214,6 +235,7 @@ export class MandelbrotWebGPU {
         refr: Number(ref.rr - refr),
         refi: Number(ref.ri - refi),
         refsize: ref.size,
+        cycle: ref.cycle,
         ddr0,
         ddi0,
         ddr,
@@ -476,6 +498,7 @@ export class MandelbrotWebGPU {
       zqErrorBoundBuffer[idx] = zq * 0.000001
     })
     const lastPair = seq.length > 0 ? seq[seq.length - 1] : [0, 0, 0]
+    const cycle = iter === 2 ? referenceCycle(zBuffer, zqErrorBoundBuffer) : null
     const escZr = iter !== 2 ? lastPair[0] : 0
     const escZi = iter !== 2 ? lastPair[1] : 0
     // this.ctx.stats.numberOfHighPrecisionPoints++
@@ -485,6 +508,7 @@ export class MandelbrotWebGPU {
       iter,
       zq,
       size: zqErrorBoundBuffer.length,
+      cycle,
       zBuffer,
       zqErrorBoundBuffer,
       signBuffer: null, // Mandelbrot には符号バッファが不要。
@@ -533,7 +557,7 @@ export class MandelbrotWebGPU {
   }
 }
 
-const SPEC_SIZE = 14 * 4
+const SPEC_SIZE = 16 * 4
 class MandelbrotPipeline {
   constructor(ctx, devicePromise) {
     this.ctx = ctx
@@ -585,7 +609,8 @@ class MandelbrotPipeline {
 
     this.indexBuffer = this.reuseBuffer(device, 'indexBuffer', {
       label: 'index buffer',
-      size: data.indices.byteLength,
+      // 末尾の2語は、レーンが次に取る番号と、この参照で決まった画素数。
+      size: data.indices.byteLength + 8,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
     })
     this.valuesBuffer = this.reuseBuffer(device, 'valuesBuffer', {
@@ -629,7 +654,7 @@ class MandelbrotPipeline {
     // 結果のコピー先バッファをあらかじめ作成する。
     this.resultIndexBuffer = this.reuseBuffer(device, 'resultIndexBuffer', {
       label: 'result index buffer',
-      size: data.indices.byteLength,
+      size: data.indices.byteLength + 4,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     })
     this.resultValuesBuffer = this.reuseBuffer(device, 'resultValuesBuffer', {
@@ -699,7 +724,9 @@ class MandelbrotPipeline {
 
     // 応答性を保つため data.indices を小分けにする。
     // 対話的なアニメーション中はチャンクを小さくして応答性を上げる。
-    const maxWorkersCount = data.animationQuick ? 1 << 16 : 2 ** 18
+    // 軽い描画は読み戻しの往復を減らすため、一度にまとめて投入する。
+    const light = data.max_iter * Math.max(1, data.supersampling ?? 0) ** 2 <= 10000
+    const maxWorkersCount = data.animationQuick ? 1 << 16 : light ? 2 ** 20 : 2 ** 18
     const indices = data.indices
     const remainingIndices = []
     for (let i = 0; i < indices.length; i += maxWorkersCount) {
@@ -728,7 +755,7 @@ class MandelbrotPipeline {
   async doRun(data, indices) {
     const device = await this.devicePromise
 
-    const workgroupCount = Math.ceil(indices.length / this.workgroupSize)
+    const workgroupCount = Math.ceil(Math.min(MAX_LANES, indices.length) / this.workgroupSize)
     const specSize = SPEC_SIZE // max_iter, size, refSize, w, h, refr, refi, dExp
     const specArray = new Int32Array(specSize / 4)
     const specFloatView = new Float32Array(specArray.buffer)
@@ -746,6 +773,7 @@ class MandelbrotPipeline {
       ],
       6,
     )
+    specArray.set([data.cycle?.period ?? 0, data.cycle?.start ?? 0], 14)
     device.queue.writeBuffer(this.specBuffer, 0, specArray)
     device.queue.writeBuffer(this.indexBuffer, 0, indices)
     // device.queue.writeBuffer(this.debugBuffer, 0, new Float32Array(data.w * data.h))
@@ -753,6 +781,7 @@ class MandelbrotPipeline {
     const encoder = device.createCommandEncoder({
       label: 'mandelbrot encoder',
     })
+    encoder.clearBuffer(this.indexBuffer, this.indexBuffer.size - 8, 8)
     const pass = encoder.beginComputePass({
       label: 'mandelbrot compute pass',
     })
@@ -769,14 +798,16 @@ class MandelbrotPipeline {
     }
     pass.end()
 
-    encoder.copyBufferToBuffer(this.indexBuffer, 0, this.resultIndexBuffer, 0, indices.length * 4)
+    encoder.copyBufferToBuffer(this.indexBuffer, this.indexBuffer.size - 4, this.resultIndexBuffer, 0, 4)
+    encoder.copyBufferToBuffer(this.indexBuffer, 0, this.resultIndexBuffer, 4, indices.length * 4)
     const commandBuffer = encoder.finish()
     device.queue.submit([commandBuffer])
 
     await this.resultIndexBuffer.mapAsync(GPUMapMode.READ)
     const remainingIndices = []
     const resultIndex = new Int32Array(this.resultIndexBuffer.getMappedRange())
-    for (let i = 0; i < indices.length; i++) {
+    // 全画素が決まれば、番号の一覧は調べない。
+    for (let i = resultIndex[0] === indices.length ? indices.length + 1 : 1; i <= indices.length; i++) {
       if (resultIndex[i] !== -1) {
         remainingIndices.push(resultIndex[i])
       }
@@ -863,195 +894,146 @@ class MandelbrotPipeline {
   }
 
   getShadercode(workgroupSize, smooth, bailout, supersampling) {
-    let smoothCode = ''
-    if (smooth)
-      smoothCode = `
-            var nu = log2(log2(zzq)) - 1;
-            var modf = modf(nu);
-            // 脱出した画素を、内側の色の番号（2 と 3）まで下げない。
-            iter = max(0, iter - i32(modf.whole));
-            smoothBuffer[i] = u32(255.0 * (1.0 - modf.fract));
-        `
-
-    // Mandelbrot の摂動式。符号計算のため lastZz も追跡する。
-    const perturbationCode = `
-                    // Mandelbrot の摂動計算
-                    let zz = z + ez * eExpFactor;
-                    lastZz = zz;
-                    zzq = dot(zz, zz);
-                    if (zzq < zqErrorBound) {
-                        // 全サンプルが成功してから各チャンネルを反映する。
-                        // 一つでも失敗したらこの参照パス全体を無効にする。
-                        return;
-                    }
-
-                    let ez_2z = z + zz;
-                    ez = vec2f(dot(ez_2z, vec2f(ez.x, -ez.y)), dot(ez_2z, vec2f(ez.y, ez.x))) + dc;
-                `
-
-    // スーパーサンプリングのモードに応じて計算関数を生成する。
-    let computeFunction = ''
-    if (supersampling > 0) {
-      const samples = supersampling
-      computeFunction = `
-            @compute @workgroup_size(${workgroupSize}) fn computeSomething(
-              @builtin(global_invocation_id) id: vec3u
-            ) {
-                let iid = id.x;
-                if (iid >= spec.size) {
-                    return;
-                }
-                let i = u32(indexBuffer[iid]);  // 入力は常にゼロ以上
-                let xy = vec2f(f32(i % spec.w), f32(i / spec.w));
-
-                // スーパーサンプリング ${samples}x${samples} samples per pixel
-                var totalIter = 0.0;
-                var totalSmooth = 0.0;
-                var sampleCount = 0;
-                var capturedSign = 0u;
-                var capturedZr = 0.0;
-                var capturedZi = 0.0;
-
-                for (var sy = 0; sy < ${samples}; sy++) {
-                    for (var sx = 0; sx < ${samples}; sx++) {
-                        let offset = vec2f((f32(sx) + 0.5) / ${samples}.0, (f32(sy) + 0.5) / ${samples}.0);
-                        var dc = fma(xy + offset, spec.dd, spec.dd0) - spec.reff;
-
-                        var eExp = spec.dExp;
-                        var eExpFactor = spec.dExpFactor;
-                        var ez = dc;
-                        var lastZz = vec2f(0.0, 0.0);
-
-                        var iter = -1;
-                        var zzq = 0.0;
-                        while (zzq <= ${bailout}) {
-                            iter = iter + 1;
-                            if (iter == spec.max_iter) {
-                                totalIter += 2.0;
-                                sampleCount++;
-                                break;
-                            }
-                            if (iter >= spec.refSize) {
-                                // 残りのサンプルを処理しても解決できないため、この画素は次の参照点で再計算する。
-                                return;
-                            }
-
-                            while (max(abs(ez.x), abs(ez.y)) > 2) {
-                                eExp = eExp + 1.0;
-                                ez = ez * 0.5;
-                                dc = dc * 0.5;
-                                eExpFactor = eExpFactor * 2.0;
-                                if (eExp == -126.0) {
-                                    eExpFactor = 0x1.0p-126;
-                                }
-                            }
-
-                            let z = zBuffer[iter];
-                            let zqErrorBound = zqErrorBoundBuffer[iter];
-
-                            ${perturbationCode}
-                        }
-
-                        if (iter >= 0 && iter < spec.max_iter && zzq > ${bailout}) {
-                            // 最初のサンプル（sy=0、sx=0）から符号を取得する。
-                            if (sy == 0 && sx == 0) {
-                                let sameSign = (lastZz.x >= 0.0) == (lastZz.y >= 0.0);
-                                capturedSign = select(2u, 1u, sameSign);
-                                capturedZr = lastZz.x;
-                                capturedZi = lastZz.y;
-                            }
-                            ${
-                              smooth
-                                ? `
-                            var nu = log2(log2(zzq)) - 1;
-                            var modf_result = modf(nu);
-                            let adjustedIter = max(0.0, f32(iter) - modf_result.whole);
-                            let smoothValue = 255.0 * (1.0 - modf_result.fract);
-                            totalIter += adjustedIter + 4.0;
-                            totalSmooth += smoothValue;
-                            `
-                                : `
-                            totalIter += f32(iter) + 4.0;
-                            `
-                            }
-                            sampleCount++;
-                        }
-                    }
-                }
-
-                if (sampleCount == 0) {
-                    return;
-                }
-
-                values[i] = i32(round(totalIter / f32(sampleCount)));
-                ${smooth ? 'smoothBuffer[i] = u32(round(totalSmooth / f32(sampleCount)));' : 'smoothBuffer[i] = 0;'}
-                signsBuffer[i] = capturedSign;
-                zrealBuffer[i] = capturedZr;
-                zimagBuffer[i] = capturedZi;
-                indexBuffer[iid] = -1;
-            }
-            `
-    } else {
-      computeFunction = `
-            @compute @workgroup_size(${workgroupSize}) fn computeSomething(
-              @builtin(global_invocation_id) id: vec3u
-            ) {
-                let iid = id.x;
-                if (iid >= spec.size) {
-                    return;
-                }
-                let i = u32(indexBuffer[iid]);  // 入力は常にゼロ以上
-                let xy = vec2f(f32(i % spec.w), f32(i / spec.w));
-                var dc = fma(xy, spec.dd, spec.dd0) - spec.reff;
-
-                var eExp = spec.dExp;
-                var eExpFactor = spec.dExpFactor;
-
-                var ez = dc;
-                var lastZz = vec2f(0.0, 0.0);
-
+    const samples = supersampling > 0 ? supersampling : 1
+    const count = samples * samples
+    const single = !(supersampling > 0)
+    const computeFunction = `
+            @compute @workgroup_size(${workgroupSize}) fn computeSomething() {
+                let next = arrayLength(&indexBuffer) - 2u;
                 // 先に達した上限で集合内か別の参照点が必要かを決める。同時なら max_iter を優先する。
                 let iterationLimit = min(spec.max_iter, spec.refSize);
-                var iter = -1;
+                var iid = 0u;
+                var i = 0u;
+                var xy = vec2f(0.0);
+                var sampleIndex = ${count};
+                var held = false;
+                var dc = vec2f(0.0);
+                var eExp = 0.0;
+                var eExpFactor = 0.0;
+                var ez = vec2f(0.0);
+                var lastZz = vec2f(0.0);
+                var iter = 0;
                 var zzq = 0.0;
-                while (zzq <= ${bailout}) {
-                    iter = iter + 1;
-                    if (iter >= iterationLimit) {
-                        if (iter == spec.max_iter) {
-                            values[i] = 2;
-                            smoothBuffer[i] = 0;
-                            indexBuffer[iid] = -1;
-                        }
-                        return;
+                var solved = 0;
+                var checkpoint = vec3f(0.0);
+                var checkpointIter = 0;
+                var nextCheckpoint = 0;
+                ${single ? '' : `var totalIter = 0.0;
+                var totalSmooth = 0.0;
+                var capturedSign = 0u;
+                var capturedZr = 0.0;
+                var capturedZi = 0.0;`}
+                // 1画素を1レーンに固定すると、SIMD の一組が最も長い軌道を待って空回りする。
+                // 標本が終わったレーンは、同じ画素の次の標本か、次の画素をすぐに始める。
+                loop {
+                    if (sampleIndex == ${count}) {
+                        iid = u32(atomicAdd(&indexBuffer[next], 1));
+                        if (iid >= spec.size) { break; }
+                        i = u32(atomicLoad(&indexBuffer[iid]));  // 入力は常にゼロ以上
+                        xy = vec2f(f32(i % spec.w), f32(i / spec.w));
+                        sampleIndex = 0;
+                        ${single ? '' : 'totalIter = 0.0; totalSmooth = 0.0; capturedSign = 0u; capturedZr = 0.0; capturedZi = 0.0;'}
                     }
+                    if (!held) {
+                        ${single ? 'dc = fma(xy, spec.dd, spec.dd0) - spec.reff;' : `let offset = vec2f((f32(sampleIndex % ${samples}) + 0.5) / ${samples}.0, (f32(sampleIndex / ${samples}) + 0.5) / ${samples}.0);
+                        dc = fma(xy + offset, spec.dd, spec.dd0) - spec.reff;`}
+                        eExp = spec.dExp;
+                        eExpFactor = spec.dExpFactor;
+                        ez = dc;
+                        iter = 0;
+                        held = true;
+                        nextCheckpoint = select(0x7fffffff, max(spec.periodStart, 16), spec.period > 0);
+                        checkpointIter = 0x7fffffff;
+                    }
+                    // 0 は計算中、1 は脱出、2 は別の参照点が必要、3 は集合内。
+                    var ended = 0;
+                    for (var k = 0; k < ${BLOCK_STEPS}; k++) {
+                        while (max(abs(ez.x), abs(ez.y)) > 2) {
+                            eExp = eExp + 1.0;
+                            ez = ez * 0.5;
+                            dc = dc * 0.5;
+                            eExpFactor = eExpFactor * 2.0;
+                            if (eExp == -126.0) {
+                                eExpFactor = 0x1.0p-126;
+                            }
+                        }
 
-                    while (max(abs(ez.x), abs(ez.y)) > 2) {
-                        eExp = eExp + 1.0;
-                        ez = ez * 0.5;
-                        dc = dc * 0.5;
-                        eExpFactor = eExpFactor * 2.0;
-                        if (eExp == -126.0) {
-                            eExpFactor = 0x1.0p-126;
+                        let z = zBuffer[iter];
+                        let zqErrorBound = zqErrorBoundBuffer[iter];
+
+                        // Mandelbrot の摂動計算
+                        let zz = z + ez * eExpFactor;
+                        lastZz = zz;
+                        zzq = dot(zz, zz);
+                        if (zzq < zqErrorBound) { ended = 2; break; }
+
+                        let ez_2z = z + zz;
+                        ez = vec2f(dot(ez_2z, vec2f(ez.x, -ez.y)), dot(ez_2z, vec2f(ez.y, ez.x))) + dc;
+                        if (!(zzq <= ${bailout})) { ended = 1; break; }
+                        iter++;
+                    }
+                    if (iter >= iterationLimit) { ended = select(2, 3, iterationLimit == spec.max_iter); }
+                    if (ended == 0) {
+                        // 参照が一周して同じ値に戻り、差分もビット単位で同じなら、以後は永久に同じ点を回る。
+                        if (spec.period == 0) { continue; }
+                        // 剰余は高価なので、値が一致したときだけ周期の位置を確かめる。
+                        if (iter > checkpointIter && all(bitcast<vec3u>(vec3f(ez, eExp)) == bitcast<vec3u>(checkpoint))) {
+                            if ((iter - checkpointIter) % spec.period == 0) { ended = 3; }
+                        }
+                        if (ended == 0) {
+                            if (iter >= nextCheckpoint) {
+                                checkpoint = vec3f(ez, eExp);
+                                checkpointIter = iter;
+                                nextCheckpoint = select(2 * iter, 0x7fffffff, iter > 0x3fffffff);
+                            }
+                            continue;
                         }
                     }
-
-                    let z = zBuffer[iter];
-                    let zqErrorBound = zqErrorBoundBuffer[iter];
-
-                    ${perturbationCode}
+                    held = false;
+                    if (ended == 2) {
+                        // 全サンプルが成功してから各チャンネルを反映する。一つでも失敗したら次の参照点で計算し直す。
+                        sampleIndex = ${count};
+                        continue;
+                    }
+                    var fraction = 0.0;
+                    if (ended == 1) {
+                        ${smooth ? `let nu = modf(log2(log2(zzq)) - 1);
+                        // 脱出した画素を、内側の色の番号（2 と 3）まで下げない。
+                        iter = max(0, iter - i32(nu.whole));
+                        fraction = 255.0 * (1.0 - nu.fract);` : ''}
+                    }
+                    let value = select(iter + 4, 2, ended == 3);
+                    let sign = select(2u, 1u, (lastZz.x >= 0.0) == (lastZz.y >= 0.0));
+                    sampleIndex++;
+                    ${single ? `values[i] = value;
+                    smoothBuffer[i] = u32(fraction);
+                    if (ended == 1) {
+                        signsBuffer[i] = sign;
+                        zrealBuffer[i] = lastZz.x;
+                        zimagBuffer[i] = lastZz.y;
+                    }
+                    atomicStore(&indexBuffer[iid], -1);
+                    solved++;` : `totalIter += f32(value);
+                    totalSmooth += fraction;
+                    // 最初のサンプル（sy=0、sx=0）から符号を取得する。
+                    if (sampleIndex == 1 && ended == 1) {
+                        capturedSign = sign;
+                        capturedZr = lastZz.x;
+                        capturedZi = lastZz.y;
+                    }
+                    if (sampleIndex == ${count}) {
+                        values[i] = i32(round(totalIter / ${count}.0));
+                        smoothBuffer[i] = ${smooth ? `u32(round(totalSmooth / ${count}.0))` : '0'};
+                        signsBuffer[i] = capturedSign;
+                        zrealBuffer[i] = capturedZr;
+                        zimagBuffer[i] = capturedZi;
+                        atomicStore(&indexBuffer[iid], -1);
+                        solved++;
+                    }`}
                 }
-
-                ${smoothCode}
-
-                let sameSign = (lastZz.x >= 0.0) == (lastZz.y >= 0.0);
-                signsBuffer[i] = select(2u, 1u, sameSign);
-                zrealBuffer[i] = lastZz.x;
-                zimagBuffer[i] = lastZz.y;
-                values[i] = iter + 4;
-                indexBuffer[iid] = -1;
+                atomicAdd(&indexBuffer[next + 1u], solved);
             }
             `
-    }
 
     //language=WGSL
     return `
@@ -1067,9 +1049,11 @@ class MandelbrotPipeline {
                 dd: vec2f,
                 dExp: f32,
                 dExpFactor: f32,
+                period: i32,
+                periodStart: i32,
             };
             @group(0) @binding(0) var<uniform> spec: Spec;
-            @group(0) @binding(1) var<storage, read_write> indexBuffer: array<i32>;
+            @group(0) @binding(1) var<storage, read_write> indexBuffer: array<atomic<i32>>;
             @group(0) @binding(2) var<storage, read_write> values: array<i32>;
             @group(0) @binding(3) var<storage, read> zBuffer: array<vec2f>;
             @group(0) @binding(4) var<storage, read> zqErrorBoundBuffer: array<f32>;
