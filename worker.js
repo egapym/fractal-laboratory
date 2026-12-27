@@ -113,11 +113,11 @@ async function renderLong(message) {
 }
 
 // 決まるまでの長い軌道が残った画素だけを受け取り、結果を同じ順に返す。
-async function finishLong({ task, pixels, patience, orbits, few }) {
+async function finishLong({ task, pixels, patience, orbits, options }) {
   try {
     const { finishPixels } = await import('./rebasedCpu.mjs')
     ctx.initTask(task.jobToken)
-    const answer = finishPixels(task, pixels, () => ctx.shouldStop(task.jobToken), ctx, patience, orbits, few)
+    const answer = finishPixels(task, pixels, () => ctx.shouldStop(task.jobToken), ctx, patience, orbits, options)
     postMessage({ type: 'pixels-answer', ...answer })
   } catch (error) {
     postMessage({ type: 'pixels-answer', error: String(error?.message ?? error) })

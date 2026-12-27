@@ -8,7 +8,7 @@ import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase } from './rebasedPerturbation.mjs'
 import { handoffSteps } from './rebasedCpu.mjs'
-import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isResumable, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, stepLimit, STRICT_START, tiledGroups, tiledPixel, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isResumable, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, POOL_LANES, rebasedShader, repairCost, stepLimit, STRICT_START, tiledGroups, tiledPixel, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -248,7 +248,7 @@ const MAX_RESUMABLE_SAMPLES = 2 ** 22
 const FIRST_TURNS = 2 ** 11, MAX_TURNS = 2 ** 20, TURN_TIME = 250
 // CPU に渡した画素が多い間は、GPU も同じ列の後ろから引き受けて並行して進める。一回に引き受けるのは残りのこの割合で、
 // レーンを満たせる数を下回れば、残りはすべて CPU に任せる。
-const HELP_SHARE = 1 / 3, HELP_SMALLEST = 2 ** 14, HELP_LARGEST = 2 ** 17
+const HELP_SHARE = 1 / 3, HELP_SMALLEST = 2 ** 12, HELP_LARGEST = 2 ** 17
 // 丸めの積もり方と、脱出も収束もしない画素を調べる反復数。収束式は一反復ごとの手間が大きいので、上限が長い場合だけ調べる。
 const isStrict = (task, program) => task.maxIter > (program.converge ? MAX_ITERATIONS : STRICT_START)
 
@@ -457,7 +457,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   let completed = false
   try {
     const capacity = rows * rowSize
-    const output = allocate(capacity * bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
+    const output = allocate(capacity * bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | (handoff ? GPUBufferUsage.COPY_DST : 0))
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const retry = allocate(packed ? capacity * 4 : 4, input)
     const lanes = Math.min(capacity, available)
@@ -581,7 +581,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
     const scratch = new Float32Array(1)
     // CPU が進めている列の後ろから画素を引き受け、長めの手順で進める。それでも決まらない画素は列へ戻す。
     // 書き込み先は引数で受け取る。この関数が外側の配列を参照すると、長い反復を使わない描画でも読み戻しのループが遅くなる。
-    async function help({ remaining, take, give }, { values, smooth, signs, bits, levels }) {
+    async function help({ remaining, take, give, unwanted }, { values, smooth, signs, bits, levels }) {
       const share = () => Math.min(HELP_LARGEST, capacity, Math.floor(remaining() * HELP_SHARE))
       if (handoff.least === handoff.most || share() < HELP_SMALLEST) return
       pipeline = await pipelineFor(device, deep, packed, null, null, false, rebased, true, true)
@@ -589,19 +589,113 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       group = bindRebased(reference, rebased)
       rebasing = 2
       allowed = Math.min(handoff.most, steps)
-      while (share() >= HELP_SMALLEST) {
-        const batch = take(share()), result = await compute(0, batch.length, batch)
-        if (stopped()) return
-        const left = batch.filter((dest, i) => {
-          const value = result[i]
-          if (value <= 1) return true
-          values[dest] = value & ((1 << bits) - 1)
-          signs[dest] = (value >>> bits) & 3
-          if (smooth) smooth[dest] = (value >>> (bits + 2)) * (255 / levels)
-          return false
-        })
-        read.unmap()
-        give(batch.length, left)
+      while (share() >= HELP_SMALLEST) if (!await stream()) return
+      // 空いたレーンが次の画素をすぐに始められるように、動いている間も列から画素を継ぎ足す。束ごとに区切ると、
+      // 終わり際の少数の画素を待つ間、ほとんどのレーンが空く。終わった画素は、投入のたびに取り出す。
+      async function stream() {
+        const slots = new Uint32Array(capacity), settled = new Uint8Array(capacity)
+        const reports = Array.from({ length: 2 }, () => allocate(POOL_BYTES, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)), sent = []
+        let count = 0, low = 0, started = 0, pace = POOL_LANES, reading = false, left = Infinity, last = performance.now()
+        turns = FIRST_TURNS
+        const feed = () => {
+          const wanted = Math.min(2 * pace + POOL_LANES / 2 - (count - started), capacity - count, share())
+          if (wanted < HELP_SMALLEST / 4 || remaining() * HELP_SHARE < HELP_SMALLEST) return
+          const more = take(wanted)
+          slots.set(more, count)
+          device.queue.writeBuffer(retry, 4 * count, more)
+          count += more.length
+        }
+        // 終わった画素を書き込み、決められなかった画素を列へ戻す。final では、値のない画素も決められなかったものとする。
+        const collect = (from, result, final) => {
+          const open = []
+          let ready = 0
+          for (let i = 0; i < result.length; i++) {
+            const value = result[i], at = from + i
+            if (settled[at] || (!value && !final)) continue
+            settled[at] = 1
+            ready++
+            const dest = slots[at]
+            if (value <= 1) {
+              open.push(dest)
+              continue
+            }
+            values[dest] = value & ((1 << bits) - 1)
+            signs[dest] = (value >>> bits) & 3
+            if (smooth) smooth[dest] = (value >>> (bits + 2)) * (255 / levels)
+          }
+          while (low < count && settled[low]) low++
+          if (ready) give(ready, open)
+        }
+        const submit = (k) => {
+          const report = reports[k & 1], used = turns, encoder = device.createCommandEncoder()
+          device.queue.writeBuffer(settings, 0, new Float32Array([count]))
+          device.queue.writeBuffer(settings, TURN_BUDGET * 4, new Float32Array([used]))
+          if (!k) encoder.clearBuffer(output)
+          const pass = encoder.beginComputePass()
+          pass.setPipeline(pipeline)
+          pass.setBindGroup(0, group)
+          dispatchPool(device, pass, pool, left, k)
+          pass.end()
+          encoder.copyBufferToBuffer(pool, 0, report, 0, POOL_BYTES)
+          const from = low, size = count - low, copied = !reading && size > 0
+          if (copied) encoder.copyBufferToBuffer(output, 4 * from, read, 0, 4 * size)
+          reading ||= copied
+          device.queue.submit([encoder.finish()])
+          const arrived = Promise.all([report.mapAsync(GPUMapMode.READ), copied && read.mapAsync(GPUMapMode.READ, 0, 4 * size)]).then(() => {
+            const pooled = new Uint32Array(report.getMappedRange()), state = { started: pooled[0], parked: pooled[1 + (~k & 1)], used, count: size + from }
+            report.unmap()
+            if (copied) state.result = new Uint32Array(read.getMappedRange(0, 4 * size)).slice()
+            if (copied) read.unmap()
+            return { ...state, from }
+          })
+          arrived.catch(() => {})
+          sent.push(arrived)
+        }
+        const receive = async () => {
+          const state = await sent.shift()
+          if (state.result) {
+            reading = false
+            if (!stopped()) collect(state.from, state.result, state.started >= count && !state.parked)
+          }
+          return state
+        }
+        device.queue.writeBuffer(settings, 0, new Float32Array([count, samples, w, 0]))
+        device.queue.writeBuffer(settings, 31 * 4, new Float32Array([1]))
+        device.queue.writeBuffer(settings, TURN_LIMIT * 4, new Float32Array([allowed / APART_RUN]))
+        feed()
+        if (!count) return false
+        for (let k = 0; ; k++) {
+          submit(k)
+          if (!k) continue
+          const state = await receive()
+          if (stopped()) return false
+          if (unwanted()) {
+            give(count - settled.subarray(0, count).reduce((a, b) => a + b, 0), Array.from(slots.subarray(0, count)).filter((_, i) => !settled[i]), true)
+            return false
+          }
+          const now = performance.now(), ratio = TURN_TIME / Math.max(1, now - last)
+          last = now
+          pace = Math.max(HELP_SMALLEST, Math.min(2 * POOL_LANES, state.started - started))
+          started = state.started
+          feed()
+          if (started >= count && !state.parked) break
+          left = count > started ? Infinity : state.parked
+          turns = Math.round(Math.min(MAX_TURNS, Math.max(FIRST_TURNS / 16, state.used * Math.min(4, Math.max(0.25, ratio)))))
+        }
+        // 積んでおいた最後の投入の後に、残りをすべて取り出す。
+        while (sent.length) await receive()
+        if (stopped()) return false
+        if (low < count) {
+          const encoder = device.createCommandEncoder(), from = low
+          encoder.copyBufferToBuffer(output, 4 * from, read, 0, 4 * (count - from))
+          device.queue.submit([encoder.finish()])
+          await read.mapAsync(GPUMapMode.READ, 0, 4 * (count - from))
+          const result = new Uint32Array(read.getMappedRange(0, 4 * (count - from))).slice()
+          read.unmap()
+          if (stopped()) return false
+          collect(from, result, true)
+        }
+        return true
       }
     }
     for (let y = 0; y < h; y += rows) {

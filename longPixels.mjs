@@ -1,4 +1,4 @@
-import { makeOutlook } from './orbitCapture.mjs'
+import { makeOutlook, UNFINISHED } from './orbitCapture.mjs'
 import { finishPixels, isShallow } from './rebasedCpu.mjs'
 import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
 
@@ -11,6 +11,8 @@ const TRIAL = 2 ** 26, ENDLESS = 2 ** 40
 // 続けても決まる見込みがあるかを、段ごとに何本の結果から判断するか。始めの段は画面の一部だけを見て決めないように多く、
 // 一本に秒単位でかかる段は少なくする。
 const HEAVY_TRIES = 12
+// 長い軌道がこの数まで集まれば並べて進める。配る画素が Worker 一つあたり HOLD より多く残っている間は、集まるのを待つ。
+const GROUP = 8, HOLD = 256
 const enough = (stage) => (stage >= TRIAL ? HEAVY_TRIES : stage > PATIENCE ? 32 : 1024)
 // 深い画角では途中の状態を返せず、決まらない画素に一つ 0.2 秒ほどかかるので、少しずつ配る。
 const DEEP_BATCH = 2
@@ -32,6 +34,21 @@ function scatter(pixels, size) {
     at += block.length
   }
   return mixed
+}
+// 画面全体では見込みがないと分かった後に、残りの画素をまとめる区画の一辺と、区画ごとに試す画素の数。
+const TILE = 32, SAMPLES = 16
+// 画素を区画に分け、区画ごとに、全体から均等に取り出した少数と残りに分ける。
+function tiles(pixels, width) {
+  const found = new Map()
+  for (const pixel of pixels) {
+    const key = Math.floor(pixel / width / TILE) * width + Math.floor(pixel % width / TILE)
+    if (!found.has(key)) found.set(key, [])
+    found.get(key).push(pixel)
+  }
+  return [...found.values()].map((all) => {
+    const step = Math.max(1, all.length / SAMPLES), sample = new Set(Array.from({ length: Math.min(SAMPLES, all.length) }, (_, i) => all[Math.floor((i + 0.5) * step)]))
+    return { sample: [...sample], rest: all.filter((pixel) => !sample.has(pixel)) }
+  })
 }
 // この数の画素ごとに Worker を一つ使う。
 const PIXELS_PER_WORKER = 4
@@ -62,8 +79,8 @@ export async function finishOnWorkers(task, pixels, target, stopped, borrowWorke
   // help が決められずに戻した画素。すでに長く進めているので、始めから少数ずつ長めに進める。
   const returned = []
   const outlook = makeOutlook(enough)
-  // 最後まで進めている仕事。見込みがないと分かれば、専用の URL を取り消して止める。
-  const endlessJobs = new Set()
+  // 長い軌道を進めている仕事。見込みがないと分かれば、専用の URL を取り消して止める。
+  const longJobs = new Set()
   const first = shallow ? PATIENCE : ENDLESS / 2, largest = shallow ? LARGEST_BATCH : DEEP_BATCH
   // 浅い画角では、help が続きの画素をまとめて GPU で進める。長さが近い画素の並びを崩さない方が速い。
   if (!shallow) pixels = scatter(pixels, largest)
@@ -78,12 +95,39 @@ export async function finishOnWorkers(task, pixels, target, stopped, borrowWorke
     cancel = resolve
   })
   const watch = setInterval(() => stopped() && cancel(null), 16)
+  // 早い段の結果だけでは、もう少し進めれば決まるのかが分からない。少数を TRIAL まで進めて、それも決まらなければ見込みがないとする。
+  const doomed = (stage) => !outlook.worth(stage) && (!shallow || outlook.hopeless(TRIAL) || !outlook.worth(stage, TRIAL))
+  // 見込みがないと分かった後は、区画ごとに少数を試し、一つでも決まった区画だけを続ける。
+  const untested = [], again = []
+  let selective = false
+  const select = (list) => {
+    selective = true
+    untested.push(...tiles(list, task.w))
+  }
   const take = () => {
+    if (untested.length) {
+      const probes = untested.splice(0, Math.floor(largest / SAMPLES))
+      return { batch: Uint32Array.from(probes.flatMap(({ sample }) => sample)), probes, patience: first }
+    }
+    if (again.length) return { batch: Uint32Array.from(again.splice(0, largest)), patience: first }
+    const together = (jobs, patience) => {
+      const orbits = jobs.flatMap((job, pixel) => job.orbits.map((orbit) => ({ ...orbit, pixel })))
+      return { batch: Uint32Array.from(jobs, ({ pixel }) => pixel), orbits, patience: patience ?? later(orbits), together: true }
+    }
+    // 始めの段がほとんど決まらなければ、先まで進める少数をすぐに選ぶ。
+    if (shallow && !outlook.worth(first) && !outlook.known(TRIAL) && !underway(TRIAL) && lone.length + slow.length >= HEAVY_TRIES) {
+      const jobs = lone.splice(0, 2 * GROUP)
+      return together([...jobs, ...slow.splice(0, 2 * GROUP - jobs.length)], TRIAL)
+    }
+    // 一本ずつ進めるより、並べて進める方が何倍も多く進む。長い軌道がまとまっていれば、並べたまま次の段まで進める。
+    // その段の見込みがまだ分からない間は、一束だけで試す。
+    const queue = [lone, endless].find((list) => list.length >= GROUP && ready(list))
+    if (queue) return together(queue.splice(0, 2 * GROUP))
     // 長い画素を後に残すと、最後に一つの Worker だけが動く時間ができる。まとまり次第、先に配る。
     // ほかに配る画素がある間は、並べて進める幅を満たせるようにまとめて渡し、なくなれば手の空いた Worker に分ける。
     // 一本ずつしか進められない長さの軌道は全体の時間を決めるので、見つけ次第、一つの Worker で最後まで進める。
     // ただし、続ける価値があるかを早く知るため、始めの何本かは途中で一度戻してもらう。
-    if (lone.length || endless.length) {
+    if ((lone.length || endless.length) && (last - next < HOLD * count || !outlook.known(first))) {
       const trial = lone.length > 0 && trials < HEAVY_TRIES, patience = trial ? TRIAL : ENDLESS
       if (trial) trials++
       const { pixel, orbits } = (trial || !endless.length ? lone : endless).pop()
@@ -115,35 +159,50 @@ export async function finishOnWorkers(task, pixels, target, stopped, borrowWorke
     job.dropped = true
     URL.revokeObjectURL(job.jobToken)
   }
+  const ready = (list) => {
+    const stage = later(list.slice(0, 2 * GROUP).flatMap(({ orbits }) => orbits))
+    return outlook.known(stage) || !underway(stage)
+  }
+  const underway = (stage) => [...longJobs].some(({ patience }) => patience === stage)
   const review = () => {
-    if (!outlook.worth(first)) {
-      giveUp(pixels.subarray(next, last))
+    if (doomed(first) && next < last) {
+      if (shallow) select(pixels.subarray(next, last))
+      else giveUp(pixels.subarray(next, last))
       next = last
     }
-    if (!outlook.worth(LONGER * PATIENCE)) giveUp(returned.splice(0))
-    if (!outlook.worth(TRIAL)) giveUp(lone.splice(0).map(({ pixel }) => pixel))
-    if (!outlook.worth(ENDLESS)) {
+    if (doomed(LONGER * PATIENCE)) giveUp(returned.splice(0))
+    if (doomed(TRIAL)) giveUp(lone.splice(0).map(({ pixel }) => pixel))
+    if (doomed(ENDLESS)) {
       giveUp(endless.splice(0).map(({ pixel }) => pixel))
-      for (const job of endlessJobs) drop(job)
     }
+    for (const job of longJobs) if (doomed(job.patience)) drop(job)
     const kept = slow.splice(0)
-    slow.push(...kept.filter(({ orbits }) => outlook.worth(later(orbits))))
-    giveUp(kept.filter(({ orbits }) => !outlook.worth(later(orbits))).map(({ pixel }) => pixel))
+    slow.push(...kept.filter(({ orbits }) => !doomed(later(orbits))))
+    giveUp(kept.filter(({ orbits }) => doomed(later(orbits))).map(({ pixel }) => pixel))
   }
-  const store = ({ batch, patience }, answer) => {
+  const store = ({ batch, patience, probes }, answer) => {
+    if (probes) {
+      const open = new Set(answer.left.map(({ pixel }) => pixel))
+      for (const { sample, rest } of probes) {
+        if (sample.every((pixel) => open.has(pixel))) giveUp(rest)
+        else for (const pixel of rest) again.push(pixel)
+      }
+    }
     for (let i = 0; i < batch.length; i++) {
       target.values[batch[i]] = answer.values[i]
       target.signs[batch[i]] = answer.signs[i]
       if (target.smooth) target.smooth[batch[i]] = answer.smooth[i]
     }
     undecided += answer.undecided
-    outlook.note(patience, batch.length, answer.left.length + answer.spent)
+    // まとめ直すために早く返ったものは、見通しに数えない。
+    const early = answer.left.filter((job) => job.orbits.every((orbit) => orbit.early || orbit.state !== UNFINISHED)).length
+    if (batch.length > early) outlook.note(patience, batch.length - early, answer.left.length - early + answer.spent)
     for (const job of answer.left) (!job.orbits.some((orbit) => orbit.lone) ? slow : patience < TRIAL ? lone : endless).push(job)
     done += batch.length - answer.left.length
     review()
     onProgress?.(done)
   }
-  const ask = (worker, { batch, patience, orbits, jobToken: own = jobToken }) => new Promise((resolve, reject) => {
+  const ask = (worker, { batch, patience, orbits, probes, together = false, jobToken: own = jobToken }) => new Promise((resolve, reject) => {
     worker.onmessage = ({ data }) => {
       if (data.type !== 'pixels-answer') return
       if (data.error) reject(new Error(data.error))
@@ -151,7 +210,7 @@ export async function finishOnWorkers(task, pixels, target, stopped, borrowWorke
     }
     worker.onerror = (error) => reject(new Error(error.message))
     worker.onmessageerror = () => reject(new Error('Could not read Worker response'))
-    worker.postMessage({ type: 'pixels', task: { ...message, jobToken: own }, pixels: batch, patience: patience < ENDLESS / 2 ? patience : Infinity, orbits, few: pixels.length <= FEW_PIXELS })
+    worker.postMessage({ type: 'pixels', task: { ...message, jobToken: own }, pixels: batch, patience: patience < ENDLESS / 2 ? patience : Infinity, orbits, options: { few: pixels.length <= FEW_PIXELS, together, gather: !together && !probes && patience < TRIAL && (last - next > HOLD * count || slow.length >= LONG_BATCH) } })
   })
   async function run() {
     const lease = borrowWorker?.()
@@ -163,22 +222,24 @@ export async function finishOnWorkers(task, pixels, target, stopped, borrowWorke
     }
     try {
       while (!ended && done < pixels.length) {
-        if (next >= last && !slow.length && !lone.length && !endless.length && !returned.length) {
+        if (next >= last && !slow.length && !lone.length && !endless.length && !returned.length && !untested.length && !again.length) {
           // ほかの Worker が計算中の組から、長い画素が戻るかもしれない。
           await new Promise((resolve) => idle.add(resolve))
           continue
         }
         const job = take()
-        if (job.patience === ENDLESS) {
+        if (job.patience >= TRIAL) {
           job.jobToken = URL.createObjectURL(new Blob(['']))
-          endlessJobs.add(job)
+          longJobs.add(job)
         }
         const answer = await ask(worker, job)
-        if (endlessJobs.delete(job)) URL.revokeObjectURL(job.jobToken)
+        if (longJobs.delete(job)) URL.revokeObjectURL(job.jobToken)
+        // 中断した後に届いた結果は、進み具合にも反映しない。
+        if (ended) break
         if (job.dropped) {
           giveUp(job.batch)
           onProgress?.(done)
-        } else if (!ended) store(job, answer)
+        } else store(job, answer)
         notify()
       }
     } finally {
@@ -189,9 +250,12 @@ export async function finishOnWorkers(task, pixels, target, stopped, borrowWorke
   const queue = {
     remaining: () => last - next,
     take: (size) => pixels.slice(last -= size, last + size),
-    give(size, left) {
+    // 見込みがないと分かれば、引き受けた画素も試さずに返してよい。
+    unwanted: () => selective,
+    give(size, left, untried = false) {
       if (ended) return
-      for (const pixel of left) returned.push(pixel)
+      if (untried) select(left)
+      else for (const pixel of left) returned.push(pixel)
       done += size - left.length
       review()
       onProgress?.(done)
@@ -215,7 +279,7 @@ export async function finishOnWorkers(task, pixels, target, stopped, borrowWorke
   } finally {
     ended = true
     if (jobToken) URL.revokeObjectURL(jobToken)
-    for (const job of endlessJobs) drop(job)
+    for (const job of longJobs) drop(job)
     notify()
     clearInterval(watch)
     for (const worker of created) worker.terminate()

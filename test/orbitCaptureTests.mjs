@@ -8,6 +8,7 @@ import { makeAtlas, worthwhile } from '../orbitAtlas.mjs'
 import { compileLanes, LANES } from '../orbitLanes.mjs'
 import { compileOrbit, ESCAPED, ORBIT, RESTED } from '../orbitWasm.mjs'
 import { finishPixels, handoffSteps, longSampler } from '../rebasedCpu.mjs'
+import { finishOnWorkers } from '../longPixels.mjs'
 import { decodeCount } from '../rebasedPerturbationGpu.mjs'
 
 const program = (formula) => kernelProgram(deltaProgram(formula))
@@ -231,4 +232,62 @@ test('the hand-off does not depend on WebAssembly in the page', async () => {
   } finally {
     WebAssembly.Module = Module
   }
+})
+
+// 決まり方だけを真似た Worker。decided(x, y) は、その画素が決まる反復数を返す。決して決まらなければ Infinity。
+function pretend(decided, width, asked) {
+  const worker = {
+    postMessage({ pixels, patience }) {
+      const left = [], values = Int32Array.from(pixels, (pixel, i) => {
+        const steps = decided(pixel % width, Math.floor(pixel / width))
+        asked.count++
+        asked.steps += Math.min(steps, patience, 2 ** 30)
+        if (steps <= patience) return 7
+        if (patience < 2 ** 40) left.push({ pixel, orbits: [{ x: 0, y: 0, c: [0, 0], n: patience, state: UNFINISHED, lone: patience >= 2 ** 24, pixel: i }] })
+        return 2
+      })
+      const spent = patience < 2 ** 40 ? 0 : values.filter((v) => v === 2).length
+      const data = { type: 'pixels-answer', values, signs: new Int8Array(pixels.length), smooth: null, undecided: spent, spent, left }
+      setTimeout(() => worker.onmessage({ data }))
+    },
+  }
+  return { worker, release() {} }
+}
+
+async function spread(decided, width, height) {
+  const pixels = Uint32Array.from({ length: width * height }, (_, i) => i), asked = { count: 0, steps: 0 }
+  const corner = Array.from({ length: 2 }, () => ({ toJSON: () => null })), target = { values: new Int32Array(pixels.length), signs: new Int8Array(pixels.length) }
+  const before = globalThis.Worker
+  globalThis.Worker = class {}
+  try {
+    const task = { w: width, h: height, requiredPrecision: 30, frameTopLeft: corner, frameBottomRight: corner }
+    const { undecided } = await finishOnWorkers(task, pixels, target, never, () => pretend(decided, width, asked))
+    return { values: target.values, undecided, asked }
+  } finally {
+    globalThis.Worker = before
+  }
+}
+
+test('pixels that can be decided survive next to a region that never settles', async () => {
+  const width = 640, height = 256
+  // 右の四分の一だけが決まる。見込みのない割合は、画面全体を打ち切る基準に達する。
+  const mixed = await spread((x) => (x < 0.8 * width ? Infinity : 2 ** 18), width, height)
+  let lost = 0
+  for (let y = 0; y < height; y++) for (let x = 0.8 * width; x < width; x++) if (mixed.values[y * width + x] !== 7) lost++
+  assert.equal(lost, 0)
+  assert.equal(mixed.undecided, 0.8 * width * height)
+  // 決まらない領域は、区画ごとの少数を試すだけで終える。
+  assert.ok(mixed.asked.count < 0.5 * width * height, `${mixed.asked.count} pixels were tried`)
+
+  const chaotic = await spread(() => Infinity, width, height)
+  assert.equal(chaotic.undecided, width * height)
+  assert.ok(chaotic.asked.count < 0.2 * width * height)
+
+  // 始めの段で決まらなくても、もう少し進めれば決まる画面は打ち切らない。
+  const slow = await spread(() => 2 ** 21, width, height)
+  assert.equal(slow.undecided, 0)
+  assert.ok(slow.values.every((v) => v === 7))
+  // 通常の境界のように、反復を倍にするたびに残りの半分が決まる画面も、すべてが決まる。
+  const tail = await spread((x, y) => 2 ** (16 + Math.min(20, Math.clz32(Math.imul(y * width + x + 1, 0x9e3779b1)))), width, height)
+  assert.equal(tail.undecided, 0)
 })

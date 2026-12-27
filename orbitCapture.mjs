@@ -68,6 +68,8 @@ const FIRST_CHECK = 2 ** 16, SPAN = 2 ** 20
 const BLOCK = 2 ** 10, LONG_BLOCK = 2 ** 16
 // これより長い軌道は、並べずに一本ずつ進める。全体の時間を決めるので、一本の待ち時間の短い方がよい。
 const LONE = 2 ** 24
+// 途中で返してまとめ直す価値のある反復数。
+const WORTH_RETURN = 2 ** 17
 // 通った場所の写像を覚えながら進めるときの、一度に進める手間。停止への応答を保てる長さにする。
 const ATLAS_EFFORT = 2 ** 26
 // 停止への応答を保つために、一度の確認に使う反復数と、確かめる周期の長さを抑える。
@@ -118,41 +120,133 @@ export function isTrapped(kernel, [x, y], c, bailout, n, analytic, reject) {
   return false
 }
 
+// 確認のたびに作業用の配列を作ると、回収されるまでの分が Worker ごとに数十 MB たまる。大きさごとに一組を使い回す。
+const spaces = new Map()
+function workspace(n) {
+  if (!spaces.has(n)) spaces.set(n, Array.from({ length: 10 }, () => new Float64Array(n)))
+  const space = spaces.get(n)
+  for (const list of space) list.fill(0)
+  return space
+}
+
 // 直前に確かめた領域の座標。隣の画素の領域はほとんど同じ形なので、そこから始めれば円を広げる手順が要らない。
 let previous = null
+// 一周期ごとの位置を xs・ys に残しながら進める。範囲を出れば false を返す。
+function record({ words, run }, period, xs, ys, from, to) {
+  for (let k = from; k < to; k++) {
+    xs[k] = words[ORBIT.X]
+    ys[k] = words[ORBIT.Y]
+    words[ORBIT.CLOSEST] = 0
+    run(period)
+    if (words[ORBIT.STATE] === ESCAPED) return false
+  }
+  return true
+}
+
+// 周期点 (a, b) のまわりの位置から、回転の一周ごとに繰り返す成分を取り出す。
+function leading(xs, ys, a, b, pull, angle) {
+  let x = 0, y = 0
+  for (let k = 0; k < AVERAGE; k++) {
+    const w = weights[k] * Math.exp(Math.min(pull * k, 700)), c = w * Math.cos(angle * k), d = -w * Math.sin(angle * k), u = xs[k] - a, v = ys[k] - b
+    x += u * c - v * d
+    y += u * d + v * c
+  }
+  return [x, y]
+}
+
+// ζ を u+iv 倍した点での h になるように、係数を直す。
+function turned(hx, hy, [u, v]) {
+  for (let j = 1, c = u, d = v; j < hx.length / 2; j++) {
+    const t = hx[j] * c - hy[j] * d
+    hy[j] = hx[j] * d + hy[j] * c
+    hx[j] = t
+    const e = c * u - d * v
+    d = c * v + d * u
+    c = e
+  }
+}
+
+// h(λζ) の係数 q と、像の円周に沿った微分の係数 d を求める。戻り値は、高い次数の係数の大きさ。
+function image(hx, hy, size, angle, qx, qy, dx, dy) {
+  const n = hx.length
+  let tail = 0
+  for (let j = 1; j < n / 2; j++) {
+    const g = size ** j, c = g * Math.cos(angle * j), d = g * Math.sin(angle * j)
+    qx[j] = hx[j] * c - hy[j] * d
+    qy[j] = hx[j] * d + hy[j] * c
+    dx[j] = j * qx[j]
+    dy[j] = j * qy[j]
+    if (j > 0.45 * n) tail = Math.max(tail, Math.abs(hx[j]), Math.abs(hy[j]))
+  }
+  return tail
+}
+
+// 円周の点を一周期進め、像 q とのずれを微分 d で割った値を p に残す。ずれの最大値と、微分の二乗の最小値は outcome に書く。
+const outcome = new Float64Array(2)
+function compare({ words, run }, period, px, py, qx, qy, dx, dy) {
+  let miss = 0, slowest = Infinity
+  for (let i = 0; i < px.length; i++) {
+    words[ORBIT.X] = px[i]
+    words[ORBIT.Y] = py[i]
+    words[ORBIT.CLOSEST] = 0
+    run(period)
+    if (words[ORBIT.STATE] === ESCAPED) {
+      miss = Infinity
+      break
+    }
+    const ex = words[ORBIT.X] - qx[i], ey = words[ORBIT.Y] - qy[i], d = dx[i] ** 2 + dy[i] ** 2
+    miss = Math.max(miss, Math.hypot(ex, ey))
+    slowest = Math.min(slowest, d)
+    px[i] = (ex * dx[i] + ey * dy[i]) / d
+    py[i] = (ey * dx[i] - ex * dy[i]) / d
+  }
+  outcome[0] = miss
+  outcome[1] = slowest
+}
+
+// h を ζh'(ζ)w だけ動かす。w は w(λζ)-w(ζ) がずれ p に等しくなるように、係数ごとに求まる。
+function correct(hx, hy, size, angle, px, py, wx, wy, tx, ty) {
+  const n = hx.length
+  for (let j = 1; j < n / 2; j++) {
+    const g = size ** j, c = g * Math.cos(angle * j) - 1, d = g * Math.sin(angle * j), m = n * (c * c + d * d)
+    wx[j] = -(px[j] * c + py[j] * d) / m
+    wy[j] = -(py[j] * c - px[j] * d) / m
+    tx[j] = j * hx[j]
+    ty[j] = j * hy[j]
+  }
+  transform(wx, wy, 1)
+  transform(tx, ty, 1)
+  for (let i = 0; i < n; i++) {
+    const u = wx[i] * tx[i] - wy[i] * ty[i]
+    wy[i] = wx[i] * ty[i] + wy[i] * tx[i]
+    wx[i] = u
+  }
+  transform(wx, wy, -1)
+  for (let j = 1; j < n / 2; j++) {
+    hx[j] -= wx[j] / n
+    hy[j] -= wy[j] / n
+  }
+}
+
 // 点 z がこの周期の吸引域の中にあれば true。周期点が反発的なら false、決められなければ null を返す。
 export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort = Infinity, largest = 1024) {
   const { words, run, turn } = kernel
-  let x = 0, y = 0, spent = 0
-  const advance = (px, py) => {
-    spent += period
-    words[ORBIT.X] = px
-    words[ORBIT.Y] = py
-    words[ORBIT.CLOSEST] = 0
-    run(period)
-    x = words[ORBIT.X]
-    y = words[ORBIT.Y]
-    return words[ORBIT.STATE] !== ESCAPED
-  }
+  let spent = 0
   words.fill(0)
   words[ORBIT.RE] = re
   words[ORBIT.IM] = im
   words[ORBIT.BAILOUT] = bailout
 
   // 時間平均から始めて、軌道が囲む周期点をニュートン法で求める。
-  const xs = new Float64Array(AVERAGE), ys = new Float64Array(AVERAGE)
+  const [xs, ys] = workspace(AVERAGE)
   const follow = (from, to) => {
-    for (let k = from; k < to; k++) {
-      xs[k] = x
-      ys[k] = y
-      if (!advance(x, y)) return false
-    }
-    return true
+    spent += (to - from) * period
+    return record(kernel, period, xs, ys, from, to)
   }
-  x = zx
-  y = zy
+  words[ORBIT.X] = zx
+  words[ORBIT.Y] = zy
   if (!follow(0, GLANCE)) return null
-  const nextX = x, nextY = y
+  const nextX = words[ORBIT.X], nextY = words[ORBIT.Y]
   let a = 0, b = 0
   for (let k = 0; k < GLANCE; k++) {
     a += glance[k] * xs[k]
@@ -178,17 +272,12 @@ export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort =
   // 微分を合成する間に積もる丸めより、はっきり小さいか。
   if (!(Math.abs(pull) > 1e-14 * period)) return null
   if (pull < 0) return false
-  x = nextX
-  y = nextY
+  words[ORBIT.X] = nextX
+  words[ORBIT.Y] = nextY
   if (!follow(GLANCE, AVERAGE)) return null
 
   // 軌道の回転の一周ごとの成分から、いまの点を ζ=1 とする座標の一次の係数を求める。
-  let firstX = 0, firstY = 0
-  for (let k = 0; k < AVERAGE; k++) {
-    const w = weights[k] * Math.exp(Math.min(pull * k, 700)), c = w * Math.cos(angle * k), d = -w * Math.sin(angle * k), u = xs[k] - a, v = ys[k] - b
-    firstX += u * c - v * d
-    firstY += u * d + v * c
-  }
+  const first = leading(xs, ys, a, b, pull, angle)
   // 小さな円から始め、h(λζ)=f(h(ζ)) をニュートン法で満たしながら、いまの点を含む大きさまで広げる。
   let n, hx, hy, radius, growth = 1.5, kept = null, retries = 0, reused = previous?.kernel === kernel && previous.period === period
   const start = () => {
@@ -196,23 +285,15 @@ export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort =
     hx = new Float64Array(n)
     hy = new Float64Array(n)
     radius = 0.3
-    hx[1] = firstX * radius
-    hy[1] = firstY * radius
+    hx[1] = first[0] * radius
+    hy[1] = first[1] * radius
   }
   if (reused) {
     // 一次の係数の比だけ ζ を回して、いまの点を ζ=1 にそろえる。
     ;({ n, radius } = previous)
     hx = previous.hx.slice()
     hy = previous.hy.slice()
-    const [u, v] = over([firstX, firstY], previous.first)
-    for (let j = 1, c = u, d = v; j < n / 2; j++) {
-      const t = hx[j] * c - hy[j] * d
-      hy[j] = hx[j] * d + hy[j] * c
-      hx[j] = t
-      const e = c * u - d * v
-      d = c * v + d * u
-      c = e
-    }
+    turned(hx, hy, over(first, previous.first))
     // 丸めだけになった高い次数を落とす。円を広げる向きの比では、丸めも大きくなる。
     while (n > FIRST_SIZE && hx.subarray(n / 4, n / 2).every((v, j) => Math.abs(v) < 1e-13 && Math.abs(hy[n / 4 + j]) < 1e-13)) n /= 2
     hx = hx.slice(0, n)
@@ -224,38 +305,23 @@ export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort =
     let state = '', before = Infinity
     for (let round = 0; round < 12 && !state; round++) {
       if (spent > effort) return null
-      const px = hx.slice(), py = hy.slice(), qx = new Float64Array(n), qy = new Float64Array(n), dx = new Float64Array(n), dy = new Float64Array(n)
+      const [px, py, qx, qy, dx, dy, wx, wy, tx, ty] = workspace(n)
+      px.set(hx)
+      py.set(hy)
       px[0] = qx[0] = a
       py[0] = qy[0] = b
-      let tail = 0
-      for (let j = 1; j < n / 2; j++) {
-        const g = size ** j, c = g * Math.cos(angle * j), d = g * Math.sin(angle * j)
-        qx[j] = hx[j] * c - hy[j] * d
-        qy[j] = hx[j] * d + hy[j] * c
-        dx[j] = j * qx[j]
-        dy[j] = j * qy[j]
-        if (j > 0.45 * n) tail = Math.max(tail, Math.abs(hx[j]), Math.abs(hy[j]))
-      }
+      const tail = image(hx, hy, size, angle, qx, qy, dx, dy)
       transform(px, py, 1)
       transform(qx, qy, 1)
       transform(dx, dy, 1)
       // 円周上のずれを、像の円周に沿った微分で割る。
-      let miss = 0, slowest = Infinity
-      for (let i = 0; i < n; i++) {
-        if (!advance(px[i], py[i])) {
-          miss = Infinity
-          break
-        }
-        const ex = x - qx[i], ey = y - qy[i], d = dx[i] ** 2 + dy[i] ** 2
-        miss = Math.max(miss, Math.hypot(ex, ey))
-        slowest = Math.min(slowest, d)
-        px[i] = (ex * dx[i] + ey * dy[i]) / d
-        py[i] = (ey * dx[i] - ex * dy[i]) / d
-      }
+      spent += n * period
+      compare(kernel, period, px, py, qx, qy, dx, dy)
+      const [miss, slowest] = outcome
       if (!(miss < 1)) state = 'lost'
       else if (radius >= MARGIN && miss < TIGHT * pull * Math.sqrt(slowest)) {
         if (!holds(hx, hy, zx - a, zy - b)) return null
-        previous = { kernel, period, n, radius, hx, hy, first: [firstX, firstY] }
+        previous = { kernel, period, n, radius, hx, hy, first }
         return true
       }
       else if (radius < MARGIN && miss < 1e-6 && tail < 1e-7) state = 'ready'
@@ -263,28 +329,8 @@ export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort =
       else if (round > 2 && miss > before / 2) state = 'lost'
       if (state) break
       before = miss
-      // h を ζh'(ζ)w だけ動かす。w は w(λζ)-w(ζ) がずれに等しくなるように、係数ごとに求まる。
       transform(px, py, -1)
-      const wx = new Float64Array(n), wy = new Float64Array(n), tx = new Float64Array(n), ty = new Float64Array(n)
-      for (let j = 1; j < n / 2; j++) {
-        const g = size ** j, c = g * Math.cos(angle * j) - 1, d = g * Math.sin(angle * j), m = n * (c * c + d * d)
-        wx[j] = -(px[j] * c + py[j] * d) / m
-        wy[j] = -(py[j] * c - px[j] * d) / m
-        tx[j] = j * hx[j]
-        ty[j] = j * hy[j]
-      }
-      transform(wx, wy, 1)
-      transform(tx, ty, 1)
-      for (let i = 0; i < n; i++) {
-        const u = wx[i] * tx[i] - wy[i] * ty[i]
-        wy[i] = wx[i] * ty[i] + wy[i] * tx[i]
-        wx[i] = u
-      }
-      transform(wx, wy, -1)
-      for (let j = 1; j < n / 2; j++) {
-        hx[j] -= wx[j] / n
-        hy[j] -= wy[j] / n
-      }
+      correct(hx, hy, size, angle, px, py, wx, wy, tx, ty)
     }
     if (state === 'short') {
       if (2 * n > largest) return null
@@ -312,10 +358,7 @@ export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort =
       growth = 1 + (growth - 1) / 3
     }
     const factor = Math.min(growth, MARGIN * (1 + 1e-9) / radius)
-    for (let j = 1, power = factor; j < n / 2; j++, power *= factor) {
-      hx[j] *= power
-      hy[j] *= power
-    }
+    turned(hx, hy, [factor, 0])
     radius *= factor
   }
 }
@@ -339,6 +382,8 @@ function holds(hx, hy, x, y) {
 // patience 反復より長い軌道は、ほかの軌道がすべて終われば後回しにして返す。そのうち、一本ずつ進める長さのものには lone の印を付ける。
 // analytic でない式では、円板が縮むことだけで確かめる。
 export const UNFINISHED = 4
+// 写像の表は大きいので、式ごとに一つを使い回す。別の軌道に移ると、表は中身だけを忘れる。
+const atlases = new WeakMap()
 // 折り目を持つ式などには、脱出せず、周期にも近づかない軌道が画面の広い範囲を占める画角がある。いくら進めても決まらない。
 // 通常の境界では、反復を数倍に延ばすたびに残りの半分以上が決まる。そこで段ごとに実際に決まった割合を数え、
 // ほとんど決まらない段が見つかれば、その先へは進めずに未確定とする。式の種類は判定に使わない。
@@ -346,20 +391,26 @@ export const UNFINISHED = 4
 const HOPELESS = 0.75
 export function makeOutlook(enough, window = Infinity) {
   const stages = new Map()
+  const known = (stage) => (stages.get(stage)?.tried ?? 0) >= enough(stage)
+  const hopeless = (stage) => known(stage) && stages.get(stage).kept > HOPELESS * stages.get(stage).tried
   return {
     note(stage, tried, kept) {
       const seen = stages.get(stage) ?? { tried: 0, kept: 0 }, scale = seen.tried + tried > window ? 0.5 : 1
       stages.set(stage, { tried: scale * (seen.tried + tried), kept: scale * (seen.kept + kept) })
     },
-    // その段まで進める価値があるか。
-    worth: (stage) => ![...stages].some(([at, seen]) => at <= stage && seen.tried >= enough(at) && seen.kept > HOPELESS * seen.tried),
+    // その段の見通しを立てられるだけの結果が揃ったか。
+    known,
+    // その段を始めた軌道が、ほとんど決まらなかったか。
+    hopeless,
+    // その段まで進める価値があるか。from より早い段の結果は数えない。
+    worth: (stage, from = 0) => ![...stages.keys()].some((at) => at >= from && at <= stage && hopeless(at)),
   }
 }
-export function followOrbits(program, orbits, { bailout, max, limit, analytic, patience = Infinity }, stopped) {
+export function followOrbits(program, orbits, { bailout, max, limit, analytic, patience = Infinity, together = false, gather = false }, stopped) {
   const kernel = compileOrbit(program), last = Math.min(max, limit), lanes = compileLanes(program), active = new Array(LANES).fill(null)
   const late = [], far = worthwhile(kernel)
-  // すでに一本ずつ進めている軌道は、そのまま続ける。
-  if (patience < Infinity && !orbits.every((orbit) => orbit.lone)) patience = Math.min(patience, LONE)
+  // すでに一本ずつ進めている軌道は、そのまま続ける。together では、長い軌道も並べて進める。
+  if (patience < Infinity && !together && !orbits.every((orbit) => orbit.lone)) patience = Math.min(patience, LONE)
   let waiting = 0, running = 0
   // 一本だけを正確な反復数とともに進め、終われば true を返す。
   const exactly = (orbit, steps) => {
@@ -391,9 +442,9 @@ export function followOrbits(program, orbits, { bailout, max, limit, analytic, p
     }
     return steps > 0 && exactly(orbit, steps)
   }
-  let travel = null
   const jump = (orbit) => {
-    travel ??= makeAtlas(kernel)
+    if (!atlases.has(kernel)) atlases.set(kernel, makeAtlas(kernel))
+    const travel = atlases.get(kernel)
     const { escaped, steps, x, y, stuck } = travel(orbit.x, orbit.y, orbit.c, bailout, Math.min(last, orbit.check) - orbit.n, ATLAS_EFFORT)
     Object.assign(orbit, { x, y, n: orbit.n + steps, stuck })
     if (escaped) orbit.state = ESCAPED
@@ -411,7 +462,9 @@ export function followOrbits(program, orbits, { bailout, max, limit, analytic, p
     orbit.state = RESTED
     return true
   }
-  const begin = (orbit) => Object.assign(orbit, { check: orbit.check ?? Math.max(2 * orbit.n, FIRST_CHECK), reject: orbit.reject ?? new Set(), state: 0 })
+  // 一反復が重い式ほど、早く確かめて反復を減らす方が得になる。
+  const first = 2 ** Math.round(Math.log2(FIRST_CHECK / kernel.weight))
+  const begin = (orbit) => Object.assign(orbit, { check: orbit.check ?? Math.max(2 * orbit.n, first), reject: orbit.reject ?? new Set(), state: 0 })
   const put = (i, orbit) => {
     lanes.x[i] = orbit?.x ?? 0
     lanes.y[i] = orbit?.y ?? 0
@@ -427,6 +480,8 @@ export function followOrbits(program, orbits, { bailout, max, limit, analytic, p
     // 残りが一本なら、並べて進める意味はない。
     if (running < 2 || ((round & 63) === 0 && stopped())) break
     if (waiting === orbits.length && active.every((orbit) => !orbit || orbit.n >= patience)) break
+    // gather では、並べる幅を半分も満たせなくなれば、残りを返してほかの束の残りとまとめ直してもらう。
+    if (gather && waiting === orbits.length && running <= LANES / 2 && active.every((orbit) => !orbit || orbit.n >= WORTH_RETURN)) break
     lanes.doubt.fill(0)
     lanes.bailout[0] = bailout
     lanes.run(BLOCK)
@@ -444,7 +499,8 @@ export function followOrbits(program, orbits, { bailout, max, limit, analytic, p
         orbit.n += BLOCK
       }
       if (!over && !ended(orbit)) {
-        if (orbit.n < LONE) continue
+        // patience に達した軌道は、待っている軌道があれば席を譲る。
+        if (orbit.n < patience ? orbit.n < LONE || together : waiting === orbits.length && (orbit.n < LONE || together)) continue
         late.push(orbit)
       }
       active[i] = null
@@ -456,8 +512,9 @@ export function followOrbits(program, orbits, { bailout, max, limit, analytic, p
   for (const orbit of rest) {
     for (;;) {
       if (stopped()) return
-      if (orbit.n >= patience) {
+      if (orbit.n >= patience || (gather && orbit.n >= WORTH_RETURN)) {
         orbit.state = UNFINISHED
+        orbit.early = orbit.n < patience
         orbit.lone = orbit.n >= LONE
         break
       }

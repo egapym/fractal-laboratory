@@ -4,7 +4,7 @@ import { compileIterationFunction } from './customFunctionParser.mjs'
 import { CustomDeepZoom, isLight, iterationLimit, MAX_ITERATIONS } from './customDeepZoom.mjs'
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
 import { followOrbits, growth, isTrapped, makeOutlook, over, settles, times, UNFINISHED } from './orbitCapture.mjs'
-import { canCompileOrbit, compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from './orbitWasm.mjs'
+import { canCompileOrbit, compileOrbit, ESCAPED, ORBIT, orbitWeight, RESTED, RETURNED } from './orbitWasm.mjs'
 import { FIRST_LEVEL, isAnalytic, makeLinearizer, NEVER, prepareRebase } from './rebasedPerturbation.mjs'
 import { CAPTURED, encodeCount, GAP_REACH, isVast } from './rebasedPerturbationGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
@@ -91,13 +91,16 @@ const escaped = (code, { n, x, y }) => (Math.abs(x) < LARGE && Math.abs(y) < LAR
 export const isShallow = (task) => task.requiredPrecision <= SHALLOW_PRECISION
 export function handoffSteps(task) {
   // 判断するのはページ本体、進めるのは Worker なので、ここでは作れるかどうかを試さない。
-  if (!canRenderLong(task) || !canCompileOrbit(kernelProgram(deltaProgram(formulaOf(task))))) return null
-  return isShallow(task) ? { least: 2 ** 16, most: 2 ** 20 } : { least: Infinity, most: Infinity }
+  if (!canRenderLong(task)) return null
+  const program = kernelProgram(deltaProgram(formulaOf(task)))
+  if (!canCompileOrbit(program)) return null
+  // 長く残る画素は、CPU の倍精度の計算の方が少ない反復で決まる。一反復が重い式ほど CPU は遅いので、GPU に長く任せる。
+  return isShallow(task) ? { least: 2 ** 14, most: 2 ** Math.min(20, Math.round(18 + Math.log2(orbitWeight(program)))) } : { least: Infinity, most: Infinity }
 }
 
 // 画素の番号の並びを受け取り、同じ順に結果を返す。patience 反復より長い軌道が残る画素は、
 // その画素の軌道の状態とともに left に入れて返す。saved にその状態を渡すと、続きから進める。
-export function finishPixels(task, pixels, asked, ctx, patience, saved, few = true) {
+export function finishPixels(task, pixels, asked, ctx, patience, saved, { few = true, together = false, gather = false } = {}) {
   let halted = false
   const stopped = () => (halted ||= asked())
   const count = pixels.length, scratch = new Float32Array(1), renderer = new MandelbrotCustom(ctx), left = []
@@ -133,7 +136,7 @@ export function finishPixels(task, pixels, asked, ctx, patience, saved, few = tr
     }, (i) => {
       pixel = i
     })
-    followOrbits(program, orbits.filter((orbit) => !orbit.state || orbit.state === UNFINISHED), { bailout: deep.bailout, max: task.maxIter, limit: FOLLOW_LIMIT, analytic: isAnalytic(program), patience }, stopped)
+    followOrbits(program, orbits.filter((orbit) => !orbit.state || orbit.state === UNFINISHED), { bailout: deep.bailout, max: task.maxIter, limit: FOLLOW_LIMIT, analytic: isAnalytic(program), patience, together, gather }, stopped)
     each(() => {
       const orbit = orbits[next++]
       if (orbit.state === ESCAPED) return escaped(code, orbit)

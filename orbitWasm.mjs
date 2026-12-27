@@ -268,14 +268,15 @@ export function canCompileOrbit(program) {
   }
 }
 
+// 一反復の重さの目安。z²+c を 1 とする。
+export const orbitWeight = ({ ops }) => Math.max(1, ops.length / 10) + 2 * ops.filter(({ kind }) => imports.includes(kind)).length
+
 function compile(program) {
   try {
     const code = codeOf(program)
     if (!code) return null
     const { m, p, t, ...functions } = new WebAssembly.Instance(new WebAssembly.Module(code), { f: outside }).exports
-    // 一反復の重さの目安。z²+c を 1 とする。
-    const weight = Math.max(1, program.ops.length / 10) + 2 * program.ops.filter(({ kind }) => imports.includes(kind)).length
-    return { words: new Float64Array(m.buffer, 0, WORDS), run: p, turn: t, functions, weight }
+    return { words: new Float64Array(m.buffer, 0, WORDS), run: p, turn: t, functions, weight: orbitWeight(program) }
   } catch {
     return null
   }

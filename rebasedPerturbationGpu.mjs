@@ -425,7 +425,7 @@ export const TURN_BUDGET = COLOR_PARAMETERS - 1, TURN_LIMIT = COLOR_PARAMETERS -
 // 脱出せずに反復を終えたことを表す値。負の値のうち -1 は、確定できなかった標本を表す。
 const ENDED = -4
 // 同時に動かすレーンの数。残りの画素は、先に終わったレーンが順に引き受ける。
-const POOL_LANES = 16384
+export const POOL_LANES = 16384
 // 途中の画素の状態に使う行数。
 const PARKED_ROWS = 20
 export const PARKED_BYTES = 2 * POOL_LANES * PARKED_ROWS * 16
@@ -1206,6 +1206,7 @@ ${prefix ? 'var place:vec2f;\n  var known:u32;' : ''}
         }` : ''}
         ${pooled ? 'let next=atomicAdd(&pool[0],1u);' : ''}
         if(next>=total){
+          ${resumes ? '// 後から画素を継ぎ足せるように、始められなかった分の番号を戻す。\n          atomicSub(&pool[0],1u);' : ''}
           ${pooled ? 'atomicSub(&crowd[0],1u);' : ''}
           break;
         }
