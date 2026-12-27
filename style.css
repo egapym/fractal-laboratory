@@ -1128,6 +1128,10 @@ kbd {
   background: var(--accent);
 }
 
+#anim-progress {
+  accent-color: var(--accent);
+}
+
 #settings #quick-formula > button {
   background: none;
   border: 0;

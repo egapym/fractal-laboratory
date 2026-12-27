@@ -39,7 +39,8 @@ export function analyzeAnimationIterations(values) {
     const lower = Math.floor(position)
     return escaped[lower] + (escaped[Math.ceil(position)] - escaped[lower]) * (position - lower)
   }
-  return { count: escaped.length, high: quantile(0.999), spread: quantile(0.95) - quantile(0.05) }
+  // 境界のごく近くに残る 1% は、反復数が何桁も大きくなり得るので、必要な反復数の見積もりから外す。
+  return { count: escaped.length, inside: 1 - escaped.length / values.length, high: quantile(0.99), spread: quantile(0.95) - quantile(0.05) }
 }
 
 // 等重みの単調回帰。順序に反する隣接区間をまとめて候補範囲を保ち、上下限に達した端点は固定する。
@@ -94,33 +95,33 @@ export function createAnimationAdjustmentProfile({
   if (!samples || samples.length < 2) throw new Error('Animation requires analysis samples')
   const targetSpread = samples[samples.length - 1]?.spread
   const direction = targetDensity < 0 ? -1 : 1
-  const iterations = []
+  // 必要な反復数は、小さい相似形のそばを通るたびに階段状に変わる。隣の試し描きと平均したり補間したりすると足りなくなり、
+  // 脱出する画素まで黒くなるので、区間の両端で測った値の大きい方を区間全体で使う。測れない深度では、手前の値を使う。
+  // 全画素が脱出する深度では、上限を上げても計算はほとんど増えない。間の深度に映る相似形の縁まで描けるよう、余裕を 10% から 50% に増やす。
+  let need = minIter
+  const needs = samples.map((sample) => {
+    if (sample) need = clamp(Math.ceil(sample.high + sample.high / (sample.inside < 0.001 ? 2 : 10)), minIter, targetMaxIter)
+    return need
+  })
+  const iterations = needs.map((value, i) => Math.max(value, needs[i - 1] ?? 0))
   const densities = []
   samples.forEach((sample, i) => {
     const fraction = smoothstep(i / (samples.length - 1))
-    iterations.push(
-      sample && sample.spread > 0
-        ? clamp(Math.ceil(sample.high + sample.high / 10), minIter, targetMaxIter)
-        : minIter + (targetMaxIter - minIter) * fraction,
-    )
     const density =
       sample?.spread > 0 && targetSpread > 0
         ? targetDensity + 10 * Math.log2(targetSpread / sample.spread)
         : targetDensity * fraction
     densities.push(clamp(density * direction, 0, Math.abs(targetDensity)))
   })
-  iterations[0] = minIter
-  iterations[iterations.length - 1] = targetMaxIter
   // パン中は開始時に測った密度を保つ。ここでゼロにすると最初の深度での見え方の推定が失われる。
   densities[densities.length - 1] = Math.abs(targetDensity)
-  const iterationAt = monotoneCurve(iterations)
   const densityAt = monotoneCurve(densities)
   return {
     atZoom(zoom) {
       const progress = clamp((Math.log(zoom.toNumber()) - startLog) / delta, 0, 1)
       if (progress >= 1) return { ...targetSettings }
       const density = densityAt(progress)
-      return { maxIter: Math.ceil(iterationAt(progress)), paletteDensity: density === 0 ? 0 : direction * density }
+      return { maxIter: iterations[Math.ceil(progress * (samples.length - 1))], paletteDensity: density === 0 ? 0 : direction * density }
     },
   }
 }

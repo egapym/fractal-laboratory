@@ -169,7 +169,7 @@ async function adjustmentChecks(device) {
       assert(probes === 17, `${name}: incorrect analysis count`)
       assert(view.smooth && view.supersampling === 2, `${name}: probes changed final quality`)
       const first = adjusted.at(0)
-      assert(first.maxIter === 16 && first.paletteDensity >= 0 && first.paletteDensity <= 20,
+      assert(first.maxIter >= 16 && first.maxIter < targetMaxIter && first.paletteDensity >= 0 && first.paletteDensity <= 20,
         `${name}: incorrect start settings`)
       if (name !== 'deep') assert(first.paletteDensity > 0, `${name}: measured start density was forced to zero`)
       const lastPanIndex = Math.floor(adjusted.panMs * adjusted.fps / 1000)
@@ -195,6 +195,7 @@ async function adjustmentChecks(device) {
       }
       const referenceStats = reference.values && analyzeAnimationIterations(reference.values)
       const currentStats = result.values && analyzeAnimationIterations(result.values)
+      assert(!escaped || lost / escaped < 0.02, `${name}: ${lost} of ${escaped} escaping pixels were cut off`)
       metrics.push({ name, startDensity: first.paletteDensity, iterations: middle.maxIter, density: middle.paletteDensity,
         escaped, lost, lossFraction: escaped ? lost / escaped : null,
         bandWidth: currentStats ? 2 ** (middle.paletteDensity / 10) * currentStats.spread : null,

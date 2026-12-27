@@ -373,7 +373,8 @@ test('analysis ignores markers and measures escaped iteration count and robust s
   const values = [0, 1, 2, 3, NaN, Infinity, ...Array.from({ length: 100 }, (_, i) => i + 4)]
   const stats = analyzeAnimationIterations(values)
   assert.equal(stats.count, 100)
-  assert.ok(Math.abs(stats.high - 99.901) < 1e-9)
+  assert.ok(Math.abs(stats.inside - 6 / 106) < 1e-9)
+  assert.ok(Math.abs(stats.high - 99.01) < 1e-9)
   assert.ok(Math.abs(stats.spread - 89.1) < 1e-9)
   assert.equal(analyzeAnimationIterations(new Int32Array(32).fill(20)).spread, 0)
 })
@@ -386,7 +387,8 @@ const profileOptions = {
 
 test('measured iteration quantiles and exponential palette coefficients set nonlinear anchor values', () => {
   const profile = createAnimationAdjustmentProfile(profileOptions)
-  assert.deepEqual(profile.atZoom(fxp.fromNumber(1)), { maxIter: 100, paletteDensity: 0 })
+  // 開始時も、測った反復数が最小値より多ければそれに合わせる。
+  assert.deepEqual(profile.atZoom(fxp.fromNumber(1)), { maxIter: 110, paletteDensity: 0 })
   const middle = profile.atZoom(fxp.fromNumber(100))
   assert.equal(middle.maxIter, 440)
   assert.equal(middle.paletteDensity, 10)
@@ -415,10 +417,31 @@ test('fixed-endpoint regression pools reversals and the cubic interpolation neve
   }
 })
 
-test('missing or zero-spread samples use depth smoothstep; equal/higher minima stay fixed', () => {
-  for (const samples of [[null, null, null], Array(3).fill({ high: 100, spread: 0 })]) {
+test('iterations stay above the staircase of escape counts between samples', () => {
+  // 利用者の経路で測った、深度（10 の指数）ごとの必要な反復数。小さい相似形のそばを通るたびに段になる。
+  const steps = [[0, 45], [20, 55], [45, 153], [58, 481], [100, 1029], [111, 1520], [120, 2157], [131, 4952], [167, 5528], [185, 6000], [202, 9921], [222, 10700], [233, 11541], [240, 15100], [257, 19938], [262, 25000], [271, 35000]]
+  const needed = (exponent) => steps.findLast(([from]) => exponent >= from)[1]
+  const samples = Array.from({ length: ANALYSIS_SAMPLES }, (_, i) => ({ high: needed(275 * i / (ANALYSIS_SAMPLES - 1)), spread: 40 }))
+  const profile = createAnimationAdjustmentProfile({ ...profileOptions, minimum: '1', targetMaxIter: 100_000, targetZoom: fxp.fromNumber(1e275, 936), samples })
+  for (let exponent = 0; exponent < 275; exponent++) {
+    const { maxIter } = profile.atZoom(fxp.fromNumber(10 ** exponent, 936))
+    assert.ok(maxIter > needed(exponent), `1e${exponent}: ${maxIter}`)
+    assert.ok(maxIter < 40_000, 'The target limit is not used where fewer iterations are enough')
+  }
+  assert.equal(profile.atZoom(fxp.fromNumber(1e275, 936)).maxIter, 100_000)
+})
+
+test('iterations follow the measured need down again and get spare room only where every pixel escapes', () => {
+  const samples = [[200, 0.1], [600, 0], [100, 0], [100, 0.2], [100, 0.2]].map(([high, inside]) => ({ high, inside, spread: 40 }))
+  const profile = createAnimationAdjustmentProfile({ ...profileOptions, minimum: '1', targetMaxIter: 5000, samples })
+  assert.deepEqual([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].map((exponent) => profile.atZoom(fxp.fromNumber(10 ** exponent)).maxIter),
+    [220, 900, 900, 900, 900, 150, 150, 110, 5000])
+})
+
+test('missing samples keep the known iterations and use depth smoothstep for density; equal/higher minima stay fixed', () => {
+  for (const [samples, maxIter] of [[[null, null, null], 100], [Array(3).fill({ high: 200, spread: 0 }), 220], [[{ high: 300, spread: 40 }, null, null], 330]]) {
     const profile = createAnimationAdjustmentProfile({ ...profileOptions, samples })
-    assert.deepEqual(profile.atZoom(fxp.fromNumber(100)), { maxIter: 550, paletteDensity: 10 })
+    assert.deepEqual(profile.atZoom(fxp.fromNumber(100)), { maxIter, paletteDensity: 10 })
   }
   for (const [minimum, targetMaxIter] of [['1000', 1000], ['2000', 1000], ['', 64]]) {
     const profile = createAnimationAdjustmentProfile({ ...profileOptions, minimum, targetMaxIter })
@@ -432,12 +455,12 @@ test('adjusted paths retain geometry and pan settings, handle zoom out and equal
   for (let i = 0; i < path.count; i++) {
     const { maxIter, paletteDensity, ...geometry } = path.at(i)
     assert.deepEqual(geometry, original.at(i))
-    if (i * 1000 / path.fps <= path.panMs) assert.deepEqual({ maxIter, paletteDensity }, { maxIter: 100, paletteDensity: 0 })
+    if (i * 1000 / path.fps <= path.panMs) assert.deepEqual({ maxIter, paletteDensity }, { maxIter: 110, paletteDensity: 0 })
   }
   assert.equal(path.at(path.count - 1).maxIter, 1000)
   assert.equal(path.at(path.count - 1).paletteDensity, 20)
   const out = createAnimationAdjustmentProfile({ ...profileOptions, startZoom: profileOptions.targetZoom, targetZoom: profileOptions.startZoom })
-  assert.deepEqual(out.atZoom(fxp.fromNumber(10000)), { maxIter: 100, paletteDensity: 0 })
+  assert.deepEqual(out.atZoom(fxp.fromNumber(10000)), { maxIter: 110, paletteDensity: 0 })
   assert.equal(out.atZoom(fxp.fromNumber(100)).maxIter, 440)
   assert.deepEqual(out.atZoom(fxp.fromNumber(1)), { maxIter: 1000, paletteDensity: 20 })
   const equal = createAnimationAdjustmentProfile({ ...profileOptions, targetZoom: profileOptions.startZoom, samples: [] })
@@ -457,7 +480,7 @@ test('pan uses analyzed starting density rather than forcing zero, and joins zoo
       const frame = path.at(i)
       const time = i * 1000 / path.fps
       if (time <= path.panMs) {
-        assert.equal(frame.maxIter, 100)
+        assert.equal(frame.maxIter, 110)
         assert.equal(frame.paletteDensity, expectedDensity)
       }
       assert.ok(targetDensity >= 0 ? frame.paletteDensity >= previousDensity : frame.paletteDensity <= previousDensity)

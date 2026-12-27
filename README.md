@@ -350,18 +350,23 @@ iterations** defaults to 1000 if left empty; the maximum is the applied target's
 Max iterations. A minimum at or above the target makes iterations constant, even
 when the target is below 1000. Palette density uses the analyzed starting-depth
 value during the initial pan and ends at the target value (including negative
-values). Iterations increase monotonically and density moves in one direction
-within the range between 0 and the target; the final frame uses the exact target
-settings. Equal start/target zoom uses the target settings
+values). Iterations follow the number needed at each depth and can fall again. Density
+moves in one direction within the range between 0 and the target. The final frame uses
+the exact target settings. Equal start/target zoom uses the target settings
 throughout; zoom-out paths use the same start-to-end adjustment rules.
 
 Preparation first analyzes 17 evenly spaced logarithmic zoom depths at the target
 center, with a probe image of at most 192 pixels on its long edge and smoothing and
-supersampling disabled only for analysis. Escaped-iteration quantiles estimate an
-iteration budget with 10% headroom and palette frequency matching. At least 32
-escaped samples and a nonzero distribution width are needed; insufficient data
-uses a smooth depth-based fallback. Fixed endpoints, monotonic regression and
-cubic interpolation prevent parameter reversals and overshoot. This approximates
+supersampling disabled only for analysis. The need at a depth is the iteration count by
+which 99% of the escaping probe pixels have escaped, plus 10% headroom, or 50% where
+almost every pixel escapes and a higher limit costs little. Each interval between two
+probes uses the larger need of its ends instead of interpolating: the need rises in
+steps near minibrots, and a lower limit would paint escaping pixels as inside.
+**Minimum iterations** is a lower bound, so the first frames can use more. With fewer
+than 32 escaped samples, the previous depth's value is kept.
+Palette density matches the escape-count spread, with fixed endpoints, monotonic
+regression and cubic interpolation; insufficient data uses a smooth depth-based
+fallback. This approximates
 detail and color-band density within the allowed ranges; it cannot guarantee
 identical appearance or preserve every tiny feature. Stripe, Grid and Orbit Trap
 keep their existing density-independent coloring. Full frames keep the configured
