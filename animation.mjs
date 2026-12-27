@@ -2,6 +2,18 @@ import { bitLength } from './decimalText.mjs'
 import * as fxp from './fxp.mjs'
 
 export const IMAGE_BUDGET = 128 * 1024 ** 2
+// 再生中に同時に持つ復号画像の上限。大きい画面では 1 枚の復号が表示の間隔より長いので、並行して先に進める。
+const DECODED_IMAGES = 4
+
+/** 再生中に先読みを含めて持つ復号画像の枚数。画面が大きいほど予算に合わせて減らす。 */
+export function decodedImageCount(width, height) {
+  return Math.max(2, Math.min(DECODED_IMAGES, Math.floor(IMAGE_BUDGET / (4 * width * height)) || 0))
+}
+
+/** 可逆 WebP は PNG より容量が小さいが復号が遅い。先読みを上限まで使えない大きさでは、復号の速い PNG で保存する。 */
+export function usesWebpFrames(width, height) {
+  return decodedImageCount(width, height) === DECODED_IMAGES
+}
 // 深いズームは既定の速度でも約 1 万フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
 export const STORAGE_BUDGET = 8 * 1024 ** 3
 // ACCELERATION_MS を増やすとズーム開始時の加速が、DECELERATION_MS を増やすと終点付近の減速が緩やかになり、MAX_LOG_RATE_PER_MS を増やすと既定の最高ズーム速度が上がる。
@@ -264,7 +276,7 @@ export function validateAnimationSize({ width, height, maxIter, bitmapBytes = 4,
   if (![width, height, maxIter].every((v) => Number.isSafeInteger(v) && v > 0) || !Number.isSafeInteger(bytes)) {
     throw new Error('Invalid animation dimensions or iteration count')
   }
-  // 再生中は現在と次のフレームの復号画像が同時に存在し得る。
+  // 再生中は、少なくとも表示するフレームと次のフレームの復号画像が同時に存在し得る。
   if (bytes * 2 > IMAGE_BUDGET) throw new Error('Animation resolution exceeds the 128 MiB image budget')
   const sizes = [bytes, bitmapBytes, ...(perturbation ? [(maxIter + 2) * 8] : [])]
   if (
@@ -540,24 +552,41 @@ export class PreparedAnimation {
     this.error = ''
     this.notify()
     this.operation = (async () => {
+      const { store, path } = this, interval = 1000 / path.fps
+      const decoding = []
       let current
       let failed = false
+      let room = 2
+      let due = 0
+      const decodeFrom = (first, count) => {
+        while (decoding.length < count && first + decoding.length < path.count) {
+          const image = store.get(first + decoding.length).then((blob) => this.decode(blob))
+          // 失敗は、そのフレームを表示する順番が来たときに扱う。
+          image.catch(() => {})
+          decoding.push(image)
+        }
+      }
       try {
-        for (let i = start; i < this.path.count; i++) {
-          const started = Date.now()
-          const next = await this.decode(await this.store.get(i))
-          if (controller.signal.aborted || generation !== this.generation) {
-            next.close()
-            break
+        for (let i = start; i < path.count; i++) {
+          decodeFrom(i, room)
+          current = await decoding.shift()
+          if (controller.signal.aborted || generation !== this.generation) break
+          if (i > start) {
+            // 予定の時刻から数え、タイマーや描画の遅れを積み重ねない。大きく遅れたときは、取り戻すのを 1 枚分までにする。
+            due = Math.max(due + interval, performance.now() - interval)
+            await this.wait(Math.max(0, due - performance.now()))
+            if (controller.signal.aborted) break
+          } else {
+            // 先の画像をそろえてから時刻を数え始め、最初の数枚で遅れないようにする。
+            room = decodedImageCount(current.width, current.height)
+            decodeFrom(i + 1, room - 1)
+            await Promise.allSettled(decoding)
+            if (controller.signal.aborted) break
+            due = performance.now()
           }
-          if (i > start) await this.wait(Math.max(0, 1000 / this.path.fps - (Date.now() - started)))
-          if (controller.signal.aborted) {
-            next.close()
-            break
-          }
-          current?.close()
-          current = next
-          display(next, this.path.at(i))
+          display(current, path.at(i))
+          current.close()
+          current = null
         }
       } catch (error) {
         if (error.name !== 'AbortError') {
@@ -566,6 +595,7 @@ export class PreparedAnimation {
         }
       } finally {
         current?.close()
+        for (const { value } of await Promise.allSettled(decoding)) value?.close()
         if (failed) {
           const store = this.store
           this.store = null

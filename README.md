@@ -320,7 +320,8 @@ Buddhabrot settings invalidates the prepared animation.
 Preparation renders the entire path at the current resolution, iterations, smooth
 coloring, and supersampling settings. The percentage reaches 100% after all frames
 have been saved; **Play** then starts at the initial view, pans to the target, and
-zooms in. Playback uses the saved images without recalculating the fractal.
+zooms in. Playback uses the saved images without recalculating the fractal, and decodes up to four
+images ahead (fewer on very large canvases) so decoding overlaps instead of delaying each frame.
 After playback stops partway, **Return to view before playback** goes back to the
 destination. It shows the saved final frame when available and otherwise redraws the view.
 
@@ -328,7 +329,9 @@ Ordinary fractal frames are computed, colored and encoded to lossless WebP by up
 six module workers, each with its own WebGPU device; the count follows the CPU cores
 and the canvas size. The WebP encoder (`webpEncoder.mjs`) is plain JavaScript tuned for
 speed: files are roughly half the size of the browser's PNGs. Frames colored on the page
-itself (Buddhabrot, Orbit Trap, no worker GPU) and frames above 16,384 pixels stay PNG. Deep custom-formula frames that share a center and lie within a
+itself (Buddhabrot, Orbit Trap, no worker GPU) stay PNG, as do canvases above about
+8.4 million pixels, where four decoded images exceed the budget and PNG decodes faster.
+Deep custom-formula frames that share a center and lie within a
 factor of 256 in zoom also share one reference orbit and skip table. When workers
 cannot use WebGPU, the page computes the frames itself. Frames finish out of order
 but are written in order, and the number waiting is bounded. Images are appended to one OPFS

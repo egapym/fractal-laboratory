@@ -16,6 +16,8 @@ import {
   validateAnimationSize,
   withAnimationAdjustment,
   zoomFromLog,
+  decodedImageCount,
+  usesWebpFrames,
 } from '../animation.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import * as fxp from '../fxp.mjs'
@@ -377,6 +379,60 @@ test('storage budget is enforced before opening a file', async () => {
   })
   await assert.rejects(store.put(0, new Blob(['12345'])), /storage limit/)
   assert.equal(opened, false)
+})
+
+test('playback decodes ahead in order within the image budget and closes every image', async () => {
+  // 1720×1402 は 4 枚、4000×3000 は予算の 128 MiB に 2 枚だけ入る。
+  for (const [width, height, limit] of [[1720, 1402, 4], [4000, 3000, 2]]) {
+    let alive = 0, maximum = 0
+    const animation = new PreparedAnimation({
+      createStore: async () => memoryStore(),
+      wait,
+      decode: async (value) => {
+        maximum = Math.max(maximum, ++alive)
+        // 後のフレームほど早く復号が終わる場合も、表示の順序は変わらない。
+        for (let k = value % 4; k < 4; k++) await wait()
+        return { value, width, height, close() { alive-- } }
+      },
+    })
+    await animation.prepare({ count: 12, fps: 60, at: (i) => i }, async (x) => x)
+    const shown = []
+    await animation.play((image, frame) => shown.push([image.value, frame]))
+    assert.deepEqual(shown, Array.from({ length: 12 }, (_, i) => [i, i]))
+    assert.equal(maximum, limit)
+    assert.equal(alive, 0)
+    await animation.play((_image, frame) => { if (frame === 5) void animation.stop() })
+    while (animation.busy) await wait()
+    assert.equal(alive, 0)
+    assert.equal(animation.state, 'ready')
+  }
+})
+
+test('frames too large to decode four ahead stay PNG', () => {
+  assert.deepEqual([[860, 701], [3840, 2160], [4000, 2160], [5120, 2880], [5700, 2900]].map(([w, h]) => [decodedImageCount(w, h), usesWebpFrames(w, h)]),
+    [[4, true], [4, true], [3, false], [2, false], [2, false]])
+})
+
+test('a later frame that fails to decode ends playback only after the frames before it', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  let alive = 0
+  const store = memoryStore()
+  const animation = new PreparedAnimation({
+    createStore: async () => store,
+    wait,
+    decode: async (value) => {
+      if (value === 3) throw new Error('Broken frame')
+      alive++
+      return { width: 8, height: 8, close() { alive-- } }
+    },
+  })
+  await animation.prepare({ count: 6, fps: 60, at: (i) => i }, async (x) => x)
+  const shown = []
+  await animation.play((_image, frame) => shown.push(frame))
+  assert.deepEqual(shown, [0, 1, 2])
+  assert.equal(alive, 0)
+  assert.equal(animation.state, 'idle')
+  assert.equal(store.disposed, true)
 })
 
 test('Stop during image decoding closes the late bitmap without displaying it', async () => {

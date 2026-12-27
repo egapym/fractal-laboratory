@@ -1,4 +1,5 @@
 // アニメーションのフレームを、メインスレッドから独立した GPU デバイスで計算し、配色して可逆圧縮の画像にする。
+import { usesWebpFrames } from './animation.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import * as fxp from './fxp.mjs'
 import { getPalette, renderColorTable, usedColorTable } from './palette.js'
@@ -56,7 +57,7 @@ async function encode({ w, h }, { values, smooth, rgba }, color) {
     output.context.drawImage(overlay.canvas, 0, 0)
     pixels = output.context.getImageData(0, 0, w, h).data
   }
-  const image = encodeWebp(pixels, w, h)
+  const image = usesWebpFrames(w, h) ? encodeWebp(pixels, w, h) : null
   if (image) return image
   if (!blend) output.context.putImageData(output.image, 0, 0)
   return output.canvas.convertToBlob({ type: 'image/png' })
