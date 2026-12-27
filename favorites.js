@@ -6,42 +6,132 @@
 const jumpTo = [
   {
     label: 'location-1',
-    params:
-      'eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjU2NjIwMTYzODc3NDI1NzgxODY2NDk2MCIsInNjYWxlIjo4MH0seyJiaWdJbnQiOiItNDE5Nzk3MTczNDcxNTc3MjM3MjI1NDcyIiwic2NhbGUiOjgwfV0sInpvb20iOnsiYmlnSW50IjoiNzg1ODAxNzgyNzQ5NTA4OTYzNTU5MDE0NDAwMDAwMDAwMDAwMDAwMDAwIiwic2NhbGUiOjgwfSwibWF4X2l0ZXIiOjEyMDAsInNtb290aCI6dHJ1ZSwiZnJhY3RhbFR5cGUiOiJtYW5kZWxicm90IiwiZnJhY3RhbExhYmVsIjoiTWFuZGVsYnJvdDogeip6ICsgYyIsImZyYWN0YWxEYXRhUHJlc2V0SW5kZXgiOiJwcmVzZXQ6MCIsIml0ZXJhdGlvbkZ1bmN0aW9uIjoieip6ICsgYyIsInowIjpbMCwwXSwicGFsZXR0ZSI6eyJpZCI6ImxhdmEiLCJkZW5zaXR5IjoiMSIsInJvdGF0ZSI6Ii00In19',
+    settings: {
+      center: [
+        { bigInt: '566201638774257818664960', scale: 80 },
+        { bigInt: '-419797173471577237225472', scale: 80 },
+      ],
+      zoom: { bigInt: '785801782749508963559014400000000000000000', scale: 80 },
+      max_iter: 1200,
+      smooth: true,
+      fractalType: 'mandelbrot',
+      fractalLabel: 'Mandelbrot: z*z + c',
+      fractalDataPresetIndex: 'preset:0',
+      iterationFunction: 'z*z + c',
+      z0: [0, 0],
+      palette: { id: 'lava', density: '1', rotate: '-4' },
+    },
   },
   {
     label: 'location-2',
-    params:
-      'eyJjZW50ZXIiOlt7ImJpZ0ludCI6Ii0zMjY2MzAyMjg5MjYwNzc5MzI3NyIsInNjYWxlIjo2NH0seyJiaWdJbnQiOiItMzAxMjgzMzg5Nzg4NTI3NjE0Iiwic2NhbGUiOjY0fV0sInpvb20iOnsiYmlnSW50IjoiMTE0MzY5ODEzMjU2OTk5MjIwMDE5MjAwMDAwMDAwMDAwIiwic2NhbGUiOjY0fSwibWF4X2l0ZXIiOjM0MDAsInNtb290aCI6dHJ1ZSwiZnJhY3RhbFR5cGUiOiJtYW5kZWxicm90IiwiZnJhY3RhbExhYmVsIjoiTWFuZGVsYnJvdDogeip6ICsgYyIsImZyYWN0YWxEYXRhUHJlc2V0SW5kZXgiOiJwcmVzZXQ6MCIsIml0ZXJhdGlvbkZ1bmN0aW9uIjoieip6ICsgYyIsInowIjpbMCwwXSwicGFsZXR0ZSI6eyJpZCI6Im9yaWdpbmFsIiwiZGVuc2l0eSI6Ii0yMiIsInJvdGF0ZSI6Ii0xODAifX0%3D',
+    settings: {
+      center: [
+        { bigInt: '-32663022892607793277', scale: 64 },
+        { bigInt: '-301283389788527614', scale: 64 },
+      ],
+      zoom: { bigInt: '114369813256999220019200000000000', scale: 64 },
+      max_iter: 3400,
+      smooth: true,
+      fractalType: 'mandelbrot',
+      fractalLabel: 'Mandelbrot: z*z + c',
+      fractalDataPresetIndex: 'preset:0',
+      iterationFunction: 'z*z + c',
+      z0: [0, 0],
+      palette: { id: 'original', density: '-22', rotate: '-180' },
+    },
   },
   {
     label: 'location-3',
-    params:
-      'eyJjZW50ZXIiOlt7ImJpZ0ludCI6Ii0yMzYyOTIzNzY4NTUzMDUxMjY4OTcyNTQ0Iiwic2NhbGUiOjgwfSx7ImJpZ0ludCI6Ii0xMjI2Nzk3NDE2MDAwMDIyMTE4NCIsInNjYWxlIjo4MH1dLCJ6b29tIjp7ImJpZ0ludCI6Ijc0OTUzNDAwODE2MTA3MDA4ODMxNzgyOTEyMDAwMDAwMDAwMDAwMDAwMDAwIiwic2NhbGUiOjgwfSwibWF4X2l0ZXIiOjIwMDAsInNtb290aCI6dHJ1ZSwiZnJhY3RhbFR5cGUiOiJtYW5kZWxicm90IiwiZnJhY3RhbExhYmVsIjoiTWFuZGVsYnJvdDogeip6ICsgYyIsImZyYWN0YWxEYXRhUHJlc2V0SW5kZXgiOiJwcmVzZXQ6MCIsIml0ZXJhdGlvbkZ1bmN0aW9uIjoieip6ICsgYyIsInowIjpbMCwwXSwicGFsZXR0ZSI6eyJpZCI6Im9jZWFuIiwiZGVuc2l0eSI6Ii0xMyIsInJvdGF0ZSI6Ii00In19',
+    settings: {
+      center: [
+        { bigInt: '-2362923768553051268972544', scale: 80 },
+        { bigInt: '-12267974160000221184', scale: 80 },
+      ],
+      zoom: { bigInt: '74953400816107008831782912000000000000000000', scale: 80 },
+      max_iter: 2000,
+      smooth: true,
+      fractalType: 'mandelbrot',
+      fractalLabel: 'Mandelbrot: z*z + c',
+      fractalDataPresetIndex: 'preset:0',
+      iterationFunction: 'z*z + c',
+      z0: [0, 0],
+      palette: { id: 'ocean', density: '-13', rotate: '-4' },
+    },
   },
   {
     label: 'location-4',
-    params:
-      'eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjgxNTU5MjE0NDA2NTkzNTU5NDE1OTI0NTYwOTcwNDUiLCJzY2FsZSI6MTA0fSx7ImJpZ0ludCI6Ii0xMjI2OTI3MTQyMTUxMjM0NDgyNzY2OTUzOTAyNjk4MSIsInNjYWxlIjoxMDR9XSwiem9vbSI6eyJiaWdJbnQiOiI4NzIxNDM2MTI5NTcwMjE4MjgyMjk3MzE4MDUyOTg2ODgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwic2NhbGUiOjEwNH0sIm1heF9pdGVyIjo1MDAwLCJzbW9vdGgiOnRydWUsImZyYWN0YWxUeXBlIjoibWFuZGVsYnJvdCIsImZyYWN0YWxMYWJlbCI6Ik1hbmRlbGJyb3Q6IHoqeiArIGMiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjAiLCJpdGVyYXRpb25GdW5jdGlvbiI6InoqeiArIGMiLCJ6MCI6WzAsMF0sInBhbGV0dGUiOnsiaWQiOiJvcmlnaW5hbCIsImRlbnNpdHkiOiItMjAiLCJyb3RhdGUiOiItNDYifX0%3D',
+    settings: {
+      center: [
+        { bigInt: '8155921440659355941592456097045', scale: 104 },
+        { bigInt: '-12269271421512344827669539026981', scale: 104 },
+      ],
+      zoom: { bigInt: '8721436129570218282297318052986880000000000000000000000000', scale: 104 },
+      max_iter: 5000,
+      smooth: true,
+      fractalType: 'mandelbrot',
+      fractalLabel: 'Mandelbrot: z*z + c',
+      fractalDataPresetIndex: 'preset:0',
+      iterationFunction: 'z*z + c',
+      z0: [0, 0],
+      palette: { id: 'original', density: '-20', rotate: '-46' },
+    },
   },
   {
     label: 'location-5',
-    params:
-      'eyJjZW50ZXIiOlt7ImJpZ0ludCI6Ii0yMzQxMDk1NjY2MzYwNzMzMDQzMCIsInNjYWxlIjo2NH0seyJiaWdJbnQiOiItMzMyNDYyNzgxNjg5NDk2MTUzMiIsInNjYWxlIjo2NH1dLCJ6b29tIjp7ImJpZ0ludCI6IjcwMDk3NjI3NDgwMDk2Mjk2MTQwODAwMDAwMDAwMCIsInNjYWxlIjo2NH0sIm1heF9pdGVyIjoyNzAwLCJzbW9vdGgiOnRydWUsImZyYWN0YWxUeXBlIjoibWFuZGVsYnJvdCIsImZyYWN0YWxMYWJlbCI6Ik1hbmRlbGJyb3Q6IHoqeiArIGMiLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0OjAiLCJpdGVyYXRpb25GdW5jdGlvbiI6InoqeiArIGMiLCJ6MCI6WzAsMF0sInBhbGV0dGUiOnsiaWQiOiJvcmlnaW5hbCIsImRlbnNpdHkiOiItMjkiLCJyb3RhdGUiOiItNiJ9fQ%3D%3D',
+    settings: {
+      center: [
+        { bigInt: '-23410956663607330430', scale: 64 },
+        { bigInt: '-3324627816894961532', scale: 64 },
+      ],
+      zoom: { bigInt: '700976274800962961408000000000', scale: 64 },
+      max_iter: 2700,
+      smooth: true,
+      fractalType: 'mandelbrot',
+      fractalLabel: 'Mandelbrot: z*z + c',
+      fractalDataPresetIndex: 'preset:0',
+      iterationFunction: 'z*z + c',
+      z0: [0, 0],
+      palette: { id: 'original', density: '-29', rotate: '-6' },
+    },
   },
   {
     label: 'location-6',
-    params:
-      'eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjExNDcwMjY0NDUyMDc5OTgyNTMwMTYzOTE2MyIsInNjYWxlIjo4OH0seyJiaWdJbnQiOiItMjA3NDg3NTE4ODc1Nzg1MTc3NTUxMzQzNjEwIiwic2NhbGUiOjg4fV0sInpvb20iOnsiYmlnSW50IjoiMzcxMzgyMDExNzg1NjE0MDgyNDY5NzM3MjY3MjAwMDAwMDAwMDAwMDAwMDAwMDAiLCJzY2FsZSI6ODh9LCJtYXhfaXRlciI6MTAwMCwic21vb3RoIjp0cnVlLCJmcmFjdGFsVHlwZSI6Im1hbmRlbGJyb3QiLCJmcmFjdGFsTGFiZWwiOiJNYW5kZWxicm90OiB6KnogKyBjIiwiZnJhY3RhbERhdGFQcmVzZXRJbmRleCI6InByZXNldDowIiwiaXRlcmF0aW9uRnVuY3Rpb24iOiJ6KnogKyBjIiwiejAiOlswLDBdLCJwYWxldHRlIjp7ImlkIjoiamV3ZWxsZXJ5IiwiZGVuc2l0eSI6IjEiLCJyb3RhdGUiOiIwIn19',
+    settings: {
+      center: [
+        { bigInt: '114702644520799825301639163', scale: 88 },
+        { bigInt: '-207487518875785177551343610', scale: 88 },
+      ],
+      zoom: { bigInt: '37138201178561408246973726720000000000000000000', scale: 88 },
+      max_iter: 1000,
+      smooth: true,
+      fractalType: 'mandelbrot',
+      fractalLabel: 'Mandelbrot: z*z + c',
+      fractalDataPresetIndex: 'preset:0',
+      iterationFunction: 'z*z + c',
+      z0: [0, 0],
+      palette: { id: 'jewellery', density: '1', rotate: '0' },
+    },
   },
   {
     label: 'location-7',
-    params:
-      'eyJjZW50ZXIiOlt7ImJpZ0ludCI6IjAiLCJzY2FsZSI6NjR9LHsiYmlnSW50IjoiMCIsInNjYWxlIjo2NH1dLCJ6b29tIjp7ImJpZ0ludCI6IjE4NDQ2NzQ0MDczNzA5NTUxNjE2Iiwic2NhbGUiOjY0fSwibWF4X2l0ZXIiOjEwMDAsInNtb290aCI6dHJ1ZSwiZnJhY3RhbFR5cGUiOiJjdXN0b20iLCJmcmFjdGFsRGF0YVByZXNldEluZGV4IjoicHJlc2V0Oi0xIiwiaXRlcmF0aW9uRnVuY3Rpb24iOiJjb25qKHopICogKHxSZShjKXwgLSBpKnxJbShjKXwpICsgc2luKFJlKHopIF4gMikgKyAoKHpeYykvKHorYykpXigwLjEpICsgMC4wNS8oYyowLjE0KSIsInowIjpbMCwwXSwicGFsZXR0ZSI6eyJpZCI6ImZhbGwiLCJkZW5zaXR5IjoiMTQiLCJyb3RhdGUiOiIwIn19',
+    settings: {
+      center: [
+        { bigInt: '0', scale: 64 },
+        { bigInt: '0', scale: 64 },
+      ],
+      zoom: { bigInt: '18446744073709551616', scale: 64 },
+      max_iter: 1000,
+      smooth: true,
+      fractalType: 'custom',
+      fractalDataPresetIndex: 'preset:-1',
+      iterationFunction: 'conj(z) * (|Re(c)| - i*|Im(c)|) + sin(Re(z) ^ 2) + ((z^c)/(z+c))^(0.1) + 0.05/(c*0.14)',
+      z0: [0, 0],
+      palette: { id: 'fall', density: '14', rotate: '0' },
+    },
   },
 ]
 
 export function getFavorites() {
   // 呼び出し側が UI を組み立てられるよう配列を返す。内部配列は直接公開しない。
-  return jumpTo.map((f) => ({ label: f.label, params: f.params }))
+  return jumpTo.map((f) => ({ label: f.label, settings: f.settings }))
 }

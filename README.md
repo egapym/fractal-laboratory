@@ -407,7 +407,7 @@ in a WebGPU-capable browser for GPU and storage integration tests.
 - `orbitLanes.mjs`, `orbitCapture.mjs`, `orbitAtlas.mjs`: advance several long orbits side by side, prove that an orbit is captured, and skip ahead with remembered maps
 - `longPixels.mjs`: hands pixels the GPU could not settle to Web Workers
 - `rebasedCpu.mjs`: double-precision CPU counterpart of the shared deep-zoom kernel, loaded by workers for long iterations
-- `settingsState.mjs`: settings, presets and permalink encoding. Coordinates longer than 1,000 digits are stored in binary, and long settings go in `#params=` so they are never sent to the server. Links work up to about `1e57000`
+- `settingsState.mjs`: settings and permalink encoding. Links store coordinates in binary and list only the settings that differ from `LINK_FIELDS`, whose order and defaults must not change (append new settings at the end). Long links go in `#params=` so they are never sent to the server. Links work up to about `1e57000`
 - `palette.js`, `buddhaPalettes.mjs`: color systems
 - `functionPresets.mjs`: built-in function presets
 

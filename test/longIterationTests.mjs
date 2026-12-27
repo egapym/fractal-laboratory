@@ -124,36 +124,46 @@ test('長い反復の色の表は使う色だけを求め、値は全体を求�
   for (const value of [4, 700, 9000]) assert.deepEqual(small.slice(4 * value, 4 * value + 4), lazy.slice(4 * value, 4 * value + 4))
 })
 
+// 倍率は有効桁数を 80 bit に切り上げる。元の値を下回ると、1e100 が 9.9e99 と表示される。
+function assertZoom(actual, expected) {
+  const [a, b] = [actual, expected].map(({ bigInt }) => BigInt(bigInt))
+  assert.equal(actual.scale, expected.scale)
+  assert.ok(a >= b && a - b <= b >> 79n)
+}
+
 test('共有リンクは、上限を渡した画角だけ長い反復を保つ', () => {
   const point = (text, scale) => { const { bigInt } = parseDecimalString(text, scale); return { bigInt: String(bigInt), scale } }
   const settings = { zoom: point('1e10000', 33300), center: [point('-2', 33300), point('0', 33300)], max_iter: 1e100 }
   const encoded = encodeSettings(settings)
   assert.equal(decodePermalinkSettings(encoded).max_iter, 100_000)
   assert.equal(decodePermalinkSettings(encoded, () => 1e300).max_iter, 1e100)
-  assert.equal(decodePermalinkSettings(encoded, () => 1e300).zoom.bigInt, settings.zoom.bigInt)
+  assertZoom(decodePermalinkSettings(encoded, () => 1e300).zoom, settings.zoom)
 })
 
 test('長い座標の共有リンクは二進で短くなり、サーバーへ送られない場所に入る', () => {
   const settings = view('z^2 + c', `-0.${'123456789'.repeat(1200)}`, `0.0${'987654321'.repeat(1200)}`, 10000)
   const [x, y] = settings.frameTopLeft, json = ({ bigInt, scale }) => ({ bigInt: String(bigInt), scale })
   const params = { center: [json(x), json(y)], zoom: json(parseDecimalString('1e10000', 33300)), max_iter: 1000, note: '式「z」' }
-  const encoded = encodeSettings(params), plain = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ ...params, note: '' }))))
-  assert.deepEqual(decodeSettings(encoded), params)
-  assert.deepEqual(decodePermalinkSettings(encoded).center, params.center)
-  // 以前の形式の長いリンクも読める。
-  assert.deepEqual(decodePermalinkSettings(plain).zoom, params.zoom)
-  assert.ok(encoded.length < plain.length / 3, `${encoded.length} / ${plain.length}`)
+  const encoded = encodeSettings(params), restored = decodeSettings(encoded)
+  assert.deepEqual([restored.center, restored.max_iter, restored.note], [params.center, params.max_iter, params.note])
+  assertZoom(restored.zoom, params.zoom)
+  // 開き直したリンクから作るリンクは変わらない。
+  assert.equal(encodeSettings(restored), encoded)
+  // 中心座標の 2 × 33,300 bit を 6 bit ずつ書いた長さに、設定の分だけを足した長さに収まる。
+  assert.ok(encoded.length < 2 * 33300 / 6 + 60, `${encoded.length}`)
   const url = new URL('https://example.com/ja/?gpu=1')
   writeLinkParams(url, encoded)
   assert.equal(url.search, '?gpu=1')
   assert.equal(readLinkParams(new URL(url.href)), encoded)
-  writeLinkParams(url, 'e30=')
-  assert.equal(url.href, 'https://example.com/ja/?gpu=1&params=e30%3D')
-  assert.equal(readLinkParams(url), 'e30=')
-  // 壊れた位置や長さは受け付けない。
-  const broken = (text) => '_' + btoa(JSON.stringify({ center: params.center.map(() => ({ bigInt: '1', scale: 1 })), zoom: { bigInt: text, scale: 10 } }) + '\0ab')
-  assert.equal(decodePermalinkSettings(broken('@0:2:4')).zoom.bigInt, String(0x6162 << 4))
-  for (const text of ['@0:3:0', '@9:1:0', '@0:0:0', '@0:1:999999', '@0:1']) assert.throws(() => decodePermalinkSettings(broken(text)), text)
+  writeLinkParams(url, '1a-_')
+  assert.equal(url.href, 'https://example.com/ja/?gpu=1&params=1a-_')
+  assert.equal(readLinkParams(url), '1a-_')
+  // 壊れた長さや、上限を超える桁数は受け付けない。
+  const link = (...bytes) => '1' + Buffer.from(bytes).toString('base64url')
+  // 小数 10 桁、倍率 0x6162 << 4、中心 0、Julia の座標なし。
+  assert.equal(decodePermalinkSettings(link(10, 4, 4, 0x61, 0x62, 0, 0, 0)).zoom.bigInt, String(0x6162 << 4))
+  for (const bytes of [[], [10], [10, 4, 4, 0x61], [10, 200, 1, 4, 0x61, 0, 0, 0], [10, 0, 0, 0, 0], [10, 2, 255, 255, 63, 1, 0, 0, 0],
+    [255, 255, 63, 2, 0, 1, 0, 0, 0], [255, 255, 255, 255, 255, 2]]) assert.throws(() => decodePermalinkSettings(link(...bytes)), `${bytes}`)
 })
 
 test('最も深い共有リンクも、Julia の座標を含めて長さの上限に収まる', () => {
@@ -161,7 +171,9 @@ test('最も深い共有リンクも、Julia の座標を含めて長さの上�
   const digits = (seed) => { let v = BigInt(seed), text = ''; while (text.length < MAX_LINK_SCALE / 4) { v = (v * 6364136223846793005n + 1442695040888963407n) % (1n << 64n); text += (v >> 8n).toString(16).padStart(14, '0') } return BigInt('0x' + text) % (1n << BigInt(MAX_LINK_SCALE)) }
   const at = (bigInt) => ({ bigInt: String(bigInt), scale: MAX_LINK_SCALE }), view = (seed) => ({ zoom: at(digits(seed) << BigInt(MAX_LINK_SCALE - 60)), center: [at(digits(seed + 1)), at(-digits(seed + 2))] })
   const settings = { ...view(1), juliaView: view(4), max_iter: 1000 }, restored = decodePermalinkSettings(encodeSettings(settings))
-  assert.deepEqual([restored.zoom, restored.center, restored.juliaView], [settings.zoom, settings.center, settings.juliaView])
+  assert.deepEqual([restored.center, restored.juliaView.center], [settings.center, settings.juliaView.center])
+  assertZoom(restored.zoom, settings.zoom)
+  assertZoom(restored.juliaView.zoom, settings.juliaView.zoom)
   const over = { ...settings, juliaView: null, center: settings.center.map((v) => ({ ...v, scale: MAX_LINK_SCALE + 1 })) }
   assert.throws(() => decodePermalinkSettings(encodeSettings(over)), /Invalid permalink coordinates/)
 })

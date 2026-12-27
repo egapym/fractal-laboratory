@@ -1,7 +1,8 @@
 // 共有リンクを各版の実アプリで開き、描画の時間・完了・画像を比べる。
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { decodePermalinkSettings, readLinkParams, writeLinkParams } from '../settingsState.mjs'
+import { pathToFileURL } from 'node:url'
+import { decodePermalinkSettings, decodeSettings, readLinkParams, writeLinkParams } from '../settingsState.mjs'
 import { DECISIVE_PAIRS, judge } from './renderPerformanceAnalysis.mjs'
 import { describeDifference, number, signed } from './renderPerformanceReport.mjs'
 
@@ -32,8 +33,6 @@ export function parsePermalink(link) {
   }
   if (!encoded) throw new Error('--permalink has no params value')
   if (/%[0-9a-f]{2}/i.test(encoded)) encoded = decodeURIComponent(encoded)
-  // URL の + は空白に変わるため、Base64 の + に戻す。
-  encoded = encoded.replaceAll(' ', '+')
   let settings
   try {
     settings = decodePermalinkSettings(encoded)
@@ -48,6 +47,12 @@ export function parsePermalink(link) {
       'palette ' + settings.palette?.id, settings.buddhaView ? 'Buddhabrot' : '',
     ].filter(Boolean).join(' · '),
   }
+}
+
+// リンクの形式は版によって違うので、開く版の関数で書き直す。
+async function encodeFor(directory, label, encoded) {
+  const { encodeSettings } = await import(pathToFileURL(join(directory, label, 'settingsState.mjs')))
+  return encodeSettings(decodeSettings(encoded))
 }
 
 async function openView(page, origin, label, encoded, plan) {
@@ -73,6 +78,7 @@ export async function measureViews(page, origin, directory, links, labels, { lim
   const views = []
   for (const [index, { encoded, summary }] of links.entries()) {
     const versions = labels.map((label) => ({ label, samples: [], firstMs: [], messages: [] }))
+    const encodedFor = new Map(await Promise.all(labels.map(async (label) => [label, await encodeFor(directory, label, encoded)])))
     let passes = PASSES
     // OS のシェーダーキャッシュは、以前に開いた版だけに残っていることがある。各版を一度ずつ開き、そろえてから測る。
     // この回の画像は比較に使い、時間は判定に含めない。
@@ -80,7 +86,7 @@ export async function measureViews(page, origin, directory, links, labels, { lim
       for (const version of pass % 2 ? versions.toReversed() : versions) {
         if (version.failure) continue
         progress('view ' + (index + 1) + (pass < 0 ? ' warmup ' : ' pass ' + (pass + 1) + '/' + passes + ' ') + version.label)
-        const result = await openView(page, origin, version.label, encoded, { limitMs, redraws: pass < 0 ? 1 : REDRAWS, image: pass < 0 })
+        const result = await openView(page, origin, version.label, encodedFor.get(version.label), { limitMs, redraws: pass < 0 ? 1 : REDRAWS, image: pass < 0 })
         version.failure = result.failure ?? result.unfinished
         version.messages = [...new Set([...version.messages, ...result.messages])]
         if (result.width) Object.assign(version, { backend: result.backend, width: result.width, height: result.height })

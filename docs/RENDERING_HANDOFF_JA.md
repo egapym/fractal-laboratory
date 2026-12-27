@@ -434,7 +434,7 @@ Apple M5、Chrome 159。
 | 収束式は 10 万回まで | 配色が脱出時間（収束回数）のときは 1e300 回まで。残差が許容値の 4 倍を超えたまま残る周期だけを「収束しない」と確定する | [customDeepZoom.mjs](../customDeepZoom.mjs) の `iterationLimit` |
 | WebGPU がないと数億回は非現実的 | GPU と同じ参照・区間の表・はしごを倍精度で読む CPU 版。10 万回を超えるときだけ Worker が読み込む | [rebasedCpu.mjs](../rebasedCpu.mjs)、[worker.js](../worker.js) |
 | 深い座標でメインスレッドが止まる | 参照を 40 ms ずつ進めて制御を返す。十進変換を三段に分ける。商が短い割り算は、上位だけの商を一度の掛け算で厳密に直す | `prepareSlowReference`、`parseLongDecimal`、`divideLong` |
-| 共有リンクが長い | 1,000 桁を超える座標を二進のまま符号化する。6,000 文字を超える設定は、サーバーへ送られない `#params=` に置く。以前のリンクも読める | [settingsState.mjs](../settingsState.mjs) |
+| 共有リンクが長い | 座標を二進のまま符号化する。6,000 文字を超える設定は、サーバーへ送られない `#params=` に置く。その後、倍率の有効桁数を 80 bit に絞り、既定値と違う設定だけを書く形式に改めた（以前のリンクは読めない）。1e10000 倍で両軸とも全桁の座標は約 11,200 文字 | [settingsState.mjs](../settingsState.mjs) |
 
 正則かどうか（`isAnalytic`）は、数点での微分がコーシー・リーマンの関係を満たすかで決める。一標本の手順の上限は 2^23 から 2^22 に、正則でない式では 2^21 に下げた（理由は「分かったこと」）。
 

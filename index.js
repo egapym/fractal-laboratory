@@ -26,7 +26,7 @@ import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
 import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_LONG_ITERATIONS, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
-import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
+import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, checkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
 import { initPaletteEditor, paletteEdits, waveSettings } from './paletteEditor.mjs'
@@ -10454,7 +10454,7 @@ function initListeners() {
           const val = ev.target.value
           const i = parseInt(val, 10)
           const fav = favs[i]
-          if (fav?.params) {
+          if (fav?.settings) {
             // Buddhabrot が表示中なら停止して消去し、Jump To 後は通常表示へ戻す
             if (typeof buddhaActive !== 'undefined' && buddhaActive) {
               stopAndClearBuddha()
@@ -10469,8 +10469,8 @@ function initListeners() {
               discardSavedBuddhaImageData()
             }
 
-            // まず params を展開して目標の center と zoom を取り出す
-            const p = JSON.parse(atob(decodeURIComponent(fav.params)))
+            // まず目標の center と zoom を取り出す
+            const p = fav.settings
             const targetZoom = applyEmbeddedInitialZoomCorrection(fxp.fromJSON(p.zoom))
             const targetCenter = p.center.map((c) => fxp.fromJSON(c))
 
@@ -10508,7 +10508,7 @@ function initListeners() {
             }
 
             // ほかのパラメータも復元する
-            initFromParams(fav.params)
+            initFromParams(p)
             _clearPinnedOrbits()
 
             fractal.setZoom(targetZoom)
@@ -11358,9 +11358,10 @@ function linkIterationLimit({ zoom, fractalType, iterationFunction, controls, pa
   }
 }
 
+// params は共有リンクの文字列か、favorites の設定。
 function initFromParams(params) {
   try {
-    const p = decodePermalinkSettings(params, linkIterationLimit)
+    const p = typeof params === 'string' ? decodePermalinkSettings(params, linkIterationLimit) : checkSettings(params, linkIterationLimit)
     const normalizedFractalParams = normalizeFractalTypeParams(p)
     compileIterationFunction(normalizedFractalParams.iterationFunction)
     applyingSettings = true

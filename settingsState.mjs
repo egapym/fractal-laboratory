@@ -1,3 +1,5 @@
+import { bitLength } from './decimalText.mjs'
+
 // フラクタルとパレットのモデルに含まれない設定。Jump To、ファイル選択、再生などの一時的な操作は含めない。
 export const SETTING_CONTROL_IDS = [
   'gpu', 'fullres', 'canvas-scale', 'supersampling',
@@ -14,7 +16,7 @@ const MAX_LINK_SAMPLES = 10_000_000
 const MAX_AUTO_SAMPLE_ITERATIONS = 10_000_000_000
 
 // 倍率 10^57000 程度までの座標。二進で並べると、Julia の座標を含めても MAX_LINK_LENGTH に収まる。
-// 倍率は小数点以下と同じ桁数の整数部を持つので、文字数はその二倍になる。
+// 倍率は小数点以下と同じ桁数の整数部を持つので、十進に戻した文字数の上限はその二倍に合わせる。
 export const MAX_LINK_SCALE = 190_000
 const MAX_LINK_DIGITS = 115_000
 
@@ -34,14 +36,18 @@ function boundedInteger(value, fallback, max) {
   return Number.isFinite(number) && number >= 1 ? Math.min(max, Math.floor(number)) : fallback
 }
 
-/**
- * 共有リンクの設定を読む。
- * @param {string} encoded
- * @param {(settings: object) => number} [longest] 手順に上限のある描画で扱える画角に限り、長い反復の上限を返す
- */
+/** 共有リンクの設定を読む。引数は checkSettings と同じ。 */
 export function decodePermalinkSettings(encoded, longest) {
   if (typeof encoded !== 'string' || encoded.length > MAX_LINK_LENGTH) throw new Error('Permalink is too long')
-  const settings = decodeSettings(encoded)
+  return checkSettings(decodeSettings(encoded), longest)
+}
+
+/**
+ * 保存された設定の座標を確かめ、描画量を上限に収める。
+ * @param {object} settings
+ * @param {(settings: object) => number} [longest] 手順に上限のある描画で扱える画角に限り、長い反復の上限を返す
+ */
+export function checkSettings(settings, longest) {
   if (!isView(settings)) throw new Error('Invalid permalink coordinates')
   const controls = { ...settings.controls }
   const maxIter = boundedInteger(settings.max_iter, 1000, Math.max(MAX_LINK_ITERATIONS, longest?.(settings) ?? 0))
@@ -79,55 +85,173 @@ export function writeSettingsControls(document, values) {
   return changed
 }
 
-// これより長い座標は、十進の文字列にせず二進のまま並べる。
-const LONG_DIGITS = 1000
-// 二進の座標を含む符号の印。以前の符号は必ず「{」の Base64（e）で始まる。
-const PACKED = '_'
+// リンクに書く設定の番号（並び順）と既定値。既定値と同じ設定は書かず、違う設定だけを番号と値で書く。
+// 公開済みのリンクの意味が変わるため、並びと値は変えない。設定を増やすときは末尾に足す。
+const WAVE = { amplitude: 1, median: 0.5, phase: 0, cycles: 1 }
+export const LINK_FIELDS = [
+  ['max_iter', 1000],
+  ['smooth', true],
+  ['fractalType', 'mandelbrot'],
+  ['fractalLabel', 'Mandelbrot'],
+  ['fractalDataPresetIndex', 'preset:0'],
+  ['iterationFunction', 'z^2 + c'],
+  ['z0', [0, 0]],
+  ['escapeRadius', 4],
+  ['buddhaView', false],
+  ['palette.id', 'mandelbrot'],
+  ['palette.normal', 'mandelbrot'],
+  ['palette.trap', 'orbit_trap_custom'],
+  ['palette.waves', [WAVE, WAVE, WAVE]],
+  ['palette.waveBase', 'mandelbrot'],
+  ['palette.waveBaseEdits', null],
+  ['palette.edits', {}],
+  ['palette.density', '1'],
+  ['palette.rotate', '0'],
+  ['controls.gpu', true],
+  ['controls.fullres', false],
+  ['controls.canvas-scale', '100'],
+  ['controls.supersampling', '0'],
+  ['controls.orbit-toggle', false],
+  ['controls.orbit-mode', 'lines+dots'],
+  ['controls.orbit-gradient-toggle', false],
+  ['controls.coordinate-grid-toggle', false],
+  ['controls.detail-toggle', false],
+  ['controls.z0-components', 'both'],
+  ['controls.julia-toggle', false],
+  ['controls.julia-components', 'both'],
+  ['controls.buddha-gpu', true],
+  ['controls.buddha-iterations', '3000000'],
+  ['controls.buddha-palette', 'Preset-01'],
+  ['controls.buddhaMode', 'buddha'],
+  ['controls.buddha-bandmode', 'perTrajectory'],
+  ['controls.buddha-sampling-range', 'current'],
+  ['controls.buddha-brightness', '1'],
+  ['controls.buddha-gamma', '1.5'],
+  ['controls.buddha-draw-speed', '0'],
+  ['controls.buddha-point-batch-size', '64'],
+  ['controls.buddha-continuous', false],
+  ['controls.buddha-fixed-samples', false],
+  ['controls.anim-speed', '0.15'],
+  ['controls.anim-fps', '30'],
+  ['controls.anim-auto-adjust', true],
+  ['controls.anim-min-iterations', ''],
+  ['customColors.orbitTrap.cosine_rgb', ['#002580', '#ffda80']],
+  ['customColors.orbitTrap.hsl_capture', ['#ff0000']],
+  ['customColors.orbitTrap.tia_triangle', ['#000000', '#33cc33', '#ffffff']],
+  ['customColors.orbitTrap.inside', ['#000000']],
+  ['customColors.buddha', ['#004370', '#00b3a7', '#ccc500', '#e63a0f']],
+  ['orbitTrap.trapSpec.mode', 'distance_closest'],
+  ['orbitTrap.trapSpec.shape', 'ring'],
+  ['orbitTrap.trapSpec.tx', 0],
+  ['orbitTrap.trapSpec.ty', 0],
+  ['orbitTrap.trapSpec.size', 0.5],
+  ['orbitTrap.trapSpec.angle', 0],
+  ['orbitTrap.trapSpec.bitmapBackgroundColor', '#002580'],
+  ['orbitTrap.trapSpec.threshold', 0.5],
+  ['orbitTrap.trapSpec.startIter', 0],
+  ['orbitTrap.trapSpec.captureStep', 1],
+  ['orbitTrap.colorPattern', 'cosine_rgb'],
+  ['orbitTrap.patternSettings', { cosine_rgb: { cycles: 3 }, tia_triangle: { cycles: 4 } }],
+]
+const LINK_INDEX = new Map(LINK_FIELDS.map(([path], index) => [path, index]))
 
-// 整数を「符号・位置・長さ・末尾の 0 のビット数」とバイト列に分ける。
-function packInteger(text, parts, offset) {
-  const negative = text.startsWith('-')
-  let hex = BigInt(negative ? text.slice(1) : text).toString(16)
-  // 10 の冪のように末尾に 0 が続く値は、その分を数だけで表す。
-  const zeros = hex.length - hex.replace(/0+$/, '').length
-  hex = hex.slice(0, hex.length - zeros)
-  if (hex.length % 2) hex = '0' + hex
-  const bytes = Uint8Array.from({ length: hex.length / 2 }, (_, i) => parseInt(hex.slice(2 * i, 2 * i + 2), 16))
-  parts.push(bytes)
-  return `${negative ? '-' : ''}@${offset}:${bytes.length}:${4 * zeros}`
-}
-
-function unpackInteger(text, bytes) {
-  const match = /^(-?)@(\d{1,7}):(\d{1,6}):(\d{1,6})$/.exec(text)
-  if (!match) return text
-  const [offset, length, zeros] = match.slice(2).map(Number)
-  if (!length || offset + length > bytes.length || zeros > 2 * MAX_LINK_SCALE) throw new Error('Invalid permalink coordinates')
-  const hex = Array.from(bytes.subarray(offset, offset + length), (v) => v.toString(16).padStart(2, '0')).join('')
-  return match[1] + (BigInt('0x' + hex) << BigInt(zeros))
-}
-
-/** 設定を文字列にする。長い座標がなければ、以前と同じ JSON の Base64 になる。 */
-export function encodeSettings(params) {
-  const parts = []
-  let size = 0
-  const json = JSON.stringify(params, (key, value) => {
-    if (key !== 'bigInt' || typeof value !== 'string' || value.length <= LONG_DIGITS || !/^-?\d+$/.test(value)) return value
-    const packed = packInteger(value, parts, size)
-    size += parts.at(-1).length
-    return packed
+// 既定値と違う設定を [番号, 値, 番号, 値, …] に並べる。表にない設定は、番号の代わりに「.」で区切った名前を書く。
+function changedFields(settings, prefix = '') {
+  return Object.entries(settings).flatMap(([key, value]) => {
+    const path = prefix + key, index = LINK_INDEX.get(path)
+    if (value === undefined) return []
+    if (index !== undefined) return JSON.stringify(value) === JSON.stringify(LINK_FIELDS[index][1]) ? [] : [index, value]
+    return value && typeof value === 'object' && !Array.isArray(value) ? changedFields(value, path + '.') : [path, value]
   })
-  const text = new TextEncoder().encode(json)
-  if (!size) return encodeBytes(text)
-  const bytes = new Uint8Array(text.length + 1 + size)
-  bytes.set(text)
-  // JSON は 0 のバイトを含まないので、座標との区切りに使える。
-  let at = text.length + 1
-  for (const part of parts) {
-    bytes.set(part, at)
-    at += part.length
+}
+
+function setField(settings, path, value) {
+  const keys = path.split('.'), last = keys.pop()
+  let target = settings
+  for (const key of keys) {
+    // リンクの名前で Object.prototype などを書き換えられないよう、自身のプロパティだけをたどる。
+    if (!Object.hasOwn(target, key)) target[key] = {}
+    target = target[key]
   }
-  // URL の中で別の文字に置き換えられない Base64 にする。
-  return PACKED + encodeBytes(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+  target[last] = value
+}
+
+// 倍率の有効桁数（二進）。浅い画角の倍率はそのまま残り、深い画角でも画面の端のずれは 1e-19 画素程度にとどまる。
+const ZOOM_BITS = 80
+// 形式の印。別の形式の文字列を設定として読まないためにリンクの先頭へ付ける。
+const LINK_FORMAT = '1'
+
+// 0 以上の整数を、7 bit ずつ下位から並べる。
+function writeCount(bytes, value) {
+  for (; value > 127; value = Math.floor(value / 128)) bytes.push(value % 128 + 128)
+  bytes.push(value)
+}
+
+function readCount(input) {
+  let value = 0
+  for (let unit = 1; unit <= 128 ** 3; unit *= 128) {
+    const byte = input.bytes[input.at++]
+    if (byte === undefined) break
+    value += byte % 128 * unit
+    if (byte < 128) return value
+  }
+  throw new Error('Invalid permalink')
+}
+
+// 整数を「バイト数と符号・末尾の 0 のビット数・残りのバイト列」で書く。深い画角の倍率は、末尾がほとんど 0 になる。
+function writeInteger(bytes, value) {
+  const hex = (value < 0n ? -value : value).toString(16), digits = hex.replace(/0+$/, '')
+  if (!digits) return writeCount(bytes, 0)
+  const low = parseInt(digits.at(-1), 16), odd = 31 - Math.clz32(low & -low)
+  let rest = (BigInt('0x' + digits) >> BigInt(odd)).toString(16)
+  if (rest.length % 2) rest = '0' + rest
+  writeCount(bytes, rest.length + (value < 0n ? 1 : 0))
+  writeCount(bytes, 4 * (hex.length - digits.length) + odd)
+  for (let i = 0; i < rest.length; i += 2) bytes.push(parseInt(rest.slice(i, i + 2), 16))
+}
+
+function readInteger(input) {
+  const size = readCount(input), length = size >> 1
+  if (!length) return 0n
+  const zeros = readCount(input), end = input.at + length
+  if (end > input.bytes.length || zeros > 2 * MAX_LINK_SCALE) throw new Error('Invalid permalink coordinates')
+  const hex = Array.from(input.bytes.subarray(input.at, end), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  input.at = end
+  const value = BigInt('0x' + hex) << BigInt(zeros)
+  return size % 2 ? -value : value
+}
+
+// 有効桁数だけを残す。倍率の表示は下の桁を切り捨てるので、1e100 が 9.9e99 と表示されないよう切り上げる。
+function roundZoom(value) {
+  const extra = bitLength(value) - ZOOM_BITS
+  return extra > 0 ? -(-value >> BigInt(extra)) << BigInt(extra) : value
+}
+
+// 倍率と中心は同じ小数桁数を持つので、桁数は一度だけ書く。違うときは、値を変えずに多い方へそろえる。
+function writeView(bytes, { zoom, center }) {
+  const values = [zoom, ...center], scale = Math.max(...values.map((value) => value.scale))
+  const [scaledZoom, ...scaledCenter] = values.map((value) => BigInt(value.bigInt) << BigInt(scale - value.scale))
+  writeCount(bytes, scale)
+  for (const value of [roundZoom(scaledZoom), ...scaledCenter]) writeInteger(bytes, value)
+}
+
+function readView(input) {
+  const scale = readCount(input), read = () => ({ bigInt: String(readInteger(input)), scale })
+  const zoom = read()
+  return { center: [read(), read()], zoom }
+}
+
+/**
+ * 設定を、URL の中で別の文字に置き換えられない文字列にする。
+ * 座標は二進のまま並べ、ほかの設定は LINK_FIELDS と違うものだけを書く。長さは、倍率の桁数に比例する中心座標でほぼ決まる。
+ */
+export function encodeSettings({ center, zoom, juliaView, ...settings }) {
+  const bytes = []
+  writeView(bytes, { center, zoom })
+  bytes.push(juliaView ? 1 : 0)
+  if (juliaView) writeView(bytes, juliaView)
+  const fields = new TextEncoder().encode(JSON.stringify(changedFields(settings)).slice(1, -1))
+  return LINK_FORMAT + encodeBytes(Uint8Array.from([...bytes, ...fields]))
 }
 
 function encodeBytes(bytes) {
@@ -135,27 +259,25 @@ function encodeBytes(bytes) {
   for (let i = 0; i < bytes.length; i += 8192) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
   }
-  return btoa(binary)
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
+/** 文字列を設定に戻す。書かれていない設定は LINK_FIELDS の既定値になる。 */
 export function decodeSettings(encoded) {
-  if (encoded.startsWith(PACKED)) {
-    const binary = atob(encoded.slice(1).replaceAll('-', '+').replaceAll('_', '/'))
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0)), end = bytes.indexOf(0)
-    if (end < 0) throw new Error('Invalid permalink')
-    const numbers = bytes.subarray(end + 1)
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, end)),
-      (key, value) => (key === 'bigInt' && typeof value === 'string' ? unpackInteger(value, numbers) : value))
+  if (!encoded.startsWith(LINK_FORMAT)) throw new Error('Unsupported permalink format')
+  const binary = atob(encoded.slice(1).replaceAll('-', '+').replaceAll('_', '/'))
+  const input = { bytes: Uint8Array.from(binary, (char) => char.charCodeAt(0)), at: 0 }
+  const view = readView(input)
+  const juliaView = readCount(input) ? readView(input) : null
+  const fields = JSON.parse('[' + new TextDecoder('utf-8', { fatal: true }).decode(input.bytes.subarray(input.at)) + ']')
+  const settings = {}
+  for (const [path, value] of LINK_FIELDS) setField(settings, path, structuredClone(value))
+  for (let i = 0; i < fields.length; i += 2) {
+    const path = typeof fields[i] === 'string' ? fields[i] : LINK_FIELDS[fields[i]]?.[0]
+    if (!path || i + 1 === fields.length) throw new Error('Invalid permalink')
+    setField(settings, path, fields[i + 1])
   }
-  const binary = atob(encoded)
-  // 旧 Permalink では Latin-1 の btoa(JSON.stringify(...)) を使っていた。
-  try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(
-      Uint8Array.from(binary, (char) => char.charCodeAt(0)),
-    ))
-  } catch {
-    return JSON.parse(binary)
-  }
+  return { ...settings, ...view, juliaView }
 }
 
 // サーバーは長い URL を受け付けない（Node の既定では 16 KB）。これより長い設定は、サーバーへ送られない # の後へ置く。
