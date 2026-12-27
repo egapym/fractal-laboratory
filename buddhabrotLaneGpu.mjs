@@ -196,7 +196,7 @@ ${load}
       used += max(1u, orbit.z);
       ${perTrajectory ? `color = sampleColor(${folded ? 'iterationLimit' : 'orbit.z'}).xyz;` : ''}
       if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ` && dot(${points.high('sample')}, ${points.high('sample')}) <= escapeRadiusSquared`}) {
-        let first = ${points.pixel('sample')};
+        let first = ${(points.samplePixel ?? points.pixel)('sample')};
         if (${visible('first')}) {
           addDensity(u32(first.y) * u.width + u32(first.x), ${perTrajectory ? 'color' : 'sampleColor(0u).xyz'});
         }
@@ -236,7 +236,7 @@ ${historyAfter('iter')}
       }
       iter++;
       if (iter >= orbit.z) { break; }
-    }
+    }${points.settle ?? ''}
   }
   ${anti ? `if (cachedPixel.x != 0xffffffffu) { addSum(cachedPixel.x, cachedColor0); }
   if (cachedPixel.y != 0xffffffffu) { addSum(cachedPixel.y, cachedColor1); }` : ''}
@@ -339,7 +339,7 @@ fn settle() {
 `
 
 /** 列と計数を flights 組持ち、その数の群まで同時に投入できる。 */
-export async function createLanePipelines(device, code, { uniforms, bands, histogram, pixels, capacity, paired, flights, checked, colorCount, lockstep }) {
+export async function createLanePipelines(device, code, { uniforms, bands, histogram, pixels, capacity, paired, flights, checked, colorCount, lockstep, extra = {} }) {
   const owned = []
   const buffer = (label, size, usage) => {
     const created = device.createBuffer({ label, size, usage })
@@ -365,7 +365,7 @@ export async function createLanePipelines(device, code, { uniforms, bands, histo
     }) })
     const [low, high] = histogram
     const colors = colorCount ? buffer('Buddhabrot step colors', colorCount * 16, STORAGE | UNIFORM) : null
-    const drawing = { 0: uniforms, 1: low, 4: bands[0], 5: bands[1], ...(checked ? { 8: high } : {}), ...(colors ? { 12: colors } : {}) }
+    const drawing = { 0: uniforms, 1: low, 4: bands[0], 5: bands[1], ...(checked ? { 8: high } : {}), ...(colors ? { 12: colors } : {}), ...extra }
     const laneGroups = lockstep ? Math.ceil(capacity / 64) : LANES / 64
     const audit = checked ? null : buffer('Buddhabrot density audit', 32, STORAGE | COPY_DST)
     const slots = Array.from({ length: flights }, () => {
@@ -375,7 +375,7 @@ export async function createLanePipelines(device, code, { uniforms, bands, histo
       const staging = buffer('Buddhabrot lane count readback', COUNT_WORDS * 4, COPY_DST | MAP_READ)
       return { counts, staging,
         classify: bind(classify, { ...drawing, 6: queue, 7: counts }),
-        search: bind(search, { 0: uniforms, 6: queue, 7: counts, 13: accepted }),
+        search: bind(search, { 0: uniforms, 6: queue, 7: counts, 13: accepted, ...extra }),
         replay: bind(replay, { ...drawing, 7: counts, 13: accepted }),
         settle: settle && bind(settle, { 2: audit, 3: counts }) }
     })
@@ -410,7 +410,7 @@ export async function createLanePipelines(device, code, { uniforms, bands, histo
       const searched = Math.min(words[1], queued)
       const drawn = Math.min(words[3], words[2])
       return { queued: words[0], overflow: words[0] > capacity, invalid: words[6] !== 0,
-        remaining: queued - searched + words[2] - drawn, searched, accepted: words[2], drawn }
+        remaining: queued - searched + words[2] - drawn, searched, accepted: words[2], drawn, blurred: words[7] }
     }
     return {
       slots, destroy, checked, capacity,

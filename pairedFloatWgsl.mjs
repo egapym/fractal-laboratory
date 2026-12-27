@@ -384,10 +384,9 @@ function pairedBody(ops, output, subset, wide = false) {
 
 const pairedKinds = new Set([
   'const', 'index', '+', '-', '*', '/', 'abs', 'max', 'test', 'choose', 'merge', 'hypot', 'fract',
-  'exp', 'sin', 'cos', 'sinh', 'cosh', 'logr', 'angle', 'powr', 'at', 'delay',
+  'exp', 'sin', 'cos', 'sinh', 'cosh', 'logr', 'angle', 'powr', 'at', 'delay', 'read',
 ])
-export function canPair(formula) {
-  const program = deltaProgram(formula)
+export function canPair(formula, program = deltaProgram(formula)) {
   const parts = program && [program, ...(program.converge ? [program.converge.seed, program.converge.residual] : [])]
   return !!parts && parts.every(({ ops }) => ops.every(({ kind }) => pairedKinds.has(kind))) ? program : null
 }

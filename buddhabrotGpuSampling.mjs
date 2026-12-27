@@ -8,7 +8,7 @@ export function planBuddhabrotGpuBatches({ pixels, samples, maxIter, interactive
 }
 
 /** 少数の標本や短い反復のための、1標本1レーンの描画。 */
-export function createGpuSamplingPipelines(device, code, [uniforms, bands, contributions, low, high], colorCount = 0) {
+export function createGpuSamplingPipelines(device, code, [uniforms, bands, contributions, low, high], colorCount = 0, extra = {}) {
   let colors
   const destroy = () => colors?.destroy()
   try {
@@ -25,7 +25,7 @@ export function createGpuSamplingPipelines(device, code, [uniforms, bands, contr
     const prepareColors = colors
       ? makePass('prepareColors', { 0: uniforms, 4: bands, 5: contributions, 11: colors })
       : null
-    const main = makePass('main', { 0: uniforms, 1: low, 4: bands, 5: contributions, 8: high, ...(colors ? { 12: colors } : {}) })
+    const main = makePass('main', { 0: uniforms, 1: low, 4: bands, 5: contributions, 8: high, ...(colors ? { 12: colors } : {}), ...extra })
     return { main, prepareColors, destroy }
   } catch (error) {
     destroy()

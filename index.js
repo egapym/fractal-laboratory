@@ -12,7 +12,7 @@ import { AnimationBuddhabrotSession } from './animationBuddhabrotSession.mjs'
 import { BuddhabrotRunner, createBuddhaRunner, prepareBuddhabrotWorkers } from './buddhabrot.mjs'
 import { getBuddhabrotFrameTransform } from './buddhabrotRealtime.mjs'
 import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotContinuous.mjs'
-import { pairedBuddhabrotProgram } from './buddhabrotPairedGpu.mjs'
+import { canExtendBuddhabrot } from './buddhabrotDeltaGpu.mjs'
 import { FixedBuddhabrotSamples, fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { CpuDensityColorMap, mapBuddhabrotFrame } from './buddhabrotCpuColorMap.mjs'
@@ -4554,7 +4554,6 @@ async function startBuddhaRender({
   if (!navigation) cancelRealtimeBuddhaDrag()
   const target = getBuddhabrotTargetSnapshot()
   buddhaRenderSettingsSignature = getBuddhaRenderSettingsSignature()
-  const historyGpuSupported = supportsGpuIterationFunction(target.iterationFunction, target.renderer.max_iter)
   const targetCanvas = target.canvas
   const targetRenderer = target.renderer
   // 呼び出し時点で Buddhabrot 表示中だったかを覚えておく
@@ -4722,12 +4721,12 @@ async function startBuddhaRender({
 
   // 判定には Buddhabrot 専用 GPU トグルを使い、通常 GPU トグルとは独立させる。
   const gpuEl = document.getElementById('buddha-gpu') || document.getElementById('gpu')
-  const fixedView = fixedBuddhabrotView(targetRenderer)
-  const fixedSampling = DOM.buddha.fixedSamples?.checked ? fixedBuddhaSamples.views.get(target.kind)?.fixedSampling : undefined
-  // 単精度 2 個の組で描ける画角は、標本の取得から加算まで GPU だけで行う。
-  const needsFixedView = !!(fixedView || fixedSampling) &&
-    !pairedBuddhabrotProgram({ iterationFunction: target.iterationFunction, fixedView, fixedSampling }, targetCanvas.width)
-  const wantGpu = !!gpuEl?.checked && !needsFixedView && canUseGpuAtZoom(targetRenderer)
+  // 単精度 2 個の組か参照軌道との差分で描ける画角は、標本の取得から加算まで GPU だけで行う。
+  const plannedParams = getBuddhaRenderParams(target, { samples, renderDelay, brightness, gamma, pal })
+  plannedParams.maxIter = Math.min(MAX_SAMPLE_ITERATIONS, targetRenderer.max_iter)
+  const gpuSupported = canExtendBuddhabrot(plannedParams, targetCanvas.width) ||
+    (!plannedParams.fixedView && !plannedParams.fixedSampling && supportsGpuIterationFunction(target.iterationFunction, plannedParams.maxIter))
+  const wantGpu = !!gpuEl?.checked && gpuSupported && canUseGpuAtZoom(targetRenderer)
   if (!wantGpu && buddhaRunner) {
     const isGpuRunner =
       (buddhaRunner.constructor && buddhaRunner.constructor.name === 'BuddhabrotWebGPU') ||
@@ -4936,7 +4935,7 @@ async function startBuddhaRender({
           }
         },
       }
-      const runner = wantGpu && historyGpuSupported
+      const runner = wantGpu
         ? await createBuddhaRunner({ ...runnerOptions, useGpu: true })
         : new BuddhabrotRunner(runnerOptions)
       if (abortIfBuddhaRenderCanceled()) {

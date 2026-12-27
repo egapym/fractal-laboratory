@@ -23,7 +23,7 @@ function extendedLiteral(value) {
 
 // 仮数と指数を分けた差分演算。参照側の中間値は CPU の固定小数点から渡すため、
 // 0 や折り返しに極端に近い点でも、相対的な桁と左右の判定を保つ。
-function extendedDelta({ ops, output, reads }) {
+export function extendedDelta({ ops, output, reads }) {
   const still = stillInput(ops)
   const line = ({ kind, a, b }, k, slot = `${k}u`) => {
     const i = k + 4
@@ -194,7 +194,7 @@ fn advanceWide(z:vec2f,c:vec2f)->vec4f{
 
 // WGSL の組み込み関数は、実装によって 0 付近の相対的な桁が数桁まで落ちる。
 // 係数は Cephes の単精度版。引数の縮約は fma で行い、式の並べ替えによる桁落ちを避ける。
-const fineFunctions = `
+export const fineFunctions = `
 fn fine_turn(x:f32)->vec2f{
   let k=round(x*0.6366197723675814);
   return vec2f(fma(-k,-4.371139000186241e-8,fma(-k,1.5707963705062866,x)),k);
@@ -248,7 +248,7 @@ fn waveShift(d:f32,scale:f32,inv:f32,hyperbolic:bool)->vec3f{
 `
 
 // 演算の数だけ展開されるので、分岐を置かない。分岐があると、重い式のコンパイルが数秒延びる。
-const extendedHelpers = `
+export const extendedHelpers = `
 const NEVER=${NEVER}.0;
 fn fit(v:vec2f)->vec2f{
   let bits=bitcast<u32>(v.x);
@@ -336,7 +336,7 @@ fn expandedDelta(at:u32,d:vec2f,dc:vec2f,e:i32,ec:i32)->vec4f{
 }`
 
 // 対数・偏角・べきの差分。底が参照で 0 の点と、差分が参照より大きい点は、全体の値から直接求める。
-const richExtended = `
+export const richExtended = `
 fn raise(v:vec2f)->vec2f{
   let k=plain(v)*1.4426950408889634;
   if(k< -4e6){return vec2f(0.0,NEVER);}
@@ -417,7 +417,7 @@ fn raise(v:vec2f)->vec2f{
 }`
 
 // 差分がこの大きさに達した点は、参照と共有できる桁がほとんど残っていない。
-const FREE_EXPONENT = -4
+export const FREE_EXPONENT = -4
 // 描画条件の後に配色の設定、区間の位置を続ける。
 // その手前に、一回の投入で各レーンが回る回数と、CPU へ引き渡すまでに一つの標本が回る回数を置く。
 export const COLOR_PARAMETERS = 36
@@ -530,7 +530,7 @@ export function repairCost({ task, program }) {
 
 // 参照から離れた後の計算。桁落ちの大きい級数、履歴式、単精度で決まらなかった画素は、
 // 単精度 2 個の組で倍精度相当の桁を保つ。絶対座標でも画素の間隔が残るため、参照を替えずに続けられる。
-function pairedAdvance(program, converge, locked) {
+export function pairedAdvance(program, converge, locked) {
   const length = historyLength(program), points = historyPoints(program)
   return `
 ${pairedFloatFunctions}${widePairFunctions}
@@ -1622,7 +1622,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
 `
 }
 
-function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
+export function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
   const { task } = deep
   const levels = COLOR_PARAMETERS + colors.length
   const params = new Float32Array(levels + Math.max(1, data.bases.length))
