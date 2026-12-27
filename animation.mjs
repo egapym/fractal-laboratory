@@ -3,10 +3,10 @@ import * as fxp from './fxp.mjs'
 export const IMAGE_BUDGET = 128 * 1024 ** 2
 // 深いズームは既定の速度でも約 1 万フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
 export const STORAGE_BUDGET = 8 * 1024 ** 3
-// DECELERATION_MS を増やすと終点付近の減速が緩やかになり、MAX_LOG_RATE_PER_MS を増やすと既定の最高ズーム速度が上がる。
+// ACCELERATION_MS を増やすとズーム開始時の加速が、DECELERATION_MS を増やすと終点付近の減速が緩やかになり、MAX_LOG_RATE_PER_MS を増やすと既定の最高ズーム速度が上がる。
 export const ZOOM_PROFILE = {
   MAX_LOG_RATE_PER_MS: 0.002,
-  ACCELERATION_MS: 150,
+  ACCELERATION_MS: 600,
   DECELERATION_MS: 600,
   DEFAULT_SPEED: 0.15,
 }
@@ -195,14 +195,15 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
   const amount = Math.abs(delta)
   const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS, DEFAULT_SPEED } = ZOOM_PROFILE
   // 速度曲線の積分が対数ズームの移動量になる。減速時間を確保し、巡航中に終点に達して急停止するのを防ぐ。
-  // 既定より速い場合は減速の強さを既定と揃え、速いほど早めに減速を始める。終点の直前はどの速度でも同じ動きになる。
+  // 既定より速い場合は加減速の強さを既定と揃え、速いほど加減速に時間をかける。動き始めと終点の直前はどの速度でも同じ動きになる。
   const ratio = speed / DEFAULT_SPEED
-  const accelerationMs = ACCELERATION_MS / ratio
+  const accelerationRatio = ACCELERATION_MS / DECELERATION_MS
   const minDecelerationMs = DECELERATION_MS / Math.min(1, ratio)
   const deceleration = MAX_LOG_RATE_PER_MS / DECELERATION_MS
   // 移動量が少なければ、加速と減速だけで終点に着く速度までに抑える。
-  const reachableRate = deceleration * (Math.sqrt(accelerationMs ** 2 / 4 + (2 * amount) / deceleration) - accelerationMs / 2)
+  const reachableRate = Math.sqrt((2 * amount * deceleration) / (1 + accelerationRatio))
   const decelerationMs = Math.max(minDecelerationMs, Math.min(MAX_LOG_RATE_PER_MS * ratio, reachableRate) / deceleration)
+  const accelerationMs = decelerationMs * accelerationRatio
   const rampMs = (accelerationMs + decelerationMs) / 2
   const peakRate = Math.min(MAX_LOG_RATE_PER_MS * ratio, amount / rampMs)
   const cruiseEnd = amount === 0 ? 0 : accelerationMs + Math.max(0, amount / peakRate - rampMs)

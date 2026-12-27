@@ -5724,7 +5724,8 @@ async function prepareAnimation() {
     const autoAdjust = !buddhaAnimation && document.getElementById('anim-auto-adjust').checked
     const startZoom = getInitialFractalZoom(fractal.precision)
     const path = createAnimationPath({
-      startCenter: [fxp.fromNumber(-0.5, fractal.precision), fxp.fromNumber(0, fractal.precision)],
+      // プリセットは選択時と同じ中心から、手入力のカスタム式は原点から始める。
+      startCenter: getPresetCenter(functionPresets[parseInt(DOM.fractalTypeSelect.value.split(':')[1], 10)]),
       startZoom,
       targetCenter,
       targetZoom,

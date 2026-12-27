@@ -122,12 +122,67 @@ async function check(buddhabrot) {
   frame.remove()
 }
 
+// 最初のフレームの中心を調べる。プリセットは選択時と同じ中心、手入力の式は原点から始まる。
+async function checkStart() {
+  const frame = document.createElement('iframe')
+  frame.style.cssText = 'width:900px;height:600px;border:0'
+  frame.src = '../index.html'
+  const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }))
+  document.body.append(frame)
+  await loaded
+  const doc = frame.contentDocument
+  const win = frame.contentWindow
+  const get = (id) => doc.getElementById(id)
+  const change = (id, value) => {
+    get(id).value = value
+    for (const type of ['input', 'change']) get(id).dispatchEvent(new win.Event(type, { bubbles: true }))
+  }
+  const rendered = () => get('renderTimeValue').style.visibility === 'visible' && get('renderTimeValue').textContent.endsWith('ms')
+  const center = () => ['coordX', 'coordY'].map((id) => Number(get(id).value))
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9)
+  const target = [-1.25, 0.125]
+  await waitFor(rendered, 'Initial render missing')
+  change('max-iterations', '64')
+  for (const [name, select, start] of [
+    ['Mandelbrot', () => change('fractalType', 'preset:0'), [-0.5, 0]],
+    ['Burning Ship', () => change('fractalType', 'preset:1'), [-0.5, 0.5]],
+    ['Tricorn', () => change('fractalType', 'preset:2'), [0, 0]],
+    // 直前のプリセットの中心が残らないよう、中心が原点でないプリセットから手入力へ切り替える。
+    ['custom', () => { change('fractalType', 'preset:1'); change('iterationFunction', 'z^2 + c + 0.01') }, [0, 0]],
+  ]) {
+    select()
+    if (name === 'custom') assert(get('fractalType').value === 'preset:-1', 'Typed formula is not custom')
+    get('coordX').value = String(target[0])
+    get('coordY').value = String(target[1])
+    get('coordZoom').value = '3'
+    get('applyCoords').click()
+    await delay(100)
+    await waitFor(rendered, `${name} render missing`)
+    get('anim-prepare').click()
+    await waitFor(() => !get('anim-play').disabled && get('anim-play').textContent === 'Play',
+      `${name} Prepare failed: ${get('anim-status').textContent}`)
+    // 座標欄はフレームの表示ごとに更新される。再生前の終点から最初に変わった値が開始位置になる。
+    const seen = []
+    const observe = () => { if (!near(center(), target) && !seen.length) seen.push(center()) }
+    const timer = setInterval(observe, 2)
+    get('anim-play').click()
+    await waitFor(() => seen.length, `${name} playback did not start`)
+    clearInterval(timer)
+    assert(near(seen[0], start), `${name} started at ${seen[0]} instead of ${start}`)
+    await waitFor(() => get('anim-play').textContent === 'Play' && !get('anim-play').disabled, `${name} playback did not finish`)
+    assert(near(center(), target), `${name} did not reach the destination`)
+  }
+  frame.remove()
+}
+
 try {
+  result.textContent = 'Running… start position'
+  await checkStart()
   for (const buddhabrot of [false, true]) {
     result.textContent = `Running… ${buddhabrot ? 'Buddhabrot' : 'fractal'}`
     await check(buddhabrot)
   }
-  result.textContent = 'PASS: return to the view before playback, with and without prepared frames'
+  result.textContent = 'PASS: start position by fractal type, return to the view before playback, with and without prepared frames'
   document.documentElement.dataset.result = 'passed'
 } catch (error) {
   result.textContent = `FAIL: ${error.stack}`

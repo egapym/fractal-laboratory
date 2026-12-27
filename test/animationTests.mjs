@@ -109,6 +109,30 @@ test('every speed above the default slows to the target exactly like the default
   }
 })
 
+test('zoom starts after the pan and speeds up as gently as it slows down at every speed', () => {
+  const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS } = ZOOM_PROFILE
+  assert.equal(ACCELERATION_MS, DECELERATION_MS)
+  for (const zoom of [1.5, 1000, 1e100, 1e-20]) {
+    for (const speed of [0.03, 0.15, 0.3, 1]) {
+      const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(zoom, 160), speed, fps: 60 })
+      for (let i = 0; i < path.count - 1; i++) {
+        const time = (i * 1000) / path.fps - path.panMs
+        if (time > ACCELERATION_MS) break
+        const { center, zoom: current } = path.at(i)
+        const progress = Math.abs(Math.log(current.toNumber()))
+        if (time <= 0) {
+          assert.equal(progress, 0, 'Zoom moved during the pan')
+          continue
+        }
+        assert.deepEqual(center, options.targetCenter)
+        const gentle = (MAX_LOG_RATE_PER_MS * time * time) / (2 * ACCELERATION_MS)
+        assert.ok(progress <= gentle + 1e-6, `Abrupt start at speed ${speed}, zoom ${zoom}`)
+        if (zoom !== 1.5 && speed >= 0.15) assert.ok(Math.abs(progress - gentle) < 1e-6)
+      }
+    }
+  }
+})
+
 test('equal zoom and zoom out remain finite and reach exact target', () => {
   for (const zoom of [1, 0.1]) {
     const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(zoom) })
