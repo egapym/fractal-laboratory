@@ -4,7 +4,7 @@ import { compileIterationFunction } from './customFunctionParser.mjs'
 import { CustomDeepZoom, isLight, iterationLimit, MAX_ITERATIONS } from './customDeepZoom.mjs'
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
 import { followOrbits, growth, isTrapped, makeOutlook, over, settles, times, UNFINISHED } from './orbitCapture.mjs'
-import { canCompileOrbit, compileOrbit, ESCAPED, ORBIT, orbitWeight, RESTED, RETURNED } from './orbitWasm.mjs'
+import { canCompileOrbit, compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from './orbitWasm.mjs'
 import { FIRST_LEVEL, isAnalytic, makeLinearizer, NEVER, prepareRebase } from './rebasedPerturbation.mjs'
 import { CAPTURED, encodeCount, GAP_REACH, isVast } from './rebasedPerturbationGpu.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
@@ -85,17 +85,15 @@ const escaped = (code, { n, x, y }) => (Math.abs(x) < LARGE && Math.abs(y) < LAR
   ? [code(n + 3), Math.min(x * x + y * y, 1e30), x || Number.MIN_VALUE, -(y || Number.MIN_VALUE), false]
   : [code(n + 3), 1e30, LARGE, 0])
 
-// GPU が手順の上限までに決められなかった画素を CPU へ引き渡せるか。null なら引き渡さない。
-// least は、渡すまでに GPU が一つの標本に使う手順の数。most は、渡した画素が多く、GPU も並行して進めるときの数。
-// 深い画角の CPU 計算には参照と区間の表の準備が要るので、GPU の手順の上限まで任せる（Infinity）。
 export const isShallow = (task) => task.requiredPrecision <= SHALLOW_PRECISION
+// 決められない画素を CPU へ引き渡すまでに、GPU が一つの標本に使う手順の数。null なら引き渡さない。
+// 深い画角の CPU 計算には参照と区間の表の準備が要るので、GPU の手順の上限まで任せる（Infinity）。
 export function handoffSteps(task) {
   // 判断するのはページ本体、進めるのは Worker なので、ここでは作れるかどうかを試さない。
   if (!canRenderLong(task)) return null
-  const program = kernelProgram(deltaProgram(formulaOf(task)))
-  if (!canCompileOrbit(program)) return null
-  // 長く残る画素は、CPU の倍精度の計算の方が少ない反復で決まる。一反復が重い式ほど CPU は遅いので、GPU に長く任せる。
-  return isShallow(task) ? { least: 2 ** 14, most: 2 ** Math.min(20, Math.round(18 + Math.log2(orbitWeight(program)))) } : { least: Infinity, most: Infinity }
+  if (!canCompileOrbit(kernelProgram(deltaProgram(formulaOf(task))))) return null
+  // 長く残る画素は、CPU の倍精度の計算の方が少ない反復で正しく決まる。
+  return isShallow(task) ? 2 ** 14 : Infinity
 }
 
 // 画素の番号の並びを受け取り、同じ順に結果を返す。patience 反復より長い軌道が残る画素は、

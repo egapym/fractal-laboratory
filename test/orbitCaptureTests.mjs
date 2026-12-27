@@ -291,3 +291,37 @@ test('pixels that can be decided survive next to a region that never settles', a
   const tail = await spread((x, y) => 2 ** (16 + Math.min(20, Math.clz32(Math.imul(y * width + x + 1, 0x9e3779b1)))), width, height)
   assert.equal(tail.undecided, 0)
 })
+
+test('pixels that arrive while the Workers are running are all decided', async () => {
+  const width = 320, height = 128, size = width * height, corner = Array.from({ length: 2 }, () => ({ toJSON: () => null }))
+  const task = { w: width, h: height, requiredPrecision: 30, frameTopLeft: corner, frameBottomRight: corner }
+  // parts に分けた画素を、一つずつ間を空けて渡す。
+  const feed = async (parts, decided) => {
+    const target = { values: new Int32Array(size), signs: new Int8Array(size) }, asked = { count: 0, steps: 0 }, before = globalThis.Worker, seen = []
+    globalThis.Worker = class {}
+    try {
+      const answer = await finishOnWorkers(task, size, target, never, () => pretend(decided, width, asked), (done) => seen.push(done), 1, async (queue) => {
+        for (const part of parts) {
+          queue.push(Uint32Array.from(part))
+          await new Promise((resolve) => setTimeout(resolve, 2))
+        }
+        queue.close()
+      })
+      return { ...answer, values: target.values, asked, seen }
+    } finally {
+      globalThis.Worker = before
+    }
+  }
+  const every = Array.from({ length: size / 2 }, (_, i) => 2 * i), parts = Array.from({ length: 8 }, (_, i) => every.slice(i * every.length / 8, (i + 1) * every.length / 8))
+  const tail = await feed(parts, (x, y) => 2 ** (16 + Math.min(20, Math.clz32(Math.imul(y * width + x + 1, 0x9e3779b1)))))
+  assert.deepEqual([tail.undecided, tail.total, tail.seen.at(-1)], [0, every.length, every.length])
+  // 渡していない画素には触れない。
+  assert.ok(tail.values.every((value, i) => value === (i % 2 ? 0 : 7)))
+  // 見込みがないと分かった後に届いた画素も、少数を試すだけで終える。
+  const chaotic = await feed(parts, () => Infinity)
+  assert.deepEqual([chaotic.undecided, chaotic.total], [every.length, every.length])
+  assert.ok(chaotic.asked.count < 0.6 * every.length, `${chaotic.asked.count} pixels were tried`)
+  // 一つも届かなければ、Worker を使わずに終える。
+  const nothing = await feed([], () => Infinity)
+  assert.deepEqual([nothing.undecided, nothing.total, nothing.asked.count], [0, 0, 0])
+})
