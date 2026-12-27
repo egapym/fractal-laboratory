@@ -40,7 +40,12 @@ assert.equal(restore({ max_iter: 1000, buddhaView: true, controls: { 'buddha-con
 const oversized = restore({ max_iter: 1e14, buddhaView: true, controls: { 'buddha-iterations': '999999999' } })
 assert.equal(oversized.max_iter, 100_000)
 assert.equal(oversized.controls['buddha-iterations'], '10000000')
-assert.equal(oversized.buddhaView, false)
+assert.equal(oversized.buddhaView, true)
+// 画面で描ける有限の Buddhabrot は、反復回数・標本数・Supersampling を増やしたリンクでも復元する。
+for (const settings of [{ max_iter: 5000 }, { controls: { 'buddha-iterations': '10000000' }, max_iter: 1001 },
+  ...['2', '4', '8', '16'].map((supersampling) => ({ controls: { supersampling } }))]) {
+  assert.equal(restore({ ...settings, buddhaView: true }).buddhaView, true, JSON.stringify(settings))
+}
 // 無効なスライダーの値は保存し、表示選択はラジオごとではなく確定した buddhaView を使う。
 const inactiveBuddhaSettings = restore({ buddhaView: false, controls: {
   'buddha-draw-speed': '0', 'buddha-point-batch-size': '37',

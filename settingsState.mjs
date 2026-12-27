@@ -13,7 +13,6 @@ export const SETTING_CONTROL_IDS = [
 const MAX_LINK_LENGTH = 256 * 1024
 const MAX_LINK_ITERATIONS = 100_000
 const MAX_LINK_SAMPLES = 10_000_000
-const MAX_AUTO_SAMPLE_ITERATIONS = 10_000_000_000
 
 // 倍率 10^57000 程度までの座標。二進で並べると、Julia の座標を含めても MAX_LINK_LENGTH に収まる。
 // 倍率は小数点以下と同じ桁数の整数部を持つので、十進に戻した文字数の上限はその二倍に合わせる。
@@ -54,11 +53,8 @@ export function checkSettings(settings, longest) {
   const samples = boundedInteger(controls['buddha-iterations'], 3_000_000, MAX_LINK_SAMPLES)
   if (controls['buddha-iterations'] !== undefined) controls['buddha-iterations'] = String(samples)
 
-  // 共有リンクから無期限の描画や過大な描画を自動開始しない。
-  const ss = Number(controls.supersampling)
-  const sampleScale = [2, 4, 8].includes(ss) ? ss * ss : 1
-  const buddhaView = settings.buddhaView === true && controls['buddha-continuous'] !== true &&
-    samples * maxIter * sampleScale <= MAX_AUTO_SAMPLE_ITERATIONS
+  // 無期限に続く Continuous は共有リンクから自動開始しない。有限の描画は、上の上限に収めて Supersampling などによらず復元する。
+  const buddhaView = settings.buddhaView === true && controls['buddha-continuous'] !== true
   return { ...settings, max_iter: maxIter, controls, buddhaView, juliaView: isView(settings.juliaView) ? settings.juliaView : null }
 }
 
