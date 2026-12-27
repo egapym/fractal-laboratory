@@ -65,8 +65,7 @@ async function run() {
       Object.defineProperty(performance, 'now', { configurable: true, value: () => elapsedDisplayTime })
       try {
         for (const mode of ['buddha', 'antibuddha']) {
-          let expected
-          const targetSamples = 4096 * 16
+          const targetSamples = 4096 * 64
           for (const previews of [false, true]) {
             const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
             let count = 0, frames = 0, failure
@@ -80,18 +79,20 @@ async function run() {
             await runner.start({ width: 64, height: 64, samples: targetSamples, maxIter: 1000,
               center: { x: 0, y: 0 }, zoom: 1, escapeRadius: 4, gpu: true, mode, continuous: true, sampleSeed: 0x1badb002 })
             assert(!failure && !runner._cpuRunner, failure || 'Continuous test fell back to CPU')
-            assert(count === targetSamples, 'Continuous Stop counted the wrong sample total')
+            // 停止した時点で投入済みの標本も描いて数える。報告した件数を有限描画し、密度と件数の対応を確かめる。
+            assert(count >= targetSamples && count <= targetSamples + 64 * 64 * 16, 'Continuous Stop counted the wrong sample total')
+            if (previews) assert(frames >= 2, 'Periodic GPU readback did not publish updates')
             const channels = [runner.densityR, runner.densityG, runner.densityB]
-            if (!previews) expected = channels.map(channel => channel.slice())
-            else {
-              assert(frames >= 2, 'Periodic GPU readback did not publish updates')
-              // 桁あふれ防止の反映と定期表示では Float32 の加算順が異なり得るが、寄与はすべて保つ。
-              for (let ch = 0; ch < channels.length; ch++)
-                {
-                  const mismatch = channels[ch].findIndex((value, i) =>
-                    Math.abs(value - expected[ch][i]) > Math.max(1 / 1024, Math.abs(expected[ch][i]) * 0.000002))
-                  assert(mismatch === -1, `${mode}: continuous histogram clearing lost or duplicated density (${ch}/${mismatch}: ${expected[ch][mismatch]} vs ${channels[ch][mismatch]})`)
-                }
+            const finite = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
+            await finite.start({ width: 64, height: 64, samples: count, maxIter: 1000,
+              center: { x: 0, y: 0 }, zoom: 1, escapeRadius: 4, gpu: true, mode, sampleSeed: 0x1badb002 })
+            assert(!finite._cpuRunner, 'Finite reference fell back to CPU')
+            const expected = [finite.densityR, finite.densityG, finite.densityB]
+            // 桁あふれ防止の反映と定期表示では Float32 の加算順が異なり得るが、寄与はすべて保つ。
+            for (let ch = 0; ch < channels.length; ch++) {
+              const mismatch = channels[ch].findIndex((value, i) =>
+                Math.abs(value - expected[ch][i]) > Math.max(1 / 1024, Math.abs(expected[ch][i]) * 0.000002))
+              assert(mismatch === -1, `${mode}: continuous histogram clearing lost or duplicated density (${ch}/${mismatch}: ${expected[ch][mismatch]} vs ${channels[ch][mismatch]})`)
             }
           }
         }
@@ -108,8 +109,9 @@ async function run() {
       const late = 20_000_000_000
       for (const base of [0x100000000 - width * height / 2, late >>> 0, late]) {
         sampleBase = base
-        let finiteCoverage
-        for (const continuous of [false, true]) {
+        let continuousCoverage, samples = limit
+        // 連続描画は投入済みの標本まで描いて止まるので、その件数を有限描画して比べる。
+        for (const continuous of [true, false]) {
           let count = 0, failure
           const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
           runner.onProgress = ({ delta }) => {
@@ -117,20 +119,21 @@ async function run() {
             if (continuous && count >= limit) runner.stop()
           }
           runner.onComplete = (result) => { if (result.error) failure = result.error }
-          await runner.start({ gpu: true, continuous, samples: limit, width, height, maxIter: 1000, sampleSeed: 0x1badb002,
+          await runner.start({ gpu: true, continuous, samples, width, height, maxIter: 1000, sampleSeed: 0x1badb002,
             center: { x: -1769255561243174 / 2 ** 64, y: -244430321922128 / 2 ** 64 },
             zoom: 28405270818401369120098 / 2 ** 64,
             iterationFunction: 'z*z + c', escapeRadius: 4, mode: 'buddha',
             samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5, samplingRadius: 4,
             palette: getBuddhaPalette('Preset-01'), buddhaBandMode: 'perTrajectory' })
           assert(!failure && !runner._cpuRunner, failure || 'High sample offset test fell back to CPU')
-          assert(count === limit, 'High sample offset changed the progress count')
+          assert(continuous ? count >= limit : count === samples, 'High sample offset changed the progress count')
           const coverage = runner.densityR.map((r, i) => Number(!!(r || runner.densityG[i] || runner.densityB[i])))
           if (continuous) {
-            assert(coverage.every((value, i) => value === finiteCoverage[i]), 'Finite and Continuous sampled different pixels')
+            continuousCoverage = coverage
+            samples = count
             continue
           }
-          finiteCoverage = coverage
+          assert(coverage.every((value, i) => value === continuousCoverage[i]), 'Finite and Continuous sampled different pixels')
           let newPixels = 0
           for (let i = 0; i < coverage.length; i++) {
             if (!coverage[i]) continue

@@ -24,41 +24,50 @@ fn wideToFloat(low: u32, high: u32) -> f32 {
   if (roundUp) { top = top + 1u; }
   return f32(top) * exp2(f32(shift));
 }
+
+// ヒストグラムの上位ワードは 2^31 単位。
+fn histogramToFloat(low: u32, high: u32) -> f32 {
+  let sum = low + (high << 31u);
+  return wideToFloat(sum, (high >> 1u) + select(0u, 1u, sum < low));
+}
+`
+
+// 画素ごとに R/G/B を並べた整数ヒストグラム。値は accHigh * 2^31 + acc。
+export const BUDDHA_HISTOGRAM_WGSL = `
+@group(0) @binding(1) var<storage, read_write> acc: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read_write> accHigh: array<atomic<u32>>;
 `
 
 // 2ワードの整数ヒストグラムを GPU で変換し、表示に使う Float32 の3チャンネルだけを読み戻す。
-export function createGpuDensityReadback(device, lowBuffers, highBuffers, size, scale) {
+export function createGpuDensityReadback(device, histogram, size, scale) {
+  const pixels = size / 12
   if (
-    size * 3 > (device.limits?.maxStorageBufferBindingSize || 134217728) ||
-    Math.ceil(size / 4 / 256) > (device.limits?.maxComputeWorkgroupsPerDimension || 65535)
+    size > (device.limits?.maxStorageBufferBindingSize || 134217728) ||
+    Math.ceil(pixels / 256) > (device.limits?.maxComputeWorkgroupsPerDimension || 65535)
   )
     return null
-  const output = device.createBuffer({ size: size * 3, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
+  const output = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
   try {
     const module = device.createShaderModule({
       code: `
-${[...lowBuffers, ...highBuffers]
-  .map((_, i) => `@group(0) @binding(${i}) var<storage, read> counts${i}: array<u32>;`)
-  .join('\n')}
-@group(0) @binding(6) var<storage, read_write> density: array<f32>;
+@group(0) @binding(0) var<storage, read> low: array<u32>;
+@group(0) @binding(1) var<storage, read> high: array<u32>;
+@group(0) @binding(2) var<storage, read_write> density: array<f32>;
 ${BUDDHA_WIDE_DENSITY_WGSL}
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.x;
-  if (i >= ${size / 4}u) { return; }
-  ${lowBuffers
-    .map(
-      (_, ch) => `density[i + ${(ch * size) / 4}u] =
-    wideToFloat(counts${ch}[i], counts${ch + 3}[i]) / ${scale}.0;`,
-    )
-    .join('\n')}
+  if (i >= ${pixels}u) { return; }
+  for (var ch = 0u; ch < 3u; ch++) {
+    density[i + ch * ${pixels}u] = histogramToFloat(low[3u * i + ch], high[3u * i + ch]) / ${scale}.0;
+  }
 }
 `,
     })
     const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } })
     const group = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [...lowBuffers, ...highBuffers, output].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      entries: [...histogram, output].map((buffer, binding) => ({ binding, resource: { buffer } })),
     })
     return {
       output,
@@ -66,7 +75,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         const pass = encoder.beginComputePass()
         pass.setPipeline(pipeline)
         pass.setBindGroup(0, group)
-        pass.dispatchWorkgroups(Math.ceil(size / 4 / 256))
+        pass.dispatchWorkgroups(Math.ceil(pixels / 256))
         pass.end()
       },
       destroy() {

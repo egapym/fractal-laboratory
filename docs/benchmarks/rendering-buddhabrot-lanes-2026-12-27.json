@@ -1,0 +1,425 @@
+{
+  "date": "2026-12-27",
+  "baseline": "05ab8e7",
+  "environment": "Apple M5 / macOS / Chrome 159.0.8154.113 (Metal, headless) / Node.js 26.15.1",
+  "notes": [
+    "runner は BuddhabrotWebGPU.start() 全体の時間（ms、中央値）。377×440、反復上限 1,000、固定シード。版の順番を毎回入れ替えた。main は 9 対、edge は 3 対。",
+    "density は R/G/B の全画素の Float32 が基準と同じかどうか。",
+    "app は実アプリ（Canvas 860×801、Metal）で Render を押してから操作できる状態に戻るまでの時間（ms）。published は起動ガードだけを外した公開版ビルド。",
+    "continuous は 754×880 で 2.3 秒間に進んだ標本数（百万／秒）。",
+    "coldFirst は新しい Chrome で、保存済みキャッシュに当たらないシェーダーを使う最初の描画（125,000 標本、ms）。",
+    "official は test/renderPerformanceBenchmark.mjs の全体時間（ms）。compile はパイプラインを一本ずつ作った合計で、並列に作る実際の描画より長く出る。"
+  ],
+  "runner": {
+    "main": {
+      "std": {
+        "before": 18.2,
+        "after": 9.6,
+        "density": "identical"
+      },
+      "big": {
+        "before": 25.1,
+        "after": 11.1,
+        "density": "identical"
+      },
+      "zoom": {
+        "before": 51.8,
+        "after": 20.5,
+        "density": "identical"
+      },
+      "anti": {
+        "before": 16.4,
+        "after": 7.3,
+        "density": "identical"
+      },
+      "antipoint": {
+        "before": 17.4,
+        "after": 13.4,
+        "density": "identical"
+      },
+      "point": {
+        "before": 20.4,
+        "after": 10.2,
+        "density": "identical"
+      },
+      "tricorn": {
+        "before": 36.1,
+        "after": 14.4,
+        "density": "identical"
+      },
+      "ship": {
+        "before": 36.3,
+        "after": 16.9,
+        "density": "identical"
+      },
+      "cubic": {
+        "before": 48.0,
+        "after": 15.7,
+        "density": "identical"
+      },
+      "sine": {
+        "before": 37.9,
+        "after": 10.1,
+        "density": "identical"
+      },
+      "trans": {
+        "before": 12.5,
+        "after": 5.1,
+        "density": "identical"
+      },
+      "div": {
+        "before": 20.1,
+        "after": 8.4,
+        "density": "identical"
+      },
+      "std5k": {
+        "before": 29.1,
+        "after": 9.5,
+        "density": "identical"
+      },
+      "std100k": {
+        "before": 55.8,
+        "after": 14.5,
+        "density": "identical"
+      },
+      "anti5k": {
+        "before": 20.5,
+        "after": 5.0,
+        "density": "identical"
+      },
+      "julia": {
+        "before": 9.3,
+        "after": 8.5,
+        "density": "identical"
+      },
+      "juliaanti": {
+        "before": 47.4,
+        "after": 6.3,
+        "density": "identical"
+      },
+      "newton": {
+        "before": 13.3,
+        "after": 4.0,
+        "density": "identical"
+      },
+      "lag": {
+        "before": 16.9,
+        "after": 15.5,
+        "density": "identical"
+      },
+      "nn": {
+        "before": 21.0,
+        "after": 14.0,
+        "density": "identical"
+      },
+      "m3": {
+        "before": 6.4,
+        "after": 4.5,
+        "density": "identical"
+      },
+      "small": {
+        "before": 1.6,
+        "after": 1.8,
+        "density": "identical"
+      },
+      "tiny": {
+        "before": 1.2,
+        "after": 1.1,
+        "density": "identical"
+      },
+      "fa25": {
+        "before": 5.6,
+        "after": 5.1,
+        "density": "identical"
+      },
+      "fa10": {
+        "before": 22.5,
+        "after": 22.3,
+        "density": "identical"
+      },
+      "faranti": {
+        "before": 20.5,
+        "after": 13.2,
+        "density": "identical"
+      },
+      "half": {
+        "before": 3.7,
+        "after": 4.9,
+        "density": "identical"
+      }
+    },
+    "edge": {
+      "hot": {
+        "before": 119.3,
+        "after": 10.3,
+        "density": "identical"
+      },
+      "hotpoint": {
+        "before": 135.8,
+        "after": 140.4,
+        "density": "identical"
+      },
+      "hotc": {
+        "before": 126.9,
+        "after": 8.4,
+        "density": "identical"
+      },
+      "far": {
+        "before": 17.3,
+        "after": 9.1,
+        "density": "identical"
+      },
+      "farpoint": {
+        "before": 19.4,
+        "after": 10.0,
+        "density": "identical"
+      },
+      "fa03": {
+        "before": 22.7,
+        "after": 18.3,
+        "density": "identical"
+      },
+      "allinside": {
+        "before": 125.5,
+        "after": 137.5,
+        "density": "identical"
+      },
+      "allinsideanti": {
+        "before": 242.7,
+        "after": 222.9,
+        "density": "identical"
+      },
+      "constant": {
+        "before": 72.8,
+        "after": 5.7,
+        "density": "identical"
+      },
+      "constanti": {
+        "before": 90.5,
+        "after": 4.8,
+        "density": "identical"
+      },
+      "partial": {
+        "before": 9.7,
+        "after": 6.3,
+        "density": "identical"
+      },
+      "p31": {
+        "before": 1.8,
+        "after": 1.6,
+        "density": "identical"
+      },
+      "m33": {
+        "before": 12.0,
+        "after": 6.4,
+        "density": "identical"
+      },
+      "m40": {
+        "before": 11.9,
+        "after": 6.3,
+        "density": "identical"
+      },
+      "halfanti": {
+        "before": 11.0,
+        "after": 10.3,
+        "density": "identical"
+      },
+      "delay5": {
+        "before": 24.0,
+        "after": 26.0,
+        "density": "identical"
+      },
+      "zeta": {
+        "before": 6.6,
+        "after": 2.6,
+        "density": "identical"
+      },
+      "rot": {
+        "before": 9.5,
+        "after": 5.2,
+        "density": "identical"
+      },
+      "z0": {
+        "before": 29.4,
+        "after": 11.8,
+        "density": "identical"
+      },
+      "r100": {
+        "before": 18.3,
+        "after": 9.7,
+        "density": "identical"
+      },
+      "r1": {
+        "before": 27.0,
+        "after": 9.3,
+        "density": "identical"
+      },
+      "tinycanvas": {
+        "before": 163.8,
+        "after": 36.0,
+        "density": "identical"
+      },
+      "lagpoint": {
+        "before": 8.2,
+        "after": 5.1,
+        "density": "identical"
+      },
+      "tricornanti": {
+        "before": 14.3,
+        "after": 7.8,
+        "density": "identical"
+      },
+      "sineanti": {
+        "before": 29.3,
+        "after": 8.3,
+        "density": "identical"
+      },
+      "zoomhome": {
+        "before": 12.0,
+        "after": 7.9,
+        "density": "identical"
+      },
+      "disk": {
+        "before": 20.5,
+        "after": 10.8,
+        "density": "identical"
+      }
+    }
+  },
+  "app": {
+    "samples3e6": {
+      "before": [
+        31,
+        48
+      ],
+      "after": [
+        27,
+        44
+      ]
+    },
+    "samples5e7": {
+      "before": 149,
+      "after": 66,
+      "published": 67
+    },
+    "samples5e8": {
+      "before": 1295,
+      "after": 433,
+      "published": 434
+    }
+  },
+  "continuous": {
+    "standard": {
+      "before": 426,
+      "after": 1303
+    },
+    "anti": {
+      "before": 144,
+      "after": 482
+    },
+    "iterations1e6": {
+      "before": 5,
+      "after": 44
+    },
+    "zoom40": {
+      "before": 208,
+      "after": 513
+    }
+  },
+  "antiHighIterations": {
+    "3e5 iterations, 1e7 samples": {
+      "before": 20787,
+      "after": 1001
+    },
+    "1e6 iterations, 1e6 samples": {
+      "before": 7176,
+      "after": 569
+    }
+  },
+  "coldFirst": {
+    "custom": {
+      "before": 129,
+      "after": 93
+    },
+    "standard": {
+      "before": 123,
+      "after": 97
+    },
+    "anti": {
+      "before": 144,
+      "after": 99
+    }
+  },
+  "official": {
+    "samples1e5": {
+      "history-buddhabrot": [
+        1.64,
+        1.82
+      ],
+      "history-lag-anti": [
+        2.28,
+        2.53
+      ],
+      "julia-buddhabrot": [
+        1.48,
+        1.64
+      ],
+      "newton-buddhabrot": [
+        1.8,
+        1.67
+      ],
+      "sine-buddhabrot": [
+        2.0,
+        1.86
+      ],
+      "sine-anti-buddhabrot": [
+        2.99,
+        2.88
+      ]
+    },
+    "samples1.6e6": {
+      "history-buddhabrot": [
+        3.67,
+        4.3
+      ],
+      "julia-buddhabrot": [
+        3.48,
+        3.68
+      ],
+      "buddhabrot": [
+        3.95,
+        3.67
+      ],
+      "anti-buddhabrot": [
+        8.86,
+        7.75
+      ],
+      "history-lag-anti": [
+        12.8,
+        11.7
+      ],
+      "newton-buddhabrot": [
+        5.81,
+        4.43
+      ],
+      "rotate-buddhabrot": [
+        5.71,
+        4.18
+      ],
+      "sine-buddhabrot": [
+        10.3,
+        5.48
+      ]
+    },
+    "compile": {
+      "buddhabrot": [
+        95.9,
+        148.7
+      ],
+      "anti-buddhabrot": [
+        109.4,
+        159.0
+      ]
+    }
+  }
+}

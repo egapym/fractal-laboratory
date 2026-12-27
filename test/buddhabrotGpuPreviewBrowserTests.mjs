@@ -29,13 +29,26 @@ function pacedDevice(device, fallback) {
     return typeof value === 'function' ? value.bind(target) : value
   } })
   const limits = new Proxy(device.limits, { get(target, key) {
-    // 個別のヒストグラムは収まるが Float32 の一括読み戻しは上限を超える条件で、同じ GPU の整数バッファ6本による読み戻しを選ぶ。
-    return fallback && key === 'maxStorageBufferBindingSize'
-      ? params.width * params.height * 4 : Reflect.get(target, key, target)
+    // Float32 への変換が1回の dispatch に収まらない条件で、同じ GPU の整数バッファ2本による読み戻しを選ぶ。
+    return fallback && key === 'maxComputeWorkgroupsPerDimension'
+      ? params.width * params.height / 256 - 1 : Reflect.get(target, key, target)
   } })
   return new Proxy(device, { get(target, key) {
     if (key === 'queue') return queue
     if (key === 'limits') return limits
+    // 長い軌道を分ける経路は、件数の読み戻しで一群の完了を知る。
+    if (key === 'createBuffer') return (descriptor) => {
+      const buffer = target.createBuffer(descriptor)
+      if (descriptor.label === 'Buddhabrot lane count readback') {
+        const mapAsync = buffer.mapAsync.bind(buffer)
+        buffer.mapAsync = async (...args) => {
+          await mapAsync(...args)
+          // 投入の上限を下げた条件では一群が小さく、回数が増える。
+          await delay(fallback ? 3 : 100)
+        }
+      }
+      return buffer
+    }
     const value = Reflect.get(target, key, target)
     return typeof value === 'function' ? value.bind(target) : value
   } })
@@ -118,7 +131,7 @@ async function checkAppDisplay() {
   const toggle = doc.getElementById('buddha-gpu')
   toggle.checked = true
   toggle.dispatchEvent(new frame.contentWindow.Event('change', { bubbles: true }))
-  doc.getElementById('buddha-iterations').value = '1000000000'
+  doc.getElementById('buddha-iterations').value = '5000000000'
   const view = doc.getElementById('buddha-toggle')
   const renderButton = doc.getElementById('buddha-render')
   const renderLabel = renderButton.textContent.trim()

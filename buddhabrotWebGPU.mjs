@@ -9,7 +9,8 @@ import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGH
 import { historyDiskTest } from './customDeltaShader.mjs'
 import { MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines, planBuddhabrotGpuBatches } from './buddhabrotGpuSampling.mjs'
-import { BUDDHA_WIDE_DENSITY_WGSL, createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
+import { createLanePipelines, getLaneCapacity, laneClassifyWgsl, laneDensityWgsl, laneShader, planLaneGroup, SHORT_ORBIT_STEPS } from './buddhabrotLaneGpu.mjs'
+import { BUDDHA_HISTOGRAM_WGSL, BUDDHA_WIDE_DENSITY_WGSL, createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { advanceRecordedTrajectories, createGpuOrbitPlayback, MAX_DEPOSIT_VISITS, ORBIT_VISIT_WORDS } from './buddhabrotGpuPlayback.mjs'
 import { BUDDHABROT_GPU_PREVIEW_INTERVAL_MS, DEFAULT_RENDER_POINT_BATCH_SIZE, getRenderPointBatchLimit, MAX_SAMPLE_ITERATIONS, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import { prepareOrbitIteration, orbitHistoryShader, compileIterationToWGSL, CONVERGENCE_WGSL, getCustomFunctionWgslHelpers, wgslIterationStep } from './wgslCompiler.mjs'
@@ -137,8 +138,8 @@ export class BuddhabrotWebGPU {
       bandCount = MAX_BANDS
       bands = bands.slice(0, MAX_BANDS)
     }
-    // R/G/B 用の u32 atomic buffer を作る
-    const bufSize = len * 4 // 各チャンネルあたりの byte 数（u32）
+    // 画素ごとに R/G/B を並べる。1点の3加算が同じキャッシュラインに入り、大きな画面で速い。
+    const bufSize = len * 12
     // このサイズの buffer を束縛できるか確認する。
     // 足りなければ requiredLimits を付けて device の再取得を試みる。
     try {
@@ -156,7 +157,7 @@ export class BuddhabrotWebGPU {
             // adapter が示す上限内で必要サイズを要求する
             const requested = bufSize
             const newDevice = await adapter.requestDevice({
-              requiredLimits: { maxStorageBufferBindingSize: requested },
+              requiredLimits: { maxStorageBufferBindingSize: requested, maxBufferSize: Math.max(requested, device.limits?.maxBufferSize || 0) },
             })
             if (newDevice) {
               device = newDevice
@@ -174,47 +175,25 @@ export class BuddhabrotWebGPU {
     }
     // 可能なら GPU buffer を使い回し、毎回の再確保を避ける
     this._cachedBuffers = this._cachedBuffers || {}
-    let rBuf, gBuf, bBuf
+    let histogram
     if (
       this._cachedBuffers.bufSize === bufSize &&
       this._cachedBuffers.width === width &&
       this._cachedBuffers.height === height
     ) {
-      rBuf = this._cachedBuffers.rBuf
-      gBuf = this._cachedBuffers.gBuf
-      bBuf = this._cachedBuffers.bBuf
+      histogram = this._cachedBuffers.histogram
     } else {
       this._cachedBuffers.densityReadback?.destroy()
       this._cachedBuffers.densityReadback = null
-      for (const buffer of [this._cachedBuffers.rBuf, this._cachedBuffers.gBuf, this._cachedBuffers.bBuf,
-        ...(this._cachedBuffers.highBuffers || [])]) buffer?.destroy()
-      rBuf = device.createBuffer({
+      for (const buffer of this._cachedBuffers.histogram || []) buffer.destroy()
+      // 上位ワードで整数の寄与を正確に保ち、長い軌道を数百本描くたびに全画像を CPU へ読み戻すのを避ける。
+      histogram = Array.from({ length: 2 }, () => device.createBuffer({
         size: bufSize,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
-      })
-      gBuf = device.createBuffer({
-        size: bufSize,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
-      })
-      bBuf = device.createBuffer({
-        size: bufSize,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
-      })
-      this._cachedBuffers.bufSize = bufSize
-      this._cachedBuffers.width = width
-      this._cachedBuffers.height = height
-      this._cachedBuffers.rBuf = rBuf
-      this._cachedBuffers.gBuf = gBuf
-      this._cachedBuffers.bBuf = bBuf
-      this._cachedBuffers.highBuffers = null
+      }))
+      Object.assign(this._cachedBuffers, { bufSize, width, height, histogram })
     }
-    // 桁上がり用ワードで整数の寄与を正確に保ち、長い軌道を数百本描くたびに全画像を CPU へ読み戻すのを避ける。
-    this._cachedBuffers.highBuffers ||= Array.from({ length: 3 }, () =>
-      device.createBuffer({ size: bufSize,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }))
-    const highBuffers = this._cachedBuffers.highBuffers
-    this._cachedBuffers.densityReadback ||=
-      createGpuDensityReadback(device, [rBuf, gBuf, bBuf], highBuffers, bufSize, QUANT_SCALE)
+    this._cachedBuffers.densityReadback ||= createGpuDensityReadback(device, histogram, bufSize, QUANT_SCALE)
     const densityReadback = this._cachedBuffers.densityReadback
 
     // band 用の uniform buffer。小さな配列なので storage より uniform が向いている
@@ -252,7 +231,7 @@ export class BuddhabrotWebGPU {
     // 簡易 WGSL カーネルを組み立てる。
     // CPU 版と完全一致ではないが、GPU 側での加算処理を行える。
     let quadratic = true
-    let slowAutonomousOrbit = false
+    let autonomous = true
     let customWGSLIteration = null
     let historyRequirements = { zAt: [], zDelay: [], supportedOnGpu: true }
     let customIterationSupported =
@@ -261,9 +240,7 @@ export class BuddhabrotWebGPU {
       try {
         const parser = await import('./customFunctionParser.mjs')
         quadratic = parser.isQuadraticIteration(params.iterationFunction)
-        // 安価な多項式まで周期検査を加えると逆に遅くなる。軌道依存の超越関数を含む自律式に絞る。
-        slowAutonomousOrbit = parser.isAutonomousIteration(params.iterationFunction) &&
-          /\b(?:sin|cos|tan|sinh|cosh|tanh|exp|log)\s*\([^()]*\bz\b/i.test(params.iterationFunction)
+        autonomous = parser.isAutonomousIteration(params.iterationFunction)
         historyRequirements = parser.getIterationHistoryRequirements(params.iterationFunction, this.maxIter)
         if (!historyRequirements.supportedOnGpu) {
           throw new Error('GPU history exceeds the supported iteration count')
@@ -293,6 +270,7 @@ export class BuddhabrotWebGPU {
     }
 
     const prepared = prepareOrbitIteration(customWGSLIteration)
+    const lanePrepared = prepareOrbitIteration(customWGSLIteration, { privateScope: true })
     const historyDeclarations = [
       ...historyRequirements.zAt.map((index) => `    var historyZAt_${index}: vec2<f32> = vec2<f32>(0.0, 0.0);`),
       ...historyRequirements.zDelay
@@ -332,11 +310,15 @@ export class BuddhabrotWebGPU {
     const cacheOrbitDensity = params.mode === 'antibuddha' || params.mode === 'anti'
     const manySamples = (params.samples || this.samples) >= 32768
     const maxBindingBytes = device.limits?.maxStorageBufferBindingSize || 134217728
-    const compactSamples = this.maxIter > 32 && manySamples && len <= maxGroups * 64 && len * 4 <= maxBindingBytes
+    // 少数の標本では、列とシェーダーを増やす準備の方が高くつく。
+    const useLanes = this.maxIter > 32 && manySamples
     const totalSamples = continuous ? Infinity : Math.max(0, Math.floor(params.samples || this.samples))
-    const { capacity: samplingCapacity, invocations, completionBatches: completionBatchCount } = planBuddhabrotGpuBatches({
+    const laneCapacity = getLaneCapacity(len, totalSamples, maxGroups, maxBindingBytes)
+    // 1群で終わる描画には、先に投入しておく次の群がない。
+    const laneFlights = totalSamples > laneCapacity ? 2 : 1
+    const { invocations, completionBatches: completionBatchCount } = planBuddhabrotGpuBatches({
       pixels: len, samples: totalSamples, maxIter: this.maxIter, maxGroups, maxBindingBytes,
-      interactive: params.interactive, hardware: compactSamples && device.adapterInfo?.isFallbackAdapter === false,
+      interactive: params.interactive,
     })
     const testMainBulbs = quadratic && !coordinateMask(false, params) && !cacheOrbitDensity && fractalType !== 'julia' && fractalType !== 'julia-custom' &&
       (params.z0Real ?? 0) === 0 && (params.z0Imag ?? 0) === 0 && Math.abs(params.escapeRadius ?? 4) >= 2
@@ -372,19 +354,13 @@ ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(
     ${prepared.setup}
 `
     // 非脱出を確定できる標本は通常なら棄却し、Anti なら全反復の密度を計算する。
-    const diskTest = historyDiskTest(params.iterationFunction, historyRequirements, 'z', 'escapeRadiusSquared',
-      cacheOrbitDensity ? 'iter = iterationLimit;' : 'return;')
+    const diskTest = (action) => historyDiskTest(params.iterationFunction, historyRequirements, 'z', 'escapeRadiusSquared', action)
     const escapePass = (limit) => {
-      const checksCycle = limit === 'iterationLimit' && compactSamples && !cacheOrbitDensity && !convergence &&
-        !customWGSLIteration.helpers && this.maxIter >= 256 && slowAutonomousOrbit
       return `	    var escaped = false;
 	    var iter: u32 = 0u;
 ${historyDeclarations}
 ${historyInitialize}
-${limit === 'iterationLimit' || !cacheOrbitDensity ? diskTest : ''}
-    ${checksCycle ? `var anchor = bitcast<vec2<u32>>(z);
-    var checkpoint = 16u;
-    var stride = 16u;` : ''}
+${limit === 'iterationLimit' || !cacheOrbitDensity ? diskTest(cacheOrbitDensity ? 'iter = iterationLimit;' : 'return;') : ''}
     // カスタム式で反復する。式は vec2<f32> を返す必要がある
     loop {
       if (iter >= ${limit}) { break; }
@@ -400,16 +376,6 @@ ${historyAfter('iter')}
       }
       z = _tmp_iter;
       iter = iter + 1u;
-      ${checksCycle ? `if ((iter & 15u) == 0u) {
-        // 現在点の両成分がビット単位で一致した自律式だけが未脱出と確定できる。
-        let here = bitcast<vec2<u32>>(z);
-        if (all(here == anchor)) { break; }
-        if (iter == checkpoint) {
-          anchor = here;
-          stride = stride * 2u;
-          checkpoint = checkpoint + stride;
-        }
-      }` : ''}
     }
 `
     }
@@ -483,11 +449,33 @@ ${historyAfter('oi')}
 
     // customWGSLIteration を使って統一形式の WGSL カーネルを作る
     let wgsl
+    let laneCode
+    // 加算ごとに桁上がりを確かめる。上位ワードは 2^31 単位なので、32 bit の一周は 2 になる。
+    const checkedDensity = `
+fn addSum(idx: u32, sum: vec3<u32>) { addDensity(idx, sum); }
+fn addDensity(idx: u32, contribution: vec3<u32>) {
+  let r = atomicAdd(&acc[3u * idx], contribution.x);
+  let g = atomicAdd(&acc[3u * idx + 1u], contribution.y);
+  let b = atomicAdd(&acc[3u * idx + 2u], contribution.z);
+  if (r > 0xffffffffu - contribution.x) { atomicAdd(&accHigh[3u * idx], 2u); }
+  if (g > 0xffffffffu - contribution.y) { atomicAdd(&accHigh[3u * idx + 1u], 2u); }
+  if (b > 0xffffffffu - contribution.z) { atomicAdd(&accHigh[3u * idx + 2u], 2u); }
+}
+`
+    const laneBody = `
+${sampleCoordinates}
+  ${testMainBulbs ? 'if (insideMainBulbs(c)) { return; }' : ''}
+${escapePass(`min(${SHORT_ORBIT_STEPS}u, iterationLimit)`)}
+  // 短い軌道は脱出の選別と同じパスで投影する。未確定の軌道だけを列へ渡す。
+  // Anti でも同じコードを残す。省くと標本座標の丸めがほかの経路と変わる。
+  if (!escaped) { enqueue(sample); return; }
+  if (u.mode != 0u) { return; }
+${replay()}`
 
     // カスタム式が用意できたら、それを使うカーネルを組み立てる
     if (customWGSLIteration) {
       try {
-        const customWgsl = `
+        const createCode = (entryPoints, density = '') => `
 struct Band { color: vec4<f32>, };
 const MAX_BANDS: u32 = 16u;
 struct Uniforms {
@@ -505,28 +493,15 @@ struct Uniforms {
   sampleOffsetLow: u32, sampleOffsetHigh: u32,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
-@group(0) @binding(1) var<storage, read_write> rAcc: array<atomic<u32>>;
-@group(0) @binding(2) var<storage, read_write> gAcc: array<atomic<u32>>;
-@group(0) @binding(3) var<storage, read_write> bAcc: array<atomic<u32>>;
 @group(0) @binding(4) var<uniform> bands: array<Band, MAX_BANDS>;
 @group(0) @binding(5) var<uniform> bandContribs: array<vec4<u32>, MAX_BANDS>;
-@group(0) @binding(8) var<storage, read_write> rHigh: array<atomic<u32>>;
-@group(0) @binding(9) var<storage, read_write> gHigh: array<atomic<u32>>;
-@group(0) @binding(10) var<storage, read_write> bHigh: array<atomic<u32>>;
-
-fn addDensity(idx: u32, contribution: vec3<u32>) {
-  let r = atomicAdd(&rAcc[idx], contribution.x);
-  let g = atomicAdd(&gAcc[idx], contribution.y);
-  let b = atomicAdd(&bAcc[idx], contribution.z);
-  if (r > 0xffffffffu - contribution.x) { atomicAdd(&rHigh[idx], 1u); }
-  if (g > 0xffffffffu - contribution.y) { atomicAdd(&gHigh[idx], 1u); }
-  if (b > 0xffffffffu - contribution.z) { atomicAdd(&bHigh[idx], 1u); }
-}
+${BUDDHA_HISTOGRAM_WGSL}
+${density}
 
 ${cacheOrbitDensity ? `
 fn accumulateLocal(idx: u32, sum: ptr<function, vec3<u32>>, contribution: vec3<u32>) {
   if (any((*sum) > vec3<u32>(0xffffffffu) - contribution)) {
-    addDensity(idx, *sum);
+    addSum(idx, *sum);
     *sum = vec3<u32>(0u);
   }
   *sum = (*sum) + contribution;
@@ -598,46 +573,29 @@ fn coordToIndex(x: f32, y: f32) -> vec2<f32> {
   return vec2<f32>(fx, fy);
 }
 
-${compactSamples ? `
-@group(0) @binding(6) var<storage, read_write> sampleIds: array<u32>;
-@group(0) @binding(7) var<storage, read_write> sampleCounts: array<atomic<u32>>;
-
+${entryPoints}
+`
+        // 連続する描画の先頭では桁上がりを後から照合し、桁があふれる条件だけ加算ごとの確認へ切り替える。
+        laneCode = (checked) => createCode(laneClassifyWgsl({ checked, capacity: laneCapacity, body: laneBody }) + laneShader({
+          iteration: lanePrepared.iteration, setup: lanePrepared.setup, declarations: lanePrepared.declarations,
+          convergence, seeded: !!customWGSLIteration.seed, anti: cacheOrbitDensity, perTrajectory, checked, capacity: laneCapacity,
+          lockstep: !!historyRequirements.historySize,
+          cycles: autonomous && !convergence && !customWGSLIteration.helpers && !historyRequirements.historySize &&
+            !historyRequirements.zAt.length && !historyRequirements.zDelay.length,
+          outsideOrbit, historyDeclarations, historyInitialize, historyBefore, historyAfter, historyReset, diskTest,
+        }), laneDensityWgsl(checked) + (checked ? checkedDensity : ''))
+        wgsl = createCode(`
 @compute @workgroup_size(64)
-fn classify(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let id = gid.x + u.invocationOffset;
   if (id >= min(u.invocations, u.invocationEnd)) { return; }
 ${sampleCoordinates}
     ${testMainBulbs ? 'if (insideMainBulbs(c)) { return; }' : ''}
-${escapePass('min(32u, iterationLimit)')}
-  // 短い軌道は脱出の選別と同じパスで投影する。未確定の軌道だけを再計算用キューに渡す。
-  if (escaped || iter >= iterationLimit) {
-    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { return; }
-    ${replay()}
-  } else {
-    let slot = atomicAdd(&sampleCounts[0], 1u);
-    sampleIds[slot] = id;
-  }
-}
-` : ''}
-
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-${compactSamples ? `
-  let slot = gid.x + u.invocationOffset;
-  if (slot >= atomicLoad(&sampleCounts[0])) { return; }
-  let id = sampleIds[slot];
-` : `
-  let id = gid.x + u.invocationOffset;
-  if (id >= min(u.invocations, u.invocationEnd)) { return; }
-` }
-${sampleCoordinates}
-    ${testMainBulbs && !compactSamples ? 'if (insideMainBulbs(c)) { return; }' : ''}
 ${escapePass('iterationLimit')}
 	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { return; }
 ${replay()}
 }
-`
-        wgsl = customWgsl
+`, checkedDensity)
       } catch (e) {
         console.warn('buddhabrotWebGPU: failed to assemble custom WGSL kernel', e)
         // 必要な binding だけ定義した安全なフォールバックカーネルを使う。
@@ -645,9 +603,6 @@ ${replay()}
         wgsl = `struct Band { color: vec4<f32>, };
 struct Uniforms { width: u32, height: u32, maxIter: u32, samplesPerThread: u32, contrib: u32, bandCount: u32, invocations: u32, invocationOffset: u32, seed: u32, mode: u32, padding: u32, centerX: f32, centerY: f32, zoom: f32, z0x: f32, z0y: f32, escapeRadius: f32 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
-@group(0) @binding(1) var<storage, read_write> rAcc: array<atomic<u32>>;
-@group(0) @binding(2) var<storage, read_write> gAcc: array<atomic<u32>>;
-@group(0) @binding(3) var<storage, read_write> bAcc: array<atomic<u32>>;
 @group(0) @binding(4) var<uniform> bands: array<Band>;
 @compute @workgroup_size(1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -697,9 +652,9 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= u.invocations) { return; }
   let pixel = playbackVisits[gid.x].x;
   presentedDensity[gid.x] = vec4<f32>(
-    wideToFloat(atomicLoad(&rAcc[pixel]), atomicLoad(&rHigh[pixel])) / ${QUANT_SCALE}.0,
-    wideToFloat(atomicLoad(&gAcc[pixel]), atomicLoad(&gHigh[pixel])) / ${QUANT_SCALE}.0,
-    wideToFloat(atomicLoad(&bAcc[pixel]), atomicLoad(&bHigh[pixel])) / ${QUANT_SCALE}.0, 0.0);
+    histogramToFloat(atomicLoad(&acc[3u * pixel + 0u]), atomicLoad(&accHigh[3u * pixel + 0u])) / ${QUANT_SCALE}.0,
+    histogramToFloat(atomicLoad(&acc[3u * pixel + 1u]), atomicLoad(&accHigh[3u * pixel + 1u])) / ${QUANT_SCALE}.0,
+    histogramToFloat(atomicLoad(&acc[3u * pixel + 2u]), atomicLoad(&accHigh[3u * pixel + 2u])) / ${QUANT_SCALE}.0, 0.0);
 }
 `
 
@@ -858,10 +813,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // CPU で画像大のゼロ配列を確保・転送せず、GPU 上でクリアする。
     const zeroEncoder = device.createCommandEncoder()
-    zeroEncoder.clearBuffer(rBuf)
-    zeroEncoder.clearBuffer(gBuf)
-    zeroEncoder.clearBuffer(bBuf)
-    for (const buffer of highBuffers) zeroEncoder.clearBuffer(buffer)
+    for (const buffer of histogram) zeroEncoder.clearBuffer(buffer)
     device.queue.submit([zeroEncoder.finish()])
 
     // 次元ごとの最大 compute workgroup 数を取得する
@@ -881,24 +833,31 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 有限描画のプレビューでは読み取りだけを行う。整数の累計を保ち、Float32 の加算回数によって最終密度が変化するのを防ぐ。
     const accumulateDensity = continuous || params.interactive
     let hasReadDensity = false
+    let lanes = null
+    // 照合に失敗したときは、最後にヒストグラムを消した時点の標本番号からやり直す。
+    let epoch = { offset: 0, remaining: totalSamples }
+    const clearHistogram = (encoder) => {
+      for (const buffer of histogram) encoder.clearBuffer(buffer)
+      lanes?.clear(encoder)
+      epoch = { offset: sampleOffset, remaining: samplesRemaining }
+    }
     const readDensity = async ({ keep = false, playback = false, base = null } = {}) => {
       const clear = accumulateDensity && !keep
       const replace = playback || !accumulateDensity || !hasReadDensity
       if (densityReadback) {
         let buffer = params.reusePipelines && this._animationReadback?.device === device &&
-          this._animationReadback.size === bufSize * 3 ? this._animationReadback.buffer : null
+          this._animationReadback.size === bufSize ? this._animationReadback.buffer : null
         if (!buffer) {
           if (params.reusePipelines) this._animationReadback?.buffer.destroy()
-          buffer = device.createBuffer({ size: bufSize * 3,
+          buffer = device.createBuffer({ size: bufSize,
             usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
-          if (params.reusePipelines) this._animationReadback = { device, size: bufSize * 3, buffer }
+          if (params.reusePipelines) this._animationReadback = { device, size: bufSize, buffer }
         }
         try {
           const encoder = device.createCommandEncoder()
           densityReadback.encode(encoder)
-          encoder.copyBufferToBuffer(densityReadback.output, 0, buffer, 0, bufSize * 3)
-          if (clear)
-            for (const source of [rBuf, gBuf, bBuf, ...highBuffers]) encoder.clearBuffer(source)
+          encoder.copyBufferToBuffer(densityReadback.output, 0, buffer, 0, bufSize)
+          if (clear) clearHistogram(encoder)
           device.queue.submit([encoder.finish()])
           await buffer.mapAsync(GPUMapMode.READ)
           if (this._abortPromise !== request) return
@@ -917,16 +876,12 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         return
       }
-      const buffers = Array.from({ length: 2 }, () => device.createBuffer({ size: bufSize * 3,
+      const buffers = Array.from({ length: 2 }, () => device.createBuffer({ size: bufSize,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }))
       try {
         const encoder = device.createCommandEncoder()
-        for (const [word, sources] of [[rBuf, gBuf, bBuf], highBuffers].entries()) {
-          for (const [i, source] of sources.entries()) {
-            encoder.copyBufferToBuffer(source, 0, buffers[word], i * bufSize, bufSize)
-            if (clear) encoder.clearBuffer(source)
-          }
-        }
+        histogram.forEach((source, word) => encoder.copyBufferToBuffer(source, 0, buffers[word], 0, bufSize))
+        if (clear) clearHistogram(encoder)
         device.queue.submit([encoder.finish()])
         await Promise.all(buffers.map(buffer => buffer.mapAsync(GPUMapMode.READ)))
         if (this._abortPromise !== request) return
@@ -934,8 +889,8 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
         const highs = new Uint32Array(buffers[1].getMappedRange())
         for (const [channel, density] of [this.densityR, this.densityG, this.densityB].entries()) {
           for (let i = 0; i < len; i++) {
-            const offset = channel * len + i
-            const value = (values[offset] + highs[offset] * 4294967296) / QUANT_SCALE
+            const offset = 3 * i + channel
+            const value = (values[offset] + highs[offset] * 2147483648) / QUANT_SCALE
             density[i] = value + (base ? base[channel][i] : replace ? 0 : density[i])
           }
         }
@@ -980,8 +935,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
         try {
           playback = createGpuOrbitPlayback(device, createPlaybackCode(), {
             uniforms: uniformBuf, uniformOffset: 24,
-            histogramBindings: [rBuf, gBuf, bBuf, ...highBuffers].map((buffer, i) =>
-              ({ binding: i < 3 ? i + 1 : i + 5, resource: { buffer } })),
+            histogramBindings: histogram.map((buffer, i) => ({ binding: i ? 8 : 1, resource: { buffer } })),
             bandBindings: [bandBuf, bandContribBuf].map((buffer, i) => ({ binding: i + 4, resource: { buffer } })),
             maxIter: u32view[2],
           })
@@ -1090,36 +1044,44 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // アニメーションのユニフォームは毎フレーム変わるが、シェーダー、ヒストグラム配置、キュー容量は通常共通。パイプラインとキューを再利用してフレームごとのコンパイルと確保を避ける。
-    const samplingBuffers = [uniformBuf, rBuf, gBuf, bBuf, bandBuf, bandContribBuf, ...highBuffers]
-    let sampling = this._animationSampling
-    const matches = sampling?.device === device && sampling.code === wgsl &&
-      sampling.compact === compactSamples && sampling.capacity === samplingCapacity &&
-      samplingBuffers.every((buffer, i) => buffer === sampling.buffers[i])
-    if (!params.reusePipelines || !matches) {
-      sampling?.destroy()
-      this._animationSampling = null
+    const samplingBuffers = [uniformBuf, bandBuf, bandContribBuf, ...histogram]
+    // 桁があふれると分かった条件では、次のフレームも最初から確認付きで描く。
+    const createSampling = async (checked) => {
+      const code = useLanes ? laneCode(checked) : wgsl
       device.pushErrorScope('validation')
-      let validationError
+      let created, validationError
       try {
-        sampling = createGpuSamplingPipelines(device, wgsl,
-          samplingBuffers.slice(0, 6), samplingCapacity, compactSamples, highBuffers, colorCount)
+        created = useLanes
+          ? await createLanePipelines(device, code, { uniforms: uniformBuf, bands: [bandBuf, bandContribBuf], histogram,
+              pixels: len, capacity: laneCapacity, flights: laneFlights, checked, colorCount, lockstep: !!historyRequirements.historySize })
+          : createGpuSamplingPipelines(device, code, samplingBuffers, colorCount)
       } finally {
         validationError = await device.popErrorScope()
       }
       if (validationError) {
-        sampling.destroy()
+        created.destroy()
         throw new Error(validationError.message)
       }
+      return Object.assign(created, { device, code, buffers: samplingBuffers })
+    }
+    let sampling = this._animationSampling
+    const matches = sampling?.device === device &&
+      sampling.code === (useLanes ? laneCode(sampling.checked) : wgsl) &&
+      (!useLanes || sampling.slots.length >= laneFlights) &&
+      samplingBuffers.every((buffer, i) => buffer === sampling.buffers[i])
+    if (!params.reusePipelines || !matches) {
+      sampling?.destroy()
+      this._animationSampling = null
+      // 1軌道だけで桁の上限に近づく Anti では、やり直しがほぼ避けられない。初めから確認付きにし、すぐ停止しても画像を残す。
+      const overflowsSoon = cacheOrbitDensity && this.maxIter * QUANT_SCALE * 4 >= 2 ** 31
+      sampling = await createSampling(overflowsSoon)
       if (!this.running || this._abortPromise !== request) {
         sampling.destroy()
         return
       }
-      if (params.reusePipelines) {
-        Object.assign(sampling, { device, code: wgsl, compact: compactSamples, capacity: samplingCapacity, buffers: samplingBuffers })
-        this._animationSampling = sampling
-      }
+      if (params.reusePipelines) this._animationSampling = sampling
     }
-    try {
+    const prepareColors = () => {
       if (sampling.prepareColors) {
         const encoder = device.createCommandEncoder()
         const pass = encoder.beginComputePass()
@@ -1129,12 +1091,128 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
         pass.end()
         device.queue.submit([encoder.finish()])
       }
+    }
+    let measured = null
+    let overflowed = false
+    // 2群まで先に投入し、完了の通知を待つ間も GPU を空けない。戻り値は、描けたら 'drawn'、最初からやり直すなら 'restart'、中断されたら 'stopped'。
+    const runLanes = async () => {
+      let done = 0
+      const flights = []
+      const free = [...lanes.slots]
+      const submit = () => {
+        const planned = planLaneGroup({ pixels: len, capacity: lanes.capacity, maxGroups, interactive: params.interactive, measured })
+        const size = Math.min(samplesRemaining, planned)
+        const slot = free.pop()
+        u32view[6] = size
+        device.queue.writeBuffer(uniformBuf, 0, u32view)
+        invocationEndAndOffset[0] = size
+        invocationEndAndOffset[1] = sampleOffset
+        invocationEndAndOffset[2] = Math.floor(sampleOffset / 0x100000000)
+        device.queue.writeBuffer(uniformBuf, 96, invocationEndAndOffset)
+        const flight = { slot, size, result: lanes.start(slot, size) }
+        // 停止後に読まないまま捨てる結果の失敗を、未処理の例外にしない。
+        flight.result.catch(() => {})
+        flights.push(flight)
+        sampleOffset += size
+        samplesRemaining -= size
+      }
+      const settle = async (stopping) => {
+        // 停止時は残りの軌道を続けず、描けた標本だけを完了として数える。
+        const flight = flights[0]
+        let words = await (stopping ? flight.result : Promise.race([flight.result, request]))
+        if (words === 'abort') return null
+        const failed = words.invalid || words.overflow
+        if (!failed && words.remaining && !stopping) {
+          flight.result = lanes.resume(flight.slot, words)
+          return settle(stopping)
+        }
+        flights.shift()
+        free.push(flight.slot)
+        return { size: flight.size - (stopping ? words.remaining : 0), queued: words.queued, failed, invalid: words.invalid }
+      }
+      const restart = async (group) => {
+        const unsettled = group.size + flights.reduce((sum, { size }) => sum + size, 0)
+        while (flights.length) await flights.shift().result
+        const reported = sampleOffset - epoch.offset - unsettled
+        if (reported > 0) this.onProgress({ delta: -reported, total: totalSamples })
+        sampleOffset = epoch.offset
+        samplesRemaining = epoch.remaining
+        const encoder = device.createCommandEncoder()
+        clearHistogram(encoder)
+        device.queue.submit([encoder.finish()])
+        if (group.invalid) {
+          sampling.destroy()
+          sampling = null
+          sampling = await createSampling(true)
+          if (params.reusePipelines) this._animationSampling = sampling
+          prepareColors()
+          lanes = sampling
+        } else {
+          // 以後は全標本が長い軌道でも収まる大きさに固定し、やり直しを繰り返さない。
+          measured = null
+          overflowed = true
+        }
+      }
+      while (live()) {
+        const due = (continuous || params.interactive || !params.reusePipelines) && done &&
+          performance.now() - lastDisplay >= displayInterval
+        while (free.length && samplesRemaining > 0 && !due && this.renderDelay === 0 && (!params.interactive || !flights.length)) submit()
+        if (!flights.length) return 'drawn'
+        const group = await settle(false)
+        if (!group || !live()) break
+        if (group.failed) {
+          await restart(group)
+          return 'restart'
+        }
+        if (!overflowed) measured = { samples: group.size, queued: group.queued }
+        done += group.size
+        this.onProgress({ delta: group.size, total: totalSamples })
+      }
+      if (this._abortPromise !== request) {
+        // 次の描画が始まっている。この描画の列を読み終えてから手放す。
+        await Promise.allSettled(flights.map(({ result }) => result))
+        return 'stopped'
+      }
+      this.running = false
+      let finished = 0
+      try {
+        let failed = false
+        while (flights.length) {
+          const group = await settle(true)
+          failed ||= group.failed
+          finished += group.size
+        }
+        if (failed) finished = 0
+        else await readDensity()
+        this.onProgress({ delta: finished, total: totalSamples })
+      } catch (error) {
+        console.warn('buddhabrotWebGPU: failed to read back density on abort:', error?.message ?? error)
+      }
+      return 'stopped'
+    }
+    try {
+      prepareColors()
+      if (useLanes) lanes = sampling
       while (samplesRemaining > 0 && live()) {
         if (this.renderDelay > 0 && !pendingSamples) {
           await playSlowly()
           if (!live()) {
             completeAbortedPlayback()
             return
+          }
+          lanes?.rebase()
+          continue
+        }
+        if (lanes) {
+          const outcome = await runLanes()
+          if (outcome === 'stopped') {
+            if (this._abortPromise === request) this.onComplete({ densityMap: null, width, height, aborted: true })
+            return
+          }
+          if (outcome === 'drawn' && samplesRemaining > 0 && this.renderDelay === 0 && live()) {
+            await readDensity()
+            this.onChunk({ continuous })
+            lastDisplay = performance.now()
           }
           continue
         }
@@ -1161,14 +1239,11 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
           device.queue.writeBuffer(uniformBuf, 4 * 7, offView.buffer, 0, 4)
           invocationEndAndOffset[0] = invocationOffset + thisChunk
           device.queue.writeBuffer(uniformBuf, 96, invocationEndAndOffset)
-          if (sampling.counts) encoder.clearBuffer(sampling.counts)
-          for (const { pipeline, group } of sampling.passes) {
-            const pass = encoder.beginComputePass()
-            pass.setPipeline(pipeline)
-            pass.setBindGroup(0, group)
-            pass.dispatchWorkgroups(Math.ceil(thisChunk / 64))
-            pass.end()
-          }
+          const pass = encoder.beginComputePass()
+          pass.setPipeline(sampling.main.pipeline)
+          pass.setBindGroup(0, sampling.main.group)
+          pass.dispatchWorkgroups(Math.ceil(thisChunk / 64))
+          pass.end()
           device.queue.submit([encoder.finish()])
 
           remaining -= thisChunk
@@ -1227,7 +1302,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
     } finally {
       // 停止・読み戻しのエラーも対象。取り消した描画や次世代の描画に GPU のキュー ID を引き継がない。
       playback?.destroy()
-      if (!params.reusePipelines) sampling.destroy()
+      if (!params.reusePipelines) sampling?.destroy()
     }
 
     return
@@ -1275,7 +1350,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (!isCurrent()) return
       if (device) {
         // 必要な storage buffer をこの device が束縛できるか確認する
-        const bufSize = this.width * this.height * 4 // チャンネル当たりのバイト数
+        const bufSize = this.width * this.height * 12
         const curMax = device.limits?.maxStorageBufferBindingSize || 0
         if (bufSize > curMax) {
           console.warn(
@@ -1288,7 +1363,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (adapter) {
               const requested = bufSize
               const newDevice = await adapter.requestDevice({
-                requiredLimits: { maxStorageBufferBindingSize: requested },
+                requiredLimits: { maxStorageBufferBindingSize: requested, maxBufferSize: Math.max(requested, device.limits?.maxBufferSize || 0) },
               })
               if (newDevice) {
                 device = newDevice

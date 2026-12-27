@@ -149,15 +149,16 @@ async function run() {
       } finally { cached.dispose() }
       // 桁上がり時の変換では一度だけ丸める。各ワードを別々に丸めると半単位を失う Float32 の中点も含める。
       const { createGpuDensityReadback } = await import('../buddhabrotGpuDensity.mjs')
-      const lows = new Uint32Array([0, 1, 0xffffffff, 0x20000101, 0x200000ff, 0x80000000, 0, 0xffffffff])
-      const highs = new Uint32Array([0, 0, 0, 1, 1, 3, 1 << 23, 0x80000000])
-      const inputs = Array.from({ length: 6 }, (_, i) => {
-        const buffer = device.createBuffer({ size: lows.byteLength,
+      // 上位ワードは 2^31 単位。下位ワードが 2^31 以上のまま残り、合計で桁が上がる場合も含める。
+      const lows = new Uint32Array([0, 1, 0xffffffff, 0x20000101, 0x200000ff, 0x80000000, 0, 0xffffffff, 0xffffffff])
+      const highs = new Uint32Array([0, 0, 0, 2, 2, 6, 1 << 24, 0x80000000, 1])
+      const inputs = [lows, highs].map(words => {
+        const buffer = device.createBuffer({ size: lows.byteLength * 3,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST })
-        device.queue.writeBuffer(buffer, 0, i < 3 ? lows : highs)
+        device.queue.writeBuffer(buffer, 0, Uint32Array.from({ length: words.length * 3 }, (_, i) => words[Math.floor(i / 3)]))
         return buffer
       })
-      const converted = createGpuDensityReadback(device, inputs.slice(0, 3), inputs.slice(3), lows.byteLength, 1024)
+      const converted = createGpuDensityReadback(device, inputs, lows.byteLength * 3, 1024)
       const read = device.createBuffer({ size: lows.byteLength * 3,
         usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
       try {
@@ -170,7 +171,7 @@ async function run() {
         const values = new Float32Array(read.getMappedRange())
         for (let i = 0; i < values.length; i++) {
           const at = i % lows.length
-          const wanted = Math.fround((lows[at] + highs[at] * 4294967296) / 1024)
+          const wanted = Math.fround((lows[at] + highs[at] * 2147483648) / 1024)
           assert(values[i] === wanted, `Carry conversion ${at}: ${values[i]} != ${wanted}`)
         }
         read.unmap()

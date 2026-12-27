@@ -210,13 +210,18 @@ Costs vary with formula complexity, zoom, orbit length and the amount of CPU ref
 - CPU points-per-batch slider (default 64, maximum is min(Samples, 1024), or 1024 in Continuous mode) for concurrent trajectories across all workers; each advances one step per render delay, with reset button
 - Render and Stop actions
 
-GPU Buddhabrot uses fast/slow sample queues for every GPU-supported iteration
+GPU Buddhabrot uses sample queues for every GPU-supported iteration
 function, including Julia, Anti-Buddhabrot, iteration-dependent expressions and
-`zAt`/`zDelay` history. Classification evaluates the original formula for up to
-32 steps; it only schedules original sample IDs. Replay reinitializes the full
-iteration/history state and determines every orbit hit and palette band using
-the configured iteration limit. No Mandelbrot-specific interior approximation
-is used. Small jobs and device limits retain a single-pass GPU path. Completion
+`zAt`/`zDelay` history. The first pass draws orbits that end within 8 steps and
+queues the coordinates of the rest. A search pass then finds each orbit's
+length, and a replay pass reinitializes the full iteration/history state and
+determines every orbit hit and palette band using the configured iteration
+limit. In both passes a free lane takes the next sample, except for dynamic
+history, where lanes advance together. No Mandelbrot-specific interior
+approximation is used in these passes; an orbit is treated as periodic only when
+its state repeats bit for bit. Histogram overflow is detected after each group,
+and affected renders restart with checked additions. Small jobs use a
+single-pass GPU path. Completion
 waits are grouped with a bounded queued-work budget. Normal finite GPU renders
 display partial results about every second; preview reads retain the integer
 histogram so their timing does not change the final density. Interactive density
