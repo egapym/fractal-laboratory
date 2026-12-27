@@ -9,6 +9,7 @@ import { compileIterationFunction, getParsedIteration } from '../customFunctionP
 import { fixedOverlayOrbit, orbitProjection } from '../customOrbitOverlay.mjs'
 import { boundedInputLimit, buildBla, makeDelta, orbitStaysInside, perturbationProgram } from '../customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from '../customQuadraticGpu.mjs'
+import { FixedOrbit } from '../deepReference.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { compileIterationToWGSL } from '../wgslCompiler.mjs'
 import { FxP, toNumber } from '../fxp.mjs'
@@ -196,7 +197,9 @@ test('固定小数点の変換は符号と2進桁境界の丸めを維持する'
   const reference = (value, scale) => {
     const magnitude = value < 0n ? -value : value
     const leading = Math.max(0, magnitude.toString(2).length - 513)
-    return Number(value >> BigInt(leading)) * 2 ** (leading - scale)
+    // 冪だけが倍精度の範囲を下回る場合も、表せる積は 0 にしない。
+    const exponent = leading - scale
+    return Number(value >> BigInt(leading)) * 2 ** Math.max(-1000, exponent) * 2 ** Math.min(0, exponent + 1000)
   }
   for (const size of [0, 1, 53, 54, 511, 512, 513, 514, 1023, 1024, 1162, 1661, 4096]) {
     const power = 1n << BigInt(size)
@@ -907,3 +910,24 @@ for (const [name, minimum] of [
     assert.equal(foldedPrefix(cross, cross.references[0], fixedQuadratic(cross), short), null)
   })
 }
+
+test('a shortened orbit reuses the known gaps from its start but not beyond its own end', () => {
+  const orbit = new FixedOrbit([0n, 0n], 1200), point = (n) => [BigInt(n) << 1150n, -BigInt(n) << 1100n]
+  const plain = (points) => {
+    const fresh = new FixedOrbit([0n, 0n], 1200)
+    for (const p of points.slice(1)) fresh.push(p)
+    return points.map((_, n) => fresh.gap(n))
+  }
+  const read = (from) => Array.from({ length: from.length }, (_, n) => from.gap(n))
+  // 始点は作ったときに入っている。
+  for (let n = 1; n < 6; n++) orbit.push(point(n))
+  const short = orbit.copy(3)
+  assert.deepEqual(read(short), plain([0, 1, 2].map(point)))
+  // 途中で切った軌道を別の点で延ばしても、元の軌道とは混ざらない。
+  short.push(point(50))
+  assert.deepEqual(read(short), plain([0, 1, 2, 50].map(point)))
+  assert.deepEqual(read(orbit), plain([0, 1, 2, 3, 4, 5].map(point)))
+  assert.deepEqual(read(short), plain([0, 1, 2, 50].map(point)))
+  const moved = orbit.copy(4, (n, axis) => (axis ? [0, 0] : [n, -30]))
+  assert.deepEqual(read(moved), plain([0, 1, 2, 3].map((n) => [point(n)[0] + (BigInt(n) << 1170n), point(n)[1]])))
+})

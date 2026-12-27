@@ -3,7 +3,7 @@ import { animationFrameWorkerScript, createWorkerFrom } from './workerLoader.mjs
 
 // 計算中のフレームのほかに一つ先まで渡し、結果の受け渡しを待つ間も Worker を止めない。
 const FRAMES_PER_WORKER = 2
-// 参照軌道の計算、配色、PNG への変換を分担する。GPU は共有なので、これより増やしても速くならない。
+// 参照軌道の計算、配色、圧縮を分担する。GPU は共有なので、これより増やしても速くならない。
 const MAX_WORKERS = 6
 // 手の空いた Worker が、ほかの Worker の群を引き継ぐ枚数。これより少なければ、参照の表を作り直すより待つ方が速い。
 const SPLIT_FRAMES = 4
@@ -94,7 +94,7 @@ export class AnimationFramePool {
     return this.waiting.findIndex(({ task: { group } }) => this.waiting.filter(({ task }) => task.group.id === group.id).length >= SPLIT_FRAMES)
   }
 
-  /** color を渡すと、配色と PNG への変換まで Worker で済ませて { blob } を返す。 */
+  /** color を渡すと、配色と圧縮まで Worker で済ませて { blob } を返す。 */
   run(kind, task, signal, color = null) {
     if (this.signal !== signal) {
       this.signal = signal

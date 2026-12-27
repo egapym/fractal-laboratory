@@ -649,9 +649,10 @@ try {
       return { frameTopLeft: corner(-1n), frameBottomRight: corner(1n), requiredPrecision: 867 - bits }
     }
     const base = { ...frame(find('mandel-50')), precision: scale }
-    for (const [bits, maxIter] of [[200, 9000], [420, 5400]]) {
-      const group = { id: crypto.randomUUID(), deepest: view(bits), widest: view(bits + 8), precision: scale, maxIter,
-        path: { id: 'closed', deepest: view(0), maxIter: 100000 } }
+    // 1200 ビットの参照は、点を短い形で持つ。4900 回の群は、一周期の途中までを使う。
+    for (const [bits, maxIter, precision] of [[200, 9000, scale], [420, 5400, scale], [200, 9000, 1200], [420, 5400, 1200], [420, 4900, 1200]]) {
+      const group = { id: crypto.randomUUID(), deepest: view(bits), widest: view(bits + 8), precision, maxIter,
+        path: { id: 'closed ' + precision, deepest: view(0), maxIter: 100000 } }
       const task = { ...base, ...view(bits + 3), maxIter }
       const { values } = await renderCustomDeepGpu(device, { ...task, group }, stopped)
       const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
@@ -659,8 +660,8 @@ try {
       assert(samples.every(([actual, expected]) => Math.abs(actual - expected) <= 2) && new Set(values).size > 8, 'closed path: ' + JSON.stringify(samples))
       const alone = await renderCustomDeepGpu(device, task, stopped)
       const changed = values.filter((value, i) => value !== alone.values[i]).length
-      assert(changed <= w * h / 100, `closed path x2^${bits}: ${changed} pixels differ from a frame without sharing`)
-      row['x2^' + bits] = { samples, changed }
+      assert(changed <= w * h / 100, `closed path x2^${bits} ${maxIter} ${precision}: ${changed} pixels differ from a frame without sharing`)
+      row[`x2^${bits} ${maxIter} ${precision}`] = { samples, changed }
     }
     return row
   })

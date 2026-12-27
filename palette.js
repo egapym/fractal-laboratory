@@ -159,8 +159,15 @@ function useColors(values, want) {
 
 // 画面にある反復の色と、滑らかな配色で重ねる隣の色だけを求めた表。反復の上限が大きくても、使わない色を計算しない。
 export function usedColorTable(palette, density, rotate, max_iter, values) {
-  const { rgbaBuffer, fill } = createColorTable(palette, density, rotate, max_iter)
-  useColors(values, (i) => { if (i >= 0 && i <= max_iter && !rgbaBuffer[i * 4 + 19]) fill(i) })
+  const { rgbaBuffer, fill } = createColorTable(palette, density, rotate, max_iter), colors = uint32View(rgbaBuffer)
+  const want = (i) => { if (i >= 0 && i <= max_iter && !rgbaBuffer[i * 4 + 19]) fill(i) }
+  for (let k = 0; k < values.length; k++) {
+    const value = values[k]
+    // 求め済みの色は不透明で 0 にならない。ほとんどの画素はここで済む。
+    if (colors[value] && colors[value + 1]) continue
+    want(value - 4)
+    want(value - 3)
+  }
   return rgbaBuffer
 }
 

@@ -659,7 +659,11 @@ export class CustomDeepZoom {
     if (!this.program?.ops || this.program.ops.some(branches)) return false
     const gap = (n, k) => Math.hypot(orbit[n][0] - orbit[k][0], orbit[n][1] - orbit[k][1])
     let start = -1, end = 0
-    while (start < 0 && ++end < Math.min(orbit.length, 16)) start = orbit.findIndex((_, k) => k < end && gap(end, k) < 2 ** -40)
+    while (start < 0 && ++end < Math.min(orbit.length, 16)) {
+      let k = 0
+      while (k < end && !(gap(end, k) < 2 ** -40)) k++
+      if (k < end) start = k
+    }
     // 直前の点どうしも近ければ、周期へ引き込まれる途中の軌道であり、ちょうど乗ったとは言えない。
     if (start < 0 || (start > 0 && gap(end - 1, start - 1) < 2 ** -20)) return false
     const { w, h } = this.task, near = 1n << 24n, abs = (v) => (v < 0n ? -v : v)

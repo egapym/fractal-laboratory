@@ -3,6 +3,7 @@ import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { getPalette, initPallet } from '../palette.js'
+import { encodeWebp } from '../webpEncoder.mjs'
 
 const assert = (condition, message) => {
   if (!condition) throw new Error(message)
@@ -36,7 +37,7 @@ async function storageChecks() {
   await rejects(() => store.root.getDirectoryHandle(store.name), 'Disposed session was not deleted')
 }
 
-function fixture(device, kind, { maxIter = 64, z0Components } = {}) {
+function fixture(device, kind, { maxIter = 64, z0Components, workerCount = 0 } = {}) {
   const palette = kind === 'orbit' ? Object.assign(Object.create(getPalette('blue_gold')), {
     trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 },
   }) : getPalette('blue_gold')
@@ -75,6 +76,7 @@ function fixture(device, kind, { maxIter = 64, z0Components } = {}) {
     z0: [0, 0],
     z0Components,
     colorPatternId: 'cosine_rgb',
+    workerCount,
     createScreen() {
       created = true
       const canvas = document.createElement('canvas')
@@ -125,6 +127,56 @@ const imageHash = async (blob) => {
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixels)), (byte) => byte.toString(16).padStart(2, '0')).join('')
   } finally { bitmap.close() }
+}
+
+// 符号化した画像をブラウザーで復号し、元の画素と比べる。
+async function encoderChecks() {
+  let seed = 1
+  const random = () => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) / 2 ** 32
+  const spread = (x, y, k) => 127 + 127 * Math.sin(k + Math.hypot(x - 40, y - 30) / (4 + k))
+  const images = {
+    flat: () => [12, 34, 56],
+    // 一色の広い領域を、残差 0 の番号を上書きする雑音で挟む。
+    mixed: (x, y) => (y % 40 < 6 ? [random() * 256, random() * 256, random() * 256] : [9, 200, 31]),
+    noise: () => [random() * 256, random() * 256, random() * 256],
+    smooth: (x, y) => [spread(x, y, 0), spread(x, y, 1), spread(x, y, 2)],
+    bands: (x, y) => [((x * y) >> 5) * 20, ((x * y) >> 5) * 50, ((x + y) >> 4) * 9],
+    late: (x, y) => (y > 90 ? [x * 7, y * 5, x ^ y] : [0, 0, 0]),
+  }
+  for (const [width, height] of [[1, 1], [1, 70], [70, 1], [31, 33], [32, 64], [215, 175], [900, 130]]) {
+    for (const [name, color] of Object.entries(images)) {
+      const image = new ImageData(width, height)
+      for (let i = 0; i < width * height; i++) image.data.set([...color(i % width, Math.floor(i / width)), 255], 4 * i)
+      const blob = encodeWebp(image.data, width, height)
+      assert(blob?.type === 'image/webp', `${name} ${width}x${height}: not encoded`)
+      const bitmap = await createImageBitmap(blob)
+      const context = new OffscreenCanvas(width, height).getContext('2d')
+      assert(bitmap.width === width && bitmap.height === height, `${name} ${width}x${height}: wrong size`)
+      context.drawImage(bitmap, 0, 0)
+      bitmap.close()
+      const decoded = context.getImageData(0, 0, width, height).data
+      assert(decoded.every((value, i) => value === image.data[i]), `${name} ${width}x${height}: pixels changed`)
+      image.data[4 * (width * height - 1) + 3] = 254
+      assert(encodeWebp(image.data, width, height) === null, `${name} ${width}x${height}: transparency was dropped`)
+    }
+  }
+}
+
+// Worker が配色して圧縮したフレームは、メインスレッドで描いたフレームと同じ画素になる。
+async function workerChecks(device, frame) {
+  for (const smooth of [true, false]) {
+    const local = fixture(device, 'direct'), pooled = fixture(device, 'direct', { workerCount: 1 })
+    try {
+      local.view.smooth = pooled.view.smooth = smooth
+      const signal = new AbortController().signal
+      const expected = await local.session.render(frame, signal), blob = await pooled.session.render(frame, signal)
+      assert(blob.type === 'image/webp' && !pooled.created(), 'The worker did not encode the frame')
+      assert(await imageHash(blob) === await imageHash(expected), 'The worker frame differs from the page frame')
+    } finally {
+      local.session.dispose()
+      pooled.session.dispose()
+    }
+  }
 }
 
 async function adjustmentChecks(device) {
@@ -226,6 +278,7 @@ async function gpuChecks() {
         test.session.dispose()
       }
     }
+    await workerChecks(device, frame)
     for (const kind of ['direct', 'orbit']) {
       const hashes = new Set()
       for (const z0Components of ['both', 'real', 'imag', 'none']) {
@@ -312,9 +365,10 @@ async function gpuChecks() {
 
 try {
   await storageChecks()
+  await encoderChecks()
   await gpuChecks()
   document.querySelector('#result').textContent =
-    'PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss'
+    'PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, lossless WebP roundtrip, worker/page frame parity, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss'
   document.documentElement.dataset.result = 'passed'
 } catch (error) {
   document.querySelector('#result').textContent = error.stack

@@ -313,7 +313,7 @@ is available for ordinary fractal animation. Playback retains Buddhabrot View;
 after completion or Stop, both image choices are available and canvas pan/zoom resumes
 from the displayed frame with the prepared Buddhabrot settings. The normal
 Buddhabrot renderer rebuilds editable density at that held view, so Brightness
-and Gamma changes work again. Prepared PNGs remain available for replay until a
+and Gamma changes work again. Prepared images remain available for replay until a
 setting or view changes. Selecting Normal fractal retains the current image until the ordinary
 renderer presents its replacement, avoiding a blank white transition. Changing
 Buddhabrot settings invalidates the prepared animation.
@@ -324,12 +324,14 @@ zooms in. Playback uses the saved images without recalculating the fractal.
 After playback stops partway, **Return to view before playback** goes back to the
 destination. It shows the saved final frame when available and otherwise redraws the view.
 
-Ordinary fractal frames are computed, colored and encoded to lossless PNG by up to
+Ordinary fractal frames are computed, colored and encoded to lossless WebP by up to
 six module workers, each with its own WebGPU device; the count follows the CPU cores
-and the canvas size. Deep custom-formula frames that share a center and lie within a
+and the canvas size. The WebP encoder (`webpEncoder.mjs`) is plain JavaScript tuned for
+speed: files are roughly half the size of the browser's PNGs. Frames colored on the page
+itself (Buddhabrot, Orbit Trap, no worker GPU) and frames above 16,384 pixels stay PNG. Deep custom-formula frames that share a center and lie within a
 factor of 256 in zoom also share one reference orbit and skip table. When workers
 cannot use WebGPU, the page computes the frames itself. Frames finish out of order
-but are written in order, and the number waiting is bounded. PNGs are appended to one OPFS
+but are written in order, and the number waiting is bounded. Images are appended to one OPFS
 file instead of opening and committing a file for every frame. Ready/100% waits
 for the final file commit; Stop and failures drain pending encoders and writes
 before removing partial storage. Playback reads frame slices from one immutable
@@ -387,7 +389,7 @@ and playback.
 Ordinary fractal animation requires WebGPU. Buddhabrot animation also supports
 CPU rendering. Both require browser temporary storage (OPFS and Web Locks).
 Enable **Fractal GPU** to prepare ordinary fractal animations. Julia animation remains unavailable. Ordinary fractal settings
-unsupported by the GPU cannot be prepared. Lossless PNG
+unsupported by the GPU cannot be prepared. Lossless
 frames are stored temporarily with a limit of 8 GiB or 80% of estimated free quota,
 whichever is smaller. Buffer limits and a 128 MiB decoded-image budget are checked
 without reducing quality. Temporary frames are deleted on invalidation; abandoned
@@ -826,7 +828,7 @@ smooth coloring, and supersampling.
 
 Animation Prepare benchmark: open
 `test/test.html?suite=animation-prepare-performance&repeats=3` with the local server.
-It measures complete Prepare time (including PNG encoding and storage commit),
+It measures complete Prepare time (including image encoding and storage commit),
 GPU readback bytes, pipeline/buffer creation and exact-reference calculation
 counts for normal, deep-zoom, CPU Buddhabrot and GPU Buddhabrot frames. It also
 hashes every decoded frame for comparison against a frozen baseline. Timing is

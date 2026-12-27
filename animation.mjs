@@ -1,3 +1,4 @@
+import { bitLength } from './decimalText.mjs'
 import * as fxp from './fxp.mjs'
 
 export const IMAGE_BUDGET = 128 * 1024 ** 2
@@ -19,6 +20,23 @@ export const ANALYSIS_SAMPLES = 17
 export const ANALYSIS_LONG_EDGE = 192
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
 const smoothstep = (t) => t * t * (3 - 2 * t)
+
+/** 倍率の自然対数。約 1e308 倍を超えて number で表せない倍率でも、有限の値を返す。 */
+export function logZoom(zoom) {
+  const value = zoom.toNumber()
+  if ((value > 0 && value < Infinity) || zoom.bigInt <= 0n) return Math.log(value)
+  const shift = Math.max(0, bitLength(zoom.bigInt) - 64)
+  return Math.log(Number(zoom.bigInt >> BigInt(shift))) + (shift - zoom.scale) * Math.LN2
+}
+
+/** 自然対数から倍率に戻す。 */
+export function zoomFromLog(log, scale) {
+  const value = Math.exp(log)
+  if (value < Infinity) return fxp.fromNumber(value, scale)
+  const exponent = Math.floor(log / Math.LN2)
+  const mantissa = fxp.fromNumber(Math.exp(log - exponent * Math.LN2), scale)
+  return new fxp.FxP(mantissa.bigInt << BigInt(exponent), scale)
+}
 
 export function resolveAnimationMinimum(value, targetMaxIter) {
   const minimum = String(value ?? '').trim() === '' ? 1000 : Number(value)
@@ -86,8 +104,8 @@ export function createAnimationAdjustmentProfile({
 }) {
   const minIter = resolveAnimationMinimum(minimum, targetMaxIter)
   if (!Number.isFinite(targetDensity)) throw new Error('Animation requires finite palette density')
-  const startLog = Math.log(startZoom.toNumber())
-  const targetLog = Math.log(targetZoom.toNumber())
+  const startLog = logZoom(startZoom)
+  const targetLog = logZoom(targetZoom)
   const delta = targetLog - startLog
   if (![startLog, targetLog].every(Number.isFinite)) throw new Error('Animation requires finite positive zoom')
   const targetSettings = { maxIter: targetMaxIter, paletteDensity: targetDensity }
@@ -118,7 +136,7 @@ export function createAnimationAdjustmentProfile({
   const densityAt = monotoneCurve(densities)
   return {
     atZoom(zoom) {
-      const progress = clamp((Math.log(zoom.toNumber()) - startLog) / delta, 0, 1)
+      const progress = clamp((logZoom(zoom) - startLog) / delta, 0, 1)
       if (progress >= 1) return { ...targetSettings }
       const density = densityAt(progress)
       return { maxIter: iterations[Math.ceil(progress * (samples.length - 1))], paletteDensity: density === 0 ? 0 : direction * density }
@@ -141,15 +159,15 @@ export async function analyzeAnimationPath(
   probe, signal, report,
 ) {
   let samples = []
-  const startLog = Math.log(startZoom.toNumber())
-  const delta = Math.log(targetZoom.toNumber()) - startLog
+  const startLog = logZoom(startZoom)
+  const delta = logZoom(targetZoom) - startLog
   if (delta !== 0) {
     checkSignal(signal)
     let finished = 0
     // 同時に計算できる環境では並べて進める。一つが失敗しても、残りが終わってから知らせる。
     const results = await Promise.allSettled(Array.from({ length: ANALYSIS_SAMPLES }, async (_, i) => {
-      const zoom = i === 0 ? startZoom : i === ANALYSIS_SAMPLES - 1 ? targetZoom : fxp.fromNumber(
-        Math.exp(startLog + delta * i / (ANALYSIS_SAMPLES - 1)),
+      const zoom = i === 0 ? startZoom : i === ANALYSIS_SAMPLES - 1 ? targetZoom : zoomFromLog(
+        startLog + delta * i / (ANALYSIS_SAMPLES - 1),
         Math.max(startZoom.scale, targetZoom.scale),
       )
       const result = await probe({ center: [...targetCenter], zoom }, signal)
@@ -182,16 +200,16 @@ export function animationErrorMessage(error, phase = 'prepare') {
 
 // 描画速度と独立に元のパンと対数ズームの加速曲線をサンプリングする。移動距離がゼロでも両端を含める。
 export function createAnimationPath({ startCenter, startZoom, targetCenter, targetZoom, speed = 0.15, fps = 30 }) {
-  const a = startZoom.toNumber()
-  const b = targetZoom.toNumber()
-  if (![a, b, speed, fps].every(Number.isFinite) || a <= 0 || b <= 0 || speed <= 0 || fps <= 0) {
+  const startLog = logZoom(startZoom)
+  const targetLog = logZoom(targetZoom)
+  if (![startLog, targetLog, speed, fps].every(Number.isFinite) || speed <= 0 || fps <= 0) {
     throw new Error('Animation requires finite positive zoom, speed and frame rate')
   }
-  const distance = Math.hypot(...targetCenter.map((v, i) => (v.toNumber() - startCenter[i].toNumber()) * a))
+  const distance = Math.hypot(...targetCenter.map((v, i) => (v.toNumber() - startCenter[i].toNumber()) * startZoom.toNumber()))
   if (!Number.isFinite(distance)) throw new Error('Animation coordinates are outside the supported range')
   const baseDuration = Math.floor(2000 / 0.15)
   const panMs = Math.min(Math.max(700, (distance / 800) * 1000), baseDuration * 0.9)
-  const delta = Math.log(b) - Math.log(a)
+  const delta = targetLog - startLog
   const amount = Math.abs(delta)
   const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS, DEFAULT_SPEED } = ZOOM_PROFILE
   // 速度曲線の積分が対数ズームの移動量になる。減速時間を確保し、巡航中に終点に達して急停止するのを防ぐ。
@@ -236,7 +254,7 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
       if (time <= panMs)
         return { center: startCenter.map((v, i) => interpolate(v, targetCenter[i], time / panMs)), zoom: startZoom }
       const fraction = amount ? Math.min(1, areaAt(time - panMs) / amount) : 1
-      return { center: [...targetCenter], zoom: fxp.fromNumber(Math.exp(Math.log(a) + delta * fraction), scale) }
+      return { center: [...targetCenter], zoom: zoomFromLog(startLog + delta * fraction, scale) }
     },
   }
 }
@@ -311,7 +329,7 @@ export class AnimationStore {
     await Promise.race([ready, lockTask])
     try {
       const directory = await root.getDirectoryHandle(name, { create: true })
-      const packedFile = await directory.getFileHandle('frames.pngpack', { create: true })
+      const packedFile = await directory.getFileHandle('frames.pack', { create: true })
       const writer = await packedFile.createWritable()
       return new AnimationStore({ root, name, directory, budget, unlock, lockTask,
         packedFile, writer, frames: new Map() })
@@ -497,7 +515,7 @@ export class PreparedAnimation {
         this.progress = 0
         this.reportError(error)
       } finally {
-        // 停止時や失敗時も PNG の符号化と書き込みが終了してから、データや描画バッファを解放する。
+        // 停止時や失敗時も画像の符号化と書き込みが終了してから、データや描画バッファを解放する。
         await Promise.allSettled(rendering)
         await Promise.allSettled(pending)
         await Promise.allSettled(encoders)

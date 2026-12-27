@@ -1,4 +1,4 @@
-import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET } from './animation.mjs'
+import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET, logZoom } from './animation.mjs'
 import { AnimationFramePool } from './animationFramePool.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import { getConvergenceSupersampling, initPallet, isFixedPalette, usesColorTable } from './palette.js'
@@ -54,7 +54,7 @@ export class AnimationGpuSession {
       this.groupedPath = path
       this.groups = []
       const same = (a, b) => a.center.every((v, i) => v.scale === b.center[i].scale && v.bigInt === b.center[i].bigInt)
-      const depth = ({ zoom }) => Math.log2(zoom.toNumber())
+      const depth = ({ zoom }) => logZoom(zoom) / Math.LN2
       for (let i = 0, open = null; i < path.count; i++) {
         const frame = path.at(i)
         if (!open || open.count >= GROUP_FRAMES || !same(open.first, frame) || Math.abs(depth(frame) - depth(open.first)) > GROUP_BITS)
@@ -73,7 +73,7 @@ export class AnimationGpuSession {
     if (group.count < 2) return null
     if (group.shared === undefined) {
       const { first, last } = group
-      const [wide, deep] = first.zoom.toNumber() <= last.zoom.toNumber() ? [first, last] : [last, first]
+      const [wide, deep] = logZoom(first.zoom) <= logZoom(last.zoom) ? [first, last] : [last, first]
       const widest = this.show(wide), deepest = this.show(deep)
       group.shared = widest.requiredPrecision < GROUP_PRECISION ? null : {
         id: crypto.randomUUID(), widest, deepest, precision: this.view.precision,

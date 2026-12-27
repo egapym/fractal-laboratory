@@ -128,16 +128,20 @@ export function fromIntNumber(value, scale = 60) {
 return new FxP(BigInt(value) << bigScale, scale, bigScale)
 }
 
+// 2 の冪だけが倍精度の範囲を下回っても、積は収まることがある。冪を二回に分け、値を 0 に落とさない。
+const timesPower = (n, exponent) =>
+  (exponent < -1022 ? n * 2 ** -1000 * 2 ** (exponent + 1000) : n * 2 ** exponent)
+
 const LARGE_NUMBER = 1n << 513n
 export function toNumber(bigInt, scale) {
   // 小さい整数は上位桁を調べなくても従来と同じ変換になる。
-  if (bigInt < LARGE_NUMBER && bigInt > -LARGE_NUMBER) return Number(bigInt) * 2 ** -scale
+  if (bigInt < LARGE_NUMBER && bigInt > -LARGE_NUMBER) return timesPower(Number(bigInt), -scale)
   // 桁数だけを16進で求める。既存のシフト量と、負の値を含む丸め順は変更しない。
   const digits = (bigInt < 0n ? -bigInt : bigInt).toString(16)
   const size = (digits.length - 1) * 4 + 31 - Math.clz32(parseInt(digits[0], 16))
   const preScale = size - 512
   const n = Number(bigInt >> BigInt(preScale))
-  return n * 2 ** (preScale - scale)
+  return timesPower(n, preScale - scale)
 }
 
 /**

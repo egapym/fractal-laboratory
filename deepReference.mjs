@@ -38,6 +38,9 @@ export class FixedOrbit {
     this.scales = [0, 0]
     this.last = start
     this.scale = precision
+    // 求めた差を点ごとに 4 個ずつ覚える。写しとは、同じ点が並ぶ範囲だけを共有する。
+    this.gaps = []
+    this.shared = Infinity
   }
 
   get length() {
@@ -76,9 +79,13 @@ export class FixedOrbit {
     return this.start.map((v, i) => v + rescale(this.parts[2 * n + i], this.scales[2 * n + i], this.precision))
   }
 
-  // 始点との差を、仮数と 2 の指数で返す。
+  // 始点との差を、仮数と 2 の指数で返す。倍率によらないので、画角ごとに表を作り直すときも一度だけ求める。
   gap(n) {
-    return [0, 1].map((i) => extended(this.parts[2 * n + i], this.scales[2 * n + i]))
+    const { gaps } = this, at = 4 * n
+    if (n < this.shared && gaps[at] !== undefined) return [[gaps[at], gaps[at + 1]], [gaps[at + 2], gaps[at + 3]]]
+    const gap = [0, 1].map((i) => extended(this.parts[2 * n + i], this.scales[2 * n + i]))
+    if (n < this.shared) [[gaps[at], gaps[at + 1]], [gaps[at + 2], gaps[at + 3]]] = gap
+    return gap
   }
 
   // 倍精度の点。
@@ -91,6 +98,10 @@ export class FixedOrbit {
     const next = new FixedOrbit(this.start, this.precision)
     next.parts = this.parts.slice(0, 2 * count)
     next.scales = this.scales.slice(0, 2 * count)
+    if (!move) {
+      next.gaps = this.gaps
+      next.shared = Math.min(this.shared, count, this.length)
+    }
     if (move) for (let k = 2; k < 2 * count; k++) {
       const [value, exponent] = move(k >> 1, k & 1)
       if (!value) continue

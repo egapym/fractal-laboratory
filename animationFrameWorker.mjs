@@ -1,7 +1,8 @@
-// アニメーションのフレームを、メインスレッドから独立した GPU デバイスで計算し、配色して PNG にする。
+// アニメーションのフレームを、メインスレッドから独立した GPU デバイスで計算し、配色して可逆圧縮の画像にする。
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import * as fxp from './fxp.mjs'
 import { getPalette, renderColorTable, usedColorTable } from './palette.js'
+import { encodeWebp } from './webpEncoder.mjs'
 
 const channels = ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba']
 const controller = new AbortController()
@@ -32,29 +33,32 @@ function reviveView(view) {
 function createScreen(width, height) {
   const layer = () => {
     const canvas = new OffscreenCanvas(width, height)
-    // GPU に置くと、書き込みと PNG への変換のたびに転送が要る。
+    // GPU に置くと、書き込みと読み出しのたびに転送が要る。
     const context = canvas.getContext('2d', { willReadFrequently: true })
     return { canvas, context, image: context.createImageData(width, height) }
   }
-  return { width, height, base: layer(), overlay: layer(), output: layer() }
+  return { width, height, output: layer(), overlay: layer() }
 }
 
-// 画面の Offscreen と同じ順に重ね、PNG にする。GPU で配色まで済んだ結果はそのまま使う。
-function encode({ w, h }, { values, smooth, rgba }, color) {
+// 画面の Offscreen と同じ順に重ね、可逆圧縮の画像にする。GPU で配色まで済んだ結果はそのまま使う。
+async function encode({ w, h }, { values, smooth, rgba }, color) {
   if (screen?.width !== w || screen.height !== h) screen = createScreen(w, h)
-  const { base, overlay, output } = screen
-  const blend = !rgba && color.smooth
-  if (rgba) base.image.data.set(rgba)
+  const { output, overlay } = screen, blend = !rgba && color.smooth
+  if (rgba) output.image.data.set(rgba)
   else {
     const table = color.table ?? usedColorTable(getPalette(color.palette), color.density, color.rotate, color.maxIter, values)
-    renderColorTable(base.image.data, overlay.image.data, values, smooth ?? new Uint8Array(w * h), null, table, blend)
+    renderColorTable(output.image.data, overlay.image.data, values, smooth ?? new Uint8Array(w * h), null, table, blend)
   }
-  base.context.putImageData(base.image, 0, 0)
-  output.context.drawImage(base.canvas, 0, 0)
+  let pixels = output.image.data
   if (blend) {
+    output.context.putImageData(output.image, 0, 0)
     overlay.context.putImageData(overlay.image, 0, 0)
     output.context.drawImage(overlay.canvas, 0, 0)
+    pixels = output.context.getImageData(0, 0, w, h).data
   }
+  const image = encodeWebp(pixels, w, h)
+  if (image) return image
+  if (!blend) output.context.putImageData(output.image, 0, 0)
   return output.canvas.convertToBlob({ type: 'image/png' })
 }
 
@@ -67,7 +71,7 @@ async function report(id, work) {
   }
 }
 
-// 配色と PNG への変換は、続くフレームを GPU へ渡した後に回し、その計算を待つ間に進める。
+// 配色と圧縮は、続くフレームを GPU へ渡した後に回し、その計算を待つ間に進める。
 // タイマーは続けて使うと下限の待ち時間が付くので、メッセージで順番を譲る。
 const turn = new MessageChannel(), turns = []
 turn.port1.onmessage = () => turns.shift()()

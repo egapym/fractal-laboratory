@@ -8,13 +8,16 @@ import {
   animationErrorMessage,
   createAnimationAdjustmentProfile,
   createAnimationPath,
+  logZoom,
   ZOOM_PROFILE,
   IMAGE_BUDGET,
   PreparedAnimation,
   resolveAnimationMinimum,
   validateAnimationSize,
   withAnimationAdjustment,
+  zoomFromLog,
 } from '../animation.mjs'
+import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import * as fxp from '../fxp.mjs'
 import { initPallet, isFixedPalette, PALETTES, renderColorTable, usedColorTable, usesColorTable } from '../palette.js'
 
@@ -140,6 +143,70 @@ test('equal zoom and zoom out remain finite and reach exact target', () => {
     assert.equal(path.at(path.count - 1).zoom.toNumber(), fxp.fromNumber(zoom).toNumber())
   }
   assert.throws(() => createAnimationPath({ ...options, speed: 0 }))
+})
+
+// 約 1e1097 倍。number に直すと Infinity になる。
+const beyondDouble = new fxp.FxP(3n << 7308n, 3664)
+
+test('small fixed-point values survive conversion at any precision', () => {
+  for (const scale of [600, 1022, 1023, 1074, 1100, 1584, 3664])
+    for (const exponent of [3, 500, 561, 572, 900, 1021]) {
+      const shift = scale - exponent
+      if (shift < 0) continue
+      assert.equal(fxp.toNumber(3n << BigInt(shift), scale), 3 * 2 ** -exponent, `2^-${exponent} at ${scale} bits`)
+      assert.equal(fxp.toNumber(-3n << BigInt(shift), scale), -3 * 2 ** -exponent, `-2^-${exponent} at ${scale} bits`)
+    }
+  assert.equal(fxp.toNumber(1n, 3664), 0)
+  assert.equal(beyondDouble.toNumber(), Infinity)
+})
+
+test('zoom logarithms keep the double result and continue past its range', () => {
+  for (const zoom of [1e-20, 0.1, 1, 1000, 1e300]) {
+    const value = fxp.fromNumber(zoom, 160)
+    assert.equal(logZoom(value), Math.log(value.toNumber()))
+    assert.deepEqual(zoomFromLog(Math.log(zoom), 160), fxp.fromNumber(Math.exp(Math.log(zoom)), 160))
+  }
+  const log = Math.log(3) + 3644 * Math.LN2
+  assert.ok(Math.abs(logZoom(beyondDouble) - log) < 1e-9)
+  assert.ok(Math.abs(logZoom(zoomFromLog(log, 3664)) - log) < 1e-9)
+  for (const bits of [1020, 1023, 1024, 1025, 5000]) assert.ok(Math.abs(logZoom(zoomFromLog(bits * Math.LN2, 64)) - bits * Math.LN2) < 1e-9)
+  assert.equal(Number.isFinite(logZoom(fxp.fromNumber(0))), false)
+})
+
+test('zooms beyond the double range advance evenly, are analyzed and share references by depth', async () => {
+  const startZoom = fxp.fromNumber(1), targetZoom = beyondDouble
+  const path = createAnimationPath({ ...options, startZoom, targetZoom, speed: 1, fps: 15 })
+  const limit = (ZOOM_PROFILE.MAX_LOG_RATE_PER_MS / ZOOM_PROFILE.DEFAULT_SPEED) * (1000 / 15) + 1e-6
+  let last = logZoom(startZoom)
+  for (let i = 0; i < path.count; i++) {
+    const log = logZoom(path.at(i).zoom), step = log - last
+    assert.ok(step >= -1e-9 && step <= limit, `Frame ${i} moved by ${step}`)
+    last = log
+  }
+  assert.equal(path.at(path.count - 1).zoom, targetZoom)
+
+  const depths = []
+  const adjusted = await analyzeAnimationPath(
+    { path, startZoom, targetZoom, targetCenter: options.targetCenter, minimum: '', targetMaxIter: 100000, targetDensity: 1 },
+    async ({ zoom }) => {
+      depths.push(logZoom(zoom))
+      return { values: Array.from({ length: 100 }, (_, k) => 2000 + 10 * depths.length + k) }
+    }, undefined, () => {},
+  )
+  const spacing = (logZoom(targetZoom) - logZoom(startZoom)) / (ANALYSIS_SAMPLES - 1)
+  depths.forEach((depth, i) => assert.ok(Math.abs(depth - logZoom(startZoom) - i * spacing) < 1e-6))
+  assert.ok(adjusted.at(path.count >> 1).maxIter < 100000)
+
+  // 参照を共有するフレームの倍率は、2^8 の幅に収める。
+  const shown = []
+  const session = Object.assign(Object.create(AnimationGpuSession.prototype), {
+    targetMaxIter: 100000, view: { precision: 3700 }, pool: { members: [{}, {}] },
+    show: (frame) => (shown.push(logZoom(frame.zoom)), { requiredPrecision: 3000 }),
+  })
+  const shared = session.groupFor({ path: adjusted, index: path.count >> 1 })
+  const [wide, deep] = shown
+  assert.ok(shared && wide < deep && deep - wide <= 8 * Math.LN2 + 1e-9, `${wide} to ${deep}`)
+  assert.ok(Math.abs(shown[2] - logZoom(beyondDouble)) < 1e-9, 'The shared orbit must come from the deepest frame')
 })
 
 test('preflight rejects unsafe buffers, reference memory, decoded images and dispatch before allocation', () => {

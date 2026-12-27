@@ -3,6 +3,7 @@ import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH, p
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { boundedInputLimit, kernelProgram, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
+import { FixedOrbit } from './deepReference.mjs'
 import { finishOnWorkers } from './longPixels.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
@@ -331,7 +332,8 @@ function pathReference(task, stopped) {
   if (!orbit || orbit.length <= maxIter + 1) return reference
   // 反復の上限までの点だけを使う。その先の脱出や周期は、この群の画素には現れない。
   const { fixed, fixedC, tests, testParts } = orbit
-  const start = Object.assign(orbit.slice(0, maxIter + 1), { fixed: fixed.slice(0, maxIter + 1), fixedC, tests, testParts })
+  const kept = fixed instanceof FixedOrbit ? fixed.copy(maxIter + 1) : fixed.slice(0, maxIter + 1)
+  const start = Object.assign(orbit.slice(0, maxIter + 1), { fixed: kept, fixedC, tests, testParts })
   return { ...reference, orbit: start, result: [2, 0, 0, 0] }
 }
 // 閉じた軌道を、反復の上限まで繰り返した並びに直す。
@@ -351,6 +353,25 @@ function buildShared(task, stopped) {
   const wide = new CustomDeepZoom({ ...task, ...widest, maxIter, precision, sharedReference: reference }, stopped, true, undefined, true)
   const data = prepareSharedRebase(wide, wide.references[0], deep)
   return data && { data, reference }
+}
+
+// GPU の結果を画素ごとの配列へ分け、決まらなかった画素の番号を missing に並べて、その数を返す。
+// 非同期の長い関数の中に置くと最適化されにくいので、独立した関数にする。
+function unpack(result, request, missing, offset, { values, signs, smooth, bits, levels }) {
+  const mask = (1 << bits) - 1, shift = bits + 2, scale = 255 / levels
+  let count = 0
+  for (let i = 0; i < result.length; i++) {
+    const value = result[i] | 0, pixel = request ? request[i] : i
+    if (!value) {
+      missing[count++] = pixel
+      continue
+    }
+    const dest = offset + pixel
+    values[dest] = value & mask
+    signs[dest] = (value >>> bits) & 3
+    if (smooth) smooth[dest] = (value >>> shift) * scale
+  }
+  return count
 }
 
 export async function renderCustomDeepGpu(device, task, stopped, onProgress, borrowWorker) {
@@ -695,19 +716,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
         missing = 0
         // 全画面の結果から補正リストを作る場合も、入力の並びを途中で変えない。
         const request = indices
-        for (let i = 0; i < count; i++) {
-          const pixel = request ? request[i] : i
-          const value = result[i]
-          if (!value) {
-            indices ??= new Uint32Array(count)
-            indices[missing++] = pixel
-            continue
-          }
-          const dest = y * w + pixel
-          values[dest] = value & ((1 << bits) - 1)
-          signs[dest] = (value >>> bits) & 3
-          if (smooth) smooth[dest] = (value >>> (bits + 2)) * (255 / levels)
-        }
+        if (!indices && result.includes(0)) indices = new Uint32Array(count)
+        missing = unpack(result, request, indices, y * w, { values, signs, smooth, bits, levels })
         if (handoff) for (let i = 0; i < count; i++) if (result[i] === 1) unfinished.push(y * w + (request ? request[i] : i))
         if (handed) handed = null
         else read.unmap()
