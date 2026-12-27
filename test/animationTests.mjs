@@ -246,6 +246,34 @@ test('playback never renders, retains at most two decoded images and restarts af
   assert.equal(animation.state, 'idle')
 })
 
+test('storage budget fits a deep zoom at the default speed and leaves a share of the free quota', async (t) => {
+  const { count } = createAnimationPath({
+    startCenter: point(-0.5, 0), startZoom: fxp.fromNumber(1),
+    targetCenter: point(-0.55, -0.88), targetZoom: fxp.fromNumber(2e275), speed: 0.15, fps: 30,
+  })
+  assert.ok(count > 9000)
+  const directory = {
+    getDirectoryHandle: async () => directory,
+    getFileHandle: async () => ({ createWritable: async () => ({ abort: async () => {} }) }),
+    removeEntry: async () => {},
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  t.after(() => Object.defineProperty(globalThis, 'navigator', original))
+  const budgetFor = async (estimate) => {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+      storage: { getDirectory: async () => directory, estimate: async () => estimate },
+      locks: { request: async (_name, hold) => hold() },
+    } })
+    const store = await AnimationStore.create()
+    await store.dispose()
+    return store.budget
+  }
+  // 1040×620 の画面で、1 枚の PNG は平均約 715 KB だった。
+  assert.ok(await budgetFor({ quota: 10 * 1024 ** 3, usage: 0 }) > count * 720_000)
+  assert.equal(await budgetFor({ quota: 2000, usage: 1000 }), 800)
+  assert.equal(await budgetFor({ quota: 1024 ** 4, usage: 0 }), 8 * 1024 ** 3)
+})
+
 test('storage budget is enforced before opening a file', async () => {
   let opened = false
   const store = new AnimationStore({

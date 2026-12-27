@@ -1,7 +1,8 @@
 import * as fxp from './fxp.mjs'
 
 export const IMAGE_BUDGET = 128 * 1024 ** 2
-export const STORAGE_BUDGET = 2 * 1024 ** 3
+// 深いズームは既定の速度でも約 1 万フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
+export const STORAGE_BUDGET = 8 * 1024 ** 3
 // DECELERATION_MS を増やすと終点付近の減速が緩やかになり、MAX_LOG_RATE_PER_MS を増やすと既定の最高ズーム速度が上がる。
 export const ZOOM_PROFILE = {
   MAX_LOG_RATE_PER_MS: 0.002,

@@ -377,7 +377,7 @@ Ordinary fractal animation requires WebGPU. Buddhabrot animation also supports
 CPU rendering. Both require browser temporary storage (OPFS and Web Locks).
 Enable **Fractal GPU** to prepare ordinary fractal animations. Julia animation remains unavailable. Ordinary fractal settings
 unsupported by the GPU cannot be prepared. Lossless PNG
-frames are stored temporarily with a limit of 2 GiB or 80% of estimated free quota,
+frames are stored temporarily with a limit of 8 GiB or 80% of estimated free quota,
 whichever is smaller. Buffer limits and a 128 MiB decoded-image budget are checked
 without reducing quality. Temporary frames are deleted on invalidation; abandoned
 sessions are cleaned on the next visit without deleting another tab's active data.
