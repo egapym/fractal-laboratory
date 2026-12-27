@@ -3708,7 +3708,7 @@ function syncBuddhabrotViewUi() {
   const group = document.getElementById('canvas-view')
   const normal = document.getElementById('canvas-view-normal')
   const buddha = document.getElementById('canvas-view-buddhabrot')
-  const status = document.getElementById('canvas-view-status')
+  const announcement = document.getElementById('buddha-view-announcement')
   const locked = animationControlsLocked
   const busy = phase === 'rendering' || phase === 'preview' || phase === 'finishing'
   // 復元待ちの選択と、共有リンクに入れる確定表示は別にする。
@@ -3719,7 +3719,7 @@ function syncBuddhabrotViewUi() {
   normal.disabled = locked || (requestedBuddha && (busy || DOM.buddha.toggle.disabled))
   buddha.disabled = locked || (!requestedBuddha && (busy || DOM.buddha.toggle.disabled))
   document.getElementById('canvas-view-target').hidden = !juliaState.active
-  const describedBy = juliaState.active ? 'canvas-view-target canvas-view-status' : 'canvas-view-status'
+  const describedBy = juliaState.active ? 'canvas-view-target buddha-view-announcement' : 'buddha-view-announcement'
   if (group.getAttribute('aria-describedby') !== describedBy) group.setAttribute('aria-describedby', describedBy)
   const message =
     locked ? t('View switching is unavailable during animation.') :
@@ -3732,11 +3732,8 @@ function syncBuddhabrotViewUi() {
     selected ? t('Showing Buddhabrot.') :
     !buddha.disabled ? t('Showing the normal image.') :
     t('Choose Render Buddhabrot to make this view available.')
-  if (status.textContent !== message) {
-    status.textContent = message
-    // 設定を閉じても描画状態を伝え、設定表示中にも同じ通知を二重に読ませない。
-    if (!EMBEDDED_MODE) document.getElementById('buddha-view-announcement').textContent = message
-  }
+  // 状態は画面に表示せず、設定を閉じていても読み上げで伝える。
+  if (!EMBEDDED_MODE && announcement.textContent !== message) announcement.textContent = message
 }
 
 function selectNormalBuddhabrotSource({ keepPreviousImage = false, disableBuddha = true } = {}) {

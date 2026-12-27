@@ -439,17 +439,12 @@ html.embedded-mode #mandelbrot-canvas {
 
 .buddha-view-options input:checked:focus-visible + label { outline-color: #14170f; }
 
-#canvas-view-messages {
+#canvas-view-target {
   margin-block-start: var(--settings-label-gap);
-  color: var(--bs-secondary-color);
-  font-size: .75rem;
-  line-height: 1.35;
-}
-
-#canvas-view-target:not([hidden]) {
-  margin-inline-end: .35rem;
   color: var(--bs-body-color);
+  font-size: .75rem;
   font-weight: 600;
+  line-height: 1.35;
 }
 
 @media (forced-colors: active) {

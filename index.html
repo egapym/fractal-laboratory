@@ -410,14 +410,11 @@
             <h2>Formula</h2>
             <div class="component-fields">
               <div>
-                <label for="z0-components" class="col-form-label py-0">Fixed Components of z0</label>
-                <select id="z0-components" class="form-select form-select-sm py-0"
-                  title="Unfixed components use the pixel coordinates at the start of the iteration.">
-                  <option value="both">Both</option>
-                  <option value="real">Real Only</option>
-                  <option value="imag">Imaginary Only</option>
-                  <option value="none">None</option>
-                </select>
+                <label for="escape-radius" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
+                  title="Escape radius for escape-time formulas. Convergence formulas continue after crossing this radius. Changing disables smooth coloring.">Escape
+                  R</label>
+                <input id="escape-radius" type="number" class="form-control form-control-sm py-0" value="4" min="0" step="0.1"
+                  title="Escape radius (default: 4). For z²+c boundary is 2; larger values shift color bands. Useful with custom functions." />
               </div>
               <div id="julia-components-wrap" hidden>
                 <label for="julia-components" class="col-form-label py-0">Fixed Components of c</label>
@@ -428,11 +425,14 @@
                 </select>
               </div>
               <div>
-                <label for="escape-radius" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
-                  title="Escape radius for escape-time formulas. Convergence formulas continue after crossing this radius. Changing disables smooth coloring.">Escape
-                  R</label>
-                <input id="escape-radius" type="number" class="form-control form-control-sm py-0" value="4" min="0" step="0.1"
-                  title="Escape radius (default: 4). For z²+c boundary is 2; larger values shift color bands. Useful with custom functions." />
+                <label for="z0-components" class="col-form-label py-0">Fixed Components of z0</label>
+                <select id="z0-components" class="form-select form-select-sm py-0"
+                  title="Unfixed components use the pixel coordinates at the start of the iteration.">
+                  <option value="both">Both</option>
+                  <option value="real">Real Only</option>
+                  <option value="imag">Imaginary Only</option>
+                  <option value="none">None</option>
+                </select>
               </div>
             </div>
           </section>
@@ -650,7 +650,7 @@
                 </div>
               </div>
               <div class="buddha-view-control">
-                <fieldset id="canvas-view" role="radiogroup" aria-labelledby="canvas-view-label" aria-describedby="canvas-view-status">
+                <fieldset id="canvas-view" role="radiogroup" aria-labelledby="canvas-view-label" aria-describedby="buddha-view-announcement">
                   <legend id="canvas-view-label" class="col-form-label py-0">Displayed image</legend>
                   <div class="buddha-view-options">
                     <input id="canvas-view-normal" class="visually-hidden" type="radio" name="canvas-view" value="normal" checked />
@@ -659,10 +659,7 @@
                     <label for="canvas-view-buddhabrot">Buddhabrot</label>
                   </div>
                 </fieldset>
-                <div id="canvas-view-messages">
-                  <span id="canvas-view-target" hidden>Julia canvas</span>
-                  <span id="canvas-view-status">Choose Render Buddhabrot to make this view available.</span>
-                </div>
+                <div id="canvas-view-target" hidden>Julia canvas</div>
                 <!-- 既存の描画処理と互換性を保つ内部状態。操作は上のラジオからのみ。 -->
                 <input id="buddha-toggle" type="checkbox" hidden disabled />
               </div>

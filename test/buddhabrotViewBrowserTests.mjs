@@ -35,7 +35,7 @@ async function checkContinuousStart(doc, canvas) {
   const render = get('buddha-render')
   const view = get('buddha-toggle')
   const samples = get('buddha-iterations')
-  const status = get('canvas-view-status')
+  const status = get('buddha-view-announcement')
   const idle = render.textContent.trim()
   const finiteLimit = samples.value
   const settledBuddha = () => view.checked && !view.disabled && render.textContent.trim() === idle
@@ -161,7 +161,7 @@ try {
         toggle(linkedDoc, 'julia-toggle', false)
         await waitFor(() => linkedDoc.getElementById('canvas-view-normal').checked &&
           linkedDoc.getElementById('canvas-view-target').hidden &&
-          !linkedDoc.getElementById('canvas-view-status').textContent.startsWith('Switching') &&
+          !linkedDoc.getElementById('buddha-view-announcement').textContent.startsWith('Switching') &&
           hasColoredPixels(linkedDoc.getElementById('mandelbrot-canvas')),
         'Leaving Julia left the canvas view switcher in a pending state')
       }

@@ -160,7 +160,7 @@ async function checkAppDisplay() {
       control.dispatchEvent(new frame.contentWindow.Event('input', { bubbles: true }))
     }
     doc.getElementById('canvas-view-normal').click()
-    await waitFor(() => !view.checked && doc.getElementById('canvas-view-status').textContent.includes('normal image.'),
+    await waitFor(() => !view.checked && doc.getElementById('buddha-view-announcement').textContent.includes('normal image.'),
       'Could not return to the ordinary image before stepped playback')
     input('buddha-iterations', '64')
     const batch = doc.getElementById('buddha-point-batch-size')
@@ -178,7 +178,7 @@ async function checkAppDisplay() {
       'Stepped UI completed without playback or used CPU')
     assert(doc.getElementById('canvas-view-normal').checked &&
       doc.getElementById('canvas-view-buddhabrot').disabled &&
-      doc.getElementById('canvas-view-status').textContent.includes('preview'),
+      doc.getElementById('buddha-view-announcement').textContent.includes('preview'),
     'A temporary preview was selected as the saved display')
     renderButton.click()
     await waitFor(() => view.checked && !view.disabled && doc.getElementById('canvas-view-buddhabrot').checked &&

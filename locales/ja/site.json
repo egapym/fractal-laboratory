@@ -161,7 +161,6 @@
     "Normal fractal": "通常描画",
     "Main fractal canvas": "メイン画像のキャンバス",
     "Julia canvas": "ジュリア集合のキャンバス",
-    "Choose Render Buddhabrot to make this view available.": "「ブッダブロを描画」を押すと切り替えられます。",
     "Continuous": "連続描画",
     "Apply to the next render: accumulate samples until Stop; Samples shows the computed total": "次の描画から、停止するまでサンプルを追加します。描画中の「サンプル数」は処理済みの総数です。",
     "Samples": "サンプル数",

@@ -214,7 +214,7 @@ async function checkSettings(width, height, url) {
     'Missing custom palette name or unexpected tooltip')
     assert(get('palette-density').hasAttribute('title'), 'Missing density help')
     assert(get('trap-swatches').children.length === 3, 'Missing trap colors')
-    assert(rect('z0-components').top > rect('supersampling').bottom && rect('reset').top > rect('panel-trap').bottom,
+    assert(rect('escape-radius').top > rect('supersampling').bottom && rect('reset').top > rect('panel-trap').bottom,
       'Formula or reset misplaced')
     assert(doc.documentElement.scrollWidth <= width && doc.documentElement.scrollHeight <= height, 'Page overflow')
     const viewport = getComputedStyle(scroll).overflowY === 'auto' ? scroll : scroll.parentElement
@@ -505,12 +505,10 @@ async function checkSettings(width, height, url) {
       stopRect.width === buttonRect.width && stopRect.height === buttonRect.height,
       'Render button moved when it changed to Stop')
     assert(!doc.querySelector('.settings-status button'), 'A Buddhabrot stop button remains in the status area')
-    const viewStatus = get('canvas-view-status')
     const liveStatus = get('buddha-view-announcement')
-    assert(!get('settings').contains(liveStatus) && liveStatus.getAttribute('role') === 'status' &&
-      !viewStatus.hasAttribute('role'), 'Drawing announcements must remain available with settings hidden')
-    await waitFor(() => /preview|途中画像/.test(viewStatus.textContent) &&
-      liveStatus.textContent === viewStatus.textContent, 'Missing continuous preview before Stop')
+    assert(!get('settings').contains(liveStatus) && liveStatus.getAttribute('role') === 'status',
+      'Drawing announcements must remain available with settings hidden')
+    await waitFor(() => /preview|途中画像/.test(liveStatus.textContent), 'Missing continuous preview before Stop')
     assert(get('canvas-view-normal').checked, 'A temporary preview changed the selected view')
     buddhaButton.click()
     await waitFor(() => buddhaButton.textContent.trim() === renderLabel && !get('buddha-toggle').disabled, 'Stop failed')
