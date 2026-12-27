@@ -20,7 +20,7 @@ export const STORAGE_BUDGET = 8 * 1024 ** 3
 export const ZOOM_PROFILE = {
   MAX_LOG_RATE_PER_MS: 0.002,
   ACCELERATION_MS: 600,
-  DECELERATION_MS: 600,
+  DECELERATION_MS: 1200,
   DEFAULT_SPEED: 0.15,
 }
 const aborted = () => new DOMException('Animation stopped', 'AbortError')

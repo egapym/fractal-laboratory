@@ -114,9 +114,9 @@ test('every speed above the default slows to the target exactly like the default
   }
 })
 
-test('zoom starts after the pan and speeds up as gently as it slows down at every speed', () => {
+test('zoom starts after the pan and speeds up gently, then slows down even more gently, at every speed', () => {
   const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS } = ZOOM_PROFILE
-  assert.equal(ACCELERATION_MS, DECELERATION_MS)
+  assert.ok(DECELERATION_MS > ACCELERATION_MS)
   for (const zoom of [1.5, 1000, 1e100, 1e-20]) {
     for (const speed of [0.03, 0.15, 0.3, 1]) {
       const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(zoom, 160), speed, fps: 60 })
