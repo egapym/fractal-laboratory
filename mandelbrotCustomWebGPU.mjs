@@ -13,6 +13,7 @@ import { historyDiskTest } from './customDeltaShader.mjs'
 import { renderDeepOrbits } from './customOrbitGpu.mjs'
 import { canUseDeepOrbits, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
+import { borrowIdleWorker } from './longPixels.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 import { canClassifyPeriod, renderRebasedPeriod } from './rebasedOrbitGpu.mjs'
 
@@ -200,11 +201,7 @@ export class MandelbrotCustomWebGPU {
 
   // Worker は、通常描画に使っていないものだけを補正のために借りる。
   borrowWorker() {
-    for (const candidate of this.p?.workers ?? []) {
-      const lease = candidate.borrowForPeriodRefinement?.()
-      if (lease) return lease
-    }
-    return null
+    return borrowIdleWorker(this.p)
   }
 
   async calculate(w, h, task, onProgress) {
@@ -230,7 +227,7 @@ export class MandelbrotCustomWebGPU {
         const stopped = () => this.shouldStop()
         const result = deepOrbit
           ? await renderDeepOrbits(device, task, stopped, true, onProgress)
-          : await renderCustomDeepGpu(device, task, stopped, onProgress)
+          : await renderCustomDeepGpu(device, task, stopped, onProgress, () => this.borrowWorker())
         // CPU は一反復ずつ進めるので、長い反復を任せられない。
         if (result?.customCpuFallback && task.maxIter > MAX_REFERENCE_LENGTH) throw new RangeError(TOO_LONG)
         if (!this.shouldStop() && result) {

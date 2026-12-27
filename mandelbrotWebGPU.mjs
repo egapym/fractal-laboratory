@@ -5,6 +5,7 @@
 
 import * as fxp from './fxp.mjs'
 import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
+import { borrowIdleWorker } from './longPixels.mjs'
 import { canPerturbOnGpu, MAX_REFERENCE_LENGTH } from './customDeepZoom.mjs'
 import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
 import { smoothen, WorkerContext } from './workerContext.mjs'
@@ -442,7 +443,7 @@ export class MandelbrotWebGPU {
       // 滑らかな配色では、従来の摂動計算と同じ大きさで脱出を判定する。
       escapeRadius: task.smooth ? Math.sqrt(BAILOUT_SMOOTH) : task.escapeRadius ?? 4,
       finalOnly: false,
-    }, () => this.shouldStop(), onProgress)
+    }, () => this.shouldStop(), onProgress, () => borrowIdleWorker(this.p))
     if (this.shouldStop() || !result || result.customCpuFallback) return null
     this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: task.w * task.h, isFinished: true })
     return result

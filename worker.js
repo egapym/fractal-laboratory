@@ -54,6 +54,10 @@ async function handleMessage(msg) {
     sendResult({ type: 'batch-answer', answers }, answers, !shared)
     return
   }
+  if (msg.data.type === 'pixels') {
+    await finishLong(parseMessage(msg))
+    return
+  }
   const message = parseMessage(msg)
 
   if (message.type === 'task') {
@@ -108,6 +112,18 @@ async function renderLong(message) {
   return result
 }
 
+// 決まるまでの長い軌道が残った画素だけを受け取り、結果を同じ順に返す。
+async function finishLong({ task, pixels, patience, orbits, few }) {
+  try {
+    const { finishPixels } = await import('./rebasedCpu.mjs')
+    ctx.initTask(task.jobToken)
+    const answer = finishPixels(task, pixels, () => ctx.shouldStop(task.jobToken), ctx, patience, orbits, few)
+    postMessage({ type: 'pixels-answer', ...answer })
+  } catch (error) {
+    postMessage({ type: 'pixels-answer', error: String(error?.message ?? error) })
+  }
+}
+
 const RESULT_ARRAYS = ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba', 'orbitPeriods']
 
 // 小さなバッファを1つずつ転送すると受信側の復元が重いため、バッチの結果を1つのバッファへまとめる。
@@ -158,11 +174,10 @@ function sendResult(result, answers = [result], includeTask = true) {
 }
 
 function parseMessage(msg) {
-  if (msg.data.type === 'task') {
-    msg.data.frameTopLeft[0] = fxp.fromJSON(msg.data.frameTopLeft[0])
-    msg.data.frameTopLeft[1] = fxp.fromJSON(msg.data.frameTopLeft[1])
-    msg.data.frameBottomRight[0] = fxp.fromJSON(msg.data.frameBottomRight[0])
-    msg.data.frameBottomRight[1] = fxp.fromJSON(msg.data.frameBottomRight[1])
+  const task = msg.data.type === 'task' ? msg.data : msg.data.type === 'pixels' ? msg.data.task : null
+  if (task) {
+    task.frameTopLeft = task.frameTopLeft.map(fxp.fromJSON)
+    task.frameBottomRight = task.frameBottomRight.map(fxp.fromJSON)
   }
   return msg.data
 }

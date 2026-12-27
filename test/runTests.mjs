@@ -26,6 +26,7 @@ const suites = [
   'gpuReadbackSchedulingTests.mjs',
   'homePeriodTests.mjs',
   'longIterationTests.mjs',
+  'orbitCaptureTests.mjs',
   'paletteEditorTests.mjs',
   'randomIterationFunctionGeneratorTests.mjs',
   'rebasedCubicTests.mjs',

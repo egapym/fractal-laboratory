@@ -3,12 +3,16 @@
 import { compileIterationFunction } from './customFunctionParser.mjs'
 import { CustomDeepZoom, isLight, iterationLimit, MAX_ITERATIONS } from './customDeepZoom.mjs'
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
-import { compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from './orbitWasm.mjs'
-import { FIRST_LEVEL, makeLinearizer, prepareRebase } from './rebasedPerturbation.mjs'
+import { followOrbits, growth, isTrapped, makeOutlook, over, settles, times, UNFINISHED } from './orbitCapture.mjs'
+import { canCompileOrbit, compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from './orbitWasm.mjs'
+import { FIRST_LEVEL, isAnalytic, makeLinearizer, NEVER, prepareRebase } from './rebasedPerturbation.mjs'
 import { CAPTURED, encodeCount, GAP_REACH, isVast } from './rebasedPerturbationGpu.mjs'
+import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
 
 const inside = [2, 0, 0, 0]
+// 上限まで進めても決まらなかった標本。内側と同じ色で描くが、確かめた結果とは区別して数える。
+const unsettled = [2, 0, 0, 0]
 const LARGE = 1e20
 // 差分の二乗と三乗が倍精度の範囲に収まる倍率。これより深い画角には指数を分けた計算が要る。
 const MAX_PRECISION = 320
@@ -20,11 +24,20 @@ const NEARBY = { free: 2 ** -4, home: 2 ** -6 }, SHALLOW = { free: 2 ** -8, home
 const SHALLOW_PRECISION = 40
 // 一標本に使う手順の上限。周期に捕まったことを確かめられず、脱出もしない画素は、集合の境界のすぐそばにある。
 const STEP_LIMIT = 2 ** 22
+// 浅い画角で参照から離れたままこの手順に達した画素は、参照に戻ることを待たずに最後まで進める。
+const FOLLOW_AFTER = 2 ** 17
+// 一つの標本を直接進める反復数の上限。ここまでに決まらない標本は未確定とする。
+const FOLLOW_LIMIT = 2 ** 30
+// 正則でない写像を CPU だけで描くときに、一つの標本を進める段。脱出も周期への収束もしない軌道が画面の広い範囲を占めることがある。
+const FOLDED_STAGES = [2 ** 20, STEP_LIMIT]
 // 合流点へ戻った回数がこの値の 2 の冪倍になるたびに、吸引的な周期に捕まったかどうかを調べる。
 const FIRST_LAP = 8
 const MAX_TRIAL = 2 ** 17
 // 折り目の反対側へ分かれた画素のために、画素自身の軌道から足す参照の上限。
 const MAX_REFERENCES = 12
+// GPU から引き受けた画素に使う参照の数。長い参照は一本で数十 MB になり、すべての Worker が何本も持つとメモリーが足りなくなる。
+// 引き受けた画素が多いときは、参照を加えない。
+const FEW_REFERENCES = 4
 
 export function canRenderLong(task) {
   if (!(task.maxIter > MAX_ITERATIONS) || task.trapSpec || task.periodRotation != null || task.convergenceSupersampling) return false
@@ -49,17 +62,17 @@ const formulaOf = (task) => (task.fractalType === 'mandelbrot' || task.fractalTy
 
 // 画面全体で一本の参照を使う。同じ Worker が受け持つタイルの間では、参照と表を使い回す。
 let saved = null
-export function longSampler(task, asked) {
+export function longSampler(task, asked, references = MAX_REFERENCES) {
   // 停止の問い合わせは、続けて呼ぶと次から false に戻る。途中で止めた参照を残さないよう、一度止まったら止まったままにする。
   let halted = false
   const stopped = () => (halted ||= asked())
-  const key = JSON.stringify([formulaOf(task), task.maxIter, task.escapeRadius, task.frameWidth, task.frameHeight, task.precision,
+  const key = JSON.stringify([references, formulaOf(task), task.maxIter, task.escapeRadius, task.frameWidth, task.frameHeight, task.precision,
     task.z0Real, task.z0Imag, task.juliaRe, task.juliaIm, task.fractalType, task.z0Components, task.juliaComponents,
     ...[...task.frameTopLeft, ...task.frameBottomRight].map((v) => String(v.bigInt))])
   if (saved?.key !== key) {
     const whole = { ...task, iterationFunction: formulaOf(task), xOffset: 0, yOffset: 0, w: task.frameWidth, h: task.frameHeight, supersampling: 0, finalOnly: false }
     const deep = new CustomDeepZoom(whole, stopped, true, undefined, true)
-    const sample = stopped() ? null : sampleAll(deep)
+    const sample = stopped() ? null : sampleAll(deep, references)
     if (stopped()) return null
     saved = { key, sample }
   }
@@ -67,28 +80,118 @@ export function longSampler(task, asked) {
   return sample && ((x, y) => sample(x + task.xOffset, y + task.yOffset, stopped))
 }
 
+// 脱出した点の結果。並びは反復の結果の約束に合わせる。
+const escaped = (code, { n, x, y }) => (Math.abs(x) < LARGE && Math.abs(y) < LARGE
+  ? [code(n + 3), Math.min(x * x + y * y, 1e30), x || Number.MIN_VALUE, -(y || Number.MIN_VALUE), false]
+  : [code(n + 3), 1e30, LARGE, 0])
+
+// GPU が手順の上限までに決められなかった画素を CPU へ引き渡せるか。null なら引き渡さない。
+// least は、渡すまでに GPU が一つの標本に使う手順の数。most は、渡した画素が多く、GPU も並行して進めるときの数。
+// 深い画角の CPU 計算には参照と区間の表の準備が要るので、GPU の手順の上限まで任せる（Infinity）。
+export const isShallow = (task) => task.requiredPrecision <= SHALLOW_PRECISION
+export function handoffSteps(task) {
+  // 判断するのはページ本体、進めるのは Worker なので、ここでは作れるかどうかを試さない。
+  if (!canRenderLong(task) || !canCompileOrbit(kernelProgram(deltaProgram(formulaOf(task))))) return null
+  return isShallow(task) ? { least: 2 ** 16, most: 2 ** 20 } : { least: Infinity, most: Infinity }
+}
+
+// 画素の番号の並びを受け取り、同じ順に結果を返す。patience 反復より長い軌道が残る画素は、
+// その画素の軌道の状態とともに left に入れて返す。saved にその状態を渡すと、続きから進める。
+export function finishPixels(task, pixels, asked, ctx, patience, saved, few = true) {
+  let halted = false
+  const stopped = () => (halted ||= asked())
+  const count = pixels.length, scratch = new Float32Array(1), renderer = new MandelbrotCustom(ctx), left = []
+  const values = new Int32Array(count), signs = new Int8Array(count), smooth = task.smooth ? new Uint8ClampedArray(count) : null
+  const each = (sample, before) => {
+    renderer.iterate = sample
+    for (let i = 0; i < count && !stopped(); i++) {
+      before?.(i)
+      renderer.calculatePixel(0, 1, 0, pixels[i] % task.w, 1, 1, Math.floor(pixels[i] / task.w),
+        values.subarray(i), smooth?.subarray(i), signs.subarray(i), scratch, scratch, task.supersampling)
+    }
+  }
+  // spent は、最後まで進めても、脱出するとも捕まったとも確かめられなかった画素の数。
+  let undecided = 0, spent = 0
+  // WebAssembly を使えない環境では、浅い画角も参照に沿って JavaScript で進める。
+  if (!isShallow(task) || !compileOrbit(kernelProgram(deltaProgram(task.iterationFunction)))) {
+    const sample = longSampler(task, stopped, few ? FEW_REFERENCES : 1)
+    each((x, y) => {
+      const found = sample ? sample(x, y) : unsettled
+      if (found === unsettled) undecided++
+      return found
+    })
+    spent = undecided
+  } else {
+    // 浅い画角では参照を使わず、画素の軌道を始めから倍精度で進める。先に標本の位置を集め、すべての軌道を並べて進める。
+    const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped), program = kernelProgram(deltaProgram(task.iterationFunction))
+    const orbits = saved ?? [], code = isVast(task) ? encodeCount : (n) => n
+    let pixel = 0, next = 0
+    if (!saved) each((px, py) => {
+      const { z, c } = deep.frame(px, py), [x, y, re, im] = [...z, ...c].map((v) => deep.number(v))
+      orbits.push({ pixel, x, y, n: 0, c: [re, im] })
+      return inside
+    }, (i) => {
+      pixel = i
+    })
+    followOrbits(program, orbits.filter((orbit) => !orbit.state || orbit.state === UNFINISHED), { bailout: deep.bailout, max: task.maxIter, limit: FOLLOW_LIMIT, analytic: isAnalytic(program), patience }, stopped)
+    each(() => {
+      const orbit = orbits[next++]
+      if (orbit.state === ESCAPED) return escaped(code, orbit)
+      if (orbit.spent) spent++
+      if (orbit.state === UNFINISHED && left.at(-1)?.pixel !== pixels[orbit.pixel]) {
+        left.push({ pixel: pixels[orbit.pixel], orbits: orbits.filter(({ pixel }) => pixel === orbit.pixel) })
+      }
+      if (orbit.state) return inside
+      undecided++
+      return unsettled
+    })
+  }
+  return { values, signs, smooth, undecided, spent, left }
+}
+
+// 同じ画面のタイルを続けて描く間は、どの段まで進める価値があるかの見通しを引き継ぐ。
+let outlooks = { token: null, outlook: null }, skipped = 0
+function outlookOf({ jobToken = null }) {
+  if (!outlooks.outlook || jobToken === null || outlooks.token !== jobToken) outlooks = { token: jobToken, outlook: makeOutlook(() => 32, 128) }
+  return outlooks.outlook
+}
+
 // 参照を順に試す。どの参照でも決まらない画素は、その画素の軌道を参照に加える。
-function sampleAll(deep) {
+function sampleAll(deep, limit) {
   const first = makeSampler(deep, deep.references[0])
   if (!first) return null
-  const samplers = [first]
+  const samplers = [first], added = []
+  const few = limit < MAX_REFERENCES
+  const discard = (ref) => {
+    const at = deep.references.indexOf(ref)
+    if (at > 0) deep.references.splice(at, 1)
+  }
   return (x, y, stopped) => {
     for (const sampler of samplers) {
       const found = sampler(x, y, stopped)
+      // 手順の上限に達した画素も、自分の参照を加えれば決まることがある。
+      if (found === unsettled && few && limit > 1) break
       if (found) return found
     }
     if (stopped()) return inside
-    if (samplers.length < MAX_REFERENCES) {
+    if (few && limit > 1 && samplers.length === limit) {
+      // 枠が埋まれば、最も古い追加の参照と入れ替える。
+      samplers.pop()
+      discard(added.shift())
+    }
+    if (samplers.length < limit) {
       deep.addReference(x, y, true)
-      const sampler = makeSampler(deep, deep.references.find((ref) => ref.x === x && ref.y === y))
-      if (sampler) {
+      const ref = deep.references[1], sampler = makeSampler(deep, ref), found = sampler?.(x, y, stopped)
+      // 引き受けた画素では、自分の画素も決められない参照は残さない。
+      if (few && (!found || found === unsettled)) discard(ref)
+      else if (sampler) {
+        added.push(ref)
         // 決まらない画素は続けて現れるので、新しい参照から試す。
         samplers.splice(1, 0, sampler)
-        const found = sampler(x, y, stopped)
-        if (found) return found
       }
+      if (found) return found
     }
-    return deep.direct(x, y)
+    return few ? unsettled : deep.direct(x, y)
   }
 }
 
@@ -106,7 +209,8 @@ function makeSampler(deep, ref) {
   const advance = compileIterationFunction(task.iterationFunction), linearize = makeLinearizer(kernelProgram(deep.program))
   const { free, home } = task.requiredPrecision > SHALLOW_PRECISION ? NEARBY : SHALLOW
   // 離れた後の反復をまとめて進める。使えない環境では一反復ずつ進める。
-  const kernel = compileOrbit(kernelProgram(deep.program))
+  const program = kernelProgram(deep.program), kernel = compileOrbit(program)
+  const analytic = kernel && isAnalytic(program), shallow = task.requiredPrecision <= SHALLOW_PRECISION
   const vast = isVast(task), code = vast ? encodeCount : (n) => n
   // c の差分に掛ける係数は、画素の間隔を 1 前後にそろえた単位で表されている。
   const unit = 2 ** data.exponent, start = orbit[0], junction = loop?.join ?? -1
@@ -214,8 +318,8 @@ function makeSampler(deep, ref) {
     const turned = phase + ahead[1]
     if (Math.abs(turned) > CAPTURED && turned * state.drift > 0 && Math.abs(state.drift) > CAPTURED / 2 && Math.abs(turned) > Math.abs(state.drift)) return 2
     state.drift = turned
-    if (dx === state.x && dy === state.y) return 2
-    if (!(++state.entries & (state.entries - 1))) Object.assign(state, { x: dx, y: dy })
+    if (dx === state.x && dy === state.y && gap === state.gap) return 2
+    if (!(++state.entries & (state.entries - 1))) Object.assign(state, { x: dx, y: dy, gap })
     const { m: l } = linear, { m: s } = square, a = 2 ** linear.e, b = 2 ** square.e
     const late = [
       ahead[0] + a * (l[0] * X + l[2] * Y) + b * (s[0] * X * X + s[2] * X * Y + s[4] * Y * Y),
@@ -239,7 +343,8 @@ function makeSampler(deep, ref) {
     const escape = (n, x, y) => [code(n + 3), Math.min(x * x + y * y, 1e30), x || Math.sign(dx) * Number.MIN_VALUE, -(y || Math.sign(dy) * Number.MIN_VALUE), false]
     let m = 0, n = 0, rung = 0, laps = 0, apart = false, x = 0, y = 0, work = 0
     let markX = 1e10, markY = 0, markN = 0, closest = 1e30, closestAt = 0, next = 64
-    const state = { strayed: false, drift: 0, entries: 0, x: NaN, y: NaN }
+    const reject = new Set()
+    const state = { strayed: false, drift: 0, entries: 0, x: NaN, y: NaN, gap: null }
     // 同じ所へ戻るまでの反復数を測り、手順の数が 2 の冪に達するたびに、その周期に捕まったかどうかを確かめる。
     // 参照に沿う間も調べる。周期ごとに参照の先頭へ戻る画素は、離れている時間がほとんどない。
     const caught = () => {
@@ -252,7 +357,8 @@ function makeSampler(deep, ref) {
     }
     const trapped = () => {
       next = 2 * work
-      if (closest < 1e-3 && closestAt <= MAX_TRIAL && 40 * closestAt <= work && settles(advance, linearize, kernel, x, y, re, im, closestAt, bailout)) return true
+      if (closest < 1e-3 && closestAt <= MAX_TRIAL && 40 * closestAt <= work && settles(kernel, x, y, re, im, closestAt, bailout, advance, linearize)) return true
+      if (kernel && work >= FOLLOW_AFTER && isTrapped(kernel, [x, y], [re, im], bailout, work, analytic, reject)) return true
       markX = x
       markY = y
       markN = n
@@ -275,7 +381,21 @@ function makeSampler(deep, ref) {
     }
     for (;;) {
       if ((++work & 4095) === 0 && stopped()) return inside
-      if (work > STEP_LIMIT) return inside
+      if (work > FOLLOW_AFTER && apart && kernel && shallow) {
+        const orbit = { x, y, n, c: [re, im] }, outlook = outlookOf(task)
+        // タイルの中では難しい画素が固まるので、近くの結果から見通しを立てると、決まる画素まで打ち切ってしまう。
+        // 決まらない軌道が面積を持つのは正則でない写像だけなので、その場合に限って見通しを使う。
+        for (const stage of analytic ? [FOLLOW_LIMIT] : FOLDED_STAGES) {
+          if (orbit.state || orbit.n >= stage) continue
+          // 打ち切った後もときどき試し、決まる領域へ移れば元に戻す。
+          if (!outlook.worth(stage) && ++skipped & 7) break
+          followOrbits(program, [orbit], { bailout, max, limit: stage, analytic }, stopped)
+          if (stopped()) break
+          outlook.note(stage, 1, Number(!orbit.state || !!orbit.spent))
+        }
+        return orbit.state === ESCAPED ? escaped(code, orbit) : orbit.state === RESTED ? inside : unsettled
+      }
+      if (work > STEP_LIMIT) return unsettled
       if (apart && kernel) {
         const { words, run } = kernel
         words.set([x, y, re, im, bailout, start[0], start[1], home, markX, markY, closest, closestAt, n - markN])
@@ -324,7 +444,8 @@ function makeSampler(deep, ref) {
         }
         continue
       }
-      const size = Math.log2(Math.max(Math.abs(dx), Math.abs(dy))) + 0.5
+      // 差が 0 の画素でも、隙間をまたぐ区間など、使えない区間の印より大きくする。
+      const size = Math.max(NEVER, Math.log2(Math.max(Math.abs(dx), Math.abs(dy))) + 0.5)
       if (m === junction) {
         laps++
         if (cubic && !(laps & (laps - 1)) && laps >= FIRST_LAP && captured(cx, cy)) return inside
@@ -387,78 +508,5 @@ function makeSampler(deep, ref) {
   }
 }
 
-const over = (a, b) => { const s = b[0] ** 2 + b[1] ** 2; return [(a[0] * b[0] + a[1] * b[1]) / s, (a[1] * b[0] - a[0] * b[1]) / s] }
-const times = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 // 複素係数の並びを、一つずつの組にそろえる。
 const pairs = (list) => (Array.isArray(list[0]) && list[0].length === 2 ? list : Array.from({ length: list.flat().length / 2 }, (_, k) => list.flat().slice(2 * k, 2 * k + 2)))
-
-// (1+J) の作用素ノルムの二乗から 1 を引いた値の半分。負なら、周期点のそばの差はどの向きにも縮む。
-function growth([a, b, c, d]) {
-  const p = 2 * a + a * a + c * c, r = 2 * d + b * b + d * d
-  return (p + r + Math.hypot(p - r, 2 * (b + c + a * b + c * d))) / 4
-}
-
-// いまの点の近くの周期点をニュートン法で求め、周期点を中心とする円板で一周期の写像が縮むかどうかを決める。
-// 式の値だけを使うので、どの式にも使える。GPU のカーネルの settlingShader と同じ考え方による。
-function settles(advance, linearize, kernel, x, y, re, im, period, bailout) {
-  // 一周回った点のずれと、一周期の写像から恒等写像を引いた微分。
-  const turn = (a, b) => {
-    if (kernel) {
-      const { words } = kernel, k = ORBIT.SLOPE
-      words.set([a, b, re, im, bailout])
-      return kernel.turn(period) ? { miss: [words[0] - a, words[1] - b], j: [words[k] - 1, words[k + 1], words[k + 2], words[k + 3] - 1] } : null
-    }
-    let u = a, v = b, p = 1, q = 0, r = 0, s = 1
-    for (let k = 0; k < period; k++) {
-      const { a: m } = linearize(u, v, re, im, 0, k), point = advance(u, v, re, im, 0)
-      ;[p, q, r, s] = [m[0] * p + m[1] * r, m[0] * q + m[1] * s, m[2] * p + m[3] * r, m[2] * q + m[3] * s]
-      u = point[0]
-      v = point[1]
-      if (!(u * u + v * v <= bailout)) return null
-    }
-    return { miss: [u - a, v - b], j: [p - 1, q, r, s - 1] }
-  }
-  let a = x, b = y, first = null, firstMiss = null, before = null
-  for (let round = 0; round < 12; round++) {
-    const now = turn(a, b)
-    if (!now) return false
-    const { miss, j } = now
-    first ??= j
-    firstMiss ??= miss
-    const det = j[0] * j[3] - j[1] * j[2]
-    if (!det) return false
-    const ux = (j[3] * miss[0] - j[1] * miss[1]) / det, uy = (j[0] * miss[1] - j[2] * miss[0]) / det
-    const away = Math.hypot(x - a, y - b), jump = Math.hypot(ux, uy)
-    if (!(jump + away < 1 / 16)) return false
-    // 周期点が並ぶ所では、残りのずれが小さく見えても微分はまだ変わる。前の回から変わらなくなるまで続ける。
-    const moved = before ? Math.hypot(...j.map((v, i) => before[i] - v)) : Infinity
-    before = j
-    const grow = growth(j)
-    if (jump <= Math.max(1e-6 * away, 1e-12) && moved <= 0.02 * Math.abs(grow)) {
-      const change = Math.hypot(...j.map((v, i) => first[i] - v))
-      // 微分を合成する間に積もる丸め。
-      const slack = 1e-13 * period
-      if (!(grow < -slack)) return false
-      return 2 * change < -grow || contracts(j, first, firstMiss, x - a, y - b, away, slack)
-    }
-    a -= ux
-    b -= uy
-  }
-  return false
-}
-
-// z について正則な写像では、二つの周期点が並ぶ所でも、比 (z-p1)/(z-p2) の等高線の内側から出ないことを使える。
-function contracts(j, first, miss, x, y, away, slack) {
-  const mu = [j[0], j[2]], size = Math.hypot(...mu), change = first.map((v, i) => v - j[i])
-  if (Math.hypot(j[0] - j[3], j[1] + j[2]) > 0.01 * size + slack || Math.hypot(change[0] - change[3], change[1] + change[2]) > 0.02 * Math.hypot(change[0], change[2]) + slack) return false
-  const at = [x, y], line = times(mu, at), rest = over([miss[0] - line[0], miss[1] - line[1]], at)
-  const cube = [change[0] - 2 * rest[0], change[2] - 2 * rest[1]], bend = [3 * rest[0] - change[0], 3 * rest[1] - change[2]]
-  if (!(Math.hypot(...cube) < 0.5 * Math.hypot(...bend))) return false
-  const other = times(over(mu, bend), at), apart = Math.hypot(...other)
-  let ratio = away / Math.hypot(x + other[0], y + other[1])
-  if (!(ratio < 0.98)) return false
-  ratio *= Math.exp(Math.min((4 * Math.hypot(...cube) / (Math.hypot(...bend) * away)) * apart * (1 + ratio / (1 - ratio)), 10))
-  if (!(ratio < 0.98)) return false
-  const wide = apart * ratio / (1 - ratio)
-  return wide < 8 * away && wide < 1 / 16
-}

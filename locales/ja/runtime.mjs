@@ -2,6 +2,7 @@ export default {
   'Canvas rendering': 'キャンバスの描画',
   'Julia rendering': 'ジュリア集合の描画',
   '{canvas}: {stage}': '{canvas}：{stage}',
+  '{count} pixels drawn as interior are undecided': '内側として描いた {count} 画素は未確定です',
   '{stage} {progress}%': '{stage} {progress}%',
   'Rendering…': '描画中…',
   'CPU tiles': 'CPUで処理したタイル',

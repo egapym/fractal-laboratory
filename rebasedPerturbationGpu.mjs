@@ -419,9 +419,9 @@ fn raise(v:vec2f)->vec2f{
 // 差分がこの大きさに達した点は、参照と共有できる桁がほとんど残っていない。
 const FREE_EXPONENT = -4
 // 描画条件の後に配色の設定、区間の位置を続ける。
-// その手前に、一回の投入で各レーンが回る回数を置く。
-export const COLOR_PARAMETERS = 35
-export const TURN_BUDGET = COLOR_PARAMETERS - 1
+// その手前に、一回の投入で各レーンが回る回数と、CPU へ引き渡すまでに一つの標本が回る回数を置く。
+export const COLOR_PARAMETERS = 36
+export const TURN_BUDGET = COLOR_PARAMETERS - 1, TURN_LIMIT = COLOR_PARAMETERS - 2
 // 脱出せずに反復を終えたことを表す値。負の値のうち -1 は、確定できなかった標本を表す。
 const ENDED = -4
 // 同時に動かすレーンの数。残りの画素は、先に終わったレーンが順に引き受ける。
@@ -433,18 +433,14 @@ export const PARKED_BYTES = 2 * POOL_LANES * PARKED_ROWS * 16
 export const POOL_BYTES = 16
 // 参照から離れたまま、単精度で進めてよい反復数の合計。丸めは反復ごとに積もり、中立に近い周期のそばでは
 // 一回の歩みが単精度の桁より短くなって止まる。これより長く留まる画素は、組の精度で求め直す。
-const LOOSE_LIMIT = 2 ** 10
-// 画素の間隔がこれより広ければ、丸めの影響は一画素のずれより小さい。脱出した結果はそのまま使い、
-// 同じ点を繰り返したので脱出しないという結論だけを、組の精度で確かめる。
-const FINE_SPACING = 2 ** -24
-export const isFine = (deep) => Math.max(...deep.step.map(Math.abs)) < FINE_SPACING
+// 脱出した結果だけを残して内側の結果だけを求め直すと、丸めで行き先が変わる画素は外へ出る機会を二度得て、画面全体が外側へ偏る。
+// そのため、求め直すかどうかは結果によらず反復数だけで決める。
+const LOOSE_LIMIT = 2 ** 8
 // 参照に沿ったまま、まとめて進められずに周期を回り続ける画素は、離れた反復数では見つからない。合計の手順がこれを超えたら、
 // 周期に捕まったことを確かめられる組の精度へ回す。
 const LOOSE_STEP_LIMIT = 2 ** 18
 // 反復の上限がこれ以下の画面では、丸めが積もる前に終わる。
 export const STRICT_START = 2 ** 13
-// 繰り返しを見つけるまでの反復がこれより長ければ、縮む周期に落ち着いたのではなく、丸めで止まった恐れがある。
-const LOOSE_REST = 2 ** 10
 // 周期点へ戻った回数がこの値の 2 の冪倍になるたびに、画素が吸引的な周期に捕まったかどうかを調べる。
 const FIRST_LAP = 8
 // 離れた画素が、参照の周期点からの差分を調べる距離と、その差分へ移るまでの反復数。
@@ -455,7 +451,7 @@ const CREW = 32
 // 残りが少ないときに使う組の数。GPU が同時に動かせる組の数までなら、分けるほど組の中の待ちが減る。
 const SPREAD = 128
 // 多数決から次の多数決までに続ける反復数。参照から離れた後の反復と、参照に沿う反復。
-const APART_RUN = 64
+export const APART_RUN = 64
 const NEAR_RUN = 16
 // 少数の側のレーンが待つ回数の上限。カウンターの読み取りがずれても、待ち続けて止まらないようにする。
 const PATIENCE = 256
@@ -489,6 +485,8 @@ const FOLDED_STEP_LIMIT = 2 ** 21
 const GAP_STEP_LIMIT = 2 ** 20
 // 収束式は一反復が重く、まとめて進める手段もない。どの根にも着かず、周期にも捕まらない画素は、ここで打ち切る。
 const CONVERGE_STEP_LIMIT = 2 ** 21
+// 組の精度のカーネルが一標本に使う手順の上限。
+export const stepLimit = (program, gap) => (gap ? GAP_STEP_LIMIT : program.converge ? CONVERGE_STEP_LIMIT : isAnalytic(program) ? STEP_LIMIT : FOLDED_STEP_LIMIT)
 // 合流点の番号、はしごの位置と段数、周期、周期点とのずれ（仮数 2 個と指数）、反復の上限（仮数と指数）、隙間の入口の番号と係数の位置、一周期の微分と 1 の差（仮数 4 個と指数）。
 const LOOP_PARAMETERS = 16
 // 隙間の入口までの距離に対する、写像へ移る差の上限。
@@ -714,7 +712,7 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 // converging は、許容差まで縮む前の軌道からも周期を求めるカーネル。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
-export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, strict = false, fine = strict, packed = true, pooled = true }) {
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -779,9 +777,10 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   const homeward = (offset, exponent) => (homing ? `
           {let found=returned(${offset},${exponent},n);
           if(found!=0u){hit=vec4f(2.0,f32(found),0.0,0.0);running=false;break;}}` : '')
-  const cycle = (state) => (trap || period || locked ? '' : `
+  // 単精度で離れて回ってきた画素の一致は、丸めで止まっただけのことがあるので、組の精度で確かめ直す。
+  const cycle = (state, returning = false) => (trap || period || locked ? '' : `
           let state=${state};
-          if(all(state==saved)){hit=${loose ? `select(orbitEnded,failed,loose>${LOOSE_REST}u)` : 'orbitEnded'};running=false;break;}
+          if(all(state==saved)){hit=${loose && returning ? 'failed' : 'orbitEnded'};running=false;break;}
           visits++;
           if((visits&(visits-1u))==0u){saved=state;}`)
   // 単精度のカーネルに判定まで入れると全画素が遅くなるので、該当する画素だけを組の精度のカーネルへ回す。
@@ -824,8 +823,10 @@ var<private> crossed:vec2f;
 var<private> slip:i32;` : ''}
 // 24 bit で正確に表せる合計は整数のまま、それより大きい合計は対数で返す。
 fn sumCode(sum:vec2f)->f32{
-  if(sum.y<23.0){return floor(sum.x*power(i32(sum.y))+0.5);}
-  return f32(${EXACT_COUNT})+floor(${COUNT_OCTAVE}.0*max(0.0,sum.y+log2(sum.x)-23.0)+0.5);
+  // 指数が 0 のままでも、隙間を何度も抜けた画素の合計は 24 bit を超えることがある。
+  let size=sum.y+log2(sum.x);
+  if(size<23.0){return floor(sum.x*power(i32(sum.y))+0.5);}
+  return f32(${EXACT_COUNT})+floor(${COUNT_OCTAVE}.0*max(0.0,size-23.0)+0.5);
 }
 fn countCode(n:u32)->f32{
   ${gap ? `let own=i32(n)+slip;
@@ -872,6 +873,7 @@ fn peakExponent(d:vec2f)->i32{
 ${prefix ? prefixShader(prefix) : ''}
 const failed=vec4f(-1.0);
 const orbitEnded=vec4f(${ENDED}.0);
+const unfinished=vec4f(-2.0);
 // 反復を終えた標本の集計。
 fn conclude(z:vec2f,d:vec2f,e:i32,apart:bool,escaped:bool,parameter:vec2f,m:u32,n:u32,limit:u32,bailout:f32)->vec4f{
   ${deferred ? `if(escaped){
@@ -1004,8 +1006,8 @@ fn passGap(at:u32,d:vec2f,e:i32,dc:vec2f,ec:i32,n:u32,limit:u32)->u32{
   let phase=table[at+13u].x+select(ahead.y,0.0,ky!=0);
   if(abs(phase)>${CAPTURED}.0 && phase*drift>0.0 && abs(drift)>${CAPTURED / 2}.0 && abs(phase)>abs(drift)){return 2u;}
   drift=phase;
-  // 入口の差が前と同じなら、同じ道をたどり続ける。
-  let state=vec3f(d,f32(e));
+  // 同じ隙間の入口の差が前と同じなら、同じ道をたどり続ける。
+  let state=vec4f(d,f32(e),f32(at));
   if(all(state==entered)){return 2u;}
   entries++;
   if((entries&(entries-1u))==0u){entered=state;}
@@ -1053,7 +1055,7 @@ var<private> gapPoint:vec4f;
 var<private> gapNear:f32;
 var<private> strayed:bool;
 var<private> drift:f32;
-var<private> entered:vec3f;
+var<private> entered:vec4f;
 var<private> entries:u32;` : ''}
 ${loose ? 'var<private> loose:u32;' : ''}
 ${guarded ? 'var<private> turns:u32;\nvar<private> resting:vec4f;' : ''}
@@ -1137,7 +1139,7 @@ ${prefix ? 'var place:vec2f;\n  var known:u32;' : ''}
       parked[at][5]=bitcast<vec4u>(vec4f(saved,${gap ? 'drift' : '0.0'}));
       ${direct || vast ? `parked[at][6]=bitcast<vec4u>(vec4f(${direct ? 'zLow' : 'vec2f(0.0)'},${vast ? 'leapt' : 'vec2f(0.0)'}));` : ''}
       ${loop || loose || gap ? `parked[at][7]=vec4u(${loop ? 'bitcast<u32>(ladderRung)' : '0u'},${captures ? 'laps' : '0u'},${loose ? 'loose' : '0u'},${gap ? 'entries' : '0u'});` : ''}
-      ${gap ? 'parked[at][8]=bitcast<vec4u>(vec4f(entered,0.0));' : ''}
+      ${gap ? 'parked[at][8]=bitcast<vec4u>(entered);' : ''}
       ${gap && vast ? 'parked[at][9]=vec4u(bitcast<vec2u>(crossed),bitcast<u32>(slip),0u);' : ''}
       ${settling ? `parked[at][10]=vec4u(bitcast<vec2u>(markZ),markN,closestAt);
       parked[at][11]=vec4u(bitcast<u32>(closest),trial,trialAt,trialProbe|(trialRound<<8u));
@@ -1233,7 +1235,7 @@ ${packed ? `        index=thread;
   limit=u32(params[12]);
   last=u32(params[13]);
   ${loop ? `junction=u32(${at(0)});ladderRung=0;${captures ? 'laps=0u;' : ''}${joins ? 'jointPoint=vec4f(orbit[junction].xy,lowDigits(junction));' : ''}` : ''}
-  ${gap ? `drift=0.0;entered=vec3f(-1e30);entries=0u;strayed=false;
+  ${gap ? `drift=0.0;entered=vec4f(-1e30);entries=0u;strayed=false;
   {let gate=table[u32(${at(10)})];
   gapPoint=vec4f(orbit[u32(${at(9)})].xy,lowDigits(u32(${at(9)})));
   gapNear=min(${GAP_REACH},0.6*table[u32(${at(10)})+2u].w)*length(gate.xy)*power(i32(gate.z));}` : ''}
@@ -1294,7 +1296,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     {let v=bitcast<vec4f>(parked[at][5]);saved=v.xyz;${gap ? 'drift=v.w;' : ''}}
     ${direct || vast ? `{let v=bitcast<vec4f>(parked[at][6]);${direct ? 'zLow=v.xy;' : ''}${vast ? 'leapt=v.zw;' : ''}}` : ''}
     ${loop || loose || gap ? `{let v=parked[at][7];${loop ? 'ladderRung=bitcast<i32>(v.x);' : ''}${captures ? 'laps=v.y;' : ''}${loose ? 'loose=v.z;' : ''}${gap ? 'entries=v.w;' : ''}}` : ''}
-    ${gap ? `strayed=(flags&2u)!=0u;entered=bitcast<vec3f>(parked[at][8].xyz);` : ''}
+    ${gap ? `strayed=(flags&2u)!=0u;entered=bitcast<vec4f>(parked[at][8]);` : ''}
     ${gap && vast ? '{let v=parked[at][9];crossed=bitcast<vec2f>(v.xy);slip=bitcast<i32>(v.z);}' : ''}
     ${direct ? `pairWide=(flags&16u)!=0u;
     if(apart){holdPair();}` : ''}
@@ -1322,17 +1324,17 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     // 参照から離れた後の反復。大半は特別な扱いが要らないので、条件を一つにまとめて続け、例外だけを後の処理で調べる。
     // 収束式は、残差を毎回調べる。
     ${guarded ? `turns++;
-    if(turns>${(loose ? LOOSE_STEP_LIMIT : gap ? GAP_STEP_LIMIT : converge ? CONVERGE_STEP_LIMIT : isAnalytic(program) ? STEP_LIMIT : FOLDED_STEP_LIMIT) / APART_RUN}u){hit=${loose ? 'failed' : 'orbitEnded'};running=false;continue;}
+    if(turns>${handoff && !loose ? `u32(params[${TURN_LIMIT}])` : `${(loose ? LOOSE_STEP_LIMIT : stepLimit(program, gap)) / APART_RUN}u`}){hit=${loose ? 'failed' : handoff ? 'unfinished' : 'orbitEnded'};running=false;continue;}
     // 参照から離れたまま、または周期点のそばで内側の周期に落ち着いた画素も、同じ点を繰り返すので脱出しない。
     {let state=select(vec4f(d,f32(e),f32(m)),vec4f(z,${direct ? 'zLow' : '0.0,0.0'}),apart);
-    if(all(state==resting)){hit=${loose ? `select(orbitEnded,failed,loose>${LOOSE_REST}u)` : 'orbitEnded'};running=false;continue;}
+    if(all(state==resting)){hit=orbitEnded;running=false;continue;}
     if((turns&(turns-1u))==0u){resting=state;${settling ? 'remark=true;' : ''}}}
     ` : ''}
     if(phase==1u){
     ${settling ? `// 周期ごとに参照の先頭へ戻る画素もあるので、参照から離れている間に目印を付け、同じ所へ戻るまでの反復数を測る。
     revisit(z,n);
     if(remark){mark(vec4f(z.x,zLow.x,z.y,zLow.y),n);}` : ''}
-    ${loose && fine ? `if(loose>${LOOSE_LIMIT}u){hit=failed;running=false;continue;}` : ''}
+    ${loose ? `if(loose>${LOOSE_LIMIT}u){hit=failed;running=false;continue;}` : ''}
     ${loose ? 'loose-=n;' : ''}
     for(var run=0u;run<${pooled ? APART_RUN : 1}u;run++){${converge ? '\n      let point=z;' : ''}${settled(direct ? 'pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz' : 'advanceResidual(z,parameter)')}
       ${tia ? 'before=z;' : ''}
@@ -1395,7 +1397,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
         d=gap;
         apart=false;${gap ? '\n        strayed=true;' : ''}
         m=${home}u;
-        e=0;${homeward('d', '0')}${cycle('vec3f(d,0.0)')}
+        e=0;${homeward('d', '0')}${cycle('vec3f(d,0.0)', true)}
         break;
       }`}
       ${retests ? 'if(doubt!=0u){break;}' : ''}

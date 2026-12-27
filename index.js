@@ -25,7 +25,7 @@ import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDe
 import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
 import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
-import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_LONG_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_LONG_ITERATIONS, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
@@ -451,6 +451,9 @@ function shouldUseDirectMandelbrotGpu(renderer) {
   if (!renderer.zoom.withScale(MANDELBROT_DIRECT_GPU_MAX_ZOOM.scale).leq(MANDELBROT_DIRECT_GPU_MAX_ZOOM)) {
     return false
   }
+
+  // 直接描画は約 1,677 万反復で打ち切る。それより長い反復は、参照に沿って進める経路に任せる。
+  if (renderer.max_iter > MAX_REFERENCE_LENGTH && renderer.requiredPrecision > 27) return false
 
   const zoom = renderer.zoom.toNumber()
   const width = renderer.width || renderer.canvas?.width || 0
@@ -1608,6 +1611,7 @@ class Mandelbrot {
     const screen = this.activeGpuScreen || this.offscreens[this.offscreens.length - 1]
     if (this.finalFrameOnly && !answer.isFinished) return
     if (answer.tiaDiagnostics) this.progress?.setBackend(answer.tiaDiagnostics.corrected === answer.tiaDiagnostics.pixels ? 'CPU' : answer.tiaDiagnostics.corrected ? 'WebGPU + CPU' : 'WebGPU')
+    if (answer.finishedOnCpu) this.progress?.setBackend('WebGPU + CPU', answer.undecided)
     if (answer.rgba) {
       screen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
       if (answer.isFinished) this.progress.finish({ showRenderTime: !this.currentInteractionGpuRedraw })
@@ -2269,6 +2273,7 @@ class JuliaRenderer {
     this.previewAtJobStart = null
 
     if (answer.tiaDiagnostics) this.progress?.setBackend(answer.tiaDiagnostics.corrected === answer.tiaDiagnostics.pixels ? 'CPU' : answer.tiaDiagnostics.corrected ? 'WebGPU + CPU' : 'WebGPU')
+    if (answer.finishedOnCpu) this.progress?.setBackend('WebGPU + CPU', answer.undecided)
     if (answer.rgba) {
       offscreen.renderRgba(answer.rgba, !!answer.orbitPeriods, answer.orbitPeriods)
       this._gpuFramePresented(answer, movedSinceStart)
@@ -2543,6 +2548,7 @@ class ProgressMonitor {
     if (canvasInteractionAt != null && !sameInteraction && !this.indicator.hidden) this._hide()
     this.continuous = continuous
     this.backend = backend
+    this.undecided = 0
     this.canvasInteractionAt = canvasInteractionAt
     this.canvasStatusSuperseded = false
     // スライダーなどで描画が続くときも、途中の Render time を次々に表示しない。
@@ -2575,10 +2581,13 @@ class ProgressMonitor {
     if (ProgressMonitor.statusOwner !== this) return
     const badge = document.getElementById('render-backend')
     if (badge.textContent !== this.backend) badge.textContent = this.backend
+    badge.title = this.undecided ? t('{count} pixels drawn as interior are undecided', { count: this.undecided }) : ''
   }
 
-  setBackend(backend) {
+  // undecided は、内側と確かめられないまま内側の色で描いた画素の数。
+  setBackend(backend, undecided = 0) {
     this.backend = backend
+    this.undecided = undecided
     if (this.continuous || !this.indicator.hidden) this._showBackend()
   }
 

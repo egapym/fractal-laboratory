@@ -8,17 +8,17 @@ export const RESTED = 1, ESCAPED = 2, RETURNED = 3
 const WORDS = 21
 const F64 = 0x7c, I32 = 0x7f, VOID = 0x40
 
-const leb = (n) => {
+export const leb = (n) => {
   const out = []
   for (; n > 127; n >>>= 7) out.push((n & 127) | 128)
   return [...out, n]
 }
-const section = (id, items) => {
+export const section = (id, items) => {
   const data = [...leb(items.length), ...items.flat()]
   return [id, ...leb(data.length), ...data]
 }
-const named = (name) => [name.length, ...[...name].map((c) => c.charCodeAt(0))]
-const number = (v) => [0x44, ...new Uint8Array(new Float64Array([v]).buffer)]
+export const named = (name) => [name.length, ...[...name].map((c) => c.charCodeAt(0))]
+export const number = (v) => [0x44, ...new Uint8Array(new Float64Array([v]).buffer)]
 const get = (n) => [0x20, ...leb(n)], set = (n) => [0x21, ...leb(n)], tee = (n) => [0x22, ...leb(n)]
 const [equal, less, lessEqual] = [0x61, 0x63, 0x65]
 const [abs, floor, sqrt, add, subtract, multiply, divide, maximum] = [0x99, 0x9c, 0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa5]
@@ -34,7 +34,61 @@ const outside = {
   angle: (x, y) => (y === 0 ? (x < 0 ? Math.PI : 0) : Math.atan2(y, x)),
 }
 const imports = Object.keys(outside), arity = (name) => outside[name].length
-const call = (name) => [0x10, imports.indexOf(name)]
+
+// 三角関数と指数関数は、一反復に何度も現れる。JS を呼ぶ代わりに、同じ桁まで合う多項式で WebAssembly の中で求める。
+// 引数の範囲を縮める計算が桁を保てないほど大きい値だけ、JS の関数に任せる。
+const nearest = 0x9e, toInteger = [0xfc, 6], bits = 0xbf
+export const PIECES = [1.5707963267341256, 6.077100506303966e-11, 2.0222662487959506e-21]
+export const SIN = [-1 / 6, 8.33333333332248946124e-3, -1.98412698298579493134e-4, 2.75573137070700676789e-6, -2.50507602534068634195e-8, 1.58969099521155010221e-10]
+export const COS = [-0.5, 4.16666666666666019037e-2, -1.38888888888741095749e-3, 2.48015872894767294178e-5, -2.75573143513906633035e-7, 2.08757232129817482790e-9, -1.13596475577881948265e-11]
+const factorial = (n) => (n < 2 ? 1 : n * factorial(n - 1))
+export const EXP = Array.from({ length: 14 }, (_, k) => 1 / factorial(k))
+export const SINH = Array.from({ length: 9 }, (_, k) => 1 / factorial(2 * k + 1))
+// v の多項式。係数は低い次数から並べる。半分ずつに分けて求めると、前の積を待つ時間が次数の対数で済む。
+// powers には v の 2・4・8 乗を置く局所変数を、最後の引数には定数・読み出し・書き込み・積・和の命令を渡す。
+export function polynomial(list, v, powers, { constant, read, write, times, plus }) {
+  const parts = [v, ...powers], size = Math.ceil(Math.log2(list.length))
+  const evaluate = (part) => {
+    if (part.length === 1) return constant(part[0])
+    const k = Math.ceil(Math.log2(part.length)) - 1
+    return [...evaluate(part.slice(0, 2 ** k)), ...evaluate(part.slice(2 ** k)), ...read(parts[k]), ...times, ...plus]
+  }
+  return [...Array.from({ length: size - 1 }, (_, k) => [...read(parts[k]), ...read(parts[k]), ...times, ...write(parts[k + 1])]).flat(), ...evaluate(list)]
+}
+const scalar = { constant: number, read: get, write: set, times: [multiply], plus: [add] }
+const native = {
+  // 引数を π/2 の整数倍との差 r に直し、象限に応じて sin r か cos r を返す。
+  ...Object.fromEntries(['sin', 'cos'].map((name, shift) => {
+    const [x, turns, r, square, quadrant] = [0, 1, 2, 3, 6]
+    return [name, [2, 5, F64, 1, I32,
+      ...get(x), abs, ...number(1e5), less, 0x45, 0x04, VOID, ...get(x), 0x10, imports.indexOf(name), 0x0f, end,
+      ...get(x), ...number(2 / Math.PI), multiply, nearest, ...set(turns),
+      ...get(x), ...PIECES.flatMap((part) => [...get(turns), ...number(part), multiply, subtract]), ...tee(r), ...get(r), multiply, ...set(square),
+      ...get(turns), ...toInteger, 0xa7, 0x41, shift, 0x6a, ...tee(quadrant), 0x41, 1, 0x71, 0x04, F64,
+      ...polynomial([1, ...COS], square, [4, 5], scalar), 0x05, ...polynomial([1, ...SIN], square, [4, 5], scalar), ...get(r), multiply, end,
+      ...get(quadrant), 0x41, 2, 0x71, 0x04, F64, ...number(-1), 0x05, ...number(1), end, multiply, end,
+    ]]
+  })),
+  // 2 の整数乗を指数部に直接書き、残りを冪級数で求める。
+  exp: (() => {
+    const [x, turns, r] = [0, 1, 2]
+    return [1, 5, F64,
+      ...get(x), abs, ...number(700), less, 0x45, 0x04, VOID, ...get(x), 0x10, imports.indexOf('exp'), 0x0f, end,
+      ...get(x), ...number(Math.LOG2E), multiply, nearest, ...set(turns),
+      ...get(x), ...get(turns), ...number(0.6931471803691238), multiply, subtract, ...get(turns), ...number(1.9082149292705877e-10), multiply, subtract, ...set(r),
+      ...polynomial(EXP, r, [3, 4, 5], scalar), ...get(turns), ...number(1023), add, ...toInteger, 0x42, 52, 0x86, bits, multiply, end]
+  })(),
+  cosh: [1, 1, F64, ...get(0), ...calling('exp'), ...tee(1), ...number(1), ...get(1), divide, add, ...number(0.5), multiply, end],
+  // 0 の近くでは、指数関数の差で桁が落ちる。
+  sinh: [1, 4, F64, ...get(0), abs, ...number(1), less, 0x04, F64,
+    ...get(0), ...get(0), multiply, ...set(1), ...polynomial(SINH, 1, [2, 3, 4], scalar), ...get(0), multiply, 0x05,
+    ...get(0), ...calling('exp'), ...tee(1), ...number(1), ...get(1), divide, subtract, ...number(0.5), multiply, end, end],
+}
+// 関数の番号は、JS から渡す関数、反復、一周期の微分、上の関数の順に並ぶ。
+function calling(name) {
+  const at = ['sin', 'cos', 'exp', 'cosh', 'sinh'].indexOf(name)
+  return [0x10, at < 0 ? imports.indexOf(name) : imports.length + 2 + at]
+}
 
 // 演算の値をスタックに積む。at は値を置いた局所変数の番号。
 function operation({ kind, a, b }, ops, at) {
@@ -53,17 +107,17 @@ function operation({ kind, a, b }, ops, at) {
     case 'hypot': return [...get(at(a)), ...get(at(a)), multiply, ...get(at(b)), ...get(at(b)), multiply, add, sqrt]
     case 'fract': return [...get(at(a)), ...get(at(a)), floor, subtract]
     case 'logr':
-    case 'angle': return [...get(at(a)), ...get(at(b)), ...call(kind)]
+    case 'angle': return [...get(at(a)), ...get(at(b)), ...calling(kind)]
     case 'powr': {
       // 底が 0 のときの対数は 0 と置かれているので、べきの値はここで決める。
       const base = ops[a - 4]
       return [
         ...get(at(b)), ...number(0), equal, 0xb7,
-        ...get(at(a)), ...get(at(b)), multiply, ...call('exp'),
+        ...get(at(a)), ...get(at(b)), multiply, ...calling('exp'),
         ...get(at(base.a)), ...number(0), equal, ...get(at(base.b)), ...number(0), equal, both, select,
       ]
     }
-    default: return imports.includes(kind) && arity(kind) === 1 ? [...get(at(a)), ...call(kind)] : null
+    default: return imports.includes(kind) && arity(kind) === 1 ? [...get(at(a)), ...calling(kind)] : null
   }
 }
 
@@ -89,10 +143,10 @@ function partials({ kind, a, b }, i, ops, at) {
       const base = ops[a - 4], zero = [...get(at(base.a)), abs, ...get(at(base.b)), abs, maximum]
       return [unlessZero(zero, [...V, ...B, multiply]), unlessZero(zero, [...V, ...A, multiply])]
     }
-    case 'sin': return [[...A, ...call('cos')]]
-    case 'cos': return [[...A, ...call('sin'), negate]]
-    case 'sinh': return [[...A, ...call('cosh')]]
-    case 'cosh': return [[...A, ...call('sinh')]]
+    case 'sin': return [[...A, ...calling('cos')]]
+    case 'cos': return [[...A, ...calling('sin'), negate]]
+    case 'sinh': return [[...A, ...calling('cosh')]]
+    case 'cosh': return [[...A, ...calling('sinh')]]
     case 'exp': return [V]
     default: return null
   }
@@ -189,20 +243,39 @@ function build({ ops, output }) {
     0, 97, 115, 109, 1, 0, 0, 0,
     ...section(1, [[0x60, 1, I32, 1, I32], [0x60, 1, F64, 1, F64], [0x60, 2, F64, F64, 1, F64]]),
     ...section(2, imports.map((name) => [...named('f'), ...named(name), 0, arity(name)])),
-    ...section(3, [[0], [0]]),
+    ...section(3, [[0], [0], ...Object.keys(native).map(() => [1])]),
     ...section(5, [[0, 1]]),
-    ...section(7, [[...named('m'), 2, 0], [...named('p'), 0, imports.length], [...named('t'), 0, imports.length + 1]]),
-    ...section(10, [code, turn].map((data) => [...leb(data.length), ...data])),
+    ...section(7, [[...named('m'), 2, 0], [...named('p'), 0, imports.length], [...named('t'), 0, imports.length + 1], ...Object.keys(native).map((name, k) => [...named(name), 0, imports.length + 2 + k])]),
+    ...section(10, [code, turn, ...Object.values(native)].map((data) => [...leb(data.length), ...data])),
   ])
 }
 
+// 作り直すと実行環境の最適化も始めからになるので、同じ演算列には同じものを返す。続けて使えるのは一つの軌道だけ。
+const compiled = new WeakMap()
 export function compileOrbit(program) {
+  if (!compiled.has(program)) compiled.set(program, compile(program))
+  return compiled.get(program)
+}
+
+// 特殊関数の級数は参照の近くでしか合わないので、軌道そのものは進められない。
+const codeOf = (program) => (program.special || program.converge ? null : build(program))
+// 実際には作らずに、式がこの方法に合うかどうかだけを調べる。公開ページの本体では WebAssembly を作れないが、Worker では作れる。
+export function canCompileOrbit(program) {
   try {
-    // 特殊関数の級数は参照の近くでしか合わないので、軌道そのものは進められない。
-    const code = program.special || program.converge ? null : build(program)
+    return !!codeOf(program)
+  } catch {
+    return false
+  }
+}
+
+function compile(program) {
+  try {
+    const code = codeOf(program)
     if (!code) return null
-    const { m, p, t } = new WebAssembly.Instance(new WebAssembly.Module(code), { f: outside }).exports
-    return { words: new Float64Array(m.buffer, 0, WORDS), run: p, turn: t }
+    const { m, p, t, ...functions } = new WebAssembly.Instance(new WebAssembly.Module(code), { f: outside }).exports
+    // 一反復の重さの目安。z²+c を 1 とする。
+    const weight = Math.max(1, program.ops.length / 10) + 2 * program.ops.filter(({ kind }) => imports.includes(kind)).length
+    return { words: new Float64Array(m.buffer, 0, WORDS), run: p, turn: t, functions, weight }
   } catch {
     return null
   }

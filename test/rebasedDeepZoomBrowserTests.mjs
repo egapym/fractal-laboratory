@@ -8,6 +8,7 @@ import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
 import { renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
+import { finishPixels, longSampler } from '../rebasedCpu.mjs'
 import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
@@ -263,6 +264,40 @@ const around = (formula, re, im, digits, options) => {
   const half = (2n << BigInt(bits)) / 10n ** BigInt(digits), corner = (sign) => [new FxP(fixed(re) + sign * half, bits), new FxP(fixed(im) + sign * half * BigInt(h) / BigInt(w), bits)]
   return { ...passage(['', formula, '0', '0', 20, digits], options), precision: bits, requiredPrecision: bits - 48, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
 }
+// 極端に長い反復の境界。GPU が決められない画素は CPU が最後まで進める。すべてを CPU だけで決めた結果と比べる。
+// 丸めで行き先が変わる画素の多い画角では、画素ごとの一致ではなく、内側の割合が偏らないことを確かめる。
+async function checkUnending(device, [formula, re, im, every, allowed]) {
+  const size = { w: 160, h: 100, frameWidth: 160, frameHeight: 100 }, task = around(formula, re, im, 5, { maxIter: 1e9, ...size }), started = performance.now()
+  const image = await renderCustomDeepGpu(device, task, stopped), ms = Math.round(performance.now() - started)
+  assert(image.finishedOnCpu > 0 && image.undecided === 0, `unending ${formula}: ${image.finishedOnCpu} pixels handed over, ${image.undecided} undecided`)
+  const pixels = Uint32Array.from({ length: Math.floor(size.w * size.h / every) }, (_, i) => i * every)
+  const { values } = finishPixels(task, pixels, stopped, { shouldStop: stopped }, Infinity)
+  const inside = pixels.reduce((n, pixel) => n + (image.values[pixel] === 2), 0), expected = values.reduce((n, value) => n + (value === 2), 0)
+  const differ = values.reduce((n, value, i) => n + ((value === 2) !== (image.values[pixels[i]] === 2)), 0)
+  assert(Math.abs(inside - expected) <= allowed * pixels.length, `unending ${formula}: ${inside} pixels inside instead of ${expected}`)
+  // CPU が進めている途中でも、すぐに止まる。
+  let halt = 0
+  const cut = await renderCustomDeepGpu(device, task, () => halt > 0, (_kind, done) => {
+    if (done > 0) halt ||= performance.now()
+  }), waited = Math.round(performance.now() - halt)
+  assert(cut === null && waited < 1000, `unending ${formula}: stopped after ${waited} ms`)
+  return { name: 'unending ' + formula, ms, finishedOnCpu: image.finishedOnCpu, inside, expected, differ, waited }
+}
+// 折り目のある式の、脱出も周期への収束もしない軌道が占める領域。進めても決まらないことを見極め、未確定として終える。
+async function checkUndecided(device) {
+  const size = { w: 160, h: 100, frameWidth: 160, frameHeight: 100 }, started = performance.now()
+  const image = await renderCustomDeepGpu(device, around('|Re(z^2)| + i*Im(z^2) + c', '-1.3658', '-0.0557', 5, { maxIter: 1e9, ...size }), stopped), ms = Math.round(performance.now() - started)
+  assert(image.values.every((value) => value === 2) && image.undecided > 0.9 * image.finishedOnCpu, `undecided: ${image.undecided} of ${image.finishedOnCpu} pixels`)
+  assert(ms < 20000, `undecided: ${ms} ms`)
+  return { name: 'undecided', ms, finishedOnCpu: image.finishedOnCpu, undecided: image.undecided }
+}
+// 参照の点そのものの画素。差が 0 のまま別の隙間へ着いても、同じ所へ戻ったとはみなさない。
+async function checkCenter(device) {
+  const task = passage(['', 'conj(z)^2 + c', '-1.75', '0', 12, 19], { maxIter: 1e9 }), pixel = [w >> 1, h >> 1]
+  const image = await renderCustomDeepGpu(device, task, stopped), expected = longSampler(task, stopped)(...pixel)[0]
+  assert(expected > 1e6 && image.values[pixel[1] * w + pixel[0]] === expected, `center: ${image.values[pixel[1] * w + pixel[0]]} instead of ${expected}`)
+  return { name: 'center', expected }
+}
 // 参照から長く離れて進む画素。単精度の軌道は脱出せずに同じ点へ戻ることがあり、内側と誤る。
 // 中心をわずかに動かしても倍精度の結果が変わらない画素だけを比べる。それ以外は、境界の細部で決まらない。
 async function checkFreeOrbits(device, [formula, re, im, digits]) {
@@ -391,6 +426,10 @@ try {
   await check('cusp cosine side', () => checkCusp(device, 'cusp cosine side', ['cos(z) + c', '-1.5707963267948966192313216916397514420985846996875529104874722961539', '0.000000000001', 19], 1e60))
   await check('converge long', () => checkCusp(device, 'converge long', ['converge(z, (2/3)*z + (c - (2/3)*(c-1)*z)/(3*z^2+(c-1)), z^3+(c-1)*z-c, 1e-5)', '0.33220358977370945', '1.60845738210674449', 6], 1e60))
   await check('ordinary', () => checkOrdinary(device))
+  await check('unending', () => checkUnending(device, ['z^2 + c', '0.34728853875458110', '0.35463151988413943', 7, 0.005]))
+  await check('unending cosine', () => checkUnending(device, ['cos(z) + c', '1.61221353960840297', '1.42006315026056429', 3, 0.025]))
+  await check('undecided', () => checkUndecided(device))
+  await check('center', () => checkCenter(device))
   for (const digits of [1000, 10000]) await check('depth ' + digits, () => checkDepth(device, digits))
   for (const name of ['mandel-15', 'mandel-50']) await check('renderer ' + name, () => checkMandelbrot(device, find(name)))
   // 全体が内側の画角は、最後の反復まで飛ばしても脱出と誤らず、一回の投入で終わる。
