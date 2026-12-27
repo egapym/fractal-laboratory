@@ -3,7 +3,7 @@ import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
 import { getBuddhabrotAnalyticModel, getBuddhabrotCenteredAnalyticModel, getBuddhabrotPolynomialModel, getBuddhabrotShiftedAnalyticModel } from '../buddhabrotDeepAnalyticGpu.mjs'
 import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
-import { getBuddhabrotSampleSeed, mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
+import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { getBuddhaPalette } from '../buddhaPalettes.mjs'
 import { fromNumber } from '../fxp.mjs'
 import { mapBuddhabrotFrame } from '../buddhabrotCpuColorMap.mjs'
@@ -196,6 +196,9 @@ async function checkAppDisplay() {
   return 'app canvas updates during finite GPU rendering and stepped playback; completion, Stop and Reset keep View/GPU settings'
 }
 
+// 小さい整数から、互いに離れた標本列のシードを作る。
+const spreadSeed = (seed, stream = 0) => mixBuddhabrotSampleWord(seed + Math.imul(stream + 1, 0x9e3779b9))
+
 // 通常の Worker から WebGPU に送られ、固定小数点の投影まで完了した標本だけを数える。
 async function checkDeepWorker() {
   for (const [iterationFunction, mode, fractalType, power = 40, rejected = false] of [
@@ -208,7 +211,7 @@ async function checkDeepWorker() {
     const scale = Math.ceil(power * Math.log2(10)) + 64, unit = 1n << BigInt(scale)
     const value = n => ({ bigInt: String(n), scale })
     const fixedView = { center: [value(unit), value(0n)], zoom: value(unit * 10n ** BigInt(power)) }
-    const options = { ...params, width: 16, height: 12, samples: 256, sampleSeed: 79, maxIter: rejected ? 128 : 3,
+    const options = { ...params, width: 16, height: 12, samples: 256, sampleSeed: spreadSeed(79), maxIter: rejected ? 128 : 3,
       zoom: 10 ** power, center: { x: 1, y: 0 }, fixedView, iterationFunction, mode, fractalType, workerCount: 1 }
     const runner = new BuddhabrotRunner(options)
     try {
@@ -236,7 +239,7 @@ async function checkFixedQuadraticWorker() {
   const x = -0.743643887037151, y = -0.13182590420533, zoom = 32000
   const fixed = value => fromNumber(value, 80).toJSON()
   const fixedView = { center: [fixed(x), fixed(y)], zoom: fixed(zoom) }
-  const options = { ...params, width: 377, height: 440, samples: 4096, sampleSeed: 3215, workerCount: 1,
+  const options = { ...params, width: 377, height: 440, samples: 4096, sampleSeed: spreadSeed(3215), workerCount: 1,
     maxIter: 1000, center: { x, y }, zoom, fixedView, buddhaBandMode: 'perPoint' }
   const cases = [
     { name: 'Current View Mandelbrot', minGpu: 3072, visible: true },
@@ -302,7 +305,7 @@ async function checkQuadraticPrecisionTiers() {
     return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
   }
   const hard = [[2907570405, 161481], [1604670004, 39960], [1604670004, 231779], [4173303635, 32986]]
-  const seeds = [getBuddhabrotSampleSeed(0x13579268, 0), getBuddhabrotSampleSeed(0x9e3779b9, 1)]
+  const seeds = [spreadSeed(0x13579268), spreadSeed(0x9e3779b9, 1)]
   const ordinary = (n, seed = 0) => Array.from({ length: n }, (_, i) => draw(seeds[seed], i))
   const cases = [
     ['z^2+c', {}, [...hard.map(([seed, i]) => draw(seed, i)), [0, 0], ...ordinary(4091)]],
@@ -351,7 +354,7 @@ async function checkExactDrivenVisits(options) {
   const cpu = createDeepTrajectory({ ...options, directOnly: true }, projection)
   const batch = await gpu.prepareGpu(device, () => false)
   const expected = new Int32Array(options.maxIter * 2), actual = new Int32Array(expected.length)
-  const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
+  const key = mixBuddhabrotSampleWord(options.sampleSeed)
   const random = i => {
     const x = mixBuddhabrotSampleWord(i ^ key)
     return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
@@ -379,7 +382,7 @@ async function checkExactDrivenVisits(options) {
 // 参照点は原点で非脱出。各標本が異なる時点で脱出しても軌道長と訪問順を保つ。
 async function checkAnalyticDeepTrajectories() {
   const device = await (await navigator.gpu.requestAdapter()).requestDevice()
-  const options = { ...params, width: 211, height: 239, samples: 256, sampleSeed: 324508264,
+  const options = { ...params, width: 211, height: 239, samples: 256, sampleSeed: spreadSeed(324508264),
     fractalType: 'custom', center: { x: 0, y: 0 } }
   const cases = [
     ['2*z+sin(z)+c', 6, {}, true],
@@ -409,7 +412,7 @@ async function checkAnalyticDeepTrajectories() {
     assert(!getBuddhabrotCenteredAnalyticModel(expression, [[0, 0], [0, 0]]),
       'Centered certificate accepted an unsupported AST: ' + expression)
   }
-  const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
+  const key = mixBuddhabrotSampleWord(options.sampleSeed)
   const random = i => {
     const x = mixBuddhabrotSampleWord(i ^ key)
     return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
@@ -462,7 +465,7 @@ async function checkAnalyticDeepTrajectories() {
 // 深い高次駆動では、同じ画素に数十回留まってから別の画素へ向かう。全訪問を元の反復順で照合する。
 async function checkLongVisibleDeepTrajectories() {
   const device = await (await navigator.gpu.requestAdapter()).requestDevice()
-  const options = { ...params, width: 377, height: 440, samples: 256, sampleSeed: 324508264,
+  const options = { ...params, width: 377, height: 440, samples: 256, sampleSeed: spreadSeed(324508264),
     fractalType: 'custom', center: { x: 0, y: 0 } }
   const cases = [
     ['4*z+c^2', 20, { maxIter: 320 }, 0.8],
@@ -473,7 +476,7 @@ async function checkLongVisibleDeepTrajectories() {
     ['2*z+(exp(z+c)-1-(z+c))', 10, { maxIter: 256 }, 0.5],
     ['2*z+(exp(z+c)-(1+(z+c)))', 15, { maxIter: 256 }, 0.7],
   ]
-  const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
+  const key = mixBuddhabrotSampleWord(options.sampleSeed)
   const random = i => {
     const x = mixBuddhabrotSampleWord(i ^ key)
     return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
@@ -545,7 +548,7 @@ async function checkLongVisibleDeepTrajectories() {
 // 任意中心への移動で固定点の条件を外れても、標本ごとの脱出と可視訪問が一致する。
 async function checkNonfixedPolynomialTrajectories() {
   const device = await (await navigator.gpu.requestAdapter()).requestDevice()
-  const options = { ...params, width: 377, height: 440, samples: 256, sampleSeed: 324508264,
+  const options = { ...params, width: 377, height: 440, samples: 256, sampleSeed: spreadSeed(324508264),
     fractalType: 'custom', center: { x: 0, y: 0 } }
   const cases = [
     ['2*z+z*c+c', 21, { maxIter: 640 }, 0.9],
@@ -569,7 +572,7 @@ async function checkNonfixedPolynomialTrajectories() {
     'converge(z+c, sin(z), z, 1e-4)'])
     assert(!getBuddhabrotShiftedAnalyticModel(expression, [0,0], [0,0], 1e-30, 4),
       'Unsupported nonfixed analytic certificate: ' + expression)
-  const key = mixBuddhabrotSampleWord(getBuddhabrotSampleSeed(options.sampleSeed, 0))
+  const key = mixBuddhabrotSampleWord(options.sampleSeed)
   const random = i => {
     const x = mixBuddhabrotSampleWord(i ^ key)
     return [x / 2 ** 32, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 2 ** 32]
@@ -729,7 +732,7 @@ async function checkScaledLinearWorker() {
     const fixedView = { center: [fromNumber(center.x, scale).toJSON(), fromNumber(center.y, scale).toJSON()],
       zoom: fixed(10n ** BigInt(power) << BigInt(scale)) }
     const options = { ...params, fixedView, width: 53, height: 37, center, zoom: 10 ** power,
-      samples: 512, sampleSeed: 2317, workerCount: 1, maxIter: 640, fractalType: 'custom', ...spec }
+      samples: 512, sampleSeed: spreadSeed(2317), workerCount: 1, maxIter: 640, fractalType: 'custom', ...spec }
     const runner = new BuddhabrotRunner(options)
     const render = async gpu => {
       const done = new Promise(resolve => { runner.onComplete = resolve })

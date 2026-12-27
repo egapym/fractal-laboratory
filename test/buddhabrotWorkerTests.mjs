@@ -149,6 +149,17 @@ const movedSeeded = await sample({ sampleSeed: 12345, center: { x: 10, y: 20 }, 
 assert.deepEqual(seeded.sampledCoordinates, movedSeeded.sampledCoordinates)
 assert.notDeepEqual(seeded.sampledCoordinates, (await sample({ sampleSeed: 54321 })).sampledCoordinates)
 
+// Worker の数を変えても、合わせれば同じ標本列になる。32 bit を越える番号でも一つの列を分け合う。
+const samplesOf = ({ sampledCoordinates }) => sampledCoordinates.map(String).toSorted()
+const shared = await Promise.all([0, 1, 2].map((sampleOffset) => sample({ sampleSeed: 12345, samples: 32, sampleOffset, sampleStride: 3 })))
+assert.deepEqual(shared.flatMap(({ sampledCoordinates }) => sampledCoordinates.map(String)).toSorted(),
+  samplesOf(await sample({ sampleSeed: 12345, samples: 96 })), 'Workers must share one sample sequence')
+const late = 2 ** 32 - 8
+assert.deepEqual(
+  (await Promise.all([0, 1].map((k) => sample({ sampleSeed: 12345, samples: 8, sampleOffset: late + k, sampleStride: 2 }))))
+    .flatMap(({ sampledCoordinates }) => sampledCoordinates.map(String)).toSorted(),
+  samplesOf(await sample({ sampleSeed: 12345, samples: 16, sampleOffset: late })), 'Sample sequence broke at a 32-bit boundary')
+
 // 要求した範囲だけでなく、実際のサンプル座標を観測する。
 const diskOptions = { samples: 4096, maxIter: 1, iterationFunction: 'c', z0Real: 0,
   escapeRadius: 10, sampleSeed: 12345, samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5, samplingRadius: 4 }

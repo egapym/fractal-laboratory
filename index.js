@@ -12,6 +12,7 @@ import { AnimationBuddhabrotSession } from './animationBuddhabrotSession.mjs'
 import { BuddhabrotRunner, createBuddhaRunner, prepareBuddhabrotWorkers } from './buddhabrot.mjs'
 import { getBuddhabrotFrameTransform } from './buddhabrotRealtime.mjs'
 import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotContinuous.mjs'
+import { pairedBuddhabrotProgram } from './buddhabrotPairedGpu.mjs'
 import { FixedBuddhabrotSamples, fixedBuddhabrotView, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { CpuDensityColorMap, mapBuddhabrotFrame } from './buddhabrotCpuColorMap.mjs'
@@ -4721,7 +4722,11 @@ async function startBuddhaRender({
 
   // 判定には Buddhabrot 専用 GPU トグルを使い、通常 GPU トグルとは独立させる。
   const gpuEl = document.getElementById('buddha-gpu') || document.getElementById('gpu')
-  const needsFixedView = !!fixedBuddhabrotView(targetRenderer) || (DOM.buddha.fixedSamples?.checked && !!fixedBuddhaSamples.views.get(target.kind)?.fixedSampling)
+  const fixedView = fixedBuddhabrotView(targetRenderer)
+  const fixedSampling = DOM.buddha.fixedSamples?.checked ? fixedBuddhaSamples.views.get(target.kind)?.fixedSampling : undefined
+  // 単精度 2 個の組で描ける画角は、標本の取得から加算まで GPU だけで行う。
+  const needsFixedView = !!(fixedView || fixedSampling) &&
+    !pairedBuddhabrotProgram({ iterationFunction: target.iterationFunction, fixedView, fixedSampling }, targetCanvas.width)
   const wantGpu = !!gpuEl?.checked && !needsFixedView && canUseGpuAtZoom(targetRenderer)
   if (!wantGpu && buddhaRunner) {
     const isGpuRunner =

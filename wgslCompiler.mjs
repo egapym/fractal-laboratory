@@ -2389,6 +2389,8 @@ export function prepareOrbitIteration(iteration, { privateScope = false, legacyF
 }
 
 export function wgslIterationStep(iteration, name) {
+  // 座標の型が違う呼び出し元は、反復の書き方を自分で用意する。
+  if (iteration.code) return iteration.code(name)
   const reset = iteration.helpers ? `formulaBudget = ${FORMULA_WORK_LIMIT}; formulaFailed = false;` : ''
   const failed = iteration.helpers ? 'formulaFailed || formulaBudget < 0' : ''
   if (!iteration.seed) {

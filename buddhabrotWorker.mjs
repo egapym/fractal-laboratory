@@ -328,7 +328,7 @@ async function runSampling(opts) {
   const cacheKey = cacheBudget && renderDelay === 0 && Number.isSafeInteger(samples) &&
     samples > 0 && samples <= cacheBudget / 2 && opts.sampleSeed !== undefined
     ? JSON.stringify([cacheBudget, samples, maxIter, sampleLeft, sampleTop, sampleWidth, sampleHeight,
-      opts.sampleSeed, samplingRadius, mode, fractalType, opts.iterationFunction, opts.z0Real, opts.z0Imag, opts.z0Components,
+      opts.sampleSeed, opts.sampleOffset, opts.sampleStride, samplingRadius, mode, fractalType, opts.iterationFunction, opts.z0Real, opts.z0Imag, opts.z0Components,
       opts.escapeRadius, fixedJuliaRe, fixedJuliaIm, opts.juliaComponents]) : null
   if (!cacheKey || preparedOrbitCache?.key !== cacheKey) {
     preparedOrbitCache = cacheKey ? { key: cacheKey, flags: new Uint8Array(samples),
@@ -364,7 +364,9 @@ async function runSampling(opts) {
       : new Float64Array((maxIter + (isJulia ? 1 : 0)) * 2)
 
   const seed = opts.sampleSeed === undefined
-    ? ((Math.random() * 0xffffffff) | 0) >>> 0 : (opts.sampleSeed >>> 0) || 1
+    ? ((Math.random() * 0xffffffff) | 0) >>> 0 : opts.sampleSeed >>> 0
+  const sampleOffset = opts.sampleOffset ?? 0
+  const sampleStride = opts.sampleStride ?? 1
   let streamKey = mixBuddhabrotSampleWord(seed)
   let nextStreamStart = 0x100000000
 
@@ -663,7 +665,7 @@ async function runSampling(opts) {
     batchEnd = Math.min(samples, start + gpu.capacity)
     try {
       readOrbit = await gpu.compute(batchEnd-start, i => {
-        const index = start + i
+        const index = sampleOffset + (start + i) * sampleStride
         const key = mixBuddhabrotSampleWord(Math.floor(index / 0x100000000) ^ seed)
         const x = mixBuddhabrotSampleWord(index ^ key)
         return [x / 0x100000000, mixBuddhabrotSampleWord(key ^ x ^ 0x9e3779b9) / 0x100000000]
@@ -677,12 +679,13 @@ async function runSampling(opts) {
   function drawTrajectory(stepped = false) {
     const sampleIndex = nextSample - 1
     // 上位語の混合は下位語が一周したときだけ更新する。
-    if (sampleIndex >= nextStreamStart) {
-      const high = Math.floor(sampleIndex / 0x100000000)
+    const streamIndex = sampleOffset + sampleIndex * sampleStride
+    if (streamIndex >= nextStreamStart) {
+      const high = Math.floor(streamIndex / 0x100000000)
       streamKey = mixBuddhabrotSampleWord(high ^ seed)
       nextStreamStart = (high + 1) * 0x100000000
     }
-    const x = mixBuddhabrotSampleWord(sampleIndex ^ streamKey)
+    const x = mixBuddhabrotSampleWord(streamIndex ^ streamKey)
     const randomX = x / 0x100000000
     const randomY = mixBuddhabrotSampleWord(streamKey ^ x ^ 0x9e3779b9) / 0x100000000
     // sqrt(u) を使うと棄却なしで円盤内を面積に対して一様にサンプリングできる。

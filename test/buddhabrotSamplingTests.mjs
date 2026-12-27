@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { isParameterOnlyAst, parseExprFromString } from '../wgslCompiler.mjs'
 import { getParsedIteration } from '../customFunctionParser.mjs'
 import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel } from '../buddhabrotDeepLinearGpu.mjs'
-import { FixedBuddhabrotSamples, getBuddhabrotSampleSeed, getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
+import { FixedBuddhabrotSamples, getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
 
 // 固定点CPU・汎用GPU・両摂動の不変項判定を共通化しても採否とノード上限は変えない。
 const parameterAst = expression => parseExprFromString(getParsedIteration(expression).step)
@@ -40,9 +40,6 @@ assert.equal(moved.zoom, 20)
 assert.equal(seeds, 11, 'Navigation must not request fresh entropy')
 const julia = fixed.apply(first, 'julia')
 assert.notEqual(julia.sampleSeed, original.sampleSeed)
-const streamSeeds = Array.from({ length: 20 }, (_, i) => getBuddhabrotSampleSeed(original.sampleSeed, i))
-assert.equal(new Set(streamSeeds).size, 20, 'Workers/batches must sample different coordinates')
-assert.deepEqual(streamSeeds, Array.from({ length: 20 }, (_, i) => getBuddhabrotSampleSeed(moved.sampleSeed, i)))
 fixed.clear()
 assert.notEqual(fixed.apply(first, 'main').sampleSeed, original.sampleSeed)
 

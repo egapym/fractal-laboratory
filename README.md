@@ -148,7 +148,7 @@ The GPU can recompute separated quadratic, Tricorn and Burning Ship trajectories
 
 Orbit Trap and Orbit Period use intermediate samples. For Orbit Period and closest-distance rings, the renderer can reuse an orbit summary if the entire trajectory stays within a small tolerance. Otherwise the GPU can return batches of trajectories for CPU coloring and period detection. Triangle Inequality Average (TIA) uses the shared single-precision reference kernel at every zoom level, so a small number of sensitive pixels can differ from the CPU colors. Formulas or frames that kernel cannot handle use a separate certified WebGPU path: the GPU evaluates the orbit and a bounded TIA value with a 48-bit integer significand. A pixel is accepted only when its inside/outside classification and the CPU palette color are unambiguous. At shallow zoom, provably conjugate-symmetric expressions can certify reflected rows together using the union of their actual coordinate intervals. The GPU also certifies triangle and cosine palette quantization directly; ambiguous colors retain the existing precise checks. Within that certified path, uncertain pixels, unsupported formulas, and software GPU adapters use the existing CPU renderer, rather than returning approximate colors. The orbit overlay projects and clips segments in fixed point before drawing them on the canvas.
 
-Deep Buddhabrot and Anti-Buddhabrot keep sampling and display coordinates separate. Workers can use WebGPU for rectangular deep sampling at full speed. They project the reference in fixed point once and add the sample offsets in pixel coordinates. Repeated visits to a fixed point retain their multiplicity. Disk sampling, stepped rendering and uncertain pixel assignments use CPU evaluation. The progress display switches to `WebGPU + CPU` when a worker uses a GPU result.
+Deep Buddhabrot and Anti-Buddhabrot keep sampling and display coordinates separate. When both need at most 46 bits (up to about `2.3e9` zoom at a canvas width of 960 px), WebGPU draws them on its own with pairs of single-precision values, including disk sampling, stepped rendering and Continuous. For disk sampling with formulas built only from addition, subtraction, multiplication and absolute value, it starts using these pairs at 22 bits (about 68× zoom at 960 px), while the points are still dense, so the same samples keep their shape when zooming further. The Riemann zeta formulas, history indices that depend on the iteration number and delays over 63 are the exceptions. They and deeper views run in Web Workers with fixed-point checks. Workers can use WebGPU for rectangular deep sampling at full speed. They project the reference in fixed point once and add the sample offsets in pixel coordinates. Repeated visits to a fixed point retain their multiplicity. Disk sampling, stepped rendering and uncertain pixel assignments use CPU evaluation. The progress display switches to `WebGPU + CPU` when a worker uses a GPU result.
 
 Costs vary with formula complexity, zoom, orbit length and the amount of CPU refinement. The fast path accepts small differences in Smooth shading to reduce CPU refinement. The numerical checks cannot guarantee identical pixels for arbitrary formulas, particularly near discontinuities, singularities and escape boundaries. Animation preparation for ordinary fractals requires a supported GPU path.
 
@@ -253,7 +253,8 @@ points that overlap in the current view. Pixel overlap does not terminate an
 orbit: later motion can become visible after zooming, and later palette colors
 still contribute even at a stationary point. This also applies with Fixed Samples
 OFF; long nonescaping orbits can take more time to draw. CPU and GPU
-replay their own deterministic coordinate sequences without storing every pair.
+replay the same deterministic coordinate sequence without storing every pair. The
+Workers split that sequence, so their number does not change the samples.
 GPU accumulation keeps carry words for overflowing integer counters, combines
 repeated contributions to the same two pixels locally, and converts density on
 the GPU before readback. These operations retain every orbit point and palette
@@ -267,7 +268,8 @@ When Fixed Samples is ON, Continuous draws fresh samples from the locked samplin
 range, even after panning or zooming the display. Turning Continuous OFF resumes
 the saved finite sample sequence.
 Increasing Samples evaluates more coordinates from the same sequence. Switching
-CPU/GPU uses that backend's sequence. Changing Sampling Range preserves the Fixed Samples
+CPU/GPU keeps the sequence. Rounding still differs between them, so isolated points
+of chaotic orbits can move. Changing Sampling Range preserves the Fixed Samples
 ON/OFF setting and clears the saved sequences and ranges for both main and Julia views so
 the selected range applies to the next render. Reset All Settings disables Fixed Samples.
 

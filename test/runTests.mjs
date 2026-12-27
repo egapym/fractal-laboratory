@@ -11,6 +11,7 @@ const suites = [
   'buddhabrotConvergenceTests.mjs',
   'buddhabrotCpuColorMapTests.mjs',
   'buddhabrotGpuSamplingTests.mjs',
+  'buddhabrotPairedGpuTests.mjs',
   'buddhabrotProjectionTests.mjs',
   'buddhabrotRealtimeTests.mjs',
   'buddhabrotRunnerTests.mjs',

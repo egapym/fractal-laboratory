@@ -51,11 +51,6 @@ export function mixBuddhabrotSampleWord(value) {
   return (value ^ (value >>> 15)) >>> 0
 }
 
-// 軌道を保存せず、描画ごとに同じワーカーのシードを再現する。
-export function getBuddhabrotSampleSeed(seed, stream) {
-  return mixBuddhabrotSampleWord((seed >>> 0) + Math.imul(stream + 1, 0x9e3779b9)) || 1
-}
-
 // 構造化クローンと設定保存のどちらでも桁を維持する。
 export function fixedBuddhabrotView(view) {
   if (!(view.requiredPrecision > 27) || !view.zoom?.toJSON) return undefined

@@ -30,9 +30,9 @@ export function planLaneGroup({ pixels, capacity, maxGroups, interactive, measur
 }
 
 /** 列の長さ。少数の標本では確保と初期化が目立つので縮め、シェーダーが増えないよう2の累乗にそろえる。 */
-export function getLaneCapacity(pixels, samples, maxGroups, maxBindingBytes) {
+export function getLaneCapacity(pixels, samples, maxGroups, maxBindingBytes, paired = false) {
   const needed = Math.max(MIN_QUEUE_CAPACITY, 2 ** Math.ceil(Math.log2(samples)))
-  return Math.min(QUEUE_CAPACITY, needed, pixels * 8, maxGroups * 64, Math.floor(maxBindingBytes / 16))
+  return Math.min(QUEUE_CAPACITY, needed, pixels * 8, maxGroups * 64, Math.floor(maxBindingBytes / (paired ? 32 : 16)))
 }
 
 const visible = (p) => `!(${p}.x < 0.0 || ${p}.y < 0.0 || ${p}.x >= f32(u.width) || ${p}.y >= f32(u.height))`
@@ -82,6 +82,7 @@ fn addDensity(idx: u32, contribution: vec3<u32>) {
  * 反復の書き方は短い軌道のパスと同じにする。分岐をなくすと丸め順が変わり、軌道が別物になる。
  */
 export function laneShader({
+  points,
   iteration, setup, declarations, convergence, seeded, cycles, anti, perTrajectory, checked, capacity, lockstep,
   outsideOrbit, historyDeclarations, historyInitialize, historyBefore, historyAfter, historyReset, diskTest,
 }) {
@@ -93,23 +94,28 @@ export function laneShader({
   let carried = tallyHigh + select(0u, 1u, previous > 0xffffffffu - tallyLow);
   if (carried > 0u) { atomicAdd(&counts[5], carried); }`
   const start = `
+  ${points.enter}
   let iterationLimit = u.maxIter;
   ${convergence ? '' : 'let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;'}
-  var c = vec2<f32>(0.0);
-  var z = vec2<f32>(0.0);
+  var c = ${points.type}(0.0);
+  var z = ${points.type}(0.0);
   var iter = 0u;
   var used = 0u;
 ${historyDeclarations}
 ${historyInitialize}`
   // 標本の座標は最初のパスで求めた値を使う。計算し直すと丸めが変わることがある。
   const load = `
-      c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), (vec2u(u.coordinateMask) & vec2u(1u, 2u)) != vec2u(0u));
-      z = select(vec2<f32>(u.z0x, u.z0y), sample, (vec2u(u.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u));
+      c = ${points.parameter};
+      z = ${points.initial};
       iter = 0u;
       ${setup}
 ${historyReset}`
-  const accept = (length, period = '0u') =>
-    `accepted[atomicAdd(&counts[2], 1u)] = vec4<u32>(bitcast<vec2<u32>>(point), ${length}, ${period});`
+  // 組の精度の座標は4ワードになるので、軌道の長さと周期を次の要素に置く。
+  const paired = points.type === 'vec4<f32>'
+  const bits = paired ? 'vec4<u32>' : 'vec2<u32>'
+  const accept = (length, period = '0u') => paired
+    ? `{ let kept = 2u * atomicAdd(&counts[2], 1u); accepted[kept] = bitcast<vec4<u32>>(point); accepted[kept + 1u] = vec4<u32>(0u, 0u, ${length}, ${period}); }`
+    : `accepted[atomicAdd(&counts[2], 1u)] = vec4<u32>(bitcast<vec2<u32>>(point), ${length}, ${period});`
   return `
 ${declarations}
 @group(0) @binding(13) var<storage, read_write> accepted: array<vec4<u32>>;
@@ -118,9 +124,9 @@ ${declarations}
 fn search() {
   let count = min(atomicLoad(&counts[0]), ${capacity}u);
 ${start}
-  var point = vec2<f32>(0.0);
+  var point = ${points.type}(0.0);
   var running = false;
-  ${cycles ? `var anchor = vec2<u32>(0u);
+  ${cycles ? `var anchor = ${bits}(0u);
   var anchorIter = 0u;
   var checkpoint = 0u;` : ''}
   loop {
@@ -132,7 +138,7 @@ ${start}
       let sample = point;
 ${load}
       running = true;
-      ${cycles ? 'anchor = bitcast<vec2<u32>>(z); anchorIter = 0u; checkpoint = 16u;' : ''}
+      ${cycles ? `anchor = bitcast<${bits}>(z); anchorIter = 0u; checkpoint = 16u;` : ''}
       ${diskTest(`{ running = false; used++; ${anti ? accept('iterationLimit') : ''} continue; }`)}
     }
     var escaped = false;
@@ -149,7 +155,7 @@ ${historyAfter('iter')}
       z = _tmp_iter;
       iter++;
       ${cycles ? `// 両成分がビット単位で元へ戻った自律式は、同じ点を永久に回る。
-      if (all(bitcast<vec2<u32>>(z) == anchor)) { closed = true; break; }` : ''}
+      if (all(bitcast<${bits}>(z) == anchor)) { closed = true; break; }` : ''}
     }
     if (iter >= iterationLimit) {
       running = false;
@@ -161,7 +167,7 @@ ${historyAfter('iter')}
       running = false;
       ${anti ? folded ? accept('iter', 'iter - anchorIter') : accept('iterationLimit') : ''}
     } else if (iter >= checkpoint) {
-      anchor = bitcast<vec2<u32>>(z);
+      anchor = bitcast<${bits}>(z);
       anchorIter = iter;
       checkpoint = select(iter * 2u, 0xffffffffu, iter > 0x7fffffffu);
     }` : ''}
@@ -183,13 +189,14 @@ ${start}
       if (used >= ${laneSteps(lockstep)}u) { break; }
       let slot = atomicAdd(&counts[3], 1u);
       if (slot >= count) { break; }
-      orbit = accepted[slot];
-      let sample = bitcast<vec2<f32>>(orbit.xy);
+      ${paired ? `orbit = accepted[2u * slot + 1u];
+      let sample = bitcast<vec4<f32>>(accepted[2u * slot]);` : `orbit = accepted[slot];
+      let sample = bitcast<vec2<f32>>(orbit.xy);`}
 ${load}
       used += max(1u, orbit.z);
       ${perTrajectory ? `color = sampleColor(${folded ? 'iterationLimit' : 'orbit.z'}).xyz;` : ''}
-      if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ' && dot(sample, sample) <= escapeRadiusSquared'}) {
-        let first = coordToIndex(sample.x, sample.y);
+      if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ` && dot(${points.high('sample')}, ${points.high('sample')}) <= escapeRadiusSquared`}) {
+        let first = ${points.pixel('sample')};
         if (${visible('first')}) {
           addDensity(u32(first.y) * u.width + u32(first.x), ${perTrajectory ? 'color' : 'sampleColor(0u).xyz'});
         }
@@ -207,7 +214,7 @@ ${historyAfter('iter')}
         break;
       }
       z = _tmp_iter;
-      let p = coordToIndex(z.x, z.y);
+      let p = ${points.pixel('z')};
       if (${visible('p')}) {
         let idx = u32(p.y) * u.width + u32(p.x);
         ${perTrajectory ? '' : 'color = sampleColor(iter).xyz;'}
@@ -239,12 +246,12 @@ ${finishTally}
 }
 
 /** 最初のパス。短い軌道はここで描き切り、残りの座標を列へ渡す。 */
-export const laneClassifyWgsl = ({ checked, capacity, body }) => `
-@group(0) @binding(6) var<storage, read_write> queue: array<vec2<f32>>;
+export const laneClassifyWgsl = ({ checked, capacity, body, points }) => `
+@group(0) @binding(6) var<storage, read_write> queue: array<${points.type}>;
 @group(0) @binding(7) var<storage, read_write> counts: array<atomic<u32>>;
 ${checked ? '' : 'var<workgroup> groupTally: atomic<u32>;'}
 
-fn enqueue(sample: vec2<f32>) {
+fn enqueue(sample: ${points.type}) {
   let slot = atomicAdd(&counts[0], 1u);
   if (slot < ${capacity}u) { queue[slot] = sample; }
 }
@@ -332,7 +339,7 @@ fn settle() {
 `
 
 /** 列と計数を flights 組持ち、その数の群まで同時に投入できる。 */
-export async function createLanePipelines(device, code, { uniforms, bands, histogram, pixels, capacity, flights, checked, colorCount, lockstep }) {
+export async function createLanePipelines(device, code, { uniforms, bands, histogram, pixels, capacity, paired, flights, checked, colorCount, lockstep }) {
   const owned = []
   const buffer = (label, size, usage) => {
     const created = device.createBuffer({ label, size, usage })
@@ -362,9 +369,9 @@ export async function createLanePipelines(device, code, { uniforms, bands, histo
     const laneGroups = lockstep ? Math.ceil(capacity / 64) : LANES / 64
     const audit = checked ? null : buffer('Buddhabrot density audit', 32, STORAGE | COPY_DST)
     const slots = Array.from({ length: flights }, () => {
-      const queue = buffer('Buddhabrot long samples', capacity * 8, STORAGE)
+      const queue = buffer('Buddhabrot long samples', capacity * (paired ? 16 : 8), STORAGE)
       const counts = buffer('Buddhabrot lane counts', COUNT_WORDS * 4, STORAGE | COPY_DST | COPY_SRC)
-      const accepted = buffer('Buddhabrot accepted orbits', capacity * 16, STORAGE)
+      const accepted = buffer('Buddhabrot accepted orbits', capacity * (paired ? 32 : 16), STORAGE)
       const staging = buffer('Buddhabrot lane count readback', COUNT_WORDS * 4, COPY_DST | MAP_READ)
       return { counts, staging,
         classify: bind(classify, { ...drawing, 6: queue, 7: counts }),

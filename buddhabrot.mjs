@@ -6,7 +6,6 @@
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { getRenderPointBatchLimit, MAX_SAMPLE_ITERATIONS, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
-import { getBuddhabrotSampleSeed } from './buddhabrotSampling.mjs'
 import { buddhabrotWorkerScript, createWorkerFrom } from './workerLoader.mjs'
 
 // CPU 描画をやり直すときも待機中の Worker は再利用し、Render のたびにモジュールと依存先を取得するのを防ぐ。ページが所有し、停止・終了後に解放する。
@@ -412,7 +411,10 @@ export class BuddhabrotRunner {
         juliaFixed: params.juliaFixed,
         samplingRadius: params.samplingRadius,
         samplingAspect: params.samplingAspect,
-        sampleSeed: params.sampleSeed === undefined ? undefined : getBuddhabrotSampleSeed(params.sampleSeed, i),
+        sampleSeed: params.sampleSeed,
+        // 全 Worker で一つの標本列を分け合う。WebGPU と同じ標本になり、描画方式や Worker 数を変えても図形が変わらない。
+        sampleOffset: i,
+        sampleStride: this.workers.length,
         mode: params.mode || DEFAULT_CONFIG.MODE,
         paletteStops: this.palette,
         iterationFunction: params.iterationFunction || null,
