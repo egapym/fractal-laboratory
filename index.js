@@ -7337,6 +7337,11 @@ function _updateIterations(delta) {
   setIterations(fractal.max_iter + delta)
 }
 
+/** 最大反復回数を入力欄へ表示する。指数はズーム欄と同じく「+」を付けない（1e100）。 */
+function showIterations() {
+  DOM.iterations.value = String(fractal.max_iter).replace('e+', 'e')
+}
+
 /**
  * 最大反復回数を設定する
  * @param {number} value - 反復回数
@@ -7346,15 +7351,17 @@ function setIterations(value) {
   // 空の入力（0 になる）や有限でない値を防ぐ。
   if (!Number.isFinite(value) || value < 1) {
     // 表示は現在の有効な値へ戻す
-    DOM.iterations.value = fractal.max_iter
+    showIterations()
     return false
   }
   const newIter = Math.max(1, Math.floor(value))
-  if (newIter !== fractal.max_iter) {
-    fractal.max_iter = newIter
+  const changed = newIter !== fractal.max_iter
+  fractal.max_iter = newIter
+  // 値が同じでも、端数や「1e+100」のような入力を表示用の表記へそろえる。
+  showIterations()
+  if (changed) {
     _clearPinnedOrbits()
     fractal.initPallete()
-    DOM.iterations.value = fractal.max_iter
     // Buddhabrot は次の描画要求時に最新値を読む。実行中の runner は変更せず、
     // 異なる反復上限のサンプルが同じ density に混ざることを防ぐ。
     // 反復回数の変更をパーマリンクへすぐ反映する
@@ -11297,7 +11304,7 @@ async function init() {
     syncZ0Controls()
   }
   applyingSettings = false
-  DOM.iterations.value = fractal.max_iter
+  showIterations()
   DOM.smoothToggle.checked = fractal.smooth
   DOM.iterationFunctionInput.value = fractal.iterationFunction
   // 起動時点の fractalType に合わせて GPU 表示を整える
@@ -11445,7 +11452,7 @@ function initFromParams(params) {
       juliaState.renderer.setZoom(fxp.fromJSON(p.juliaView.zoom))
       juliaState.renderer.center = p.juliaView.center.map(fxp.fromJSON)
     }
-    DOM.iterations.value = fractal.max_iter
+    showIterations()
     DOM.smoothToggle.checked = fractal.smooth
     return p
   } catch (e) {
