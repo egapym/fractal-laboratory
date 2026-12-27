@@ -623,6 +623,24 @@ try {
     assert(samples.every(([actual, expected]) => expected > 3 && Math.abs(actual - expected) <= 1), 'close return: ' + JSON.stringify(samples))
     return { name: 'close return', inside: values.filter((value) => value === 2).length, samples }
   })
+  // 中央の参照が周期点にちょうど重なり、ずれが 0 になる画角。合流点で差分を失うと、-2 の針が左右逆に描かれる。
+  for (const [formula, re, im] of [['z^2 + c', -2, 0], ['z^2 + c', 0, 1]])
+    for (const digits of [290, 500]) {
+      const name = `exact cycle ${formula} ${re},${im} e${digits}`
+      await check(name, async () => {
+        const scale = Math.ceil(digits * Math.log2(10)) + 64, half = (2n << BigInt(scale)) / 10n ** BigInt(digits)
+        const corner = (sign) => [new FxP((BigInt(re) << BigInt(scale)) + sign * half, scale), new FxP((BigInt(-im) << BigInt(scale)) + sign * half * BigInt(h) / BigInt(w), scale)]
+        const task = { ...frame(find('mandel-50')), iterationFunction: formula, maxIter: 10000, precision: scale, requiredPrecision: scale - 48, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+        const { references: [{ orbit }] } = new CustomDeepZoom(task, stopped, true, undefined, true)
+        assert(orbit.junction && !orbit.offset.m.some(Boolean), name + ': the reference is not closed on the exact cycle')
+        const actual = await renderCustomDeepGpu(device, task, stopped), cpu = new MandelbrotCustom({ shouldStop: stopped })
+        const direct = (shift) => {
+          const moved = shifted(task, shift), deep = new CustomDeepZoom(moved, stopped)
+          return cpu.renderDeepSamples(moved, (x, y) => deep.direct(x, y))
+        }
+        return compare(name, direct(0), direct(5), actual, colorDiffers)
+      })
+    }
   // 経路の最も深い画角で閉じた参照（周期 5005）を、2^200 倍以上広い群で使う。
   await check('closed path', async () => {
     const scale = 915, center = closeReturn, half = 6638940487916794083n, row = { name: 'closed path' }

@@ -1674,7 +1674,9 @@ function rebasedParameters(deep, reference, data, scaledStep, colors = []) {
 // 周期点への合流と、f32 に収まらない反復の上限。
 function loopParameters({ maxIter }, { loop, gap }) {
   const exponent = Math.floor(Math.log2(maxIter)), limit = [maxIter / 2 ** exponent, exponent]
-  return [...(loop ? [loop.join, loop.base, loop.rounds, loop.cycle, ...loop.shift.m, loop.shift.e] : Array(7).fill(0)), ...limit, gap?.at ?? 0, gap?.base ?? 0, ...(loop ? [...loop.turn.m, loop.turn.e] : Array(5).fill(0))]
+  // 参照が周期点にちょうど重なると、ずれは 0 になる。0 の指数を渡さないと 2^0 に桁を合わせ、深い画角の差分が消える。
+  const near = loop?.shift.m.some(Boolean) ? loop.shift.e : NEVER
+  return [...(loop ? [loop.join, loop.base, loop.rounds, loop.cycle, ...loop.shift.m, near] : Array(7).fill(0)), ...limit, gap?.at ?? 0, gap?.base ?? 0, ...(loop ? [...loop.turn.m, loop.turn.e] : Array(5).fill(0))]
 }
 
 // 参照軌道、設定、区間の表を送る。結果と再投入の一覧は呼び出し側が用意する。

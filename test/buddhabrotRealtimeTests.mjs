@@ -160,7 +160,7 @@ const settingsContext = {
   console,
 }
 runInNewContext(appSource.slice(
-  appSource.indexOf('function setIterations(value) {'),
+  appSource.indexOf('function showIterations() {'),
   appSource.indexOf('/**\n * 入力欄の座標', appSource.indexOf('function setIterations(value) {')),
 ) + appSource.slice(
   appSource.indexOf('let juliaBuddhabrotSourceRedrawFrame = null'),
@@ -170,6 +170,7 @@ settingsContext.scheduleJuliaBuddhabrotSourceRedraw()
 refreshFrame()
 assert.equal(refreshed, 0, 'Unchanged settings and Julia c must skip duplicate refreshes')
 assert.equal(settingsContext.setIterations(2500), true)
+assert.equal(settingsContext.DOM.iterations.value, '2500', 'The input must show the applied Max iterations')
 assert.equal(refreshed, 0, 'Changing Max iterations must not restart Buddhabrot on its own')
 assert.equal(settingsContext.buddhaRunner.maxIter, 1000, 'Active job must retain its original iteration limit')
 settingsContext.scheduleJuliaBuddhabrotSourceRedraw()
