@@ -142,7 +142,7 @@ test('日本語版もアプリの入力値と作例の再現設定を保つ', ()
   const examples = renderPage('ja', 'examples.html')
   assert.match(examples, /<h1>フラクタルの作例と数式<\/h1>/)
   assert.ok(examples.includes(jaRuntime['Orbit Period (Labels)']))
-  assert.equal(payloads(examples).length, 14)
+  assert.equal(payloads(examples).length, 15)
   assert.deepEqual(payloads(examples), payloads(renderPage('en', 'examples.html')))
 })
 
@@ -154,11 +154,13 @@ test('追加作例は全言語で同じプリセット・描画設定と対応�
     ['nebula-dragon-buddhabrot', 'Nebula Dragon(Buddhabrot)', 'mandelbrot'],
     ['orbit-period-labels', 'Mandelbrot', 'orbit_period_labels'],
     ['burning-ship-orbit-period', 'Burning Ship', 'orbit_period'],
+    ['orbit-trap-tia', 'Mandelbrot', 'orbit_trap_custom'],
   ]
   const requestedViews = {
     'riemann-zeta': { title: { en: 'Riemann zeta function', ja: 'リーマンゼータ関数' }, grid: true, center: ['3989126032353527633', '-260310203544704015838'], zoom: '28319012811845586681', scale: 64 },
     'orbit-period-labels': { title: { en: 'Mandelbrot Set', ja: 'マンデルブロ集合' }, grid: false, center: ['-144115188075855872', '0'], zoom: '288230376151711744', scale: 58 },
     'burning-ship-orbit-period': { title: { en: 'Burning Ship fractal', ja: 'バーニングシップ・フラクタル' }, grid: false, center: ['-507083700763706183', '-4507923083012484'], zoom: '14411518807585587200', scale: 58 },
+    'orbit-trap-tia': { title: { en: 'Triangle Inequality Average (TIA)', ja: '三角不等式平均（TIA）' }, grid: false, center: ['97667872999362568', '-164246194520280384'], zoom: '4039684728210333169', scale: 58 },
   }
   for (const [path, { language }] of routes.filter(([, route]) => route.file === 'examples.html')) {
     const html = renderPage(language, 'examples.html')
@@ -195,6 +197,10 @@ test('追加作例は全言語で同じプリセット・描画設定と対応�
         assert.equal(settings.controls['coordinate-grid-toggle'], view.grid)
         assert.equal(settings.controls.gpu, true)
         assert.equal(settings.max_iter, 1000)
+      }
+      if (id === 'orbit-trap-tia') {
+        assert.equal(settings.orbitTrap.trapSpec.mode, 'tia')
+        assert.equal(settings.orbitTrap.colorPattern, 'tia_triangle')
       }
       assert.equal(settings.buddhaView, id === 'nebula-dragon-buddhabrot')
       if (settings.buddhaView) {

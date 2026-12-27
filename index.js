@@ -374,7 +374,7 @@ const PRECISION_CONSTANTS = {
 
 // リセットボタンで使う UI の既定値
 const UI_DEFAULTS = {
-  paletteDensity: 0,
+  paletteDensity: 1,
   paletteRotate: 0,
   buddhaBrightness: BUDDHA_DEFAULT_BRIGHTNESS,
   buddhaGamma: BUDDHA_DEFAULT_GAMMA,

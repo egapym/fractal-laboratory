@@ -32,38 +32,40 @@
     </header>
     <main class="learn-main">
       <h1>Fractal formulas, Newton fractals, and orbit coloring</h1>
-      <p data-copy="intro" class="learn-lead">Start with the Mandelbrot set, compare two ways to visualize the zeta function, and see how
-        different ways of coloring an orbit reveal different patterns. Open any example to experiment with its settings.</p>
+      <p data-copy="intro" class="learn-lead">Each picture comes with the formula behind it and something to look for. Open any of them in the
+        Explorer with the same settings, then zoom in, edit the formula, or change the colors. These
+        examples are only a small part of what you can draw.</p>
 
       <section id="fractal-formulas">
         <h2>Fractal formulas</h2>
-        <p data-copy="formula-intro">Each point on the image supplies a complex number <code>c</code>. Start with a value <code>z</code>,
-          feed it into the formula, and use the result as the next <code>z</code>. This sequence is called an orbit.
-          In the examples below, the colors show how quickly the orbit leaves a circle around the origin.</p>
+        <p data-copy="formula-intro">Each pixel stands for a complex number <code>c</code>. Put a starting value <code>z</code> into the
+          formula, feed the result back in, and repeat. The trail of values is called an orbit. In the
+          examples below, the colors show how many steps the orbit takes to leave a circle around the origin.
+          Black marks orbits that are still inside when the calculation stops.</p>
         <div class="example-grid">
           <article>
             <h3>Mandelbrot set</h3>
             <img src="./images/mandelbrot-set.webp" width="800" height="600" alt="Black Mandelbrot cardioid and bulbs with bright bands on a deep blue background" />
-            <p data-copy="mandelbrot-formula">Start at zero, then square <code>z</code> and add <code>c</code> at every step. The
-              <a href="https://mathworld.wolfram.com/MandelbrotSet.html">Mandelbrot set</a> is the collection
-              of values of <code>c</code> for which this orbit stays bounded. In the Explorer, the rule is
-              written <code>z^2 + c</code>.</p>
-            <p data-copy="mandelbrot-zoom">Its familiar silhouette comes from a remarkably short rule, yet the boundary is full of spirals
-              and smaller shapes that echo the whole set. Zoom in just above the join between the
-              heart-shaped main body and the round bulb on its left to look for seahorse-like spirals.</p>
+            <p data-copy="mandelbrot-formula">Start at zero, square <code>z</code>, add <code>c</code>, and repeat. The
+              <a href="https://mathworld.wolfram.com/MandelbrotSet.html">Mandelbrot set</a> is the collection of
+              values of <code>c</code> whose orbits stay bounded, shown here in black. In the Explorer, the rule
+              is written <code>z^2 + c</code>.</p>
+            <p data-copy="mandelbrot-zoom">This short rule draws a boundary that keeps revealing new detail. Zoom in just above the point where
+              the heart-shaped body meets the round bulb on its left. The area is known as Seahorse Valley, after
+              its curling spirals. Go deeper and you will also find tiny copies of the whole set.</p>
             <a class="learn-action" data-explorer-launch="examples" href="./?params=1QAJAAQM_AQABQAJAAQAA">Open Mandelbrot in Explorer</a>
           </article>
           <article>
             <h3>Burning Ship fractal</h3>
             <img src="./images/burning-ship-fractal.webp" width="800" height="600"
               alt="A dark ship-shaped silhouette with branching orange towers above a horizontal line" />
-            <p data-copy="ship-origin">A small change to the Mandelbrot formula produces a ship with a dark hull and flame-like towers.
-              Michael Michelitsch and Otto E. Rössler named it for that resemblance in their
+            <p data-copy="ship-origin">Make a small change to the Mandelbrot rule and a ship appears, with a dark hull and towers like
+              flames. Michael Michelitsch and Otto E. Rössler named it for that resemblance in their
               <a href="https://doi.org/10.1016/0097-8493(92)90032-Q">1992 paper</a>.</p>
-            <p data-copy="ship-formula">The rule <code>(|Re(z)| - i*|Im(z)|)^2 + c</code> takes the absolute values of the real and
-              imaginary parts of <code>z</code>. Together with the minus sign, this folds the plane into
-              the lower-right quadrant before squaring. Zoom out to see where the ship sits in the larger
-              fractal, then zoom into the branching edges above its hull.</p>
+            <p data-copy="ship-formula">The rule <code>(|Re(z)| - i*|Im(z)|)^2 + c</code> ignores the signs of the real and imaginary parts
+              of <code>z</code>, then makes the imaginary part negative. This folds the whole plane into its
+              lower-right quarter before squaring. The ship shown here is a small one, sitting on the line to the
+              left of the main fractal. Zoom out and a far larger ship comes into view.</p>
             <a class="learn-action" data-explorer-launch="examples"
               href="./?params=1QAJCBxECcKPXCj1wo9cRAQR64UeuFHrhAUACQAEAADIsImN1c3RvbSIsMywiQnVybmluZyBTaGlwIiw0LCJwcmVzZXQ6MSIsNSwiKHxSZSh6KXwgLSBpKnxJbSh6KXwpXjIgKyBjIiw5LCJmYWxsIiwxMCwiZmFsbCIsMTYsIjAi">Open
               Burning Ship fractal in Explorer</a>
@@ -71,34 +73,41 @@
           <article>
             <h3>Reciprocal fractal</h3>
             <img src="./images/reciprocal-formula.webp" width="800" height="600" loading="lazy" alt="Round fractal with two large black lobes and a fine web of blue and gold circles" />
-            <p data-copy="reciprocal-formula">What happens when each step mixes <code>z</code> with its reciprocal? The rule <code>c*(z+1/z)</code>
-              adds the two and then multiplies by <code>c</code>. As <code>z</code> approaches zero,
-              <code>1/z</code> grows in magnitude. This example starts at one because the reciprocal is
-              undefined at zero.</p>
-            <p data-copy="reciprocal-zoom">Look for the fine web of circles between the two large dark lobes. Zoom in where several
-              arcs almost touch and see what shapes appear between them.</p>
-            <a class="learn-action" data-explorer-launch="examples" href="./?params=1QBABszMzMzMzMzMAAAFAAkABAAAyLCJjdXN0b20iLDMsImMqKHorMS96KSIsNCwicHJlc2V0OjM0Iiw1LCJjKih6KzEveikiLDYsWzEsMF0">Open reciprocal fractal in Explorer</a>
+            <p data-copy="reciprocal-formula">The rule <code>c*(z+1/z)</code> adds <code>z</code> to its reciprocal, then multiplies the sum by
+              <code>c</code>. When <code>z</code> is close to zero, <code>1/z</code> is huge, so a single step can
+              throw the orbit far away. The orbit starts at one because zero has no reciprocal.</p>
+            <p data-copy="reciprocal-zoom">The two large black lobes are nearly perfect circles that meet at the center. In the right one, the
+              orbit settles on a single value. In the left one, it ends up flipping between a value and its
+              negative. Zoom into the speckled area above or below the meeting point to find smaller round patches
+              packed between the larger ones.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=1QAJAAQAAAUACQAEAADIsImN1c3RvbSIsMywiYyooeisxL3opIiw0LCJwcmVzZXQ6MzQiLDUsImMqKHorMS96KSIsNixbMSwwXQ">Open
+              reciprocal fractal in Explorer</a>
           </article>
           <article>
             <h3>Exponential fractal</h3>
             <img src="./images/exponential-formula.webp" width="800" height="600" loading="lazy" alt="Blue disk crossed by dark fans and surrounded by a bright, speckled rim" />
-            <p data-copy="exponential-formula">The rule <code>exp((z^2-1.00001*z)/c^3)</code> divides a quadratic expression in <code>z</code>
-              by <code>c^3</code>, then takes its complex exponential. For a complex input, the real part
-              controls the size of the result and the imaginary part controls its direction.</p>
-            <p data-copy="exponential-zoom">Look for the dark fans and the speckled rim of the blue disk. Then try changing
-              <code>1.00001</code> to <code>1</code>. For nonzero <code>c</code>, the orbit starts at zero,
-              reaches one on the first step, and now stays there. See how that tiny edit changes the image.</p>
-            <a class="learn-action" data-explorer-launch="examples" href="./?params=1QBABszMzMzMzMzMAAAFAAkABAAAyLCJjdXN0b20iLDMsImV4cCgoel4yLTEuMDAwMDEqeikvY14zKSIsNCwicHJlc2V0OjM5Iiw1LCJleHAoKHpeMi0xLjAwMDAxKnopL2NeMyki">Open exponential fractal in Explorer</a>
+            <p data-copy="exponential-formula">Here <code>z</code> goes into an exponent: <code>exp((z^2-1.00001*z)/c^3)</code>. The real part of
+              the exponent sets the size of the result, and the imaginary part sets its direction. Because
+              <code>c</code> appears only as <code>c^3</code>, the pattern repeats every third of a turn.</p>
+            <p data-copy="exponential-zoom">The speckled rim follows the circle <code>|c| = 1</code>. Outside it, orbits settle very close to
+              one. Inside, the extra <code>0.00001</code> is enough to push them away. Change <code>1.00001</code>
+              to <code>1</code> and the blue disk vanishes: for any nonzero <code>c</code>, the orbit reaches
+              exactly one on its first step and stays there.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=1QAJAAQAAAUACQAEAADIsImN1c3RvbSIsMywiZXhwKCh6XjItMS4wMDAwMSp6KS9jXjMpIiw0LCJwcmVzZXQ6MzkiLDUsImV4cCgoel4yLTEuMDAwMDEqeikvY14zKSI">Open
+              exponential fractal in Explorer</a>
           </article>
           <article id="riemann-zeta">
             <h3>Riemann zeta function</h3>
             <img src="./images/riemann-zeta.webp" width="800" height="600" loading="lazy"
               alt="A coordinate grid over bright rings around a zeta zero on a blue background" />
-            <p data-copy="riemann-zeta">The dark spot at the center of the bright rings marks the first nontrivial zero of the Riemann zeta function
-              in the upper half-plane, at approximately <code>c = 0.5 + 14.134725i</code>. A zero is a point where
-              <code>ζ(c) = 0</code>. This example starts from <code>z = 0</code> and adds <code>ζ(c)</code> at each step.
-              At the zero, <code>z</code> stays at zero; nearby, it takes more steps to cross the escape radius.
-              That difference produces the rings.</p>
+            <p data-copy="riemann-zeta">The bright rings surround a zero of the Riemann zeta function, a point where <code>ζ(c) = 0</code>.
+              This is the first nontrivial zero above the real axis, at approximately
+              <code>c = 0.5 + 14.134725i</code>. You can check its position on the grid. The example starts from
+              <code>z = 0</code> and adds <code>ζ(c)</code> at every step. At the zero there is nothing to add, so
+              <code>z</code> never moves. The closer <code>c</code> is to it, the more steps the orbit needs to
+              get away, and those step counts form the rings.</p>
             <a class="learn-action" data-explorer-launch="examples"
               href="./?params=1QBIAAYkBWByfys75EAA3XDj9urIHURMBBw5Dz3h92y7vAUACQAEAADIsImN1c3RvbSIsMywiUmllbWFubiB6ZXRhIiw0LCJwcmVzZXQ6MjIiLDUsInpldGEoYykgKyB6IiwyNSx0cnVl">Open the Riemann zeta example</a>
           </article>
@@ -107,24 +116,32 @@
 
       <section id="newton-fractals">
         <h2>Newton fractals</h2>
-        <p data-copy="newton-examples-intro">Newton’s method uses the slope of a function to approach a root. The Convergence Basins palette
-          distinguishes where starting points converge and varies the brightness with the number of iterations.</p>
+        <p data-copy="newton-examples-intro">Newton’s method starts with a guess and follows the slope of a function to a better one, again and
+          again, until it reaches a root. In the Convergence Basins palette, the hue tells you about the root
+          it reached, and brighter colors mean it got there in fewer steps. Dark gray and black mark points
+          that did not converge.</p>
         <div class="example-grid">
           <article id="newton-zeta-zeros">
             <h3>Newton: zeros of the zeta function</h3>
             <img src="./images/newton-zeta-zeros.webp" width="800" height="600" loading="lazy"
-              alt="Interlocking dark lobes bordered by green, cyan and violet bands" />
-            <p data-copy="newton-zeta-zeros">Each point in the image is a starting value. Newton’s method updates it step by step to look for a zero,
-              a point where the zeta function equals zero. When the calculation converges, the color shows which zero
-              it approaches. Even neighboring starting points can lead to different zeros.</p>
+              alt="A chain of dark gray lobes across bright green areas, with pockets of teal and violet" />
+            <p data-copy="newton-zeta-zeros">Each pixel is a first guess in the search for a zero of the zeta function. Green areas lead to zeros
+              above the real axis, teal areas to the zeros at −2, −4, −6 and so on, and violet areas to zeros
+              below the real axis. The hue follows the direction of the zero from the origin, so different zeros
+              can look alike: the bright spots at the top and bottom edges of this image are both green, but they are two
+              separate zeros. Along the dark lace, even neighboring guesses can end up far apart.</p>
             <a class="learn-action" data-explorer-launch="examples"
-              href="./?params=1QA4KHMzMzMzMzQI_AQM_IwFAAkABAAAwLDQ4LDEsZmFsc2UsMiwiY3VzdG9tIiwzLCJOZXd0b24gwrcgWmV0YSBaZXJvcyIsNCwicHJlc2V0OjI3Iiw1LCJzbG9wZShzKSA9ICh6ZXRhKHMrMC4wMDIpLXpldGEocy0wLjAwMikpLzAuMDA0O1xuY29udmVyZ2UoeitjLHJlcyx6ZXRhKHopLHotcmVzL3Nsb3BlKHopLDJlLTUpIiw5LCJjb252ZXJnZW5jZSIsMTAsImNvbnZlcmdlbmNlIiwxNiwiMCIsMTgsZmFsc2U">Open the Newton zeta zeros example</a>
+              href="./?params=1QBABMzMzMzMzMzMCPwEDPyMBQAJAAQAAMCw0OCwxLGZhbHNlLDIsImN1c3RvbSIsMywiTmV3dG9uIMK3IFpldGEgWmVyb3MiLDQsInByZXNldDoyNyIsNSwic2xvcGUocykgPSAoemV0YShzKzAuMDAyKS16ZXRhKHMtMC4wMDIpKS8wLjAwNDtcbmNvbnZlcmdlKHorYyxyZXMsemV0YSh6KSx6LXJlcy9zbG9wZSh6KSwyZS01KSIsOSwiY29udmVyZ2VuY2UiLDEwLCJjb252ZXJnZW5jZSIsMTYsIjAi">Open the Newton zeta zeros example</a>
           </article>
           <article id="newton-mandelbrot-copy">
             <h3>Newton: mini Mandelbrot set</h3>
             <img src="./images/newton-mandelbrot-copy.webp" width="800" height="600" loading="lazy"
               alt="A dark Mandelbrot-like shape surrounded by green and blue regions with small red islands" />
-            <p data-copy="newton-mandelbrot-copy">This preset uses Newton’s method to solve <code>z^3 + (c-1)*z - c = 0</code> from <code>z = 0</code>, changing the polynomial with each pixel’s <code>c</code>. The close-up reveals a miniature Mandelbrot-like silhouette among the regions colored by convergence, even though the iteration is not <code>z^2 + c</code>.</p>
+            <p data-copy="newton-mandelbrot-copy">This time every pixel starts from <code>z = 0</code>, and <code>c</code> changes the equation to
+              solve: <code>z^3 + (c-1)*z - c = 0</code>. Red marks the root at one, which all of these equations
+              share. Green and blue mark the other two. In the black area, Newton’s method never reaches a root
+              and falls into a repeating cycle instead. Together, those failures draw a miniature Mandelbrot set,
+              even though the rule is not <code>z^2 + c</code>.</p>
             <a class="learn-action" data-explorer-launch="examples"
               href="./?params=1QAJBXw4LC4UeuFHrhQABQAJAAQAAMCwxOTIsMSxmYWxzZSwyLCJjdXN0b20iLDMsIk5ld3RvbiDCtyBNYW5kZWxicm90IENvcHkiLDQsInByZXNldDoyMyIsNSwiY29udmVyZ2UoeiwgKDIvMykqeiArIChjIC0gKDIvMykqKGMtMSkqeikvKDMqel4yKyhjLTEpKSwgel4zKyhjLTEpKnotYywgMWUtNSkiLDksImNvbnZlcmdlbmNlIiwxMCwiY29udmVyZ2VuY2UiLDE2LCIwIg">Open the Newton mini Mandelbrot example</a>
           </article>
@@ -133,36 +150,43 @@
 
       <section id="buddhabrot">
         <h2>Buddhabrot and Anti-Buddhabrot</h2>
-        <p data-copy="buddha-intro">What if you drew the whole orbit instead of coloring just the point that started it? Both methods
-          build an image by counting visits to each pixel. Buddhabrot uses orbits that cross the escape radius.
-          Anti-Buddhabrot uses those still within it when the calculation stops.</p>
+        <p data-copy="buddha-intro">What if you drew the whole orbit instead of coloring only the point that started it? Both methods
+          trace many orbits and count how often they visit each pixel. The more visits, the brighter the
+          pixel. Buddhabrot draws the orbits that cross the escape radius. Anti-Buddhabrot draws those still
+          within it at the iteration limit.</p>
         <div class="example-grid">
           <article>
             <h3>Buddhabrot</h3>
             <img src="./images/buddhabrot.webp" width="800" height="600" loading="lazy" alt="Upright, figure-like Buddhabrot glowing orange and teal" />
             <p data-copy="buddha-origin"><a href="https://superliminal.com/fractals/bbrot/">Melinda Green developed this rendering method</a>
-              in 1993. The name comes from the resemblance to a seated Buddha that emerges when many
-              escaping orbits are drawn together.</p>
-            <p data-copy="buddha-formula">This example uses <code>rotate(z*z, pi/2) + c</code> to turn the squared value by a quarter
-              turn before adding <code>c</code>. Follow the bright bands through the upright figure.
-              Those bands trace regions visited again and again by different orbits.</p>
+              in 1993. The name comes from the seated Buddha that seems to emerge when many escaping orbits are
+              drawn together.</p>
+            <p data-copy="buddha-formula">With the usual <code>z^2 + c</code>, the figure lies on its side. This example uses
+              <code>rotate(z*z, pi/2) + c</code>, where a quarter turn before adding <code>c</code> sets the same
+              figure upright. Look for the head, the shoulders, and the bright center of the body, where many
+              orbits overlap.</p>
             <a class="learn-action" data-explorer-launch="examples" href="./?params=1QAJAAQADPwEBQAJAAQAAMiwiY3VzdG9tIiwzLCJ6XjIgcm90YXRlZCA5MMKwIiw0LCJwcmVzZXQ6MTMiLDUsInJvdGF0ZSh6KnosIHBpLzIpICsgYyIsOCx0cnVl">Open Buddhabrot in Explorer</a>
           </article>
           <article>
             <h3>Anti-Buddhabrot</h3>
-            <img src="./images/anti-buddhabrot.webp" width="800" height="600" loading="lazy" alt="Bright gold and orange orbit density in the main cardioid and neighboring bulbs on black" />
-            <p data-copy="anti-formula">Anti-Buddhabrot traces the orbits that have yet to escape by the iteration limit. Here the rule is
-              <code>z^2 + c</code>, the same one used for the Mandelbrot set above. Places where the
-              sampled orbits spend more steps show up brighter.</p>
-            <p data-copy="anti-compare">Compare the two images. Look for the heart-shaped body and neighboring bulbs again, this time
-              filled with strands and bright knots that show where the orbits gather.</p>
+            <img src="./images/anti-buddhabrot.webp" width="800" height="600" loading="lazy" alt="A bright golden disk beside a smaller egg shape, surrounded by faint orange bubbles on black" />
+            <p data-copy="anti-formula">The rule is <code>z^2 + c</code>, the same one used for the Mandelbrot set above, but only the
+              orbits that have yet to escape by the iteration limit are drawn. Many of them settle on a single
+              value or a repeating cycle, so they light up the same places over and over.</p>
+            <p data-copy="anti-compare">The outline recalls the Mandelbrot set, but the heart-shaped body has turned into a round disk. That
+              is because the picture shows where the orbits go, not where they came from. Orbits from the
+              heart-shaped body settle inside the disk. Those from the round bulb on its left hop between the disk
+              and the egg shape beside it.</p>
             <a class="learn-action" data-explorer-launch="examples" href="./?params=1QAJAAQM_AQABQAJAAQAAMzMsImFudGlidWRkaGEiLDM2LCIzIiwzNywiMC43NSIsOCx0cnVl">Open Anti-Buddhabrot in Explorer</a>
           </article>
           <article id="nebula-dragon-buddhabrot">
             <h3>Nebula Dragon (Buddhabrot)</h3>
             <img src="./images/nebula-dragon-buddhabrot.webp" width="800" height="600" loading="lazy"
               alt="Bright orange swirls and scattered points form a nebula on a black background" />
-            <p data-copy="nebula-dragon-buddhabrot">The rule <code>rotate(c,-n)*(z+1/z)</code> turns <code>c</code> clockwise by <code>n</code> radians before multiplying it by the sum of <code>z</code> and its reciprocal. The orbit starts at one. In Buddhabrot view, overlapping escape paths build up the bright knots and wisps. Open the example to start a finite render.</p>
+            <p data-copy="nebula-dragon-buddhabrot">Take the reciprocal rule from above and add a twist. In <code>rotate(c,-n)*(z+1/z)</code>,
+              <code>c</code> turns clockwise by one more radian at every step. The orbit starts at one. Drawn as a
+              Buddhabrot, the escaping orbits build up into bright knots, wisps, and swirling arcs. Opening the
+              example starts a render with a fixed number of samples.</p>
             <a class="learn-action" data-explorer-launch="examples"
               href="./?params=1QA4LFcKPXCj1wwAAAUACQAEAADAsMjU2LDIsImN1c3RvbSIsMywiTmVidWxhIERyYWdvbihCdWRkaGFicm90KSIsNCwicHJlc2V0OjQ2Iiw1LCJyb3RhdGUoYywtbikqKHorMS96KSIsNixbMSwwXSwzMSwiMjI1MDAwMCIsOCx0cnVl">Open Nebula Dragon in Explorer</a>
           </article>
@@ -176,15 +200,24 @@
             <h3>Mandelbrot Set</h3>
             <img src="./images/orbit-period-labels.webp" width="800" height="600" loading="lazy"
               alt="Mandelbrot regions labeled 1, 2 and 3, in teal, yellow and purple" />
-            <p data-copy="orbit-period-labels">The <strong>Orbit Period (Labels)</strong> palette colors orbits of <code>z^2 + c</code> by the period they approach. A period of <code>2</code> means the orbit approaches a cycle that repeats every two steps. Find the label <code>1</code> in the main cardioid, <code>2</code> in the round bulb on the left, and <code>3</code> in the smaller bulbs above and below.</p>
+            <p data-copy="orbit-period-labels">There is more to see inside the Mandelbrot set than solid black. The <strong>Orbit Period
+              (Labels)</strong> palette colors each point by the cycle its orbit approaches. In the main body
+              marked <code>1</code>, the orbit settles on a single value. In the round bulb marked <code>2</code>,
+              it alternates between two values, and in the bulbs marked <code>3</code> it cycles through three.
+              Follow the labels to the left from the main body and the period doubles: <code>1</code>,
+              <code>2</code>, <code>4</code>.</p>
             <a class="learn-action" data-explorer-launch="examples"
               href="./?params=1OgI6AQM5AQABQAJAAQAAOSwib3JiaXRfcGVyaW9kX2xhYmVscyIsMTAsIm9yYml0X3BlcmlvZF9sYWJlbHMi">Open the orbit period example</a>
           </article>
           <article id="burning-ship-orbit-period">
             <h3>Burning Ship fractal</h3>
             <img src="./images/burning-ship-orbit-period.webp" width="800" height="600" loading="lazy"
-              alt="Purple, blue and green orbit-period regions along an enlarged Burning Ship boundary" />
-            <p data-copy="burning-ship-orbit-period">Zoom in on the Burning Ship boundary with the <strong>Orbit Period</strong> palette. Each color distinguishes orbits that approach a cycle of a different length. Look for the smaller blue and green regions along the edge of the large purple region, and compare these bands with the escape-time colors of the earlier Burning Ship example.</p>
+              alt="Burning Ship hull with purple, blue and green orbit-period regions on dark gray" />
+            <p data-copy="burning-ship-orbit-period">This is the hull from the Burning Ship example above, now colored with the
+              <strong>Orbit Period</strong> palette. What was solid black now shows what the orbits inside are
+              doing. In the large purple region they approach a cycle of three values. In the blue regions beside
+              it the cycle doubles to six, and in the green area at the left end it doubles again to twelve. Dark
+              gray means that no cycle was found.</p>
             <a class="learn-action" data-explorer-launch="examples"
               href="./?params=1OgI7GREABwmF8G9pQ0cPAgQA-6iCamEBQAJAAQAAMiwiY3VzdG9tIiwzLCJCdXJuaW5nIFNoaXAiLDQsInByZXNldDoxIiw1LCIofFJlKHopfCAtIGkqfEltKHopfCleMiArIGMiLDksIm9yYml0X3BlcmlvZCIsMTAsIm9yYml0X3BlcmlvZCI">Open the Burning Ship orbit period example</a>
           </article>
@@ -193,26 +226,42 @@
 
       <section>
         <h2>Orbit Trap coloring</h2>
-        <p data-copy="trap-intro">Imagine placing a cross in the plane and measuring how far each step of an orbit lands from it.
-          Orbit Trap turns those distances into colors. Both examples use the Mandelbrot rule
-          <code>z^2 + c</code>. The examples change how the distances are summarized and show different
-          regions of the set.</p>
+        <p data-copy="trap-intro">Imagine placing a shape in the plane and measuring how far each step of an orbit lands from it.
+          Orbit Trap turns those distances into colors. All three examples use the Mandelbrot rule
+          <code>z^2 + c</code>. The first two measure distances to a cross. The third uses no shape and looks
+          at the size of <code>z</code> at each step instead.</p>
         <div class="example-grid">
           <article>
             <h3>Cross (Cosine) preset</h3>
             <img src="./images/orbit-trap-cross.webp" width="800" height="600" loading="lazy" alt="Blue spiral and sweeping pale arcs on an orange background near the Mandelbrot boundary" />
-            <p data-copy="trap-cross">With the Cross (Cosine) preset, a single close encounter with either arm of the cross can determine
-              the color. Zoom in on the spiral and follow the bands around its center. Each band picks out
-              orbits with a similar closest approach.</p>
-            <a class="learn-action" data-explorer-launch="examples" href="./?params=1QBICLoKjp6BuMN6NEQC98w1dCsgXFxECCap7XWwArzEBQAJAAQAAOSwib3JiaXRfdHJhcF9jdXN0b20iLDUyLCJjcm9zcyIsNTMsMC4xLDU0LC0wLjEsNTUsMSw1OCwwLDYyLHsiY29zaW5lX3JnYiI6eyJjeWNsZXMiOjJ9LCJ0aWFfdHJpYW5nbGUiOnsiY3ljbGVzIjo0fX0">Open Cross preset in Explorer</a>
+            <p data-copy="trap-cross">This preset colors each point by its orbit’s closest approach to the cross, so a single near miss
+              can decide the color. The deep blue line down the middle of a pale-edged band marks orbits that land
+              almost exactly on an arm of the cross. Zoom in on the spiral to the left of the black bulb and
+              follow the bands around its center.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=1QAJBSxEBXvmGroVkAokRARNU9rrYAVEjAUACQAEAADksIm9yYml0X3RyYXBfY3VzdG9tIiw1MiwiY3Jvc3MiLDUzLDAuMSw1NCwtMC4xLDU1LDEsNTgsMA">Open
+              Cross preset in Explorer</a>
           </article>
           <article>
             <h3>Custom cross with average distance</h3>
             <img src="./images/orbit-trap-custom.webp" width="800" height="600" loading="lazy" alt="Overlapping orange and blue curves surrounding a dark Mandelbrot bulb" />
-            <p data-copy="trap-average">Averaging the distances lets every measured step contribute to the color. Follow the sweeping bands
-              around the dark bulb, then change the trap mode from Distance Average to Distance Closest
-              without moving the view. Which details stand out now?</p>
+            <p data-copy="trap-average">Averaging the distances to the cross means that one close pass no longer decides the color. Steps
+              beyond the threshold are left out. Around the black bulb, the bands overlap like feathers. Keep the
+              view where it is, change the trap mode from Distance Average to Distance Closest, and see how
+              different the same orbits can look.</p>
             <a class="learn-action" data-explorer-launch="examples" href="./?params=1QBIBBPxGvoGRXEq_EQAlwZhcD3PlqRECPNBXjCa4hisBQAJAAQAAOSwib3JiaXRfdHJhcF9jdXN0b20iLDUxLCJkaXN0YW5jZV9hdmVyYWdlIiw1MiwiY3Jvc3MiLDU4LDIuNCw2Mix7ImNvc2luZV9yZ2IiOnsiY3ljbGVzIjoyfSwidGlhX3RyaWFuZ2xlIjp7ImN5Y2xlcyI6NH19">Open custom Orbit Trap in Explorer</a>
+          </article>
+          <article id="orbit-trap-tia">
+            <h3>Triangle Inequality Average (TIA)</h3>
+            <img src="./images/orbit-trap-tia.webp" width="800" height="600" loading="lazy"
+              alt="Bright green and white branches fanning out around a large black Mandelbrot bulb" />
+            <p data-copy="trap-tia">Adding <code>c</code> to <code>z^2</code> gives the largest result when the two point in the same
+              direction and the smallest when they point in opposite directions. TIA checks where each step falls
+              between those two extremes, then colors the point by the average over its orbit. Follow a bright
+              branch toward the large black bulb and watch it split into finer and finer feathers.</p>
+            <a class="learn-action" data-explorer-launch="examples"
+              href="./?params=1OhAAOA_X222MHfEOAytfjTeDCgEPBgkeFCzAXTUBQAJAAQAAOSwib3JiaXRfdHJhcF9jdXN0b20iLDUxLCJ0aWEiLDU1LDEsNTgsMCw2MSwidGlhX3RyaWFuZ2xlIg">Open
+              TIA example in Explorer</a>
           </article>
         </div>
       </section>

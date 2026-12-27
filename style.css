@@ -645,8 +645,12 @@ html.embedded-mode #mandelbrot-canvas {
 
 .settings-sliders > div > div:first-child {
   align-self: stretch;
-  justify-content: space-between;
   gap: var(--settings-label-gap);
+}
+
+/* 値の行を含めた中央ではなく、項目名の行にそろえる。 */
+.settings-sliders .slider-reset {
+  align-self: flex-start;
 }
 
 #buddhabrot-controls .buddha-value {
@@ -1487,7 +1491,6 @@ kbd {
 }
 
 .color-adjustments > div {
-  justify-content: space-between;
   gap: var(--settings-label-gap);
 }
 
