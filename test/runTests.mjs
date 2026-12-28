@@ -24,6 +24,7 @@ const suites = [
   'customDeepZoomTests.mjs',
   'customFunctionRenderabilityTests.mjs',
   'deltaProgramTests.mjs',
+  'exactCycleTests.mjs',
   'gpuReadbackSchedulingTests.mjs',
   'homePeriodTests.mjs',
   'inputLimitsTests.mjs',

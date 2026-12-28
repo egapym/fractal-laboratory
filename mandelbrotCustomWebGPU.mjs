@@ -13,6 +13,7 @@ import { historyDiskTest } from './customDeltaShader.mjs'
 import { renderDeepOrbits } from './customOrbitGpu.mjs'
 import { canUseDeepOrbits, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
+import { closeCycle, shortenCycle } from './exactCycle.mjs'
 import { borrowIdleWorker } from './longPixels.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
 import { canClassifyPeriod, renderRebasedPeriod } from './rebasedOrbitGpu.mjs'
@@ -191,6 +192,7 @@ export class MandelbrotCustomWebGPU {
     }
     this.currentTask = task.jobToken
 
+    task = shortenCycle(task)
     this.iterationFunction = task.iterationFunction || 'z^2 + c'
     this.max_iter = task.maxIter
     const w = task.w
@@ -221,6 +223,7 @@ export class MandelbrotCustomWebGPU {
         console.warn('Shared Orbit Period kernel failed:', error)
       }
     }
+    if (task.periodRotation != null) task = closeCycle(task)
     const deepOrbit = canUseDeepOrbits(task)
     if (deepOrbit || needsCustomDeepZoom(task, true)) {
       try {

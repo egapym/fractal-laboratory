@@ -5,6 +5,7 @@
 
 import { functionCache } from './customFunctionParser.mjs'
 import { MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { closeCycle } from './exactCycle.mjs'
 import * as fxp from './fxp.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { MandelbrotFloat } from './mandelbrotFloat.mjs'
@@ -66,6 +67,14 @@ async function handleMessage(msg) {
 }
 
 async function processTask(message) {
+  const closed = closeCycle(message, false)
+  if (closed === message) return processClosed(message)
+  const result = await processClosed(closed)
+  if (result) result.task = message
+  return result
+}
+
+async function processClosed(message) {
   // フラクタル種類が変わったら関数キャッシュを消す
   if (message.fractalType !== previousFractalType) {
     functionCache.clear()

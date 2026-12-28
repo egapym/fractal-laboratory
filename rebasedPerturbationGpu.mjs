@@ -721,7 +721,7 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true, bounded = false }) {
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true, bounded = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -810,6 +810,23 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
     doubtTail(vec4f(high.x,zLow.x,high.y,zLow.y));
   }` : ''}
   return vec4f(2.0,f32(found),0.0,0.0);` : 'return vec4f(2,0,0,0);'
+  // 軌道が閉じる式では、閉じるまでの点を残し、続きの集計はその点を繰り返す。写像を続けて掛けないので、丸め誤差が育たない。
+  const visited = (z) => (closing ? `rounds[n]=vec4f(${z},${tia ? 'fromC' : '0.0,0.0'});visit(${z},parameter,n);` : `visit(${z},parameter,n);`)
+  // TIA は脱出円より先の点も集計する。円の外でも軌道は閉じるので、脱出した番号だけを残し、同じ手順で閉じるまで進める。
+  const passing = (z) => (closing && tia ? `if(beyond && max(abs(${z}.x),abs(${z}.y))<1e9){
+        if(leaving.x==0.0){leaving=vec4f(f32(n+3u),${z},dot(${z},${z}));}
+        beyond=false;
+      }` : '')
+  const full = closing ? `${closing.limit}u` : 'limit'
+  const repeated = !closing ? '' : trap ? `{
+          var k=${closing.start + 1}u+(limit-${closing.start}u)%${closing.end - closing.start}u;
+          for(var next=limit+1u;next<=${full};next++){
+            ${tia ? 'fromC=rounds[k].zw;' : ''}
+            visit(rounds[k].xy,parameter,next);
+            k=select(k+1u,${closing.start + 1}u,k==${closing.end}u);
+          }
+          hit=${tia ? 'select(vec4f(2.0,0.0,0.0,0.0),leaving,leaving.x>0.0)' : 'vec4f(2.0,0.0,0.0,0.0)'};
+        }` : `hit=vec4f(2.0,${closing.end - closing.start + 1}.0,0.0,0.0);`
   return `
 ${deltaShader(program, 0, false, false, 0, true, '', valued ? referenceValues(program) : null)}
 ${rich && !program.ops.some(({ kind }) => isRichKind(kind)) ? richFunctions : ''}
@@ -865,7 +882,7 @@ ${rich ? richExtended : tia ? wideExponential : ''}
 ${extendedDelta(program)}
 ${direct && rim ? rimShader : ''}
 ${tia ? extendedAdvance(program) : ''}
-${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : converging ? convergingShader(retests, converge ? converge.tolerance : null) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}
+${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : converging ? convergingShader(retests, converge ? converge.tolerance : null) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}${closing && trap ? `\nvar<private> rounds:array<vec4f,${closing.end + 1}>;${tia ? '\nvar<private> leaving:vec4f;' : ''}` : ''}
 ${cubic ? cubicShader : ''}
 ${series ? seriesShader(trap.mode) : ''}
 ${period || tia || direct || gap ? `fn lowDigits(m:u32)->vec2f{
@@ -1198,7 +1215,7 @@ ${prefix ? 'var place:vec2f;\n  var known:u32;' : ''}
     if(!running){
       if(held${resumes ? ' && !waking' : ''}){
         if(hit.x==orbitEnded.x){
-          hit=conclude(z,d,e,apart,${deferred ? 'escaped' : 'false'},parameter,m,n,limit,bailout);
+          ${closing ? `if(${deferred ? 'escaped' : 'false'}){hit=conclude(z,d,e,apart,true,parameter,m,n,limit,bailout);}else ${repeated.startsWith('{') ? repeated : `{${repeated}}`}` : `hit=conclude(z,d,e,apart,${deferred ? 'escaped' : 'false'},parameter,m,n,limit,bailout);`}
           ${retests ? 'if(doubt!=0u){continue;}' : ''}
         }
         held=pixelAdd(thread,subIndex,hit);
@@ -1295,10 +1312,10 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
   uncertain=false;
   ${deferred ? 'escaped=false;' : ''}
   ${trap || period ? '' : 'saved=vec3f(-1e30);visits=0u;'}
-  ${trap ? 'trapStart();' : period ? `periodStart(${leap ? 'orbit[m].xy+d*power(-e)' : 'first'},n);` : ''}
+  ${trap ? `trapStart();${closing && tia ? 'leaving=vec4f(0.0);' : ''}` : period ? `periodStart(${leap ? 'orbit[m].xy+d*power(-e)' : 'first'},n);` : ''}
   ${converge && (trap || period) ? `// 初回の式を通した点も、軌道の最初の点として数える。
   {let point=orbit[m].xy+d*power(-e);${trap ? 'visit(point,parameter,n);' : 'let begun=follow(point,orbit[m].xy,lowDigits(m)+d*power(-e),false,parameter,n,limit);'}}` : ''}
-  ${absolute ? 'apart=true;\n  z=separate(m,d,e);' : ''}
+  ${absolute ? `apart=true;\n  z=separate(m,d,e);${closing ? '\n  // 閉じるまでの数回を、参照との差分では進めない。\n  continue;' : ''}` : ''}
   ${resumes ? `if(waking){
     waking=false;
     let at=origin+rank;
@@ -1333,7 +1350,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
   }` : ''}
     }
     ${deferred ? `if(escaped){
-      if(trapFollow(parameter,n,limit)){hit=orbitEnded;running=false;}
+      if(trapFollow(parameter,n,${full})){hit=orbitEnded;running=false;}
       continue;
     }` : ''}
     // 参照から離れた後の反復。大半は特別な扱いが要らないので、条件を一つにまとめて続け、例外だけを後の処理で調べる。
@@ -1366,7 +1383,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       zLow=moved.yw;` : 'z=advance(z,parameter);'}
       n++;
       ${settling ? 'revisit(z,n);' : ''}
-      ${tia ? 'fromC=z-parameter;' : ''}
+      ${tia ? `fromC=${closing && direct ? '(z-parameterPair.xz)+(zLow-parameterPair.yw)' : 'z-parameter'};` : ''}
       ${locked ? 'escapeAt=n;' : ''}
       let q=dot(z,z);
       ${locked || absolute ? '' : `let gap=z-start.xy${direct ? '+(zLow-start.zw)' : ''};`}
@@ -1375,13 +1392,13 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       ${joins ? `let beside=(z-jointPoint.xy)+(zLow-jointPoint.zw);
       let joining=max(abs(beside.x),abs(beside.y))<${JOIN_REACH};` : ''}
       ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ' & (max(abs(gap.x),abs(gap.y))>=0.015625)'}${gap ? ' & !arriving' : ''}${joins ? ' & !joining' : ''}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
-        ${trap ? 'visit(z,parameter,n);' : ''}
+        ${trap ? visited('z') : ''}
         continue;
       }`}
       ${direct ? '' : 'if(overflowed(z)){hit=failed;running=false;break;}'}
       var beyond=!(q<=bailout);
-      ${rimmed('pairBeyond(vec4f(z.x,zLow.x,z.y,zLow.y))')}
-      ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;tailZ=z;tailN=n;break;' : 'trapEscape(z,parameter,n,limit);'}}else{visit(z,parameter,n);}` : ''}
+      ${rimmed('pairBeyond(vec4f(z.x,zLow.x,z.y,zLow.y))')}${passing('z')}
+      ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;tailZ=z;tailN=n;break;' : `trapEscape(z,parameter,n,${full});`}}else{${visited('z')}}` : ''}
       if(max(abs(z.x),abs(z.y))>=1e20){hit=vec4f(${counted('n+3u')},1e20,0.0,1e30);running=false;break;}
       ${converge ? '' : `${far('z')}
       if(beyond){hit=vec4f(${counted('n+3u')},z,q);running=false;break;}`}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
@@ -1591,11 +1608,11 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       let point=reach+d*power(-e);
       let q=dot(point,point);
       var beyond=!(q<=bailout);
-      ${rimmed('beyondRim(m,reach,d,e)')}
+      ${rimmed('beyondRim(m,reach,d,e)')}${passing('point')}
       ${tia ? '// 上位・下位の差を先に求める。並べ替えられると、点が c に重なる反復で桁が残らない。\n      fromC=fenced(reach-c)+(fenced(lowDigits(m)-vec2f(params[18],params[19]))+fenced(d*power(-e)-dc*power(-ec)));' : ''}
       ${locked && trap ? 'if(beyond){let restored=separate(m,d,e);escapeAt=n;}' : ''}
       ${locked ? '// 参照より極端に 0 へ近い点では、差分の桁が残らない。\n      if(q<1e-6*dot(reach,reach)){hit=failed;running=false;break;}' : ''}
-      ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;z=point;tailZ=z;tailN=n;break;' : 'trapEscape(point,parameter,n,limit);'}}else{visit(point,parameter,n);}` : ''}
+      ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;z=point;tailZ=z;tailN=n;break;' : `trapEscape(point,parameter,n,${full});`}}else{${visited('point')}}` : ''}
       // 発散が f32 の範囲を越えた点は、固定小数点での打ち切りと同じ値にする。
       if(max(abs(point.x),abs(point.y))>=1e20){hit=vec4f(${counted('n+3u')},1e20,0.0,1e30);running=false;break;}
       ${far('point')}

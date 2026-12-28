@@ -5,7 +5,7 @@
  */
 
 import { compileIterationFunction, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
-import { CustomDeepZoom, needsCustomDeepZoom } from './customDeepZoom.mjs'
+import { CustomDeepZoom, needsCustomDeepZoom, repeatOrbit } from './customDeepZoom.mjs'
 import { periodSharingRadius, renderOrbitPeriod, uniformPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap, TRAP_MODE } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
@@ -130,7 +130,10 @@ export class MandelbrotCustom {
     if (functionStr !== this.currentFunctionStr) {
       this.currentFunctionStr = functionStr
       try {
-        this.compiledFunction = compileIterationFunction(functionStr)
+        // 閉じた軌道を繰り返す式は、点を覚えて返せば写像を計算し直さずに済む。
+        this.compiledFunction = task.closed
+          ? repeatOrbit(compileIterationFunction(task.closed.formula), task.closed.cycle)
+          : compileIterationFunction(functionStr)
         this.deepFormula = functionStr
       } catch (e) {
         ErrorHelpers.logCompileError(e)

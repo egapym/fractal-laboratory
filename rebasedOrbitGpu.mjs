@@ -5,6 +5,7 @@ import { CustomDeepZoom, isLight, iterationLimit, MAX_DELTA_BITS, MAX_ITERATIONS
 import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
+import { closeCycle, viewCycle } from './exactCycle.mjs'
 import { returnsHome } from './homePeriod.mjs'
 import { findsConverging, homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit, uniformPeriod } from './orbitPeriod.mjs'
 import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refineOnCpu } from './orbitPeriodWebGPU.mjs'
@@ -116,16 +117,17 @@ const pipelines = new WeakMap()
 // 末尾の点から決める周期の判定は、重い確認を決まった反復番号で行う。画素を順に補充せず、全レーンの番号をそろえる。
 const isPooled = (period, homing, converging) => !period || homing || converging
 
-async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute) {
+async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute, limit) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
+  const { cycle } = deep.task
   const wide = isWide(deep.task), bounded = staysPaired(kernelProgram(deep.program), deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, degree, leap, rimWidth > 0, !!trap && wide])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, degree, leap, rimWidth > 0, !!trap && wide, cycle && [...cycle, limit]])
   let pipeline = cache.get(key)
   cache.delete(key)
   // 作っている途中でも同じカーネルを二度作らないよう、完成を待つ Promise のまま残す。
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, pooled: isPooled(period, homing, converging), bounded }) +
+    const code = rebasedShader(deep.program, { hasTable: !cycle && bases.length > 0, cycle: cycle && { start: cycle[0], end: cycle[1], limit }, cubic, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, pooled: isPooled(period, homing, converging), bounded }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = device.createComputePipelineAsync({
       layout: 'auto',
@@ -159,7 +161,10 @@ export async function renderRebasedPeriod(device, task, stopped, borrowWorker, o
   if (stopped()) return null
   // 反発的な周期にちょうど乗る式は、画素ごとに求めると丸めで周期から外れる。通常の配色が全画素を内側とする画角に合わせる。
   const cycle = needsCustomDeepZoom({ ...task, periodRotation: null, trapSpec: null }, true) ? deep.exactCycle() : 0
-  return cycle ? { ...uniformPeriod(task, cycle), repaired: 0 } : renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker)
+  if (cycle) return { ...uniformPeriod(task, cycle), repaired: 0 }
+  const closed = viewCycle(task)?.cycle
+  const settled = closed ? new CustomDeepZoom({ ...deep.task, maxIter: closed[1], closeOrbit: false, cycle: closed }, stopped, true) : deep
+  return stopped() ? null : renderRebasedOrbits(device, settled, task, stopped, onProgress, borrowWorker)
 }
 
 // 対応しない条件と、確定できない画素が多い場合は null を返し、従来の経路に任せる。
@@ -167,6 +172,8 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   const { w, h, trapSpec: trap } = task
   const samples = task.supersampling || 1, count = samples * samples
   let period = task.periodRotation != null ? shortPeriodLimit(task.maxIter) : 0
+  // 軌道が閉じるまでの点だけを求める画面。周期の長さは、判定しなくても決まっている。
+  const { cycle } = deep.task
   const bitmap = trap ? trapBitmap(trap) : null
   if (!deep.rebasable || !deep.references[0] || (deep.bailout === Infinity && !deep.program.converge) || (!period && (!trap || task.periodRotation != null)))
     return null
@@ -175,34 +182,35 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   const image = !!bitmap && samples > 1
   const { orbit, result: [reached] } = deep.references[0]
   // 途中で打ち切った参照では、最大反復まで進められない。
-  if (reached === 2 && !orbit.period && orbit.length <= task.maxIter) return null
+  if (reached === 2 && !orbit.period && orbit.length <= deep.task.maxIter) return null
   // 参照が始点の近くへ戻る深い画角では、画素の軌道も戻る。周期の長さによらず、戻った点だけで判定できる。
-  const range = period ? homeRange(task) : 0
+  const range = period && !cycle ? homeRange(task) : 0
   const homing = range > 0 && (!!orbit.period || returnsHome(orbit, range))
   // 拡大した画角では、収束の途中の軌道からも周期を求める。周期の長さは問わない。
-  const converging = period > 0 && !homing && findsConverging(task)
+  const converging = period > 0 && !homing && !cycle && findsConverging(task)
   // 参照が長い周期に収束する画角では、画面の大半が同じ周期になる。CPU へ回さずに済むよう、その周期まで GPU で調べる。
-  if (period && !homing && !converging && reached === 2) {
+  if (period && !homing && !converging && !cycle && reached === 2) {
     const longest = Math.min(MAX_TAIL_PERIOD, Math.floor((task.maxIter + 1) / REPEATS))
     period = Math.max(period, referencePeriod(orbit, longest))
   }
   // 倍精度で足りる画角の長い周期は、許容差の近くだけを組の精度の絶対座標で求め直す。
-  const absolute = (converging || period > SHORT_ORBIT_PERIOD) && !homing && task.requiredPrecision <= MAX_ABSOLUTE_BITS && isLight(deep.program)
+  // 周期の点が c とちょうど重なる式では、単精度の丸めだけで TIA の項が変わる。
+  const absolute = (cycle || ((converging || period > SHORT_ORBIT_PERIOD) && !homing && isLight(deep.program))) && task.requiredPrecision <= MAX_ABSOLUTE_BITS
   const colors = trap ? trapParameters(trap) : null
   if (bitmap) {
     const [r, g, b] = hexColorToRgb(trap.bitmapBackgroundColor)
     colors[12] = r * 65536 + g * 256 + b
   }
   const words = trap ? 2 : 1
-  const rows = Math.max(1, Math.min(h, Math.floor(Math.min(MAX_DISPATCH_SAMPLES, dispatchSamples(deep)) / (w * count))))
+  const rows = Math.max(1, Math.min(h, Math.floor(Math.min(MAX_DISPATCH_SAMPLES, dispatchSamples({ task, program: deep.program })) / (w * count))))
   if (w * rows > 64 * device.limits.maxComputeWorkgroupsPerDimension) return null
   const { allocate, finish } = borrowDeepGpuScratch(device)
   let completed = false
   const prepare = async (reference, exact = false) => {
     const data = homing ? prepareRebase(deep, reference, trap, 0, Math.log2(range))
-      : prepareRebase(deep, reference, trap, converging ? task.maxIter + 1 : REPEATS * period)
+      : prepareRebase(deep, reference, trap, cycle ? 0 : converging ? task.maxIter + 1 : REPEATS * period)
     if (!data || stopped()) return null
-    const compile = (fine) => pipelineFor(device, deep, data, trap, period, homing, converging, image, fine, fine && absolute)
+    const compile = (fine) => pipelineFor(device, deep, data, trap, cycle ? 0 : period, homing, converging, image, fine, fine && absolute, task.maxIter)
     // 収束の途中から周期を求める画角では、内側の画素の多くを組の精度で求め直す。2 本目のカーネルも並行して作り始める。
     if (converging && !exact) compile(true).catch(() => {})
     const pipeline = await compile(exact)
@@ -212,13 +220,13 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     return { pipeline, ...uploadRebased(device, allocate, deep, reference, data, colors ?? [setting]) }
   }
   try {
-    const primary = await prepare(deep.references[0])
+    const primary = await prepare(deep.references[0], !!cycle)
     if (!primary) return null
     const input = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
     const output = allocate(w * rows * words * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const retry = allocate(w * rows * 4, input)
-    const pool = isPooled(period, homing, converging) ? allocate(POOL_BYTES, input) : null
+    const pool = isPooled(cycle ? 0 : period, homing, converging) ? allocate(POOL_BYTES, input) : null
     const shared = [[1, output], [3, retry]]
     if (pool) shared.push([7, pool])
     const source = bitmap ?? (period ? orbitPeriodColors(task, homing || converging ? task.maxIter : undefined) : null)
@@ -260,12 +268,13 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     renderer.escapeRadius = task.escapeRadius ?? 4
     renderer.iterate = (x, y) => deep.direct(x, y)
     const scratch = new Float32Array(1)
-    const { bits, levels } = packing(isWide(task))
+    const { bits, levels } = packing(isWide(deep.task))
+    const closed = cycle && trap && new CustomDeepZoom({ ...closeCycle(task), periodRotation: null, trapSpec: null, directOnly: true }, stopped)
     const one = { ...task, w: 1, h: 1, skipTopLeft: false }
     function repair(x, y) {
       const i = y * w + x
       renderer.calculatePixel(0, 1, 0, x, 1, 1, y, values.subarray(i), smooth?.subarray(i), signs.subarray(i), scratch, scratch, task.supersampling)
-      otData[i] = renderer.deepTraps(one, deep, null, y, x)[0]
+      otData[i] = renderer.deepTraps(one, closed || deep, null, y, x)[0]
     }
     let repaired = 0
     // 倍精度で足りる画角の未確定画素は、参照を替えても判定の余裕が変わらない。
@@ -336,7 +345,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       onProgress?.('pixels', Math.min(h, y + rows) * w, w * h)
     }
     if (period && repaired) {
-      const { onUpdate, borrowTiaWorker, ...plain } = task
+      const { onUpdate, borrowTiaWorker, ...plain } = closeCycle(task)
       // 残るのは反復の長い画素なので、一つの Worker に数十ミリ秒分以上は割り当てない。
       const batch = shallow ? Math.max(32, 2 ** 18 / task.maxIter) : 8
       // ごく少数なら、Worker とのやり取りより、その場で求める方が速い。

@@ -3,6 +3,7 @@
 // 必要精度が組の仮数に収まる倍率なら、参照の追加や CPU 補正なしに全画素を GPU だけで求められる。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { canPair, historyLength, pairedFloatFunctions, pairedHistory, pairedStep, splitPair, staysPaired, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
+import { directLead, prefixPowers } from './rebasedPerturbation.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // 画素間隔に対する丸めの比を約 1/2000 以下に保てる精度。
@@ -13,6 +14,10 @@ const DISPATCH_OPERATIONS = 3e12
 const WORKGROUP_SIZE = 64
 // 同時に動かすレーンの上限と、終わりを確かめる間隔。
 const MAX_LANES = 16384, BLOCK_STEPS = 16
+// 先頭を飛ばす多項式の項。一行には反復番号に続けて、点と一次の係数を組の精度で、二次以上の係数を単精度で並べる。
+// 許容差から、二次の項は一次の 1/50 前後より小さい。単精度で求めても、丸めは許容差の程度に収まる。
+const LEAD_DEGREE = 5, LEAD_POWERS = prefixPowers(LEAD_DEGREE), LEAD_HEAD = 8, LEAD_ROW = 13 + 2 * (LEAD_POWERS.length - 2)
+const leadBend = LEAD_POWERS.slice(2).map(([i, j], k) => `  d+=vec2f(lead[k+${13 + 2 * k}u],lead[k+${14 + 2 * k}u])*(${[...Array(i).fill('x.x'), ...Array(j).fill('y.x')].join('*')});`).reverse().join('\n')
 
 export function canRenderPaired(task) {
   if (!(task.requiredPrecision <= MAX_PAIRED_BITS) || task.trapSpec || task.periodRotation != null || task.convergenceSupersampling) return null
@@ -29,6 +34,17 @@ ${pairedFloatFunctions}${bounded ? '' : widePairFunctions}
 @group(0) @binding(0) var<storage,read_write> results:array<u32>;
 @group(0) @binding(1) var<storage,read> params:array<f32>;
 @group(0) @binding(2) var<storage,read_write> nextPixel:atomic<u32>;
+// 飛ばす反復の数、行の数、画面の中央、端までの画素数の逆数に続けて、履歴に残す点と始める点を古い順に並べる。
+@group(0) @binding(3) var<storage,read> lead:array<f32>;
+fn leadPair(k:u32)->vec2f{return vec2f(lead[k],lead[k+1u]);}
+fn leadPoint(row:u32,x:vec2f,y:vec2f)->vec4f{
+  let k=${LEAD_HEAD}u+${LEAD_ROW}u*row;
+  var d=vec2f(0.0);
+${leadBend}
+  let re=pAdd(pMul(leadPair(k+3u),x),pMul(leadPair(k+5u),y));
+  let im=pAdd(pMul(leadPair(k+9u),x),pMul(leadPair(k+11u),y));
+  return vec4f(pAdd(leadPair(k+1u),pAdd(re,vec2f(d.x,0.0))),pAdd(leadPair(k+7u),pAdd(im,vec2f(d.y,0.0))));
+}
 ${pairedHistory(program)}
 ${pairedStep(program, 'advance')}${bounded ? '' : widePairedStep(program, 'advanceWide')}
 fn axisAt(first:u32,position:f32)->vec2f{
@@ -75,7 +91,18 @@ fn main(){
       z=vec4f(select(vec2f(params[17],params[18]),point.xy,(mask&4u)!=0u),select(vec2f(params[19],params[20]),point.zw,(mask&8u)!=0u));
       pairWide=false;
       advanceHold(c);
-      n=0u;
+      n=u32(lead[0]);
+      if(n>0u){
+        // 画面全体が同じ動きをする間の反復は、中央の軌道と差分の多項式から一度に求める。
+        let place=vec2f(at)+vec2f(params[28],params[3]+params[29])+offset-vec2f(lead[2],lead[3]);
+        let x=pScale(leadPair(4u),place.x);
+        let y=pScale(leadPair(6u),place.y);
+        let rows=u32(lead[1]);
+        for(var k=0u;k<rows;k++){
+          z=leadPoint(k,x,y);
+          ${program.history ? `if(k+1u<rows){pairKeep(u32(lead[${LEAD_HEAD}u+${LEAD_ROW}u*k]),z);}` : ''}
+        }
+      }
       let q=dot(z.xz,z.xz);
       running=!(q>bailout);
       hit=vec4f(3.0,z.xz,q);
@@ -158,11 +185,13 @@ export async function renderPairedDirect(device, task, program, stopped, onProgr
   }
   const fixed = julia ? [task.juliaRe ?? 0, task.juliaIm ?? 0] : [0, 0]
   const initial = [task.z0Real ?? task.z0?.[0] ?? 0, task.z0Imag ?? task.z0?.[1] ?? 0]
-  const params = new Float32Array(28)
+  const lead = directLead(task, program, stopped)
+  if (stopped()) return null
+  const params = new Float32Array(30)
   params.set([w, rows, samples, 0, ...axis(0, task.frameWidth, task.xOffset), ...axis(1, task.frameHeight, task.yOffset),
     coordinateMask(julia, task), ...splitPair(fixed[0]), ...splitPair(fixed[1]), ...splitPair(initial[0]), ...splitPair(initial[1]),
     (task.escapeRadius ?? 4) ** 2, task.maxIter, 0, Number(!!task.smooth), Number(!!task.supersampling),
-    ...splitPair((task.escapeRadius ?? 4) ** 2)])
+    ...splitPair((task.escapeRadius ?? 4) ** 2), task.xOffset, task.yOffset])
   const values = new Int32Array(w * h), signs = new Int8Array(w * h)
   const smooth = task.smooth ? new Uint8ClampedArray(w * h) : null
   const { allocate, finish } = borrowDeepGpuScratch(device)
@@ -172,9 +201,13 @@ export async function renderPairedDirect(device, task, program, stopped, onProgr
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const settings = allocate(params.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
     const next = allocate(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+    const start = new Float32Array(lead ? [lead.n, lead.rows.length, ...lead.center, ...lead.reach.flatMap((v) => splitPair(1 / v)),
+      ...lead.rows.flatMap(({ n, point, terms }) => [n, ...point.flatMap((v, axis) => [v, terms[axis], terms[2 + axis]].flatMap(splitPair)), ...terms.slice(4)])] : 1)
+    const leading = allocate(start.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+    device.queue.writeBuffer(leading, 0, start)
     const group = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [output, settings, next].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      entries: [output, settings, next, leading].map((buffer, binding) => ({ binding, resource: { buffer } })),
     })
     for (let y = 0; y < h; y += rows) {
       if (stopped()) return null

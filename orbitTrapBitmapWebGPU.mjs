@@ -6,6 +6,7 @@
 
 import { isAutonomousStep, usesIterationHistory } from './customFunctionParser.mjs'
 import { historyDiskTest } from './customDeltaShader.mjs'
+import { closeCycle } from './exactCycle.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { renderTiaWebGPU } from './orbitTiaWebGPU.mjs'
 import {
@@ -197,6 +198,7 @@ export class OrbitTrapWebGPU {
     const device = await this.devicePromise
     if (!device) throw new Error('WebGPU device is not available')
 
+    task = closeCycle(task)
     const trapSpec = task.trapSpec
     if(trapSpec.mode===TRAP_MODE.TIA) return renderTiaWebGPU(device,task,()=>this.currentTask!=null&&this.shouldStop())
 
@@ -211,7 +213,8 @@ export class OrbitTrapWebGPU {
     iteration.fuseNearest = usesCustomStep(task) && !adapter?.isFallbackAdapter &&
       !/swiftshader/i.test(adapter?.architecture ?? '')
     if (orbitHistory) {
-      iteration.historySize = 2 ** Math.ceil(Math.log2(task.maxIter))
+      iteration.historyRing = !!task.closed
+      iteration.historySize = task.closed ? 16 : 2 ** Math.ceil(Math.log2(task.maxIter))
       iteration.historyFormula = task.iterationFunction
     }
     const pipeline = await this._getPipeline(device, iteration)
@@ -552,7 +555,7 @@ struct Spec {
 @group(0) @binding(1) var<storage, read_write> outPixels: array<u32>;
 @group(0) @binding(2) var<storage, read> bitmapPixels: array<u32>;
 
-${iteration.historySize ? orbitHistoryShader(iteration.historySize, iteration.historyFormula) : ''}
+${iteration.historySize ? orbitHistoryShader(iteration.historySize, iteration.historyFormula, iteration.historyRing) : ''}
 ${getCustomFunctionWgslHelpers(sourceIteration)}
 ${declarations}
 ${iteration.seed ? CONVERGENCE_WGSL : ''}

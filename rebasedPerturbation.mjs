@@ -706,11 +706,7 @@ function makeNoise(parameterFixed) {
 // 参照を使わない組の精度の直接計算でも、上と同じ理由で画素の区別が失われるかどうか。
 export function directLosesPixels(task, program) {
   if (!varies(program)) return false
-  const mask = coordinateMask(task.fractalType === 'julia' || task.fractalType === 'julia-custom', task)
-  const center = task.frameTopLeft.map((v, i) => (i ? -1 : 1) * (v.toNumber() + task.frameBottomRight[i].toNumber()) / 2)
-  const pixel = Math.abs(task.frameBottomRight[0].subtract(task.frameTopLeft[0]).toNumber()) / task.frameWidth
-  const c = [mask & 1 ? task.juliaRe ?? 0 : center[0], mask & 2 ? task.juliaIm ?? 0 : center[1]]
-  const z = [mask & 4 ? center[0] : task.z0Real ?? task.z0?.[0] ?? 0, mask & 8 ? center[1] : task.z0Imag ?? task.z0?.[1] ?? 0]
+  const { mask, step: [pixel], c, z } = directView(task)
   const linearize = makeLinearizer(program), noise = makeNoise((mask & 3) === 3), orbit = [z]
   for (let n = 0; n < task.maxIter && Math.hypot(...orbit[n]) <= (task.escapeRadius ?? 4); n++) {
     const step = linearize(...orbit[n], ...c, 0, n, (k) => orbit[k])
@@ -718,6 +714,44 @@ export function directLosesPixels(task, program) {
     orbit.push([step.re, step.im])
   }
   return false
+}
+
+// 画面の中央の点を通る軌道の、倍精度の始点。虚部は上向きを正とする。
+export function directView(task) {
+  const mask = coordinateMask(task.fractalType === 'julia' || task.fractalType === 'julia-custom', task)
+  const center = task.frameTopLeft.map((v, i) => (i ? -1 : 1) * (v.toNumber() + task.frameBottomRight[i].toNumber()) / 2)
+  const size = [task.frameWidth, -task.frameHeight]
+  return {
+    mask, step: size.map((v, i) => task.frameBottomRight[i].subtract(task.frameTopLeft[i]).toNumber() / v),
+    c: [mask & 1 ? task.juliaRe ?? 0 : center[0], mask & 2 ? task.juliaIm ?? 0 : center[1]],
+    z: [mask & 4 ? center[0] : task.z0Real ?? task.z0?.[0] ?? 0, mask & 8 ? center[1] : task.z0Imag ?? task.z0?.[1] ?? 0],
+  }
+}
+
+// 参照を使わない直接計算でも、画面全体が同じ動きをする先頭の反復は、倍精度の軌道と多項式の差分でまとめて飛ばせる。
+// 始める反復 n と、履歴に残す過去の点を含む行（中心の軌道の点、差分の係数）を返す。飛ばせなければ null。
+export function directLead(task, program, stopped) {
+  const { mask, step, c, z } = directView(task)
+  const bailout = (task.escapeRadius ?? 4) ** 2, escape = Math.sqrt(bailout) * (1 - 2 ** -14)
+  const dc = Math.max(task.frameWidth, task.frameHeight) * Math.abs(step[0])
+  const linearize = makeLinearizer(program), orbit = [z], allowed = []
+  const longest = Math.min(task.maxIter, LEAD_WORK / (fitLead().all.length * program.ops.length))
+  for (let n = 0; n < longest && Math.hypot(...orbit[n]) < escape; n++) {
+    const next = linearize(...orbit[n], ...c, dc, n, (k) => orbit[k])
+    allowed.push(next.lost ? 0 : next.limit)
+    orbit.push([next.re, next.im])
+  }
+  const x = task.frameWidth / 2, y = task.frameHeight / 2
+  const deep = { task: { ...task, w: task.frameWidth, h: task.frameHeight }, step, mask, program, stopped }
+  const tolerance = Math.min(LEAD_DIRECT_TOLERANCE, Math.max(1, ...c.map(Math.abs)) * 2 * PAIRED_ROUNDING / dc)
+  const lead = makeLead(deep, { x, y, c, orbit }, { allowed, last: orbit.length - 1, exponent: 0, escape, tolerance })
+  if (!lead || !lead.values[2]) return null
+  const stride = 4 * prefixStride(LEAD_DEGREE), rows = []
+  for (let at = 4; at < lead.values.length; at += stride) {
+    const row = lead.values.slice(at, at + stride), last = 2 * prefixPowers(LEAD_DEGREE).length
+    rows.push({ n: row[last + 1], point: orbit[row[last + 1]], terms: row.slice(0, last).map((v) => v * 2 ** -row[last]) })
+  }
+  return { n: lead.values[2], center: [x, y], reach: lead.values.slice(0, 2), rows }
 }
 
 // 先頭の各反復で、画面全体の差分を画素の位置の多項式で表す。微分を一反復ずつ掛けても上の誤差が同じだけ育つため、
@@ -794,6 +828,8 @@ const LEAD_DEGREE = 5
 const LEAD_TOLERANCE = 2 ** -20
 // 参照の先頭へ戻らない履歴式では、始めの誤差が最後まで育つので、f32 の丸めに近い精度まで求める。
 const LEAD_HISTORY_TOLERANCE = 2 ** -22
+// 組の精度の座標（48 bit）の丸め。直接計算の始点を求める多項式の誤差を、浅い画角ではこれと同じ程度に抑える。
+const PAIRED_ROUNDING = 2 ** -48, LEAD_DIRECT_TOLERANCE = 2 ** -30
 // 差分を進める演算の総量。長い参照や大きい式で、前計算が描画より長くならないようにする。
 // 特殊関数は一反復ごとの高精度の記録がさらに重いので、多めに使う。
 const LEAD_WORK = 2 ** 23, SPECIAL_LEAD_WORK = 2 ** 26
@@ -897,7 +933,7 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   const restart = () => (guide && !deep.stopped() ? makeLead(deep, reference, range) : null)
   if (!trace) return restart()
   const { path, reach } = trace
-  const program = kernelProgram(deep.program), tolerance = program.history ? LEAD_HISTORY_TOLERANCE : LEAD_TOLERANCE
+  const program = kernelProgram(deep.program), tolerance = range.tolerance ?? (program.history ? LEAD_HISTORY_TOLERANCE : LEAD_TOLERANCE)
   let [known, found] = lastFit(path.length, (n) => fitDeltas(path[n], tolerance)) ?? []
   if (!found) return restart()
   // 履歴式では、始める点から読む過去の点の差分も同じ形で表す。表せない点があれば、その手前から始める。
@@ -911,13 +947,13 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   }
   // 深い画角で始点の近くへ戻った点から始めると、差分が始点からの距離より大きいまま一反復進み、f32 では二乗の項が消える。
   // その項が δc に比べて無視できなければ、カーネルが参照の先頭へ乗り換えられるように、手前の点から始める。
-  // 履歴式は参照の先頭へ乗り換えない。
+  // 履歴式と、参照を使わない直接計算は、参照の先頭へ乗り換えない。
   const distance = (n) => 2 ** Math.max(...gapAt(fixed, n, deep.precision).map(([, k]) => k))
   const near = (n) => {
     const size = leadSize(path[n])
     return size < 2 ** -100 && size ** 2 > 2 ** -(exponent + 30) && first + n > trace.home && size > 4 * distance(first + n)
   }
-  if (!program.history && near(known)) {
+  if (fixed && !program.history && near(known)) {
     while (known > 0 && near(known)) known--
     found = !near(known) && fitDeltas(path[known], tolerance)
     if (!found) return restart()

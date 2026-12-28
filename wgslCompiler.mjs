@@ -106,26 +106,27 @@ export function historyPrefixSize(formula, size) {
 }
 
 // サンプルごとに n=0 から上書きする。未計算の点を読まないため配列の再初期化は不要。
-export function orbitHistoryShader(size, formula) {
+// ring は、直前の size 個までしか読まない式。古い点の場所を使い回し、反復数によらず短い配列で済ませる。
+export function orbitHistoryShader(size, formula, ring = false) {
   if (!Number.isInteger(size) || size < 1 || size > MAX_DYNAMIC_HISTORY) throw new RangeError('GPU history size')
-  const length = historyPrefixSize(formula, size)
+  const length = ring ? size : historyPrefixSize(formula, size), place = (k) => (ring ? `(${k}) & ${size - 1}u` : k)
   return `
 var<private> orbitHistory: array<vec2f, ${length}>;
 
 fn storeOrbitPoint(i: u32, z: vec2f) {
-  ${length < size ? `if (i < ${length}u) { orbitHistory[i] = z; }` : 'orbitHistory[i] = z;'}
+  ${length < size ? `if (i < ${length}u) { orbitHistory[i] = z; }` : `orbitHistory[${place('i')}] = z;`}
 }
 
 fn orbitHistoryAt(index: f32, n: f32) -> vec2f {
   let step = max(0.0, trunc(index));
   if (!(step <= n) || (bitcast<u32>(index) & 0x7fffffffu) > 0x7f800000u) { return vec2f(0.0); }
-  return orbitHistory[u32(step)];
+  return orbitHistory[${place('u32(step)')}];
 }
 
 fn orbitHistoryDelay(index: f32, n: f32) -> vec2f {
   let step = max(0.0, trunc(index));
   if (!(step <= n) || (bitcast<u32>(index) & 0x7fffffffu) > 0x7f800000u) { return vec2f(0.0); }
-  return orbitHistory[u32(n - step)];
+  return orbitHistory[${place('u32(n - step)')}];
 }
 `
 }

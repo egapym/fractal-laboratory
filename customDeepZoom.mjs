@@ -97,6 +97,29 @@ const inside = [2, 0, 0, 0]
 const overflow = (iteration) => [iteration + 4, 1e30, 1e20, 0]
 const limit = 1e20
 
+// 軌道の先頭の 16 点のうちに、前の点と同じ点へ戻る区間を [始まり, 終わり] で返す。なければ null。
+export function closedCycle(orbit, tolerance = 2 ** -40) {
+  const gap = (n, k) => Math.hypot(orbit[n][0] - orbit[k][0], orbit[n][1] - orbit[k][1])
+  for (let end = 1; end < Math.min(orbit.length, 16); end++)
+    for (let start = 0; start < end; start++)
+      // 直前の点どうしも近ければ、周期へ引き込まれる途中の軌道であり、ちょうど乗ったとは言えない。
+      if (gap(end, start) < tolerance) return start > 0 && gap(end - 1, start - 1) < 2 ** -20 ? null : [start, end]
+  return null
+}
+
+// 軌道が閉じる番号から先は、写像を計算せずに前の周期の点を返す。点は、軌道ごとに渡される履歴に残す。
+export const repeatOrbit = (next, [start, end]) => (zr, zi, cr, ci, n, history) => {
+  const points = (history.closed ??= [])
+  if (n < end) points[n] = [zr, zi]
+  return n >= end - 1 ? points[start + ((n + 1 - start) % (end - start))] : next(zr, zi, cr, ci, n, history)
+}
+
+const repeatFixedOrbit = (evaluate, [start, end]) => (frame) => {
+  const { n, history } = frame
+  if (n < end) history[n] ??= frame.z
+  return n >= end - 1 ? history[start + ((n + 1 - start) % (end - start))] : evaluate(frame)
+}
+
 // 終点が座標軸に極端に近い場合も、固定小数点の符号を象限判定まで残す。
 const terminal = (number, fixed) =>
   number === 0 && fixed ? (fixed < 0n ? -Number.MIN_VALUE : Number.MIN_VALUE) : number
@@ -134,6 +157,7 @@ export class CustomDeepZoom {
         source: task.iterationFunction,
         precision: this.precision,
         ...fixedFormula(task.iterationFunction, this.precision),
+        ...(task.closed && { evaluate: repeatFixedOrbit(fixedFormula(task.closed.formula, this.precision).evaluate, task.closed.cycle) }),
         preparations: [],
       }
     }
@@ -671,31 +695,34 @@ export class CustomDeepZoom {
     if (this.onCycle !== undefined) return this.onCycle
     this.onCycle = 0
     if (!this.autonomous || this.bailout === Infinity) return 0
+    const found = closedCycle((this.insideReference ?? this.references[0])?.orbit ?? this.firstPoints(16))
+    // 一画素だけを求めるタイルでも調べる点が重ならないよう、画面全体から選ぶ。
+    const { frameWidth: w, frameHeight: h } = this.task
+    const pixels = [[0, 0], [w - 1, h - 1], [w - 1, 0], [0, h - 1], [w >> 1, h >> 1], [w / 3 | 0, h / 5 | 0]]
+    return (this.onCycle = found && this.cycleCloses(found, pixels) ? found[1] - found[0] : 0)
+  }
+
+  // 画面全体の座標で渡した画素のすべてで、軌道が固定小数点の丸めの範囲まで一致して戻るかどうか。
+  // wide は、途中で脱出する画素と、式の値が定まらない画素を含む広い画角。その画素は除き、残りがすべて戻ることを確かめる。
+  cycleCloses([start, end], pixels, wide = false) {
     // 折り返しや分岐のある式では、調べた点の間に別の枝が隠れていることがある。CPU の周期表示は演算列も参照も持たない。
     const program = this.program ?? deltaProgram(this.task.iterationFunction)
-    if (!program?.ops || program.ops.some(branches)) return 0
-    const orbit = (this.insideReference ?? this.references[0])?.orbit ?? this.firstPoints(16)
-    const gap = (n, k) => Math.hypot(orbit[n][0] - orbit[k][0], orbit[n][1] - orbit[k][1])
-    let start = -1, end = 0
-    while (start < 0 && ++end < Math.min(orbit.length, 16)) {
-      let k = 0
-      while (k < end && !(gap(end, k) < 2 ** -40)) k++
-      if (k < end) start = k
-    }
-    // 直前の点どうしも近ければ、周期へ引き込まれる途中の軌道であり、ちょうど乗ったとは言えない。
-    if (start < 0 || (start > 0 && gap(end - 1, start - 1) < 2 ** -20)) return 0
-    // 一画素だけを求めるタイルでも調べる点が重ならないよう、画面全体から選ぶ。
-    const { frameWidth: w, frameHeight: h, xOffset = 0, yOffset = 0 } = this.task, near = 1n << 24n, abs = (v) => (v < 0n ? -v : v)
-    const closes = [[0, 0], [w - 1, h - 1], [w - 1, 0], [0, h - 1], [w >> 1, h >> 1], [w / 3 | 0, h / 5 | 0]].every(([x, y]) => {
+    if (!program?.ops || program.ops.some(branches)) return false
+    const { xOffset = 0, yOffset = 0 } = this.task, near = 1n << 24n, abs = (v) => (v < 0n ? -v : v)
+    let closed = 0
+    for (const [x, y] of pixels) {
       const frame = this.frame(x - xOffset, y - yOffset), points = [frame.z]
       for (; frame.n < end; frame.n++) {
         const next = this.evaluate(frame)
-        if (!next || Math.hypot(...next.map((v) => this.number(v))) > 0.999 * Math.sqrt(this.bailout)) return false
+        if (!next || Math.hypot(...next.map((v) => this.number(v))) > 0.999 * Math.sqrt(this.bailout)) break
         points.push((frame.z = next))
       }
-      return points[end].every((v, i) => abs(v - points[start][i]) <= near)
-    })
-    return (this.onCycle = closes ? end - start : 0)
+      if (points.length <= end) {
+        if (!wide) return false
+      } else if (points[end].every((v, i) => abs(v - points[start][i]) <= near)) closed++
+      else return false
+    }
+    return closed >= Math.min(4, pixels.length)
   }
 
   // 先頭 BLA または変位の上限が全反復を覆えば、タイル内で他の画素の差分を展開する必要がない。

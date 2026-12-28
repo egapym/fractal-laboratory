@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canPerturbOnGpu, canUseDeepOrbits, CustomDeepZoom } from '../customDeepZoom.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { canRenderPaired } from '../pairedDirectGpu.mjs'
 import { canClassifyPeriod } from '../rebasedOrbitGpu.mjs'
 import { FxP, toNumber } from '../fxp.mjs'
 import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
-import { extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareRebase } from '../rebasedPerturbation.mjs'
+import { directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareRebase } from '../rebasedPerturbation.mjs'
 import { summarizeTrap, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
 import { makeSeries, SERIES_VALUES } from '../rebasedTrapSeries.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
@@ -230,6 +231,39 @@ function viewTask(iterationFunction, depth, center, maxIter, changes = {}) {
     frameTopLeft: corner(-1n), frameBottomRight: corner(1n), ...changes,
   }
 }
+
+test('参照を使わない直接計算で先頭を飛ばす点は、履歴の点も含めて画素の間隔よりずっと近い', () => {
+  const place = ['-856990212672', '-567711830016'].map((v) => String(BigInt(v)))
+  for (const [formula, depth, changes, least] of [
+    ['z*z + c + 0.2*zDelay(5)', 25, {}, 5],
+    ['z*z + c - 0.15*zAt(20)', 25, {}, 1],
+    ['z*z + c + 0.2*zDelay(5)', 15, { frameWidth: 96, frameHeight: 50, xOffset: 20, yOffset: 8 }, 5],
+    ['z*z + c + 0.2*zDelay(5)', 25, { z0Components: 'real' }, 5],
+    ['z*z + c + 0.2*zDelay(5)', 25, { fractalType: 'julia-custom', juliaRe: -0.6, juliaIm: 0.2 }, 5],
+    ['rotate(c,-n)*(z+1/z)', 25, { z0: [1, 0], z0Real: 1 }, 0],
+  ]) {
+    const task = viewTask(formula, depth, place, 600, changes), name = `${formula} ${JSON.stringify(changes)}`
+    const lead = directLead(task, canRenderPaired(task), () => false)
+    assert.ok(lead?.n > 1, `${name}: ${lead?.n}`)
+    assert.ok(lead.rows.length > least && lead.rows.at(-1).n === lead.n, name)
+    const deep = new CustomDeepZoom({ ...task, directOnly: true }, () => false), { xOffset, yOffset, w, h } = task
+    const trace = (x, y) => {
+      const frame = deep.frame(x, y), points = [frame.z]
+      for (; frame.n < lead.n; frame.n++) points.push(frame.z = deep.evaluate(frame))
+      return points.map((z) => z.map((v) => deep.number(v)))
+    }
+    for (const [x, y] of [[0, 0], [w - 1, h - 1], [w >> 2, h - 3], [w - 5, 7]]) {
+      const exact = trace(x, y), beside = trace(x ? x - 1 : 1, y)
+      const place = [x + xOffset, y + yOffset].map((v, i) => (v - lead.center[i]) / lead.reach[i])
+      for (const { n, point, terms } of lead.rows) {
+        const found = point.map((v, axis) => prefixPowers(5).reduce((sum, [i, j], k) => sum + terms[2 * k + axis] * place[0] ** i * place[1] ** j, v))
+        const pixel = Math.hypot(beside[n][0] - exact[n][0], beside[n][1] - exact[n][1])
+        const off = Math.hypot(found[0] - exact[n][0], found[1] - exact[n][1])
+        assert.ok(off <= 1e-3 * pixel + 1e-15, `${name}: n=${n} (${x},${y}) ${off / pixel} 画素`)
+      }
+    }
+  }
+})
 
 test('履歴式で先頭の反復を飛ばすとき、後で読む過去の点も固定小数点の軌道と一致する', () => {
   for (const [formula, depth, center, maxIter, kept] of [

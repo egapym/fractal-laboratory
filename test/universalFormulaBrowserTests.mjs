@@ -5,8 +5,13 @@ import { deltaProgram } from '../customPerturbation.mjs'
 import { FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { pairedFloatFunctions, pairedStep, splitPair, widePairedStep, widePairFunctions } from '../pairedFloatWgsl.mjs'
+import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
+import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
+import { OrbitTrapWebGPU } from '../orbitTrapBitmapWebGPU.mjs'
+import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
+import { WorkerContext } from '../workerContext.mjs'
 
 // 集合の境界にある画角。名前、式、初期値、倍率の指数（2 進）、中心の整数（小数部は指数 + 40 bit）、最大反復の順。
 const views = [
@@ -35,6 +40,12 @@ const histories = [
 const cycles = [
   [["exact cycle of two", "c/z^(c/z)", [0, 0], 25, '44683798195926316763', '34496685996847473810', 750], 2],
   [["exact fixed point", "z*z + z/c", [-1, 0], 45, '33970097076149173749659355', '18585277689440309881377353', 1110], 1],
+]
+// 浅い画角でも、軌道が閉じる番号 [始まり, 終わり] から先の丸め誤差を残さない式。
+const closed = [
+  [["closed power", "c/z^(c/z)", [0, 0], 12, '5854679515581644', '4953959590107545', 1000], [1, 3]],
+  [["closed quotient", "z*z / c*c", [1, 0], 17, '187349744498612608', '158526706351133696', 1000], [0, 1]],
+  [["closed fixed point", "z*z + z/c", [-1, 0], 5, '45739683715482', '38702809297715', 1000], [1, 2]],
 ]
 // 画面の一部だけが負の実軸をまたいで別の枝へ移り、その後も長く留まる画角。
 const branch = ["power branch", "z^2.5 + c", [0, 0], 66, '15431642646061621944817368995756', '-55260884039027744342444430944990', 1000]
@@ -138,6 +149,65 @@ async function checkCycle(device, [view, period]) {
   assert(!wrong.length, `${view[0]}: ${wrong.length} pixels have another period, such as ${wrong[0]}`)
   assert(new Set(new Uint32Array(actual.rgba.buffer)).size === 1, view[0] + ': the color is not uniform')
   return { name: view[0], period }
+}
+
+// 浅い倍率でも、周期にちょうど乗る式は脱出しない画素を一様に描き、集計は同じ点を繰り返した答えと一致する。
+async function checkClosed(device, [view, [start, end]], shallow) {
+  const size = { w: 96, h: 54, frameWidth: 96, frameHeight: 54 }, task = frame(view, { ...size, maxIter: 1000 }, shallow), name = `${view[0]} ${shallow ? '1x' : '2^' + view[3]}`
+  task.requiredPrecision = (shallow ? 0 : view[3]) + 16
+  const next = compileIterationFunction(view[1]), { w, h } = task
+  const orbitOf = (i) => {
+    const c = [0, 1].map((k) => {
+      const [a, b] = [task.frameTopLeft[k], task.frameBottomRight[k]].map((v) => v.toNumber())
+      return (k ? -1 : 1) * (a + ((b - a) * (k ? Math.floor(i / w) : i % w)) / (k ? h : w))
+    })
+    const points = []
+    const step = (zr, zi, cr, ci, n) => (n < end ? (points[n + 1] = next(zr, zi, cr, ci, n, { z: [] }).slice(0, 2)) : points[start + 1 + ((n - start) % (end - start))])
+    return { c, step }
+  }
+  const all = Array.from({ length: w * h }, (_, i) => i), margin = 0.02
+  // 脱出円の縁と、c=0 のような特異点に近い画素は、丸めで内外が分かれてもよい。
+  const kinds = all.map((i) => {
+    const { c, step } = orbitOf(i)
+    let z = [view[2][0], view[2][1]], far = 0
+    for (let n = 0; n < end; n++) {
+      z = step(...z, ...c, n)
+      if (!Number.isFinite(z[0] + z[1])) return null
+      far = Math.max(far, Math.hypot(...z))
+    }
+    return Math.hypot(...c) < margin || Math.abs(far - 4) < margin ? null : far < 4
+  })
+  const inner = all.filter((i) => kinds[i]), outer = all.filter((i) => kinds[i] === false)
+  assert(inner.length > 0.1 * all.length, name + ': too few inner pixels')
+  const token = () => 'closed' + Math.random(), render = async (task) => {
+    let latest
+    const renderer = new MandelbrotCustomWebGPU({ onGpuUpdate(update) { latest = update } }, new WorkerContext(), (error) => errors.push(String(error)), { devicePromise: Promise.resolve(device) })
+    await renderer.process({ ...task, jobToken: token() })
+    return latest
+  }
+  const colors = await render(task)
+  assert(colors?.values, name + ': missing GPU colors')
+  assert(inner.every((i) => colors.values[i] === 2) && outer.every((i) => colors.values[i] !== 2), name + ': colors are on the wrong side')
+  const period = await render({ ...task, periodRotation: 0, showPeriodLabels: true })
+  assert(period?.orbitPeriods, name + ': missing GPU period')
+  assert(inner.every((i) => period.orbitPeriods[i] === end - start), name + ': another period')
+  const shape = { shape: 'ring', tx: 0.1, ty: -0.1, size: 0.7, threshold: 1 }
+  for (const trapSpec of [{ mode: 'tia' }, { mode: 'distance_average', ...shape }, { mode: 'distance_closest', ...shape }, { mode: 'distance_farthest', ...shape }]) {
+    const actual = await renderDeepOrbits(device, { ...task, trapSpec }, stopped)
+    assert(actual?.otData && !actual.customCpuFallback, `${name} ${trapSpec.mode}: missing GPU frame`)
+    const wrong = inner.filter((i) => {
+      const { c, step } = orbitOf(i), value = calculatePixelOrbitTrap(...c, ...view[2], step, task.maxIter, trapSpec, 4, -1)
+      return !(Math.abs(value - actual.otData[i]) <= 3e-6 * Math.max(1, Math.abs(value)))
+    })
+    assert(!wrong.length, `${name} ${trapSpec.mode}: ${wrong.length} of ${inner.length} pixels differ`)
+  }
+  // 浅い画角の専用の描画も、平均の途中で脱出させない。
+  if (shallow) {
+    const trap = new OrbitTrapWebGPU((error) => errors.push(String(error)))
+    const { rgba } = await trap.render({ ...task, jobToken: token(), trapSpec: { mode: 'distance_average', ...shape }, colorPatternId: 'cosineRgb', inSetColor: [18, 52, 86] })
+    assert(inner.every((i) => rgba[4 * i] === 0x12 && rgba[4 * i + 1] === 0x34 && rgba[4 * i + 2] === 0x56), name + ': the trap is not uniform')
+  }
+  return { name, inner: inner.length, outer: outer.length }
 }
 
 // 1/1000 画素ずらしても内外が変わらない画素で、通常の配色・TIA・周期の内外と補間色を直接計算と比べる。
@@ -255,6 +325,7 @@ try {
   for (const name of ['zAt', 'zDelay']) await check('stable ' + name, () => checkStable(device, find(name)))
   for (const view of histories) await check('stable ' + view[0], () => checkStable(device, view))
   for (const cycle of cycles) await check('period ' + cycle[0][0], () => checkCycle(device, cycle))
+  for (const cycle of closed) for (const shallow of [true, false]) await check('closed ' + cycle[0][0], () => checkClosed(device, cycle, shallow))
   for (const view of shallowPowers) await check('stable ' + view[0], () => checkStable(device, view))
   for (const view of rims) await check('rim ' + view[0], () => checkRim(device, view))
   const labels = { periodRotation: 0, showPeriodLabels: true }, tia = { trapSpec: { mode: 'tia' } }

@@ -4,6 +4,7 @@ import { deltaShader } from './customDeltaShader.mjs'
 import { compileIterationFunction } from './customFunctionParser.mjs'
 import { boundedInputLimit, orbitStaysInside } from './customPerturbation.mjs'
 import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
+import { viewCycle } from './exactCycle.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { renderRebasedOrbits } from './rebasedOrbitGpu.mjs'
 import { bitmapTrapVisit, calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
@@ -298,7 +299,10 @@ export async function createOrbitBatch(
 export async function renderDeepOrbits(device, task, stopped, allowCompact = true, onProgress) {
   const options = { ...task, periodRotation: null, trapSpec: null, recordOrbit: true }
   // 一周期で閉じた参照は、GPU だけで集計する場合に使える。
-  let deep = new CustomDeepZoom({ ...options, closeOrbit: allowCompact }, stopped, true)
+  // どの画素も同じ周期に乗る画面では、軌道が閉じるまでの点だけを求めて繰り返す。
+  const { cycle } = viewCycle(task) ?? {}
+  if (cycle && !allowCompact) return { customCpuFallback: true }
+  let deep = new CustomDeepZoom(cycle ? { ...options, maxIter: cycle[1], cycle } : { ...options, closeOrbit: allowCompact }, stopped, true)
   let ref = deep.references[0]
   const period = task.periodRotation != null
   // 一本の参照で描ける式は、点を読み戻さずに GPU で集計する。
@@ -306,6 +310,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
     const result = await renderRebasedOrbits(device, deep, task, stopped, onProgress)
     if (result || stopped()) return result
   }
+  if (cycle) return { customCpuFallback: true }
   // 全点を読み戻す経路では、長い反復を現実的な時間とメモリーで扱えない。
   if (task.maxIter > MAX_ITERATIONS)
     return task.maxIter > MAX_REFERENCE_LENGTH ? { error: `Max iterations ${task.maxIter} is too large for this view` } : { customCpuFallback: true }
