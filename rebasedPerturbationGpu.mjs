@@ -1284,7 +1284,12 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
   d=begin.xy;
   e=i32(begin.z);
   m=known;
-  n=known;` : ''}` : ''}
+  n=known;
+  ${program.history ? `// 飛ばした反復のうち、この後で読む点だけを履歴に残す。点の番号は指数の次に並ぶ。
+  for(var k=0u;k<u32(ahead.w);k++){
+    let past=prefixDelta(k,place);
+    keepDelta(past.xy,past.z,u32(table[u32(params[27])+(k+1u)*${prefixStride(prefix)}u].${'xyzw'[(2 * prefixPowers(prefix).length + 1) & 3]}));
+  }` : ''}` : ''}` : ''}
   apart=false;
   z=vec2f(0.0);
   uncertain=false;

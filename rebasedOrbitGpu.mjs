@@ -6,7 +6,7 @@ import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { returnsHome } from './homePeriod.mjs'
-import { findsConverging, homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit } from './orbitPeriod.mjs'
+import { findsConverging, homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit, uniformPeriod } from './orbitPeriod.mjs'
 import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refineOnCpu } from './orbitPeriodWebGPU.mjs'
 import { staysPaired } from './pairedFloatWgsl.mjs'
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
@@ -156,7 +156,10 @@ export async function renderRebasedPeriod(device, task, stopped, borrowWorker, o
   const deep = new CustomDeepZoom({
     ...task, ...(quadratic && { iterationFunction: 'z^2 + c' }), periodRotation: null, trapSpec: null, recordOrbit: true, closeOrbit: true,
   }, stopped, true)
-  return stopped() ? null : renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker)
+  if (stopped()) return null
+  // 反発的な周期にちょうど乗る式は、画素ごとに求めると丸めで周期から外れる。通常の配色が全画素を内側とする画角に合わせる。
+  const cycle = needsCustomDeepZoom({ ...task, periodRotation: null, trapSpec: null }, true) ? deep.exactCycle() : 0
+  return cycle ? { ...uniformPeriod(task, cycle), repaired: 0 } : renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker)
 }
 
 // 対応しない条件と、確定できない画素が多い場合は null を返し、従来の経路に任せる。

@@ -651,12 +651,30 @@ export class CustomDeepZoom {
   // 周期が反発的なら、参照との差分でも直接計算でも丸め誤差だけが育ち、脱出しないはずの画素が脱出する。
   // 画面の四隅と内部のすべてで、固定小数点の丸めの範囲まで一致して戻る場合だけ、座標によらない等式とみなす。
   staysOnCycle() {
+    return !!this.program?.ops && !!(this.insideReference ?? this.references[0]) && this.exactCycle() > 0
+  }
+
+  // 画面の中央の軌道の、先頭の点。脱出したところで終える。
+  firstPoints(count) {
+    const frame = this.frame(this.task.w >> 1, this.task.h >> 1), points = []
+    for (; points.length < count; frame.n++) {
+      points.push(frame.z.map((v) => this.number(v)))
+      const next = Math.hypot(...points.at(-1)) ** 2 <= this.bailout && this.evaluate(frame)
+      if (!next) break
+      frame.z = next
+    }
+    return points
+  }
+
+  // その周期の長さ。ちょうど乗る周期がなければ 0 を返す。
+  exactCycle() {
     if (this.onCycle !== undefined) return this.onCycle
-    this.onCycle = false
-    const orbit = (this.insideReference ?? this.references[0])?.orbit
-    if (!orbit || !this.autonomous || this.bailout === Infinity) return false
-    // 折り返しや分岐のある式では、調べた点の間に別の枝が隠れていることがある。
-    if (!this.program?.ops || this.program.ops.some(branches)) return false
+    this.onCycle = 0
+    if (!this.autonomous || this.bailout === Infinity) return 0
+    // 折り返しや分岐のある式では、調べた点の間に別の枝が隠れていることがある。CPU の周期表示は演算列も参照も持たない。
+    const program = this.program ?? deltaProgram(this.task.iterationFunction)
+    if (!program?.ops || program.ops.some(branches)) return 0
+    const orbit = (this.insideReference ?? this.references[0])?.orbit ?? this.firstPoints(16)
     const gap = (n, k) => Math.hypot(orbit[n][0] - orbit[k][0], orbit[n][1] - orbit[k][1])
     let start = -1, end = 0
     while (start < 0 && ++end < Math.min(orbit.length, 16)) {
@@ -665,10 +683,11 @@ export class CustomDeepZoom {
       if (k < end) start = k
     }
     // 直前の点どうしも近ければ、周期へ引き込まれる途中の軌道であり、ちょうど乗ったとは言えない。
-    if (start < 0 || (start > 0 && gap(end - 1, start - 1) < 2 ** -20)) return false
-    const { w, h } = this.task, near = 1n << 24n, abs = (v) => (v < 0n ? -v : v)
-    this.onCycle = [[0, 0], [w - 1, h - 1], [w - 1, 0], [0, h - 1], [w >> 1, h >> 1], [w / 3 | 0, h / 5 | 0]].every(([x, y]) => {
-      const frame = this.frame(x, y), points = [frame.z]
+    if (start < 0 || (start > 0 && gap(end - 1, start - 1) < 2 ** -20)) return 0
+    // 一画素だけを求めるタイルでも調べる点が重ならないよう、画面全体から選ぶ。
+    const { frameWidth: w, frameHeight: h, xOffset = 0, yOffset = 0 } = this.task, near = 1n << 24n, abs = (v) => (v < 0n ? -v : v)
+    const closes = [[0, 0], [w - 1, h - 1], [w - 1, 0], [0, h - 1], [w >> 1, h >> 1], [w / 3 | 0, h / 5 | 0]].every(([x, y]) => {
+      const frame = this.frame(x - xOffset, y - yOffset), points = [frame.z]
       for (; frame.n < end; frame.n++) {
         const next = this.evaluate(frame)
         if (!next || Math.hypot(...next.map((v) => this.number(v))) > 0.999 * Math.sqrt(this.bailout)) return false
@@ -676,7 +695,7 @@ export class CustomDeepZoom {
       }
       return points[end].every((v, i) => abs(v - points[start][i]) <= near)
     })
-    return this.onCycle
+    return (this.onCycle = closes ? end - start : 0)
   }
 
   // 先頭 BLA または変位の上限が全反復を覆えば、タイル内で他の画素の差分を展開する必要がない。

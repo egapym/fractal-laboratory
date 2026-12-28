@@ -8,7 +8,7 @@ import { kernelProgram, makeDeltas, richLimit } from './customPerturbation.mjs'
 import { CUBIC_STRIDE, CUBIC_VALUES, cubicStep, describeMap, makeJets, mergeCubic, usesCubic, writeCubic } from './rebasedCubic.mjs'
 import { toNumber } from './fxp.mjs'
 import { gapAt } from './deepReference.mjs'
-import { splitPair } from './pairedFloatWgsl.mjs'
+import { historyLength, historyPoints, splitPair } from './pairedFloatWgsl.mjs'
 import { planHistory } from './rebasedHistory.mjs'
 import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
@@ -792,6 +792,8 @@ function makePrefix(deep, { x, y, orbit }, last, exponent, escape) {
 // 式の微分は使わず、画面上の点の差分を倍精度で進めて多項式を決めるため、演算列で表せる式ならどれにも使える。
 const LEAD_DEGREE = 5
 const LEAD_TOLERANCE = 2 ** -20
+// 参照の先頭へ戻らない履歴式では、始めの誤差が最後まで育つので、f32 の丸めに近い精度まで求める。
+const LEAD_HISTORY_TOLERANCE = 2 ** -22
 // 差分を進める演算の総量。長い参照や大きい式で、前計算が描画より長くならないようにする。
 // 特殊関数は一反復ごとの高精度の記録がさらに重いので、多めに使う。
 const LEAD_WORK = 2 ** 23, SPECIAL_LEAD_WORK = 2 ** 26
@@ -876,8 +878,16 @@ function lastFit(count, fit) {
   return [known, found]
 }
 
-// guide は途中までの計算を共有する多項式。
-function makeLead(deep, reference, range, guide = null, traced = null) {
+// 反復 known から始める画素が、その後に読む過去の点の番号。古い順に並べる。
+function pastPoints(program, plan, known) {
+  const points = new Set(historyPoints(program))
+  for (let k = 1; k < historyLength(program); k++) points.add(known - k)
+  for (const list of plan?.points ?? []) for (let n = known; n < list.length; n++) points.add(list[n])
+  return [...points].filter((k) => k >= 0 && k < known).sort((a, b) => a - b)
+}
+
+// guide は途中までの計算を共有する多項式。plan は履歴の置き場所。
+function makeLead(deep, reference, range, guide = null, traced = null, plan = null) {
   const { exponent } = range
   const { fixed } = reference.orbit
   // 広い画角の多項式から、この画角の点の差分を途中の反復まで一度に求める。
@@ -887,24 +897,40 @@ function makeLead(deep, reference, range, guide = null, traced = null) {
   const restart = () => (guide && !deep.stopped() ? makeLead(deep, reference, range) : null)
   if (!trace) return restart()
   const { path, reach } = trace
-  let [known, found] = lastFit(path.length, (n) => fitDeltas(path[n], LEAD_TOLERANCE)) ?? []
+  const program = kernelProgram(deep.program), tolerance = program.history ? LEAD_HISTORY_TOLERANCE : LEAD_TOLERANCE
+  let [known, found] = lastFit(path.length, (n) => fitDeltas(path[n], tolerance)) ?? []
   if (!found) return restart()
+  // 履歴式では、始める点から読む過去の点の差分も同じ形で表す。表せない点があれば、その手前から始める。
+  let past = []
+  while (program.history) {
+    past = pastPoints(program, plan, known).map((n) => [fitDeltas(path[n], tolerance), n])
+    const missing = past.find(([fit]) => !fit)
+    if (!missing) break
+    ;[known, found] = lastFit(missing[1], (n) => fitDeltas(path[n], tolerance)) ?? []
+    if (!found) return null
+  }
   // 深い画角で始点の近くへ戻った点から始めると、差分が始点からの距離より大きいまま一反復進み、f32 では二乗の項が消える。
   // その項が δc に比べて無視できなければ、カーネルが参照の先頭へ乗り換えられるように、手前の点から始める。
+  // 履歴式は参照の先頭へ乗り換えない。
   const distance = (n) => 2 ** Math.max(...gapAt(fixed, n, deep.precision).map(([, k]) => k))
   const near = (n) => {
     const size = leadSize(path[n])
     return size < 2 ** -100 && size ** 2 > 2 ** -(exponent + 30) && first + n > trace.home && size > 4 * distance(first + n)
   }
-  if (near(known)) {
+  if (!program.history && near(known)) {
     while (known > 0 && near(known)) known--
-    found = !near(known) && fitDeltas(path[known], LEAD_TOLERANCE)
+    found = !near(known) && fitDeltas(path[known], tolerance)
     if (!found) return restart()
   }
-  // 係数を求める計算の丸めは落とす。実軸や対称軸の上の画素では、差分の片方の成分がちょうど 0 のまま進む。
-  const shift = found.largest ? Math.floor(Math.log2(found.largest)) : -exponent
-  const values = [...reach, first + known, 0, ...found.terms.flat().map((v) => (Math.abs(v) > found.largest * 2 ** -44 ? v * 2 ** -shift : 0)), -shift]
-  while (values.length % 4) values.push(0)
+  // 始める点の行の前に、過去の点の行を古い順に並べる。
+  const rows = [...past, [found, first + known]]
+  const values = [...reach, first + known, past.length]
+  for (const [{ terms, largest }, n] of rows) {
+    // 係数を求める計算の丸めは落とす。実軸や対称軸の上の画素では、差分の片方の成分がちょうど 0 のまま進む。
+    const shift = largest ? Math.floor(Math.log2(largest)) : -exponent
+    values.push(...terms.flat().map((v) => (Math.abs(v) > largest * 2 ** -44 ? v * 2 ** -shift : 0)), -shift, n)
+    while (values.length % 4) values.push(0)
+  }
   return { values, degree: LEAD_DEGREE }
 }
 
@@ -1015,8 +1041,6 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
   const { converge } = program
   const plan = program.reads?.length ? planHistory(program, task.maxIter, deep.historyIndex) : null
   if (program.reads?.length && !plan) return null
-  // 通常の配色では、長い履歴を共有バッファに置く従来の経路の方が速い。軌道の配色と周期、対数などを含む式はこの経路だけで描ける。
-  if (plan && deep.bufferedHistory && !program.rich && !trap && !task.recordOrbit) return null
   // 収束式では初回の seed を通した点が、同じ写像を繰り返す区間の先頭になる。
   const home = converge ? 1 : 0
   if (home && !(fixed.length > 1)) return null
@@ -1051,7 +1075,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
   const series = curve && trap ? makeSeries(trap.mode, trapMeasure(trap, c)) : null, traced = []
   const local = new Float64Array(SERIES_VALUES), carried = new Float64Array(SERIES_VALUES)
   // 軌道の途中の点を使わない描画では、先頭の反復をまとめて飛ばせる。画面全体の差分がこの幅に収まる間だけ使う。
-  const lead = !trap && !program.history && exponent < 900 && (tail ? tail < task.maxIter : !task.recordOrbit) ? [] : null
+  const lead = !trap && !(program.history && deepest) && exponent < 900 && (tail ? tail < task.maxIter : !task.recordOrbit) ? [] : null
   let last = orbit.length - 1, spread = Infinity, startSlope = 0
   const point = (n) => orbit[n] ?? orbit.tail[n - orbit.length]
   const folds = program.ops.some(({ kind }) => kind === 'abs')
@@ -1164,9 +1188,11 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
   const range = lead && { allowed: lead, last, exponent, escape }
   // 共有する表では、最も広い画角の差分を下の guide でも使う。
   const outer = deepest && range && traceLead(deep, reference, range, home)
-  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : range && makeLead(deep, reference, range, null, outer)
+  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : range && makeLead(deep, reference, range, null, outer, plan)
   // 丸めを避ける場合は末尾まで多項式を使うので、周期の判定では一反復ずつ進める。
-  const leap = !!lead && !(noisy && tail)
+  const leap = !!lead && !(noisy && (tail || program.history))
+  // 先頭を飛ばせない通常の配色では、長い履歴を共有バッファに置く従来の経路の方が速い。軌道の配色と周期、対数などを含む式はこの経路だけで描ける。
+  if (plan && deep.bufferedHistory && !program.rich && !trap && !task.recordOrbit && !(leap && prefix)) return null
   if (deep.stopped()) return null
   const extraBase = Math.ceil(near.length / 4), extra = []
   // 共有する表は画角ごとに飛ばす長さが違うので、記録をすべて残す。

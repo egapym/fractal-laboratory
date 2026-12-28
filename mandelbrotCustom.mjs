@@ -6,7 +6,7 @@
 
 import { compileIterationFunction, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
 import { CustomDeepZoom, needsCustomDeepZoom } from './customDeepZoom.mjs'
-import { periodSharingRadius, renderOrbitPeriod } from './orbitPeriod.mjs'
+import { periodSharingRadius, renderOrbitPeriod, uniformPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap, TRAP_MODE } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
 import { convergenceLight, convergenceRgb, createOrbitTrapSupersampler } from './palette.js'
@@ -147,6 +147,9 @@ export class MandelbrotCustom {
     const deep = needsCustomDeepZoom(task)
       ? new CustomDeepZoom({ ...task, iterationFunction: this.deepFormula }, () => this.ctx.shouldStop(task.jobToken))
       : null
+    // 反発的な周期にちょうど乗る式は、画素ごとに求めると丸めで周期から外れる。
+    const cycle = task.periodRotation != null && !task.skipTopLeft && !task.periodGpuRgba && deep?.exactCycle()
+    if (cycle) return { type: 'answer', task, ...uniformPeriod(task, cycle) }
     const shared = deep?.sharedOrbit()
     // 軌道が近くても周期の比較閾値をまたぐ可能性があるときは、画素ごとに判定する。
     if (shared && (task.periodRotation == null || periodSharingRadius(shared, task) > 1e-14))

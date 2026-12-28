@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canPerturbOnGpu, canUseDeepOrbits, CustomDeepZoom } from '../customDeepZoom.mjs'
+import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { canClassifyPeriod } from '../rebasedOrbitGpu.mjs'
-import { FxP } from '../fxp.mjs'
+import { FxP, toNumber } from '../fxp.mjs'
 import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
-import { extended, FIRST_LEVEL, NEVER, prepareRebase } from '../rebasedPerturbation.mjs'
+import { extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareRebase } from '../rebasedPerturbation.mjs'
 import { summarizeTrap, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
 import { makeSeries, SERIES_VALUES } from '../rebasedTrapSeries.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
@@ -217,4 +218,62 @@ test('形の大きさと閾値が等しくても、0 の近くを通る点を含
     for (const range of [out[6], out[8]]) assert.ok(range > 2 ** -60, `${mode} ${shape}: ${range}`)
     if (shape === 'ring') assert.ok(out[8] < 2 ** -53)
   }
+})
+
+// 中心の整数（小数部は depth + 40 bit）で表した画角。
+function viewTask(iterationFunction, depth, center, maxIter, changes = {}) {
+  const w = 64, h = 36, precision = depth + 80, half = (2n << BigInt(precision)) >> BigInt(depth)
+  const corner = (sign) => center.map((v, i) => new FxP((BigInt(v) << 40n) + sign * half * BigInt(i ? h : w) / BigInt(w), precision))
+  return {
+    fractalType: 'custom', iterationFunction, w, h, frameWidth: w, frameHeight: h, xOffset: 0, yOffset: 0, smooth: true, supersampling: 0,
+    maxIter, escapeRadius: 4, z0: [0, 0], z0Real: 0, z0Imag: 0, precision, requiredPrecision: depth + 14, skipTopLeft: false,
+    frameTopLeft: corner(-1n), frameBottomRight: corner(1n), ...changes,
+  }
+}
+
+test('履歴式で先頭の反復を飛ばすとき、後で読む過去の点も固定小数点の軌道と一致する', () => {
+  for (const [formula, depth, center, maxIter, kept] of [
+    ['z*z + c + 0.2*zDelay(5)', 45, ['-19955649293093730434903479', '-13219497228013919709467210'], 1110, (n, known) => n >= known - 5],
+    ['z*z + c + 0.1*zAt(n-3) + 0.05*zAt(4)', 45, ['-18621440793787497371926528', '18594026777126569620312649'], 1110, (n, known) => n === 4 || n >= known - 3],
+    ['z*z + c + 0.1*zDelay(n/2)', 100, ['-278354323418881937287338835644176597815882', '1046953829068722847963461969865690489665243'], 2100, (n, known) => 2 * n >= known],
+  ]) {
+    const deep = new CustomDeepZoom(viewTask(formula, depth, center, maxIter), () => false, true, undefined, true)
+    const reference = deep.references[0], data = prepareRebase(deep, reference), { table } = data
+    assert.ok(data.leap, formula)
+    const [reachX, reachY, known, count] = table.subarray(4 * data.prefix), stride = 4 * prefixStride(data.degree), powers = prefixPowers(data.degree)
+    assert.ok(known > 50, `${formula}: 飛ばす反復 ${known}`)
+    const rows = Array.from({ length: count + 1 }, (_, k) => table.subarray(4 * (data.prefix + 1) + k * stride, 4 * (data.prefix + 1) + (k + 1) * stride))
+    const at = rows.map((row) => row[2 * powers.length + 1])
+    assert.equal(at[count], known)
+    assert.deepEqual(at.slice(0, -1), Array.from({ length: known }, (_, n) => n).filter((n) => kept(n, known)), formula)
+    for (const [x, y] of [[51, 11], [3, 32]]) {
+      const frame = deep.frame(x, y), points = [frame.z], u = (x - reference.x) / reachX, v = (y - reference.y) / reachY
+      for (; frame.n < known; frame.n++) points.push((frame.z = deep.evaluate({ ...frame, history: points })))
+      rows.forEach((row, k) => {
+        const exponent = row[2 * powers.length], n = at[k]
+        const exact = points[n].map((value, i) => toNumber(value - reference.orbit.fixed[n][i], deep.precision - exponent))
+        const fitted = [0, 1].map((part) => powers.reduce((sum, [i, j], t) => sum + row[2 * t + part] * u ** i * v ** j, 0))
+        assert.ok(Math.hypot(fitted[0] - exact[0], fitted[1] - exact[1]) < 2e-6, `${formula}: ${n} 番目の点の差 ${fitted} / ${exact}`)
+      })
+    }
+  }
+})
+
+test('どの画素も反発的な周期にちょうど乗る式は、その周期を全画素の周期とする', async () => {
+  const center = ['68262556532056709468033609', '-42060333130042795644569893']
+  for (const [formula, z0, expected] of [
+    ['c/z^(c/z)', [0, 0], 2], ['z*z / c*c', [1, 0], 1], ['z*z + z/c', [-1, 0], 1],
+    ['z*z + c', [0, 0], 0], ['z*z + c + 0.2*zDelay(5)', [0, 0], 0],
+  ]) {
+    const task = viewTask(formula, 45, center, 600, { z0, z0Real: z0[0], z0Imag: z0[1], w: 8, h: 6 })
+    assert.equal(new CustomDeepZoom(task, () => false, true).exactCycle(), expected, formula)
+    if (!expected) continue
+    const cpu = new MandelbrotCustom({ shouldStop: () => false })
+    const { rgba, orbitPeriods } = await cpu.process({ ...task, periodRotation: 0, showPeriodLabels: true })
+    assert.deepEqual([...new Set(orbitPeriods)], [expected], formula)
+    assert.equal(new Set(new Uint32Array(rgba.buffer)).size, 1, formula)
+  }
+  // 一画素だけの補正では調べる点が重なるので、その画素の軌道が動かなくても画面全体の等式とはみなさない。
+  const one = viewTask('1.02*z+c', 85, ['0', '0'], 600, { w: 1, h: 1, xOffset: 32, yOffset: 18, directOnly: true })
+  assert.equal(new CustomDeepZoom(one, () => false).exactCycle(), 0)
 })

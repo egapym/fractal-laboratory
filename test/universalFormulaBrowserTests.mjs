@@ -25,6 +25,17 @@ const views = [
   ["logarithm", "ln(z^2+1) + c*z^2", [1, 0], 45, '-21047402098984550021913454', '-42747622926134498557053221', 1110],
   ["parameter power", "z^c + c", [0, 0], 45, '63453823934705480840436589', '36314948411837508314951094', 1110],
 ]
+// 先頭の反復をまとめて飛ばす履歴式。飛ばした先で読む過去の点は、直前の点、固定の番号、反復番号で決まる番号の 3 通り。
+const histories = [
+  ["deep zDelay", "z*z + c + 0.2*zDelay(5)", [0, 0], 45, '-19955649293093730434903479', '-13219497228013919709467210', 1110],
+  ["deep zAt", "z*z + c + 0.1*zAt(n-3) + 0.05*zAt(4)", [0, 0], 45, '-18621440793787497371926528', '18594026777126569620312649', 1110],
+  ["deep history index", "z*z + c + 0.05*zAt(n/3)*zDelay(2)", [0, 0], 45, '2577132905378981803907949', '-24822332551220317301019210', 1110],
+]
+// どの c でも、数反復で反発的な周期にちょうど乗る式と、その周期。
+const cycles = [
+  [["exact cycle of two", "c/z^(c/z)", [0, 0], 25, '44683798195926316763', '34496685996847473810', 750], 2],
+  [["exact fixed point", "z*z + z/c", [-1, 0], 45, '33970097076149173749659355', '18585277689440309881377353', 1110], 1],
+]
 // 画面の一部だけが負の実軸をまたいで別の枝へ移り、その後も長く留まる画角。
 const branch = ["power branch", "z^2.5 + c", [0, 0], 66, '15431642646061621944817368995756', '-55260884039027744342444430944990', 1000]
 // 倍率 1e5 倍ほどで、参照を離れた後の反復の丸めが画素間の差に届く画角。
@@ -116,6 +127,17 @@ async function checkStable(device, view) {
   assert(stable >= 120, `${view[0]}: only ${stable} stable pixels`)
   assert(!wrong.length, `${view[0]}: ${wrong.length} of ${stable} stable pixels differ: ${wrong.slice(0, 3).join('; ')}`)
   return { name: view[0], stable }
+}
+
+// 画素ごとに求めると丸めで周期から外れる式でも、全画素が同じ周期になる。
+async function checkCycle(device, [view, period]) {
+  const size = { w: 160, h: 96, frameWidth: 160, frameHeight: 96 }
+  const actual = await renderRebasedPeriod(device, frame(view, { ...size, periodRotation: 0, showPeriodLabels: true }), stopped)
+  assert(actual?.orbitPeriods, view[0] + ': missing GPU frame')
+  const wrong = actual.orbitPeriods.filter((found) => found !== period)
+  assert(!wrong.length, `${view[0]}: ${wrong.length} pixels have another period, such as ${wrong[0]}`)
+  assert(new Set(new Uint32Array(actual.rgba.buffer)).size === 1, view[0] + ': the color is not uniform')
+  return { name: view[0], period }
 }
 
 // 1/1000 画素ずらしても内外が変わらない画素で、通常の配色・TIA・周期の内外と補間色を直接計算と比べる。
@@ -231,6 +253,8 @@ try {
   await check('stable power branch', () => checkStable(device, branch))
   // 参照を使わない直接計算は、レーンの数より画素の多い画面で、前の画素の状態を次へ持ち越さないことも確かめる。
   for (const name of ['zAt', 'zDelay']) await check('stable ' + name, () => checkStable(device, find(name)))
+  for (const view of histories) await check('stable ' + view[0], () => checkStable(device, view))
+  for (const cycle of cycles) await check('period ' + cycle[0][0], () => checkCycle(device, cycle))
   for (const view of shallowPowers) await check('stable ' + view[0], () => checkStable(device, view))
   for (const view of rims) await check('rim ' + view[0], () => checkRim(device, view))
   const labels = { periodRotation: 0, showPeriodLabels: true }, tia = { trapSpec: { mode: 'tia' } }
