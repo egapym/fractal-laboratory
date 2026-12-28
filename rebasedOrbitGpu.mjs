@@ -3,11 +3,12 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, isLight, iterationLimit, MAX_DELTA_BITS, MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
-import { deltaProgram } from './customPerturbation.mjs'
+import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { returnsHome } from './homePeriod.mjs'
 import { findsConverging, homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit } from './orbitPeriod.mjs'
 import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refineOnCpu } from './orbitPeriodWebGPU.mjs'
+import { staysPaired } from './pairedFloatWgsl.mjs'
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
@@ -118,17 +119,19 @@ const isPooled = (period, homing, converging) => !period || homing || converging
 async function pipelineFor(device, deep, { bases, cubic, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
-  const wide = isWide(deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, degree, leap, rimWidth > 0, !!trap && wide])
+  const wide = isWide(deep.task), bounded = staysPaired(kernelProgram(deep.program), deep.task)
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, degree, leap, rimWidth > 0, !!trap && wide])
   let pipeline = cache.get(key)
   cache.delete(key)
+  // 作っている途中でも同じカーネルを二度作らないよう、完成を待つ Promise のまま残す。
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, pooled: isPooled(period, homing, converging) }) +
+    const code = rebasedShader(deep.program, { hasTable: bases.length > 0, cubic, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, pooled: isPooled(period, homing, converging), bounded }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
-    pipeline = await device.createComputePipelineAsync({
+    pipeline = device.createComputePipelineAsync({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code }), entryPoint: 'main' },
     })
+    pipeline.catch(() => cache.delete(key))
     if (cache.size >= 6) cache.delete(cache.keys().next().value)
   }
   cache.set(key, pipeline)
@@ -196,7 +199,10 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     const data = homing ? prepareRebase(deep, reference, trap, 0, Math.log2(range))
       : prepareRebase(deep, reference, trap, converging ? task.maxIter + 1 : REPEATS * period)
     if (!data || stopped()) return null
-    const pipeline = await pipelineFor(device, deep, data, trap, period, homing, converging, image, exact, exact && absolute)
+    const compile = (fine) => pipelineFor(device, deep, data, trap, period, homing, converging, image, fine, fine && absolute)
+    // 収束の途中から周期を求める画角では、内側の画素の多くを組の精度で求め直す。2 本目のカーネルも並行して作り始める。
+    if (converging && !exact) compile(true).catch(() => {})
+    const pipeline = await compile(exact)
     if (stopped()) return null
     // 始点の近くとみなす範囲（log2）。戻る点を使わない場合は、閉じた参照を何周もたどる標本だけ、短い周期との見かけの一致を除く。
     const setting = homing ? Math.log2(range) : Number(!!reference.orbit.period)

@@ -7,6 +7,7 @@ import { FixedOrbit } from './deepReference.mjs'
 import { finishOnWorkers } from './longPixels.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
+import { staysPaired } from './pairedFloatWgsl.mjs'
 import { FAILED, FIRST_TURNS, flowPixels, MAX_TURNS, TURN_TIME } from './pixelFlow.mjs'
 import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase } from './rebasedPerturbation.mjs'
 import { handoffSteps } from './rebasedCpu.mjs'
@@ -281,8 +282,10 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
     pipelines.set(device, cache)
   }
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
+  const fixedPooled = !!fixed && packed && !parallelSamples
+  const bounded = !!rebased && staysPaired(kernelProgram(program), task)
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), handoff] : fixed
+    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -294,10 +297,10 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff }) : fixed
-        ? quadraticShader(fixed)
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded }) : fixed
+        ? quadraticShader(fixed, false, fixedPooled)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
-      (rebased ? pooledPoint(packed, isWide(task), isVast(task), handoff === FLOWING ? FAILED : 0) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task))),
+      (rebased || fixedPooled ? pooledPoint(packed, isWide(task), isVast(task), handoff === FLOWING ? FAILED : 0) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task))),
   })
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
   if (cache.size >= 6 && !cache.has(key)) cache.delete(cache.keys().next().value)
@@ -475,6 +478,10 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   const continueFirst = deep.program.local || deep.bufferedHistory || (!packed && !fixed)
   const selectPrimary = () => selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
   const flowing = !!handoff && handoff < Infinity
+  // 二つの段を使う画角では、どちらのカーネルも必ず要るので、並行して作る。
+  const finePipeline = flowing && rebased ? pipelineFor(device, deep, packed, null, null, false, rebased, true, FLOWING) : null
+  // 1 本目の途中で描画をやめると、2 本目の失敗を受け取る処理がない。
+  finePipeline?.catch(() => {})
   const rebasePipeline = rebased && await pipelineFor(device, deep, packed, null, null, false, rebased, false, flowing ? FLOWING : !!handoff)
   let primary = rebased ? null : await selectPrimary()
   let pipeline = rebasePipeline ?? primary
@@ -524,8 +531,14 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       ]
       if (packed) entries.push({ binding: 3, resource: { buffer: retry } })
       if (history) entries.push({ binding: 4, resource: { buffer: history } })
+      if (axes && isPooled()) {
+        pool ??= allocate(POOL_BYTES, input | GPUBufferUsage.COPY_SRC)
+        entries.push({ binding: 7, resource: { buffer: pool } })
+      }
       return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries })
     }
+    // 固定小数点の二次式は、2×2 の標本を並列に計算する場合を除き、空いたレーンが次の画素を引き受ける。
+    const isPooled = () => !!fixed && packed && !(fixed.multiple !== 1 && samples === 2)
     function bindRebased(ref, data, own) {
       const upload = uploadRebased(device, allocate, deep, ref, data)
       if (own) own.settings = upload.settings
@@ -620,7 +633,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       pass.setBindGroup(0, group)
       const parallel = activeFixed && fixed.multiple !== 1 && packed && samples === 2 ? 4 : 1
       const tiled = !indices && parallel === 1 && !deep.bufferedHistory && (packed || samples === 1)
-      if (rebasing) dispatchPool(device, pass, pool, count)
+      if (rebasing || (activeFixed && isPooled())) dispatchPool(device, pass, pool, count)
       else pass.dispatchWorkgroups(tiled ? tiledGroups(w, count) : Math.ceil(Math.min(count, lanes) * parallel / 64))
       pass.end()
     }
@@ -629,7 +642,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
     // 別の参照へ移して続ける。
     if (flowing) {
       const own = { output: allocate(output.size, output.usage), retry: allocate(retry.size, input), pool: allocate(POOL_BYTES, input | GPUBufferUsage.COPY_SRC), parked: allocate(PARKED_BYTES, GPUBufferUsage.STORAGE) }
-      const fine = bindLater(pipelineFor(device, deep, packed, null, null, false, rebased, true, FLOWING), own, reference, rebased)
+      const fine = bindLater(finePipeline, own, reference, rebased)
       flow = startFlow({
         device, allocate, task, w, h, rows, samples, size: capacity, limit: allowed, stopped, borrowWorker, onProgress, points: reference.orbit.length,
         coarse: { pipeline, group, settings, output, retry, pool }, fine,

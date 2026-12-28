@@ -422,6 +422,7 @@ fn retest(start:vec4f,first:u32,longest:u32)->u32{
     }else{
       n++;
       if(n!=eventAt || !measured(here.xzyw)){continue;}
+      if(stuck(here)){break;}
       let last=length(between(laps[${LAPS}],laps[${LAPS - 1}]));
       let before=length(between(laps[${LAPS - 1}],laps[${LAPS - 2}]));
       for(var again=0u;again<2u && found==0u;again++){

@@ -2,7 +2,7 @@
 // 反復番号や履歴で写像が変わる式は、参照の先頭へ戻して続けることができない。
 // 必要精度が組の仮数に収まる倍率なら、参照の追加や CPU 補正なしに全画素を GPU だけで求められる。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { canPair, historyLength, pairedFloatFunctions, pairedHistory, pairedStep, splitPair, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
+import { canPair, historyLength, pairedFloatFunctions, pairedHistory, pairedStep, splitPair, staysPaired, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // 画素間隔に対する丸めの比を約 1/2000 以下に保てる精度。
@@ -10,6 +10,9 @@ const MAX_PAIRED_BITS = 46
 const MAX_HISTORY = 64
 // 一回の投入で進める演算数の上限。
 const DISPATCH_OPERATIONS = 3e12
+const WORKGROUP_SIZE = 64
+// 同時に動かすレーンの上限と、終わりを確かめる間隔。
+const MAX_LANES = 16384, BLOCK_STEPS = 16
 
 export function canRenderPaired(task) {
   if (!(task.requiredPrecision <= MAX_PAIRED_BITS) || task.trapSpec || task.periodRotation != null || task.convergenceSupersampling) return null
@@ -19,59 +22,91 @@ export function canRenderPaired(task) {
   return historyLength(program) <= MAX_HISTORY ? program : null
 }
 
-function shader(program) {
+// bounded は、途中の値が組の範囲を越えないと分かっている式。
+function shader(program, bounded) {
   return `
-${pairedFloatFunctions}${widePairFunctions}
+${pairedFloatFunctions}${bounded ? '' : widePairFunctions}
 @group(0) @binding(0) var<storage,read_write> results:array<u32>;
 @group(0) @binding(1) var<storage,read> params:array<f32>;
+@group(0) @binding(2) var<storage,read_write> nextPixel:atomic<u32>;
 ${pairedHistory(program)}
-${pairedStep(program, 'advance')}${widePairedStep(program, 'advanceWide')}
+${pairedStep(program, 'advance')}${bounded ? '' : widePairedStep(program, 'advanceWide')}
 fn axisAt(first:u32,position:f32)->vec2f{
   return pAdd(vec2f(params[first],params[first+1u]),pScale(vec2f(params[first+2u],params[first+3u]),position));
 }
-fn trace(point:vec4f)->vec4f{
+// 一画素を一レーンに固定すると、レーンの一組が最も長い軌道を待って空回りする。
+// 標本が終わったレーンは、同じ画素の次の標本か、次の画素をすぐに始める。
+@compute @workgroup_size(${WORKGROUP_SIZE})
+fn main(){
+  let width=u32(params[0]);
+  let height=u32(params[1]);
+  let samples=u32(params[2]);
+  let count=samples*samples;
   let mask=u32(params[12]);
-  let c=vec4f(select(point.xy,vec2f(params[13],params[14]),(mask&1u)!=0u),select(point.zw,vec2f(params[15],params[16]),(mask&2u)!=0u));
-  var z=vec4f(select(vec2f(params[17],params[18]),point.xy,(mask&4u)!=0u),select(vec2f(params[19],params[20]),point.zw,(mask&8u)!=0u));
-  pairWide=false;
-  advanceHold(c);
   let bailout=params[21];
   let limit=u32(params[22]);
-  if(dot(z.xz,z.xz)>bailout){return vec4f(3.0,z.xz,dot(z.xz,z.xz));}
-  for(var n=0u;n<limit;n++){
-    ${program.history ? 'pairKeep(n,z);' : ''}
-    let origin=z;
-    if(!pairWide){
-      z=advance(origin,c,f32(n));
-      pairWide=pairWide || pOverflowed(z);
-    }
-    if(pairWide){z=advanceWide(origin,c,f32(n));}
-    let q=dot(z.xz,z.xz);
-    if(max(abs(z.x),abs(z.z))>=1e20 || !(q<3e38)){return vec4f(f32(n+4u),1e20,0.0,1e30);}
-    var beyond=q>bailout;
-    // 円のすぐ近くでは、単精度の |z|² の刻みが画素の間隔より粗い。
-    if(abs(q-bailout)<=bailout*0x1p-20){
-      let gap=pSub(pAdd(pMul(z.xy,z.xy),pMul(z.zw,z.zw)),vec2f(params[26],params[27]));
-      beyond=gap.x>0.0 || (gap.x==0.0 && gap.y>0.0);
-    }
-    if(beyond){return vec4f(f32(n+4u),z.xz,q);}
-  }
-  return vec4f(2.0,0.0,0.0,0.0);
-}
-@compute @workgroup_size(8,8)
-fn main(@builtin(global_invocation_id) id:vec3u){
-  let width=u32(params[0]);
-  let samples=u32(params[2]);
-  if(id.x>=width || id.y>=u32(params[1])){return;}
+  let tiles=(vec2u(width,height)+7u)/8u;
+  let slots=64u*tiles.x*tiles.y;
   pairGuard=bitcast<u32>(params[23]);
+  var at=vec2u(0u);
+  var sub=count;
   var total=0u;
   var light=0.0;
   var sign=0u;
-  let count=samples*samples;
-  for(var sub=0u;sub<count;sub++){
-    // 標本の位置は CPU と同じで、分割しない場合は画素の左上に置く。
-    let offset=select(vec2f(0.0),(vec2f(f32(sub%samples),f32(sub/samples))+0.5)/f32(samples),params[25]>0.0);
-    let hit=trace(vec4f(axisAt(4u,f32(id.x)+offset.x),axisAt(8u,f32(id.y)+params[3]+offset.y)));
+  var running=false;
+  var c:vec4f;
+  var z:vec4f;
+  var n=0u;
+  var hit:vec4f;
+  loop{
+    if(!running){
+      if(sub==count){
+        let slot=atomicAdd(&nextPixel,1u);
+        if(slot>=slots){break;}
+        // 反復数の近い画素を続けて渡すため、8×8 の正方形の順に進む。
+        at=8u*vec2u((slot/64u)%tiles.x,(slot/64u)/tiles.x)+vec2u(slot&7u,(slot>>3u)&7u);
+        if(at.x>=width || at.y>=height){continue;}
+        sub=0u;total=0u;light=0.0;sign=0u;
+      }
+      // 標本の位置は CPU と同じで、分割しない場合は画素の左上に置く。
+      let offset=select(vec2f(0.0),(vec2f(f32(sub%samples),f32(sub/samples))+0.5)/f32(samples),params[25]>0.0);
+      let point=vec4f(axisAt(4u,f32(at.x)+offset.x),axisAt(8u,f32(at.y)+params[3]+offset.y));
+      c=vec4f(select(point.xy,vec2f(params[13],params[14]),(mask&1u)!=0u),select(point.zw,vec2f(params[15],params[16]),(mask&2u)!=0u));
+      z=vec4f(select(vec2f(params[17],params[18]),point.xy,(mask&4u)!=0u),select(vec2f(params[19],params[20]),point.zw,(mask&8u)!=0u));
+      pairWide=false;
+      advanceHold(c);
+      n=0u;
+      let q=dot(z.xz,z.xz);
+      running=!(q>bailout);
+      hit=vec4f(3.0,z.xz,q);
+    }
+    let fresh=!running;
+    var far=false;
+    let stop=select(n,min(limit,n+${BLOCK_STEPS}u),running);
+    for(;n<stop;n++){
+      ${program.history ? 'pairKeep(n,z);' : ''}
+      let origin=z;
+      ${bounded ? 'z=advance(origin,c,f32(n));' : `if(!pairWide){
+        z=advance(origin,c,f32(n));
+        pairWide=pairWide || pOverflowed(z);
+      }
+      if(pairWide){z=advanceWide(origin,c,f32(n));}`}
+      let q=dot(z.xz,z.xz);
+      if(max(abs(z.x),abs(z.z))>=1e20 || !(q<3e38)){far=true;running=false;break;}
+      var beyond=q>bailout;
+      // 円のすぐ近くでは、単精度の |z|² の刻みが画素の間隔より粗い。
+      if(abs(q-bailout)<=bailout*0x1p-20){
+        let gap=pSub(pAdd(pMul(z.xy,z.xy),pMul(z.zw,z.zw)),vec2f(params[26],params[27]));
+        beyond=gap.x>0.0 || (gap.x==0.0 && gap.y>0.0);
+      }
+      if(beyond){running=false;break;}
+    }
+    if(!fresh && !running){hit=select(vec4f(f32(n+4u),z.xz,dot(z.xz,z.xz)),vec4f(f32(n+4u),1e20,0.0,1e30),far);}
+    if(running){
+      if(n<limit){continue;}
+      hit=vec4f(2.0,0.0,0.0,0.0);
+      running=false;
+    }
     var iter=u32(hit.x);
     if(sub==0u && iter>=3u){sign=select(2u,1u,(hit.y>=0.0)==(hit.z<=0.0));}
     if(params[24]>0.0 && iter>=4u && hit.w>1.0){
@@ -81,29 +116,31 @@ fn main(@builtin(global_invocation_id) id:vec3u){
       light+=1.0-fract(nu);
     }
     total+=iter;
+    sub++;
+    if(sub==count){results[at.y*width+at.x]=(total/count)|(sign<<17u)|(u32(255.0*light/f32(count))<<19u);}
   }
-  results[id.y*width+id.x]=(total/count)|(sign<<17u)|(u32(255.0*light/f32(count))<<19u);
 }`
 }
 
 const pipelines = new WeakMap()
-async function pipelineFor(device, formula, program) {
+async function pipelineFor(device, formula, program, bounded) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
-  let pipeline = cache.get(formula)
-  cache.delete(formula)
+  const key = `${bounded} ${formula}`
+  let pipeline = cache.get(key)
+  cache.delete(key)
   if (!pipeline) {
-    const module = device.createShaderModule({ code: shader(program), label: 'Paired direct iteration' })
+    const module = device.createShaderModule({ code: shader(program, bounded), label: 'Paired direct iteration' })
     pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
     if (cache.size >= 4) cache.delete(cache.keys().next().value)
   }
-  cache.set(formula, pipeline)
+  cache.set(key, pipeline)
   return pipeline
 }
 
 export async function renderPairedDirect(device, task, program, stopped, onProgress) {
   const { w, h } = task, samples = Math.max(1, task.supersampling || 1)
-  const pipeline = await pipelineFor(device, task.iterationFunction, program)
+  const pipeline = await pipelineFor(device, task.iterationFunction, program, staysPaired(program, task))
   if (stopped()) return null
   const rows = Math.max(1, Math.min(h, Math.floor(DISPATCH_OPERATIONS / (w * samples ** 2 * task.maxIter * program.ops.length))))
   const julia = task.fractalType === 'julia' || task.fractalType === 'julia-custom'
@@ -134,9 +171,10 @@ export async function renderPairedDirect(device, task, program, stopped, onProgr
     const output = allocate(w * rows * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const settings = allocate(params.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+    const next = allocate(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
     const group = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [output, settings].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      entries: [output, settings, next].map((buffer, binding) => ({ binding, resource: { buffer } })),
     })
     for (let y = 0; y < h; y += rows) {
       if (stopped()) return null
@@ -145,10 +183,11 @@ export async function renderPairedDirect(device, task, program, stopped, onProgr
       params[3] = y
       device.queue.writeBuffer(settings, 0, params)
       const encoder = device.createCommandEncoder()
+      encoder.clearBuffer(next)
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
-      pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(count / 8))
+      pass.dispatchWorkgroups(Math.ceil(Math.min(MAX_LANES, w * count) / WORKGROUP_SIZE))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, w * count * 4)
       device.queue.submit([encoder.finish()])

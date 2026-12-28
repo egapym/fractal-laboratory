@@ -7,8 +7,9 @@ import { deltaProgram, kernelProgram, makeDelta, makeDeltas, perturbationProgram
 import { functionPresets } from '../functionPresets.mjs'
 import { FxP } from '../fxp.mjs'
 import { canRenderPaired } from '../pairedDirectGpu.mjs'
-import { splitPair } from '../pairedFloatWgsl.mjs'
+import { splitPair, staysPaired } from '../pairedFloatWgsl.mjs'
 import { canRebase, prepareRebase } from '../rebasedPerturbation.mjs'
+import { rebasedShader } from '../rebasedPerturbationGpu.mjs'
 
 const stopped = () => false
 const PRECISION = 220
@@ -157,6 +158,22 @@ test('参照なしの直接計算は、組の精度に収まる倍率と短い�
     assert.equal(Math.fround(high), high)
     assert.ok(Math.abs(high + low - value) <= Math.abs(value) * 2 ** -47)
   }
+})
+
+test('途中の値が組の範囲に収まると確かめた式だけ、指数を分けた演算を省く', () => {
+  const corner = (size) => [size, size].map((v) => new FxP(BigInt(Math.round(v * 2 ** 20)), 20))
+  const bounded = (formula, { size = 2, ...task } = {}) => staysPaired(kernelProgram(deltaProgram(formula)),
+    { frameTopLeft: corner(-size), frameBottomRight: corner(size), maxIter: 1e5, escapeRadius: 4, z0: [0, 0], ...task })
+  for (const formula of ['z^2 + c', 'z^4 + 0.3*z^2 + c', '(|Re(z)| - i*|Im(z)|)^2 + c', 'sin(z) + c', 'cos(z) + c', 'z^2.5 + c', 'z*z + c + 0.2*zDelay(5)', 'c*exp(z)'])
+    assert.ok(bounded(formula), formula)
+  // 0 に近い値での除算、偏角、大きな指数、収束式は、範囲を越えないとは言えない。
+  for (const formula of ['z^2 + c/z', 'tan(z) + c', 'z^c + c', 'exp(90*z) + c', 'exp(z^4) + c', '(z+3)^60 + c', newton])
+    assert.ok(!bounded(formula), formula)
+  // 同じ式でも、脱出円、画面、始点、固定した c が大きければ省かない。
+  for (const task of [{ escapeRadius: 1e8 }, { size: 1e8 }, { z0Real: 1e8 }, { juliaIm: -1e8 }]) assert.ok(!bounded('z^4 + c', task), Object.keys(task)[0])
+  const shader = (bounded) => rebasedShader(deltaProgram('sin(z) + c'), { hasTable: false, period: 256, converging: true, exact: true, bounded })
+  assert.match(shader(false), /pairAdvanceWide/)
+  assert.doesNotMatch(shader(true), /pairAdvanceWide|\bq(Add|Mul|Fit)\(/)
 })
 
 test('履歴を読む式でも、c だけで決まる値は宣言した後に使う', () => {

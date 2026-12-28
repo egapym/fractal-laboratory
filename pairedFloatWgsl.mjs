@@ -3,6 +3,7 @@
 // 各演算の結果を、実行時まで 0 と分からない値との XOR に通し、並べ替えの単位をそこで区切る。
 import { parameterOnly } from './customDeltaShader.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
+import { toNumber } from './fxp.mjs'
 import { historyReads } from './rebasedHistory.mjs'
 import { emitRepeats, findRepeats } from './repeatedOps.mjs'
 
@@ -204,6 +205,58 @@ fn qRaise(x:vec3f,y:vec3f,size:vec3f,e:vec3f)->vec3f{
   return qExp(qMul(e,size));
 }
 `
+
+// 組の演算が確実に収まる大きさ。途中の値がこれを越えない式では、指数を分けた演算へ移ることがない。
+const PAIR_LIMIT = 1e30
+// 画素、固定した c、始点の座標の上限。
+const coordinateReach = ({ frameTopLeft, frameBottomRight, juliaRe = 0, juliaIm = 0, juliaFixed, z0, z0Real, z0Imag }) => 2 * Math.max(
+  ...[...frameTopLeft, ...frameBottomRight].map((v) => Math.abs(v.toNumber())),
+  ...(juliaFixed ?? []).map((v) => Math.abs(toNumber(BigInt(v.bigInt), v.scale))),
+  ...[juliaRe, juliaIm, z0Real ?? z0?.[0] ?? 0, z0Imag ?? z0?.[1] ?? 0].map(Math.abs),
+)
+/**
+ * 脱出円の中の点から一回反復する間、すべての途中の値が組の範囲に収まることを、演算ごとの大きさの上限から確かめる。
+ * 0 に近い値で割る演算（除算と偏角）は桁を失うことがあるので、確かめられない式として false を返す。
+ */
+export function staysPaired(program, task) {
+  if (program.converge) return false
+  // 周期を確かめる計算は、軌道の点から 1 より近い点も調べる。
+  const inside = 1 + Math.max(Math.abs(task.escapeRadius ?? 4), coordinateReach(task))
+  const { ops } = algebraicPowers(program), sizes = [inside, inside, inside, inside]
+  const largest = (list) => Math.max(...list.map((i) => sizes[i]))
+  for (const { kind, a, b } of ops) {
+    // 対数は途中で大きさを 1 に揃えるので、f32 の指数の範囲で収まる。
+    const size = {
+      const: () => Math.abs(a),
+      index: () => task.maxIter,
+      '+': () => sizes[a] + sizes[b],
+      '-': () => sizes[a] + sizes[b],
+      '*': () => sizes[a] * sizes[b],
+      abs: () => sizes[a],
+      max: () => largest([a, b]),
+      test: () => sizes[a],
+      choose: () => largest(b),
+      merge: () => largest(b),
+      hypot: () => sizes[a] + sizes[b],
+      rootx: () => 1 + sizes[a] + sizes[b],
+      rooty: () => 1 + sizes[a] + sizes[b],
+      fract: () => 1,
+      logr: () => 100,
+      // 大きな引数では、周期を引いた残りにも大きな誤差が残る。
+      sin: () => (sizes[a] <= 1e4 ? 2 : Infinity),
+      cos: () => (sizes[a] <= 1e4 ? 2 : Infinity),
+      sinh: () => (sizes[a] <= 60 ? Math.exp(sizes[a]) : Infinity),
+      cosh: () => (sizes[a] <= 60 ? Math.exp(sizes[a]) : Infinity),
+      exp: () => (sizes[a] <= 60 ? Math.exp(sizes[a]) : Infinity),
+      at: () => inside,
+      delay: () => inside,
+      read: () => inside,
+    }[kind]?.()
+    if (!(size < PAIR_LIMIT)) return false
+    sizes.push(size)
+  }
+  return true
+}
 
 // 定数の遅延は直近の点だけ、固定した番号の参照はその点だけを標本ごとに残す。
 export const historyLength = ({ ops }) => 1 + Math.max(-1, ...ops.filter(({ kind }) => kind === 'delay').map(({ a }) => a))

@@ -1,3 +1,5 @@
+import { CREW, tiledPixel } from './rebasedPerturbationGpu.mjs'
+
 // 軌道が分離した二次式を再計算する。単精度の絶対座標に戻すと折り返しの左右が
 // 失われるため、各桁を -4096..4095 にそろえ、乗算と繰り上げを整数のまま行う。
 // 実部は (x-y)(x+y)、虚部は 2xy。最大 22 項の和も符号付き 32 ビットに収まる。
@@ -5,6 +7,8 @@ const bits = 13
 const base = 1 << bits
 const half = base / 2
 const fullDigits = [16, 19, 22]
+// 終わりを確かめる間隔。
+const BLOCK_STEPS = 16
 const maxFractionalBits = (fullDigits.at(-1) - 1) * bits
 
 export function checkedQuadraticDigits(requiredPrecision) {
@@ -151,12 +155,16 @@ export function quadraticAxes(deep, { digits }, prefix) {
   return axes
 }
 
-export function quadraticShader({ digits, variant, mask, multiple = 1, checked = false, prefix = false }, record = false) {
+// pooled は、終わったレーンが次の標本か次の画素を引き受ける描画。標本の値は pixelAdd へ渡す。
+export function quadraticShader({ digits, variant, mask, multiple = 1, checked = false, prefix = false }, record = false, pooled = false) {
   const indices = Array.from({ length: digits }, (_, k) => k)
   const foldImag = variant === 'fold_imag_conjugate'
   const fold = foldImag || variant.startsWith('burning_ship')
   const sign = variant === 'tricorn' || variant === 'burning_ship_conjugate' ? -1 : 1
   const lines = []
+  // 反復の中では終わり方だけを記録し、結果は外で組み立てる。中で組み立てると一反復が約 1 割重くなる。
+  const fail = pooled ? 'state=FAILED;break;' : 'return vec4f(-1);'
+  const escape = pooled ? 'state=ESCAPED;break;' : 'return vec4f(f32(n+4u),point,q);'
   const axis = (index) => `axes[${index}]`
   if (prefix) {
     // 軸の種は一度だけ合成する。反復ループの桁別演算とは分け、シェーダーを大きくしない。
@@ -174,9 +182,9 @@ export function quadraticShader({ digits, variant, mask, multiple = 1, checked =
     }`)
   }
   for (const k of indices) {
-    lines.push(`let c${k}=vec2i(${axis(mask & 1 ? 2 * digits + k : `x+${k}u`)},${axis(mask & 2 ? 3 * digits + k : `y+${k}u`)})${multiple !== 1 ? ` * ${multiple}` : ''};
-    ${prefix ? `var z${k}=seed[${k}];` :
-      `var z${k}=vec2i(${axis(mask & 4 ? `x+${k}u` : k)},${axis(mask & 8 ? `y+${k}u` : digits + k)});`}`)
+    lines.push(`${pooled ? '' : 'let '}c${k}=vec2i(${axis(mask & 1 ? 2 * digits + k : `x+${k}u`)},${axis(mask & 2 ? 3 * digits + k : `y+${k}u`)})${multiple !== 1 ? ` * ${multiple}` : ''};
+    ${prefix ? `${pooled ? '' : 'var '}z${k}=seed[${k}];` :
+      `${pooled ? '' : 'var '}z${k}=vec2i(${axis(mask & 4 ? `x+${k}u` : k)},${axis(mask & 8 ? `y+${k}u` : digits + k)});`}`)
   }
   // 前の反復の符号は、上位桁がゼロなら最初の非ゼロ桁から求める。
   const head = `vec2f(z0)+(vec2f(z1)+vec2f(z2)*0x1p-13)*0x1p-13`
@@ -188,19 +196,22 @@ export function quadraticShader({ digits, variant, mask, multiple = 1, checked =
   const rounding = `0x1p-${errorBits - errorShift}`
   const physicalError = errorShift ? `max(1e-30,error*0x1p-${errorShift}*1.000001)` : 'error'
   const limit = errorShift ? `(1e-4*0x1p${errorShift})` : '1e-4'
-  lines.push(`var point=${head};
-    ${checked ? `var error=${prefix ? `max(params[26],${rounding})` : rounding};
-    let failed=vec4f(-1);
+  const declare = pooled ? '' : 'var '
+  // 反復を始める前に決まる標本は、一反復も進めずに終える。
+  const early = (value) => (pooled ? `state=DONE;hit=${value};` : `return ${value};`)
+  lines.push(`${declare}point=${head};
+    ${checked ? `${declare}error=${prefix ? `max(params[26],${rounding})` : rounding};
     let initialQ=dot(point,point);
-    var magnitude=sqrt(initialQ);
-    if(abs(initialQ-params[11])<=1e-6*max(1.0,initialQ)){return failed;}` : ''}
+    ${declare}magnitude=sqrt(initialQ);
+    if(abs(initialQ-params[11])<=1e-6*max(1.0,initialQ)){${early('vec4f(-1)')}}` : ''}
     ${record ? 'savePoint(0u,point);' : ''}
-    ${multiple === 1 ? '' : 'if(abs(dot(point,point)-params[11])<=1e-5*params[11]){return vec4f(-1);}'}
-    if(dot(point,point)>params[11]){${prefix ? 'return failed;' : 'return vec4f(4,point,dot(point,point));'}}
-    for(var n=${prefix ? 'u32(params[13])' : '0u'};n<u32(params[12]);n++){
-    ${checked ? `// 下位桁の積の切り捨て、繰り上げ、座標の差に余裕を持たせる。
+    ${multiple === 1 ? '' : `if(abs(dot(point,point)-params[11])<=1e-5*params[11]){${early('vec4f(-1)')}}`}
+    if(${pooled ? 'state==RUNNING && ' : ''}dot(point,point)>params[11]){${early(prefix ? 'vec4f(-1)' : 'vec4f(4,point,dot(point,point))')}}`)
+  const setup = lines.splice(0).join('\n')
+  const first = prefix ? 'u32(params[13])' : '0u'
+  lines.push(`${checked ? `// 下位桁の積の切り捨て、繰り上げ、座標の差に余裕を持たせる。
     error=(2.0*magnitude+1e-5+${physicalError})*error+${rounding};
-    if(!(error<${limit})){return failed;}` : ''}`)
+    if(!(error<${limit})){${fail}}` : ''}`)
   if (fold) {
     lines.push('var leading=z0;')
     for (const k of indices.slice(1)) lines.push(`leading=select(leading,z${k},leading==vec2i(0));`)
@@ -223,33 +234,102 @@ export function quadraticShader({ digits, variant, mask, multiple = 1, checked =
   lines.push(`point=${head};
     ${record ? 'savePoint(n+1u,point);' : ''}
     let q=dot(point,point);
-    ${multiple === 1 ? '' : 'if(abs(q-params[11])<=1e-5*params[11] || (q>params[11] && any(abs(point)<vec2f(1e-13)))){return vec4f(-1);}'}
+    ${multiple === 1 ? '' : `if(abs(q-params[11])<=1e-5*params[11] || (q>params[11] && any(abs(point)<vec2f(1e-13)))){${fail}}`}
     ${checked ? `magnitude=sqrt(q);
     ${errorShift ? `let bound=${physicalError};` : 'let bound=error;'}
     let qError=(4.0*magnitude+2.0*bound)*bound+1e-6*max(1.0,q);
-    if(abs(q-params[11])<=qError){return failed;}
+    if(abs(q-params[11])<=qError){${fail}}
     if(q>params[11]){
-      if(min(abs(point.x),abs(point.y))<=bound+1e-6){return failed;}
+      if(min(abs(point.x),abs(point.y))<=bound+1e-6){${fail}}
       if(params[32]>0.0 && q>1.0){
         let low=log2(log2(q-qError))-1.0;
         let high=log2(log2(q+qError))-1.0;
-        if(ceil(low)!=ceil(high) || u32(255.0*(1.0-fract(low)))!=u32(255.0*(1.0-fract(high)))){return failed;}
+        if(ceil(low)!=ceil(high) || u32(255.0*(1.0-fract(low)))!=u32(255.0*(1.0-fract(high)))){${fail}}
       }
-      return vec4f(f32(n+4u),point,q);
-    }` : 'if(q>params[11]){return vec4f(f32(n+4u),point,q);}'}
-    }
-    return vec4f(2,0,0,0);`)
+      ${escape}
+    }` : `if(q>params[11]){${escape}}`}`)
+  const locate = prefix ? `let row=index/width+u32(params[3]);
+      let x=(6u+5u*(index%width))*${digits}u;
+      let y=(6u+5u*width+3u*row)*${digits}u;
+      let dy=i32(row)-i32(params[5]);` : `
+      let x=(4u+(index%width)*samples+subIndex%samples)*${digits}u;
+      let y=(4u+(width+index/width+u32(params[3]))*samples+subIndex/samples)*${digits}u;`
+  if (pooled) return `
+    @group(0) @binding(0) var<storage,read> axes:array<i32>;
+    @group(0) @binding(3) var<storage,read> retry:array<u32>;
+    @group(0) @binding(7) var<storage,read_write> pool:array<atomic<u32>,4>;
+    const RUNNING=0u;const ESCAPED=1u;const FAILED=2u;const DONE=3u;
+    ${tiledPixel}
+    // 一画素を一レーンに固定すると、レーンの一組が最も長い軌道を待って空回りする。
+    @compute @workgroup_size(${CREW})
+    fn main(){
+      let samples=u32(params[1]);
+      let width=u32(params[2]);
+      let size=u32(params[0]);
+      let listed=params[31]>0.0;
+      let count=samples*samples;
+      let total=select(64u*((width+7u)/8u)*((size/width+7u)/8u),size,listed);
+      let limit=u32(params[12]);
+      var thread=0u;
+      var index=0u;
+      var subIndex=0u;
+      var held=false;
+      var started=false;
+      var state=RUNNING;
+      var hit=vec4f(0);
+      var n=0u;
+      var point=vec2f(0);
+      ${checked ? 'var error=0.0;\n      var magnitude=0.0;' : ''}
+      ${indices.map((k) => `var c${k}=vec2i(0);var z${k}=vec2i(0);`).join('')}
+      loop{
+        if(!started){
+          if(!held){
+            let next=atomicAdd(&pool[0],1u);
+            if(next>=total){break;}
+            thread=next;
+            if(!listed){thread=tiledPixel(next,width);}
+            if(thread>=size){continue;}
+            index=thread;
+            if(listed){index=retry[thread];}
+            subIndex=0u;
+            held=true;
+            pixelStart();
+          }
+          started=true;
+          state=RUNNING;
+          n=${first};
+          ${locate}
+          ${setup}
+        }
+        if(state==RUNNING){
+          for(let stop=min(limit,n+${BLOCK_STEPS}u);n<stop;n++){
+            ${lines.join('\n')}
+          }
+          if(state==RUNNING){
+            if(n<limit){continue;}
+            hit=vec4f(2,0,0,0);
+          }else if(state==ESCAPED){hit=vec4f(f32(n+4u),point,dot(point,point));}
+          else{hit=vec4f(-1);}
+        }
+        started=false;
+        held=pixelAdd(thread,subIndex,hit);
+        subIndex++;
+        if(held && subIndex==count){
+          pixelEnd(thread,count);
+          held=false;
+        }
+      }
+    }`
   return `
     @group(0) @binding(0) var<storage,read> axes:array<i32>;
     fn trace(index:u32,subIndex:u32)->vec4f{
       let samples=u32(params[1]);
       let width=u32(params[2]);
-      ${prefix ? `let row=index/width+u32(params[3]);
-      let x=(6u+5u*(index%width))*${digits}u;
-      let y=(6u+5u*width+3u*row)*${digits}u;
-      let dy=i32(row)-i32(params[5]);` : `
-      let x=(4u+(index%width)*samples+subIndex%samples)*${digits}u;
-      let y=(4u+(width+index/width+u32(params[3]))*samples+subIndex/samples)*${digits}u;`}
+      ${locate}
+      ${setup}
+      for(var n=${first};n<u32(params[12]);n++){
       ${lines.join('\n')}
+      }
+      return vec4f(2,0,0,0);
     }`
 }

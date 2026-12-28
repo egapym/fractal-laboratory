@@ -523,6 +523,24 @@ try {
     assert(actual.repaired === 0 && known > 1000 && lost <= 0.01 * known, `settling period: ${actual.repaired} samples on CPU, ${lost}/${known} lost, ${added} added`)
     return { name: 'settling period', known, lost, added }
   })
+  // 境界のすぐ近くでは、組の精度で確かめ直す軌道が脱出することがある。離れたまま動かない点を、短い周期とみなさない。
+  await check('escaping retest', async () => {
+    const [w, h] = [377, 440], row = { name: 'escaping retest' }
+    const spec = renderCases['uneven-power-period'], whole = fixedZoomFrame(spec, w, h, FxP)
+    // 倍精度で 30 万回進めて確かめた周期。参照の位置で結果が変わるので、画面の一部だけにはしない。
+    for (const [shift, pixels] of [[1n, [[286, 52, 390], [242, 390, 660]]], [2n, [[286, 52, 390]]]]) {
+      const move = ([re, im]) => [new FxP(re.bigInt + (shift << BigInt(whole.precision - 27)), re.scale), im]
+      const actual = await renderRebasedPeriod(device, { ...frame(find('ship-15'), { maxIter: 5000, periodRotation: 0, showPeriodLabels: true }), ...whole,
+        frameTopLeft: move(whole.frameTopLeft), frameBottomRight: move(whole.frameBottomRight), iterationFunction: spec.expression,
+        w, h, frameWidth: w, frameHeight: h }, stopped)
+      for (const [x, y, period] of pixels) {
+        const found = actual.orbitPeriods[y * w + x]
+        assert(found === period, `escaping retest: (${x}, ${y}) shifted by ${shift} has period ${found}, expected ${period}`)
+        row[`${x},${y},${shift}`] = found
+      }
+    }
+    return row
+  })
   // 収束式の周期も GPU だけで決める。根へゆっくり近づく軌道は、差が縮む途中でも周期 1 とみなさない。
   await check('convergence period', async () => {
     const [w, h] = [95, 110], row = { name: 'convergence period' }

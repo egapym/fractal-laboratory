@@ -229,6 +229,8 @@ try {
   for (const view of views) await check('colors ' + view[0], () => checkColors(device, view))
   await check('colors supersampling', () => checkColors(device, find('square root'), { supersampling: 2 }))
   await check('stable power branch', () => checkStable(device, branch))
+  // 参照を使わない直接計算は、レーンの数より画素の多い画面で、前の画素の状態を次へ持ち越さないことも確かめる。
+  for (const name of ['zAt', 'zDelay']) await check('stable ' + name, () => checkStable(device, find(name)))
   for (const view of shallowPowers) await check('stable ' + view[0], () => checkStable(device, view))
   for (const view of rims) await check('rim ' + view[0], () => checkRim(device, view))
   const labels = { periodRotation: 0, showPeriodLabels: true }, tia = { trapSpec: { mode: 'tia' } }

@@ -447,7 +447,7 @@ const FIRST_LAP = 8
 const JOIN_REACH = 2 ** -6
 const JOIN_AFTER = 2 ** 14
 // 多数決をとるレーンの数。同時に命令を実行するレーンの数（多くの GPU で 32 以下）に合わせる。
-const CREW = 32
+export const CREW = 32
 // 残りが少ないときに使う組の数。GPU が同時に動かせる組の数までなら、分けるほど組の中の待ちが減る。
 const SPREAD = 128
 // 多数決から次の多数決までに続ける反復数。参照から離れた後の反復と、参照に沿う反復。
@@ -530,12 +530,13 @@ export function repairCost({ task, program }) {
 
 // 参照から離れた後の計算。桁落ちの大きい級数、履歴式、単精度で決まらなかった画素は、
 // 単精度 2 個の組で倍精度相当の桁を保つ。絶対座標でも画素の間隔が残るため、参照を替えずに続けられる。
-export function pairedAdvance(program, converge, locked) {
+// bounded は、途中の値が組の範囲を越えないと分かっている式。指数を分けた演算は展開すると大きいので、使わない式には置かない。
+export function pairedAdvance(program, converge, locked, bounded = false) {
   const length = historyLength(program), points = historyPoints(program)
   return `
-${pairedFloatFunctions}${widePairFunctions}
+${pairedFloatFunctions}${bounded ? '' : widePairFunctions}
 ${program.history ? pairedHistory(program) : ''}
-${pairedStep(program, 'pairAdvance')}${widePairedStep(program, 'pairAdvanceWide')}
+${pairedStep(program, 'pairAdvance')}${bounded ? '' : widePairedStep(program, 'pairAdvanceWide')}
 ${converge ? pairedStep(converge.seed, 'pairSeed') + pairedStep(converge.residual, 'pairResidual') : ''}
 var<private> zLow:vec2f;
 var<private> parameterPair:vec4f;
@@ -543,7 +544,13 @@ var<private> parameterHeld:bool;
 fn widened(high:vec2f,low:vec2f)->vec4f{return vec4f(pSum(high.x,low.x),pSum(high.y,low.y));}
 // c だけで決まる値は、参照を離れる画素だけが使う。
 fn holdPair(){if(!parameterHeld){parameterHeld=true;pairAdvanceHold(parameterPair);}}
-// 途中の値が f32 の範囲を越えた画素は、その反復から指数を分けて進める。
+${bounded ? `// 周期を確かめる計算は、始めの点の丸めだけで脱出円の外へ出ることがある。範囲を越えた点は極に置いて続ける。
+fn pairNext(z:vec4f)->vec4f{
+  let next=pairAdvance(z,parameterPair,0.0);
+  return select(next,vec4f(1e20,0.0,0.0,0.0),pOverflowed(next));
+}
+// 極から戻らない点は同じ値を繰り返し、どの間隔の差も 0 に見える。その動きから周期を読み取らない。
+fn stuck(z:vec4f)->bool{return z.x==1e20;}` : `// 途中の値が f32 の範囲を越えた画素は、その反復から指数を分けて進める。
 fn pairNext(z:vec4f)->vec4f{
   var next:vec4f;
   if(!pairWide){
@@ -553,6 +560,7 @@ fn pairNext(z:vec4f)->vec4f{
   if(pairWide){next=pairAdvanceWide(z,parameterPair,0.0);}
   return next;
 }
+fn stuck(z:vec4f)->bool{return false;}`}
 // 参照の m 番目の点から離れる。履歴式では、直前までの差分も絶対座標に直す。
 fn separate(m:u32,d:vec2f,e:i32)->vec2f{
   holdPair();
@@ -712,7 +720,8 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 // converging は、許容差まで縮む前の軌道からも周期を求めるカーネル。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
-export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true }) {
+// bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
+export function rebasedShader(source, { hasTable, cubic = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true, bounded = false }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -732,7 +741,7 @@ export function rebasedShader(source, { hasTable, cubic = false, valued = false,
   const locked = isLocked(program)
   // 収束式は許容値の近くまで残差の桁が要り、根の近くでは単精度の座標の丸めが収束回数に現れる。
   // 半整数べきは組の精度でも平方根と積だけで済む。偏角を通す単精度の計算では、浅い倍率の画素間の差に足りない。
-  const direct = program.special || locked || converge || exact || gap || hasHalfPower(program) ? pairedAdvance(program, converge, locked) : null
+  const direct = program.special || locked || converge || exact || gap || hasHalfPower(program) ? pairedAdvance(program, converge, locked, bounded) : null
   // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
   const settles = period > 0 && !homing && !converging && !locked && !converge && !exact
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
@@ -1341,13 +1350,13 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       ${tia ? 'before=z;' : ''}
       ${program.history ? 'pairKeep(n,vec4f(z.x,zLow.x,z.y,zLow.y));' : ''}
       ${direct ? `let origin=vec4f(z.x,zLow.x,z.y,zLow.y);
-      var moved:vec4f;
+      ${bounded ? 'let moved=pairAdvance(origin,parameterPair,f32(n));' : `var moved:vec4f;
       if(!pairWide){
         moved=pairAdvance(origin,parameterPair,f32(n));
         // 途中の値が f32 の範囲を越えた画素は、その反復から指数を分けて進める。結果も範囲外なら脱出になる。
         pairWide=pairWide || pOverflowed(moved);
       }
-      if(pairWide){moved=pairAdvanceWide(origin,parameterPair,f32(n));}
+      if(pairWide){moved=pairAdvanceWide(origin,parameterPair,f32(n));}`}
       z=moved.xz;
       zLow=moved.yw;` : 'z=advance(z,parameter);'}
       n++;
