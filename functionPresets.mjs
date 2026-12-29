@@ -110,12 +110,9 @@ export const functionPresets = [
   { expr: 'z^(z/c) + c', z0Real: 0, z0Imag: 0 },
   { expr: 'z/(c+1) + c', z0Real: 0, z0Imag: 0, coordX: -1, coordY: 0 },
   { expr: 'c*(z+1/z)', z0Real: 1, z0Imag: 0 },
-  { expr: 'z*z / c*c', z0Real: 1, z0Imag: 0 },
   { expr: 'z*z + 0.5/c', z0Real: 0, z0Imag: 0, coordX: 0.5, coordY: 0 },
-  { expr: 'z*z + z/c', z0Real: -1, z0Imag: 0 },
   { expr: '((z + (c^2)-1) / c^2)^2', z0Real: 0, z0Imag: 0 },
   { expr: 'exp((z^2-1.00001*z)/c^3)', z0Real: 0, z0Imag: 0 },
-  { expr: 'c/z^(c/z)', z0Real: 0, z0Imag: 0 },
   {
     expr: '(1/z)*(1/z) + z/c',
     z0Real: 1,
