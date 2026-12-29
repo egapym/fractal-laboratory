@@ -48,18 +48,6 @@ const RESIDUAL_REACH = 9
 
 const firstMark = (limit) => Math.max(1, Math.min(FIRST_MARK, Math.floor(limit / 12)))
 
-// 印を付けるたびに、判定はそれまでの状態を忘れる。どの軌道にも候補が現れない間は、次の印の直前から始めても結果が変わらない。
-// last 以下で始められる最後の反復を返す。gap(n, m) は、画面上の軌道で点 n と点 m が最も近づく距離。始められなければ 0。
-export function markedStart(limit, last, gap) {
-  let start = 0
-  for (let mark = firstMark(limit); mark - 1 <= last; mark *= 2) {
-    start = mark - 1
-    if (2 * mark - 1 > last) break
-    for (let n = mark + 1; n <= 2 * mark; n++) if (!(gap(n, mark) > 2 * NEAR)) return start
-  }
-  return start
-}
-
 // 差の列が v[s+2] = t*v[s+1] - d*v[s] に従うとみなし、一周で縮む割合と、次の差を予測したときの誤差の割合を返す。
 function contraction(vx, vy, size) {
   const miss = (x, y, s, scale) => {
@@ -82,7 +70,40 @@ function contraction(vx, vy, size) {
 
 /** 点 0〜length-1 の軌道から周期を求める。縮んでいると確かめられなければ 0 を返す。 */
 export function convergingPeriod(real, imag, length) {
-  const limit = length - 1, vx = new Float64Array(LAPS), vy = new Float64Array(LAPS), size = new Float64Array(LAPS)
+  return scanPeriod(real, imag, length - 1)
+}
+
+// 軌道の先頭が画面のどの画素でもほぼ同じなら、判定の状態も同じになる。すべての軌道の状態が一致する、last 以下で最後の反復と状態を返す。
+// 印の番号、それまでの最短距離とその間隔、最後に調べた候補の間隔が、判定の状態になる。印を付ける前なら mark は 0。
+const SAME = 0.02
+export function sharedStart(limit, last, orbits) {
+  const traces = orbits.map(([real, imag]) => {
+    const trace = [{ n: 0, ready: true, mark: 0, closest: Infinity, lag: 0, checked: 0 }]
+    scanPeriod(real, imag, limit, last, (state) => {
+      trace.push(state)
+      last = Math.min(last, state.end ?? last)
+    })
+    return trace
+  })
+  for (let start = last; start > 0;) {
+    const states = traces.map((trace) => {
+      while (trace.at(-1).n > start) trace.pop()
+      return trace.at(-1)
+    })
+    const [{ mark, closest, lag, checked }] = states
+    if (states.every((state) => state.ready && state.mark === mark && state.lag === lag && state.checked === checked &&
+      (state.closest === closest || Math.abs(state.closest - closest) <= SAME * closest))) {
+      // 丸めの大きさまで縮んだ距離は、GPU では 0 になる。0 としておかないと、一致した後の点が新しい候補に選ばれる。
+      return { start, mark, closest: closest <= FLOOR ? 0 : closest, lag, checked }
+    }
+    start = Math.max(...states.map(({ n }) => n)) - 1
+  }
+  return { start: 0, mark: 0 }
+}
+
+// known より先の点を渡せないときは、そこまでで決まる範囲だけを調べ、状態が変わった反復を note へ渡す。
+function scanPeriod(real, imag, limit, known = limit, note = null) {
+  const vx = new Float64Array(LAPS), vy = new Float64Array(LAPS), size = new Float64Array(LAPS)
   const distance = (a, b) => Math.hypot(real[a] - real[b], imag[a] - imag[b])
   const shrinks = ([rate, error], most, mismatch) => rate < most && error <= mismatch
   function verify(base, lag, span) {
@@ -117,6 +138,7 @@ export function convergingPeriod(real, imag, length) {
       const fit = contraction(vx, vy, size)
       if (!shrinks(fit, SLOW, MISMATCH)) return false
       if (size[last] <= FALLING * first && fit[1] <= FITTED) return true
+      if (end + span > known && known < limit) return true
       if (end + span > limit) return size[last] <= SHRINKING * first || (size[last] < first && fit[1] <= PRECISE)
       for (const values of [vx, vy, size]) values.copyWithin(0, 1)
       vx[last] = real[end + span] - real[end]
@@ -126,8 +148,16 @@ export function convergingPeriod(real, imag, length) {
     }
     return true
   }
-  let mark = 0, next = firstMark(limit), closest = Infinity, lag = 0
-  for (let n = 1; n <= limit; n++) {
+  let mark = 0, next = firstMark(limit), closest = Infinity, lag = 0, checked = 0
+  let ready = true, noted = 0
+  const report = (n) => {
+    // 状態は、印を付けるか、候補か、候補を調べ終わるかで変わる。
+    if (!note || (ready === n >= end && noted === mark + lag)) return
+    ready = n >= end
+    noted = mark + lag
+    note({ n, ready, mark, closest, lag, checked })
+  }
+  for (let n = 1; n <= known; n++) {
     if (mark) {
       const gap = Math.max(Math.abs(real[n] - real[mark]), Math.abs(imag[n] - imag[mark]))
       if (gap < CLOSER * closest) {
@@ -135,18 +165,27 @@ export function convergingPeriod(real, imag, length) {
         lag = n - mark
       }
     }
-    if (n < next) continue
+    if (n < next) {
+      report(n)
+      continue
+    }
     const room = Math.floor((limit - n) / (LAPS * lag))
     if (n >= end && lag && closest < NEAR && room > 0) {
       const span = lag * Math.min(Math.ceil(SPREAD * n / lag), room)
-      const found = verify(n, lag, span)
       end = n + LAPS * span
-      if (found && keepsShrinking(span)) return found
+      checked = lag
+      const open = end > known, found = !open && verify(n, lag, span)
+      if (open || (found && keepsShrinking(span))) {
+        // 決まるまでの点がそろわない候補や、周期が決まる候補は、GPU で画素ごとに調べる。
+        note?.({ n, ready: false, mark, closest, lag, checked, end: n - 1 })
+        return found || 0
+      }
     }
     mark = n
     next = 2 * n
     closest = Infinity
     lag = 0
+    report(n)
   }
   return 0
 }
@@ -164,6 +203,7 @@ var<private> nextMark:u32;
 var<private> closest:f32;
 var<private> lag:u32;
 var<private> markNoise:f32;
+var<private> markBlur:f32;
 var<private> lagNoise:f32;
 // 約数の間隔と、最初の周・最後の周での差。
 var<private> parts:array<u32,${MAX_PARTS}>;
@@ -194,6 +234,7 @@ fn staysOff()->bool{
 }
 `}fn periodStart(z:vec2f,n:u32){
   markAt=0u;
+  markBlur=0.0;
   nextMark=clamp(u32(params[12])/12u,1u,${FIRST_MARK}u);
   closest=1e9;
   lag=0u;
@@ -202,6 +243,19 @@ fn staysOff()->bool{
   blurred=false;
   checked=0u;
   ${paired ? 'doubt=0u;' : ''}
+}
+// 印 at の後から始める。near と span は、それまでに印の点へ最も近づいた距離と、その間隔。tried は最後に調べた候補の間隔。
+// 多項式で求めた印の点には blur ほどの誤差がある。それより近い距離は比べられないので 0 とし、先に見つけた間隔を候補に残す。
+fn resumeMark(point:vec4f,at:u32,near:f32,span:u32,tried:u32,blur:f32){
+  mark=point;
+  markAt=at;
+  markBlur=4.0*blur;
+  markNoise=blur+roundoff(point.zw,false);
+  nextMark=2u*at;
+  closest=select(near,0.0,near<=markBlur);
+  lag=span;
+  lagNoise=2.0*markNoise;
+  checked=tried;
 }
 // 上位どうし・下位どうしの差を先に求める。並べ替えられると単精度の桁しか残らないため、常に 0 の設定値との XOR で区切る。
 fn parted(v:vec2f)->vec2f{return bitcast<vec2f>(bitcast<vec2u>(v)^vec2u(bitcast<u32>(params[22])));}
@@ -345,7 +399,7 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   if(markAt>0u){
     let gap=between(here,mark);
     let size=max(abs(gap.x),abs(gap.y));
-    if(size<${CLOSER}*closest){closest=size;lag=n-markAt;lagNoise=markNoise+roundoff(low,plain);}
+    if(size<${CLOSER}*closest){closest=select(size,0.0,size<=markBlur);lag=n-markAt;lagNoise=markNoise+roundoff(low,plain);}
   }
   if(n>=nextMark){
     if(eventAt==IDLE && lag>0u && closest<${NEAR}){
@@ -355,6 +409,7 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
     mark=here;
     markAt=n;
     markNoise=roundoff(low,plain);
+    markBlur=0.0;
     nextMark=2u*n;
     closest=1e9;
     lag=0u;

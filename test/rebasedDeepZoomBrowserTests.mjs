@@ -575,6 +575,25 @@ try {
     }
     return row
   })
+  // 飛ばした反復で付けた印の点には、多項式の誤差がある。一点へ収束した軌道で、誤差に埋もれた距離から長い周期を選ばない。
+  await check('resumed mark', async () => {
+    const [w, h] = [192, 188], row = { name: 'resumed mark' }
+    // 周期 3 の軌道は、印から飛ばす先までに見つけた間隔を引き継がないと、反復の上限までに決まらない。
+    for (const [iterationFunction, center, bits, maxIter, period] of [
+      ['z*z + 0.5/c', [1.7645786830357142, -1.0872628348214286], 15, 570, 1],
+      ['z*z + 0.5/c', [1.7645786830357142, -1.0872628348214286], 25, 750, 1],
+      ['z^2 + c', [-0.140743775, 0.654647313], 25, 750, 3],
+    ]) {
+      const half = 2 ** (1 - bits), corner = (sign) => center.map((value, i) => fromNumber(value + sign * half * (i ? h / w : 1), 96))
+      const task = { ...frame(find('ship-15'), { maxIter, periodRotation: 0, showPeriodLabels: true }), w, h, frameWidth: w, frameHeight: h,
+        iterationFunction, requiredPrecision: bits + 14, frameTopLeft: corner(-1), frameBottomRight: corner(1) }
+      const { orbitPeriods, repaired } = await renderRebasedPeriod(device, task, stopped)
+      const right = orbitPeriods.filter((value) => value === period).length
+      row[`${iterationFunction} 2^${bits}`] = right
+      assert(right === w * h && repaired === 0, `resumed mark: ${right}/${w * h} pixels of period ${period} for ${iterationFunction} at 2^${bits}, ${repaired} samples on CPU`)
+    }
+    return row
+  })
   // 狭い帯を巡るカオス的な軌道を、4 周の縮みだけで周期 63 としない。
   await check('chaotic bands', async () => {
     const [w, h] = [127, 80]

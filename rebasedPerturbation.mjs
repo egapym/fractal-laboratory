@@ -1,7 +1,7 @@
 // 任意の自律式を一本の参照軌道だけで描くための前計算。
 // 画素の軌道が参照の始点に近づいたら参照の先頭へ戻す（再基準化）ため、参照の追加や画素別の補正を減らせる。
 // 式の名前や形には依存せず、検証済みの実数演算列から微分・有効半径・高精度の中間値を求める。
-import { markedStart } from './convergingPeriod.mjs'
+import { sharedStart } from './convergingPeriod.mjs'
 import { fixedMath } from './customFixedMath.mjs'
 import { referenceValues } from './customDeltaShader.mjs'
 import { isAutonomousIteration, isAutonomousStep } from './customFunctionParser.mjs'
@@ -859,7 +859,7 @@ function makePrefix(deep, { x, y, orbit }, last, exponent, escape) {
 // 区間の表が使えるのは差分がごく小さい間だけなので、その後、画素ごとの軌道がばらばらになるまでの反復を省ける。
 // 式の微分は使わず、画面上の点の差分を倍精度で進めて多項式を決めるため、演算列で表せる式ならどれにも使える。
 const LEAD_DEGREE = 5
-const LEAD_TOLERANCE = 2 ** -20
+export const LEAD_TOLERANCE = 2 ** -20
 // 参照の先頭へ戻らない履歴式では、始めの誤差が最後まで育つので、f32 の丸めに近い精度まで求める。
 const LEAD_HISTORY_TOLERANCE = 2 ** -22
 // 組の精度の座標（48 bit）の丸め。直接計算の始点を求める多項式の誤差を、浅い画角ではこれと同じ程度に抑える。
@@ -993,10 +993,13 @@ function fitTrap([values, count], sums) {
 function makeLead(deep, reference, range, guide = null, traced = null, plan = null, trap = null, marked = false) {
   const { exponent } = range
   const { orbit } = reference, { fixed } = orbit
-  // 参照の軌道だけで見ても、飛ばせる反復が全体の 1/8 に届かなければ、画面上の点を進めるまでもない。
-  const worthwhile = deep.task.maxIter / 8
-  const apart = (n, m) => Math.max(Math.abs(orbit[n][0] - orbit[m][0]), Math.abs(orbit[n][1] - orbit[m][1]))
-  if (marked && markedStart(deep.task.maxIter, Math.min(range.allowed.length, orbit.length - 1), apart) < worthwhile) return null
+  if (marked) {
+    // 参照の軌道だけで見ても判定の状態が決まらない反復までは、画面上の点を進めない。
+    // 飛ばせる反復が少なくても途中から始める。多項式の有無でシェーダーを分けると、倍率を変えたときに初回のコンパイルが増える。
+    const reachable = Math.min(range.allowed.length, orbit.length - 1)
+    const alone = [0, 1].map((axis) => Float64Array.from({ length: reachable + 1 }, (_, n) => orbit[n][axis]))
+    range = { ...range, last: Math.min(range.last, sharedStart(deep.task.maxIter, reachable, [alone]).start + 1) }
+  }
   // 広い画角の多項式から、この画角の点の差分を途中の反復まで一度に求める。
   const first = guide?.n ?? (deep.program.converge ? 1 : 0)
   const trace = traced ?? traceLead(deep, reference, range, first, guide && guidedDeltas(guide, deep, reference))
@@ -1017,18 +1020,19 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
     if (!found) return null
   }
   if (marked) {
-    // 収束の途中から周期を求める判定は、印を付ける反復の直前から始める。
-    const points = (n) => path[n - first].map((part, i) => part.map((v) => v + orbit[n][i]))
-    let mark = 0, from
-    const gap = (n, m) => {
-      if (m !== mark) from = points((mark = m))
-      // 調べた点の間を通る軌道のための余裕を差し引く。
-      const here = points(n), size = 0.1 * (leadSize(path[n - first]) + leadSize(path[m - first]))
-      return here[0].reduce((least, v, k) => Math.min(least, Math.max(Math.abs(v - from[0][k]), Math.abs(here[1][k] - from[1][k]))), Infinity) - size
-    }
-    known = markedStart(deep.task.maxIter, first + known, gap) - first
-    found = first + known >= worthwhile && fitDeltas(path[known], tolerance)
+    // 収束の途中から周期を求める判定は、画面のどこでも同じ状態になる最後の反復から、その状態を添えて始める。
+    const orbits = path[0][0].reduceRight((lanes, _, k) => (lanes.push([0, 1].map((axis) =>
+      Float64Array.from({ length: first + known + 1 }, (_, n) => (n < first ? 0 : orbit[n][axis] + path[n - first][axis][k])))), lanes), [])
+    const { start, mark, closest, lag, checked } = sharedStart(deep.task.maxIter, first + known, orbits)
+    known = start - first
+    found = known >= 0 && fitDeltas(path[known], tolerance)
     if (!found) return null
+    if (mark) {
+      const beside = fitDeltas(path[mark - first], tolerance)
+      if (!beside) return null
+      // 印の番号は始める反復から分かるので、番号の欄には最後に調べた候補の間隔を入れる。
+      past = [[beside, checked, Math.min(closest, 1e9), lag]]
+    }
   }
   // 深い画角で始点の近くへ戻った点から始めると、差分が始点からの距離より大きいまま一反復進み、f32 では二乗の項が消える。
   // その項が δc に比べて無視できなければ、カーネルが参照の先頭へ乗り換えられるように、手前の点から始める。
@@ -1063,10 +1067,10 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   // 始める点の行の前に、過去の点の行を古い順に並べる。
   const rows = [...past, [found, first + known]]
   const values = [...reach, first + known, past.length]
-  for (const [{ terms, largest }, n] of rows) {
+  for (const [{ terms, largest }, n, ...rest] of rows) {
     // 係数を求める計算の丸めは落とす。実軸や対称軸の上の画素では、差分の片方の成分がちょうど 0 のまま進む。
     const shift = largest ? Math.floor(Math.log2(largest)) : -exponent
-    values.push(...terms.flat().map((v) => (Math.abs(v) > largest * 2 ** -44 ? v * 2 ** -shift : 0)), -shift, n)
+    values.push(...terms.flat().map((v) => (Math.abs(v) > largest * 2 ** -44 ? v * 2 ** -shift : 0)), -shift, n, ...rest)
     while (values.length % 4) values.push(0)
   }
   if (total) values.push(...total)
@@ -1101,7 +1105,7 @@ const prepared = new WeakMap()
 // tail は周期表示が末尾で比べる点の数。その手前までの反復は、通常の配色と同じようにまとめて飛ばせる。
 // 反復の上限を越える値は、すべての点を順に調べることを表し、区間の表を作らない。
 // returns は、始点の近くとみなす範囲（log2）。軌道が始点へ戻る点を一つずつ調べる場合に渡す。
-// marked は、収束の途中の軌道から周期を求める場合。反復を順に調べるが、印を付ける反復の直前からなら始められる。
+// marked は、収束の途中の軌道から周期を求める場合。反復を順に調べるが、最後の印の点が分かれば途中から始められる。
 export function prepareRebase(deep, reference, trap = null, tail = 0, returns = NEVER, marked = false) {
   const { task, span, size, mask, bailout } = deep
   const key = JSON.stringify([task.iterationFunction, task.maxIter, ...span.map(String), size, mask, bailout, reference.c, trap,

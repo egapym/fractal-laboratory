@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { convergingPeriod, markedStart } from '../convergingPeriod.mjs'
+import { convergingPeriod, sharedStart } from '../convergingPeriod.mjs'
 import { findsConverging } from '../orbitPeriod.mjs'
 
 function orbit(step, c, length) {
@@ -51,19 +51,42 @@ test('a candidate left by an early transient is not confirmed by a multiple of t
   assert.equal(convergingPeriod(real, imag, length), 3)
 })
 
-test('the points before the marked start do not change the period', () => {
-  const length = 3001
-  for (const c of [[-0.6, 0], [-1.3, 0.01], [-0.12, 0.74], [-1.7549, 0], [0.3, 0.02], [-0.7436, 0.1318], [-1.4, 0]]) {
+test('a scan can resume from the state shared by every orbit on the screen', () => {
+  const length = 3001, trace = (c) => {
     const real = new Float64Array(length), imag = new Float64Array(length)
     for (let n = 1; n < length; n++) [real[n], imag[n]] = square(real[n - 1], imag[n - 1], c)
-    const gap = (n, m) => Math.max(Math.abs(real[n] - real[m]), Math.abs(imag[n] - imag[m]))
-    const start = markedStart(length - 1, length - 1, gap), expected = convergingPeriod(real, imag, length)
-    for (let n = 0; n < start; n++) real[n] = 100 + 10 * n
-    assert.equal(convergingPeriod(real, imag, length), expected, `c = ${c}, start = ${start}`)
+    return [real, imag]
   }
-  // 候補の現れない軌道は、最後に始められる印まで進む。候補が現れた区間からは飛ばさない。
-  const far = (n, m) => Math.abs(n - m), near = (n, m) => (m === 500 && n === 700 ? 1e-3 : 1)
-  assert.deepEqual([markedStart(3000, 1500, far), markedStart(3000, 254, far), markedStart(3000, 3000, near)], [999, 249, 499])
+  let resumed = 0, tried = 0, settled = 0
+  for (const c of [[-0.6, 0], [-1.3, 0.01], [-0.12, 0.74], [-1.7549, 0], [0.3, 0.02], [-0.7436, 0.1318], [-1.4, 0], [-1.5437, 0], [-1.9, 0], [-1.4303576, 0], [-1.41, 0], [-0.41761644445544466, 0.6478054203930972]]) {
+    const base = trace(c), orbits = [0, 1e-9, -1e-9].map((shift) => base.map((part) => part.map((v) => v + shift * Math.cos(v))))
+    // 脱出した後の点は調べない。
+    const escaped = orbits[0][0].findIndex((v) => !(Math.abs(v) < 4)), inside = escaped < 0 ? length : escaped
+    for (const last of [200, 700, 1500, 2999].filter((n) => n < inside)) {
+      const { start, mark, closest, lag, checked } = sharedStart(length - 1, last, orbits)
+      assert.ok(start <= last && mark <= start, `c = ${c}`)
+      // 一つの軌道だけを同じ反復まで調べても、同じ状態になる。
+      const own = sharedStart(length - 1, start, orbits.slice(1, 2))
+      assert.deepEqual([own.start, own.mark, own.lag, own.checked], [start, mark, lag, checked], `c = ${c}, last = ${last}`)
+      if (mark) {
+        resumed++
+        // 状態は、印から始める反復までの最短の間隔を表す。
+        const [real, imag] = orbits[0], gap = (n) => Math.max(Math.abs(real[n] - real[mark]), Math.abs(imag[n] - imag[mark]))
+        const least = lag ? gap(mark + lag) : Infinity
+        // 丸めまで縮んだ距離は 0 にして、後の点が候補に選ばれないようにする。
+        assert.equal(closest, least <= 2 ** -42 ? 0 : least)
+        if (!closest) settled++
+        for (let n = mark + 1; n <= start; n++) assert.ok(gap(n) >= 0.5 * closest)
+      }
+      if (checked) tried++
+    }
+  }
+  // 候補までの距離が軌道ごとに違う間は、状態を共有しない。
+  const real = Float64Array.from({ length }, (_, n) => 3 * Math.sin(n * n)), imag = Float64Array.from({ length }, (_, n) => 3 * Math.cos(n * n * 1.7)), stay = (gap) => [real.map((v, n) => (n === 700 ? real[500] + gap : v)), imag.map((v, n) => (n === 700 ? imag[500] : v))]
+  assert.equal(sharedStart(3000, 699, [stay(1e-3), stay(2e-3)]).start, 699)
+  assert.equal(sharedStart(3000, 740, [stay(1e-3), stay(1e-3)]).start, 740)
+  assert.ok(sharedStart(3000, 740, [stay(1e-3), stay(2e-3)]).start < 700)
+  assert.ok(resumed >= 10 && tried >= 2 && settled >= 2, `${resumed}, ${tried}, ${settled}`)
 })
 
 test('orbits without an attracting cycle have no period', () => {

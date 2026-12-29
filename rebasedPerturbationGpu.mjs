@@ -2,7 +2,7 @@ import { deltaShader, isRichKind, parameterOnly, referenceValues, richFunctions,
 import { kernelProgram } from './customPerturbation.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
-import { FIRST_LEVEL, GAP_MARK, HOME_GAP, isAnalytic, isLocked, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
+import { FIRST_LEVEL, GAP_MARK, HOME_GAP, isAnalytic, isLocked, LEAD_TOLERANCE, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { convergingShader, homePeriodShader, periodShader, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
@@ -1338,6 +1338,14 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
   ${deferred ? 'escaped=false;' : ''}
   ${trap || period ? '' : 'saved=vec3f(-1e30);visits=0u;'}
   ${trap ? `trapStart();${leap && prefix ? 'trapLead(place,u32(ahead.w));' : ''}${closing && tia ? 'leaving=vec4f(0.0);' : ''}` : period ? `periodStart(${leap ? 'orbit[m].xy+d*power(-e)' : 'first'},n);` : ''}
+  ${converging && leap && prefix ? `if(ahead.w>0.0){
+    // 飛ばした反復で付けた印の点を求める。
+    let past=prefixDelta(0u,place);
+    let row=table[u32(params[27])+${prefixStride(prefix)}u];
+    var at=nextMark;
+    while(2u*at<=n){at*=2u;}
+    resumeMark(vec4f(orbit[at].xy,lowDigits(at)+past.xy*power(-i32(past.z))),at,row.z,u32(row.w),u32(row.y),${LEAD_TOLERANCE.toExponential()}*power(1-i32(past.z)));
+  }` : ''}
   ${converge && (trap || period) ? `// 初回の式を通した点も、軌道の最初の点として数える。
   {let point=orbit[m].xy+d*power(-e);${trap ? leap && prefix ? '' : 'visit(point,parameter,n);' : leap && prefix && converging ? '' : 'let begun=follow(point,orbit[m].xy,lowDigits(m)+d*power(-e),false,parameter,n,limit);'}}` : ''}
   ${absolute ? `apart=true;\n  z=separate(m,d,e);${closing ? '\n  // 閉じるまでの数回を、参照との差分では進めない。\n  continue;' : ''}` : ''}
