@@ -225,6 +225,8 @@ export function trapBitmap(trap) {
   return new Uint8Array(buffer, byteOffset, byteLength)
 }
 
+// 同じ点を繰り返す軌道の残りを、まとめて集計できるかどうか。反復番号で決まる集計は除く。
+export const canRepeatTrap = ({ mode }) => mode !== TRAP_MODE.CAPTURE_FIRST && mode !== TRAP_MODE.CAPTURE_STEP
 export const trapShaderKey = (trap) => `${trap.mode}|${trap.mode === TRAP_MODE.TIA ? '' : hasBitmap(trap) ? 'image' : trap.shape}`
 
 const DISTANCE_WGSL = {
@@ -282,6 +284,13 @@ fn visitBlock(at:u32,extra:f32,n:u32,count:u32){
   tia.z+=f32(count);
 }
 fn trapResult()->f32{return select(0.0,(tia.x+tia.w)/tia.z,tia.z>0.0);}
+// 軌道が印の点へ戻ったら、印からの和を残りの周回数だけまとめて足す。
+var<private> tiaMark:vec3f;
+fn trapMark(){tiaMark=tia.xwz;}
+fn trapRepeat(rounds:f32){
+  tia.x+=rounds*((tia.x-tiaMark.x)+(tia.w-tiaMark.y));
+  tia.z+=rounds*(tia.z-tiaMark.z);
+}
 // 脱出円より先まで続け、最後の二つの平均を補間する。
 // 脱出後の集計は、式によっては反復の上限まで続く。数を区切って進め、終えたら true を返す。
 var<private> tailZ:vec2f;
@@ -292,9 +301,9 @@ fn trapFollow(c:vec2f,first:u32,limit:u32)->bool{
   var sum=tia;
   var last=before;
   var gap=select(fromC,z-c,n>first);
-  // 大きさも反復の残りも余裕がある間は、終わりの判定を省いて続ける。
+  // 終わりの大きさ（1e10）に届かず、反復も残っている間は、終わりの判定を省いて続ける。
   for(var run=0u;run<128u;run++){
-    if(!((max(abs(z.x),abs(z.y))<1e4) & (n<limit))){break;}
+    if(!((max(abs(z.x),abs(z.y))<5e9) & (n<limit))){break;}
     if(n>=2u){sum=counted(sum,gap,z,c,n);}
     last=z;
     z=advance(z,c);
@@ -438,5 +447,15 @@ fn visitBlock(at:u32,extra:f32,n:u32,count:u32){
   ${block}
 }
 fn trapEscape(z:vec2f,c:vec2f,n:u32,limit:u32){if(max(abs(z.x),abs(z.y))<1e20){visit(z,c,n);}}
-fn trapResult()->f32{${result}}`
+fn trapResult()->f32{${result}}
+${mode === TRAP_MODE.DISTANCE_AVERAGE ? `var<private> trapMarked:vec4f;
+var<private> uvMarked:vec2f;
+fn trapMark(){trapMarked=vec4f(trap.xyz,trapPart);uvMarked=trapUv;}
+fn trapRepeat(rounds:f32){
+  trap.x+=rounds*((trap.x-trapMarked.x)+(trapPart-trapMarked.w));
+  trap.y+=rounds*(trap.y-trapMarked.y);
+  trap.z+=rounds*(trap.z-trapMarked.z);
+  trapUv+=rounds*(trapUv-uvMarked);
+}` : `fn trapMark(){}
+fn trapRepeat(rounds:f32){}`}`
 }

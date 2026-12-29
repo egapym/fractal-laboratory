@@ -6,10 +6,10 @@ import { FIRST_LEVEL, GAP_MARK, HOME_GAP, isAnalytic, isLocked, LEAD_TOLERANCE, 
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { convergingShader, homePeriodShader, periodShader, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
-import { trapLeadShader, trapParameters, trapShader } from './rebasedTrap.mjs'
+import { canRepeatTrap, trapLeadShader, trapParameters, trapShader } from './rebasedTrap.mjs'
 import { SERIES_STRIDE, seriesShader } from './rebasedTrapSeries.mjs'
 import { distantShader } from './referenceSeries.mjs'
-import { hasHalfPower, historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
+import { canSplit, hasHalfPower, historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
 import { emitRepeats, findRepeats } from './repeatedOps.mjs'
 
 // 定数を [1,2] の仮数と指数に分ける。f32 で表せない大きさでも桁を保つ。
@@ -554,7 +554,7 @@ export function pairedAdvance(program, converge, locked, bounded = false, single
   return `
 ${pairedFloatFunctions}${bounded ? '' : widePairFunctions}
 ${program.history ? pairedHistory(program) : ''}
-${single ? 'fn pairAdvanceHold(c:vec4f){}' : pairedStep(program, 'pairAdvance')}${bounded ? '' : widePairedStep(program, 'pairAdvanceWide')}
+${single ? 'fn pairAdvanceHold(c:vec4f){}' : pairedStep(program, 'pairAdvance', !!converge && canSplit(program))}${bounded ? '' : widePairedStep(program, 'pairAdvanceWide')}
 ${converge ? pairedStep(converge.seed, 'pairSeed') + pairedStep(converge.residual, 'pairResidual') : ''}
 var<private> zLow:vec2f;
 var<private> parameterPair:vec4f;
@@ -791,6 +791,8 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
       if(dot(rest,rest)<=${(converge.tolerance ** 2).toExponential()}){hit=${period ? 'vec4f(2.0,1.0,0.0,0.0)' : `vec4f(${counted('n+4u')},point,-2.0)`};running=false;break;}}` : '')
   // 長い反復では、参照の先頭へ戻らない画素の繰り返しも調べる。
   const guarded = (lengthy || strict) && !trap && !period && !locked
+  // 軌道の集計でも、同じ点を繰り返す画素は残りをまとめて済ませる。
+  const repeats = !!trap && canRepeatTrap(trap) && !locked && !closing
   // 長い反復では、各レーンが途中の状態を残して投入を終え、次の投入で続きから進める。
   const resumes = guarded && packed
   // 単精度で長く進めた画素を、組の精度のカーネルへ回す。
@@ -1138,7 +1140,7 @@ var<private> drift:f32;
 var<private> entered:vec4f;
 var<private> entries:u32;` : ''}
 ${loose ? 'var<private> loose:u32;' : ''}
-${guarded ? 'var<private> turns:u32;\nvar<private> resting:vec4f;' : ''}
+${guarded || repeats ? 'var<private> turns:u32;\nvar<private> resting:vec4f;' : ''}${repeats ? '\nvar<private> restedAt:u32;' : ''}
 @group(0) @binding(7) var<storage,read_write> pool:array<atomic<u32>,4>;
 ${resumes ? `// 途中の画素の状態。前の投入が残した側を先頭のレーンから順に引き継ぎ、残すときはもう一方の側へ詰めて置く。
 // GPU が同時に動かせるレーンには限りがあるので、少数の画素が多くのレーンに散らばると、順番待ちが増える。
@@ -1321,7 +1323,7 @@ ${packed ? `        index=thread;
   ${vast ? `leapt=vec2f(0.0);${gap ? 'crossed=vec2f(0.0);slip=0;' : ''}` : ''}
   ${loose ? 'loose=0u;' : ''}
   ${settling ? 'trial=0u;remark=false;markZ=vec2f(1e10);markN=0u;closest=1e30;closestAt=0u;' : ''}
-  ${guarded ? 'turns=0u;resting=vec4f(-1e30);' : ''}
+  ${guarded || repeats ? 'turns=0u;resting=vec4f(-1e30);' : ''}
   d=pixelDelta*vec2f(params[14],params[15]);
   // 差分は d*2^-e。毎回 [1,2) に揃え、参照へ戻った後の縮小にも追従する。
   e=ec;
@@ -1422,7 +1424,19 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     if(all(state==resting)){hit=orbitEnded;running=false;continue;}
     if((turns&(turns-1u))==0u){resting=state;${settling ? 'remark=true;' : ''}}}
     ` : ''}
-    if(phase==1u){
+    ${repeats ? `// 状態が印と完全に一致すれば、その後は同じ点を繰り返す。残りの周回をまとめて集計し、端数だけを続ける。
+    turns++;
+    {let state=select(vec4f(d,f32(e),f32(m)),vec4f(z,${direct ? 'zLow' : '0.0,0.0'}),apart);
+    if(all(state==resting)){
+      let span=n-restedAt;
+      let rounds=(limit-n)/span;
+      trapRepeat(f32(rounds));
+      n+=rounds*span;
+      resting=vec4f(-1e30);
+      turns=0x80000001u;
+      if(n>=limit){hit=orbitEnded;running=false;continue;}
+    }else if((turns&(turns-1u))==0u && n>=2u){resting=state;restedAt=n;trapMark();}}
+    ` : ''}if(phase==1u){
     ${settling ? `// 周期ごとに参照の先頭へ戻る画素もあるので、参照から離れている間に目印を付け、同じ所へ戻るまでの反復数を測る。
     revisit(z,n);
     if(remark){mark(vec4f(z.x,zLow.x,z.y,zLow.y),n);}` : ''}

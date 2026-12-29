@@ -325,10 +325,15 @@ function lower(tree, rich = null) {
   }
   // 実部が -1/2 以上の w! を、対数の部分と残りの積に分けて返す。
   function lanczos(w) {
-    let sum = [constant(LANCZOS[0]), zero]
+    // 各項 c/(w+k) は共役を掛けて分母を実数にし、実部と虚部で一つの除算を共有する。
+    let sum = constant(LANCZOS[0]), weight = zero
+    const height = mul(w[1], w[1])
     for (let k = 1; k < LANCZOS.length; k++) {
-      sum = plainDivide([constant(LANCZOS[k]), zero], [plus(w[0], constant(k)), w[1]]).map((v, i) => plus(sum[i], v))
+      const x = plus(w[0], constant(k)), share = op('/', constant(LANCZOS[k]), plus(mul(x, x), height))
+      sum = plus(sum, mul(x, share))
+      weight = plus(weight, share)
     }
+    sum = [sum, sub(zero, mul(w[1], weight))]
     const t = [plus(w[0], constant(7.5)), w[1]]
     const exponent = product([plus(w[0], constant(0.5)), w[1]], logarithm(t)).map((v, i) => sub(v, t[i]))
     return [exponent, scaled(Math.sqrt(2 * Math.PI), sum)]

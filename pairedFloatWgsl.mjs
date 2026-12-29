@@ -337,11 +337,14 @@ function algebraicPowers({ ops, output }) {
 // 履歴を読む式は pairedHistory と組み合わせ、反復の前に pairKeep でその点を残す。
 // c だけで決まる部分は、name に Hold を付けた関数で画素ごとに一度だけ求める。
 // 収束式では、次の点を求める途中の残差も pairBound に残す。
-export function pairedStep({ reads, bound, ...source }, name) {
+// split では、指数関数より後の演算だけ指数を分ける。手前は組のまま計算でき、途中の値が f32 の範囲を越えても計算し直さずに済む。
+export function pairedStep({ reads, bound, ...source }, name, split = false) {
   const { ops, output: all } = algebraicPowers({ ...source, output: [...source.output, ...(bound ?? [])] })
   const output = all.slice(0, 2), rest = bound && all.slice(2)
   const { fixed, needed } = parameterOnly({ ops, output }) ?? {}
-  const body = pairedBody(ops, all, fixed && ((k) => !fixed[k + 4]))
+  const far = split ? grownValues(ops) : null
+  const plain = (i) => (far?.[i] ? `qPlain(v${i})` : `v${i}`)
+  const body = pairedBody(ops, all, fixed && ((k) => !fixed[k + 4]), false, far)
   return `
 ${needed ? `var<private> ${name}Held:array<vec2f,${needed.length}>;` : ''}
 fn ${name}Hold(c:vec4f){
@@ -353,9 +356,55 @@ fn ${name}(z:vec4f,c:vec4f,n:f32)->vec4f{
   let v0=z.xy;let v1=z.zw;let v2=c.xy;let v3=c.zw;
   ${historyReads({ ops, reads }, 'u32(n)', (r, k, slot) => `let read${r}=recallPair(${k},${slot});`)}
   ${needed?.map((i, k) => `let v${i}=${name}Held[${k}];`).join('') ?? ''}
-  ${body}${rest ? `\n  pairBound=vec2f(v${rest[0]}.x,v${rest[1]}.x);` : ''}
-  return vec4f(v${output[0]},v${output[1]});
+  ${body}${rest ? `\n  pairBound=vec2f(${plain(rest[0])}.x,${plain(rest[1])}.x);` : ''}
+  return vec4f(${plain(output[0])},${plain(output[1])});
 }`
+}
+
+const LEAVES = new Set(['const', 'index', 'at', 'delay', 'read'])
+// べきは対数の入力も読む。
+const operands = ({ kind, a, b }, ops) => (LEAVES.has(kind) ? [] : kind === 'test' ? [a]
+  : [a, ...(Array.isArray(b) ? b : [b]), ...(kind === 'powr' ? [ops[a - 4].a, ops[a - 4].b] : [])].filter(Number.isInteger))
+// 指数関数から後の、桁違いに大きくなり得る値。
+const GROWING = new Set(['exp', 'sinh', 'cosh', 'powr'])
+function grownValues(ops) {
+  const far = []
+  ops.forEach((op, k) => { far[k + 4] = GROWING.has(op.kind) || operands(op, ops).some((i) => far[i]) })
+  return far
+}
+// c だけで決まる値は組で残すので、そこに大きくなり得る値を含む式では、指数を部分的に分けない。
+export function canSplit({ bound, ...program }) {
+  const { ops, output } = algebraicPowers({ ...program, output: [...program.output, ...(bound ?? [])] })
+  const far = grownValues(ops)
+  return far.some(Boolean) && !parameterOnly({ ops, output })?.needed.some((i) => far[i]) &&
+    !findRepeats({ ops, output })?.some(({ length, at }) => length && Array.from({ length }, (_, j) => at(0, j).id).some((i) => far[i]))
+}
+
+const COSTLY = new Set(['exp', 'sin', 'cos', 'sinh', 'cosh', 'logr', 'angle', 'powr'])
+const BRANCHES = new Set(['merge', 'choose'])
+// 分岐の片側だけが使う重い計算を探す。同じ条件の分岐はまとめる。
+function lazySides(ops, keep, subset) {
+  const active = (k) => k >= 0 && ops[k].kind !== 'const' && (!subset || subset(k)), users = ops.map(() => [])
+  ops.forEach((op, k) => { if (active(k)) for (const i of operands(op, ops)) if (i > 3) users[i - 4].push(k) })
+  const kept = new Set(keep), blocks = new Map(), inner = new Set()
+  for (let k = ops.length - 1; k >= 0; k--) {
+    if (!BRANCHES.has(ops[k].kind) || !active(k) || inner.has(k) || blocks.has(k)) continue
+    const merges = [k]
+    while (active(merges[0] - 1) && !inner.has(merges[0] - 1) && ops[merges[0] - 1].kind === ops[k].kind && ops[merges[0] - 1].a === ops[k].a) merges.unshift(merges[0] - 1)
+    const sides = [0, 1].map((side) => {
+      const own = new Set()
+      for (let i = merges[0] - 1; i >= 0; i--) {
+        const id = i + 4
+        if (!active(i) || inner.has(i) || blocks.has(i) || kept.has(id) || !users[i].length) continue
+        if (users[i].every((u) => own.has(u) || (merges.includes(u) && ops[u].b[side] === id && ops[u].b[1 - side] !== id && ops[u].a !== id))) own.add(i)
+      }
+      return own
+    })
+    if (!sides.some((own) => [...own].some((i) => COSTLY.has(ops[i].kind)))) continue
+    for (const i of merges) blocks.set(i, { merges, sides })
+    for (const own of sides) for (const i of own) inner.add(i)
+  }
+  return blocks.size ? { blocks, inner } : null
 }
 
 // 同じ演算列を、途中の値の指数を分けて計算する関数。f32 の範囲を越えた反復だけで使う。
@@ -377,30 +426,53 @@ const wideLiteral = (value) => {
 }
 
 // 演算列のうち subset に当たる部分を並べる。定数は使う側ごとに置く。wide は指数を分けた演算で書く。
-function pairedBody(ops, output, subset, wide = false) {
-  const parts = findRepeats({ ops, output }, subset, output)
+// far は、指数を分けて書く値の印。分岐の片側だけが使う重い計算は、その側の画素だけが行う。
+function pairedBody(ops, output, subset, wide = false, far = null, lazy = lazySides(ops, output, subset), nested = false) {
+  const chosen = (k) => (!subset || subset(k)) && !lazy?.inner.has(k)
+  const outside = lazy ? ops.flatMap((op, k) => (lazy.inner.has(k) ? operands(op, ops) : [])) : []
+  let parts = findRepeats({ ops, output }, chosen, [...output, ...outside])
+  const repeats = (test) => parts?.some(({ length, count, at }) => length && Array.from({ length: length * count }, (_, j) => at(0, j).k).some(test))
+  if (lazy && repeats((k) => lazy.blocks.has(k))) return pairedBody(ops, output, subset, wide, far, null, nested)
+  // ループの変数は型が一つなので、指数を分ける値を含む並びは展開したままにする。
+  if (far && repeats((k) => far[k + 4])) parts = null
   // 正弦と余弦、双曲線関数の組は、同じ引数なら一度だけ計算する。ループの中と外では共有しない。
   const calls = { sin: 'pSinCos', cos: 'pSinCos', sinh: 'pSinhCosh', cosh: 'pSinhCosh', rootx: 'pRoot', rooty: 'pRoot' }
   const scopes = new Map((parts ?? []).flatMap(({ length, at }, p) => Array.from({ length: length ?? 0 }, (_, j) => [at(0, j).k, p])))
   const groups = new Map(), groupOf = ({ kind, a, b }, k) => `${calls[kind]} ${a} ${b} ${scopes.get(k)}`
   const inLoop = new Set((parts ?? []).flatMap(({ length, count, at }) => Array.from({ length: length ? length * (count - 1) : 0 }, (_, j) => at(1, j).k)))
   ops.forEach((op, k) => {
-    if (!calls[op.kind] || inLoop.has(k) || (subset && !subset(k))) return
+    if (!calls[op.kind] || inLoop.has(k) || !chosen(k)) return
     const key = groupOf(op, k)
     groups.set(key, [...(groups.get(key) ?? []), k])
   })
   const constant = wide ? wideLiteral : literal, type = wide ? 'vec3f' : 'vec2f'
   const loose = new Set(['index', 'at', 'delay', 'read'])
+  const split = (k) => wide || !!far?.[k + 4]
+  const input = (j, wanted) => (far && wanted && Number.isInteger(j) && !far[j] ? `qFit(vec3f(v${j},0.0))` : `v${j}`)
   const line = (op, k) => {
+    const block = lazy?.blocks.get(k)
+    if (block) {
+      if (block.merges[0] !== k) return ''
+      const [yes, no] = block.sides.map((own, side) => {
+        const results = block.merges.map((i) => ops[i].b[side])
+        const used = new Set([...results, ...[...own].flatMap((i) => operands(ops[i], ops))].filter((i) => ops[i - 4]?.kind === 'const'))
+        // 級数のループは使う定数も自分で置くので、内側の範囲に入れる。
+        return `${[...used].map((i) => line(ops[i - 4], i - 4)).join('')}{
+${own.size ? pairedBody(ops, results, (i) => own.has(i), wide, far, null, true) : ''}
+${block.merges.map((i, j) => `v${i + 4}=${input(results[j], split(i))};`).join('')}}`
+      })
+      return `${block.merges.map((i) => `var v${i + 4}:${split(i) ? 'vec3f' : 'vec2f'};`).join('')}
+if(${split(op.a - 4) ? 'q' : 'p'}Negative(v${op.a})){${yes}}else{${no}}`
+    }
     const text = pairedLine(op, k)
-    if (!wide) return text
+    if (!split(k)) return text
     return loose.has(op.kind) ? text.replace(/=(.*);$/, '=qFit(vec3f($1,0.0));') : text.replace(/\bp(?=[A-Z])/g, 'q')
   }
   const pairedLine = ({ kind, a, b }, k) => {
-    const i = k + 4, V = (j) => `v${j}`
+    const i = k + 4, V = (j) => input(j, split(k))
     if (calls[kind]) {
       const first = kind.startsWith('sin') || kind === 'rootx', call = `${calls[kind]}(${V(a)}${kind.startsWith('root') ? `,${V(b)}` : ''})`
-      const part = wide ? (first ? '[0]' : '[1]') : first ? '.xy' : '.zw', group = groups.get(groupOf(ops[k], k))
+      const part = split(k) ? (first ? '[0]' : '[1]') : first ? '.xy' : '.zw', group = groups.get(groupOf(ops[k], k))
       if (group.length < 2) return `let v${i}=${call}${part};`
       const holder = `w${group[0] + 4}`
       return `${group[0] === k ? `let ${holder}=${call};` : ''}let v${i}=${holder}${part};`
@@ -436,7 +508,7 @@ function pairedBody(ops, output, subset, wide = false) {
     constant: (id, values, table) => (wide
       ? `let v${id}=${table(values.map((v) => wideLiteral(v).replace('vec3f', 'vec4f').replace(')', ',0.0)')), 'vec4f')}.xyz;`
       : `let v${id}=${table(values.map(literal), type)};`),
-  }) : ops.map((op, k) => (op.kind === 'const' || !subset || subset(k) ? line(op, k) : '')).filter(Boolean).join('\n  ')
+  }) : ops.map((op, k) => ((op.kind === 'const' ? !nested : chosen(k)) ? line(op, k) : '')).filter(Boolean).join('\n  ')
 }
 
 const pairedKinds = new Set([
