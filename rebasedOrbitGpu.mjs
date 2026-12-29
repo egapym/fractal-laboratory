@@ -117,17 +117,17 @@ const pipelines = new WeakMap()
 // 末尾の点から決める周期の判定は、重い確認を決まった反復番号で行う。画素を順に補充せず、全レーンの番号をそろえる。
 const isPooled = (period, homing, converging) => !period || homing || converging
 
-async function pipelineFor(device, deep, { bases, cubic, distant, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute, limit) {
+async function pipelineFor(device, deep, { bases, cubic, distant, lean, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute, limit) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
   const { cycle } = deep.task
   const wide = isWide(deep.task), bounded = staysPaired(kernelProgram(deep.program), deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, distant, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, degree, leap, rimWidth > 0, !!trap && wide, cycle && [...cycle, limit]])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, distant, lean, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, degree, leap, rimWidth > 0, !!trap && wide, cycle && [...cycle, limit]])
   let pipeline = cache.get(key)
   cache.delete(key)
   // 作っている途中でも同じカーネルを二度作らないよう、完成を待つ Promise のまま残す。
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: !cycle && bases.length > 0, cycle: cycle && { start: cycle[0], end: cycle[1], limit }, cubic, distant, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, pooled: isPooled(period, homing, converging), bounded }) +
+    const code = rebasedShader(deep.program, { hasTable: !cycle && bases.length > 0, cycle: cycle && { start: cycle[0], end: cycle[1], limit }, cubic, distant, lean, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, pooled: isPooled(period, homing, converging), bounded }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = device.createComputePipelineAsync({
       layout: 'auto',

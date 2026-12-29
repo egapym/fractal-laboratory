@@ -1,5 +1,5 @@
 // 比較元の生成には python3 test/buildBuddhabrotGpuParityReference.py を使う。
-// 有限描画にプレビューを追加する前の描画処理と、モード・Julia・色帯の組み合わせごとに同じサンプル列で比較する。比較先は ?reference= で指定できる。
+// 現在と同じ標本列を使い始めた版の描画処理と、モード・Julia・色帯の組み合わせごとに同じサンプル列で比較する。比較先は ?reference= で指定できる。
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
 import { isConvergenceIteration } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'

@@ -453,6 +453,8 @@ export const CREW = 32
 const SPREAD = 128
 // 多数決から次の多数決までに続ける反復数。参照から離れた後の反復と、参照に沿う反復。
 export const APART_RUN = 64
+// 一反復の演算が多い式では、組の中で先に終わったレーンが待つ時間の方が投票より長いので、短く区切る。
+const HEAVY_OPERATIONS = 96, HEAVY_RUN = 8
 const NEAR_RUN = 16
 // 少数の側のレーンが待つ回数の上限。カウンターの読み取りがずれても、待ち続けて止まらないようにする。
 const PATIENCE = 256
@@ -532,12 +534,13 @@ export function repairCost({ task, program }) {
 // 参照から離れた後の計算。桁落ちの大きい級数、履歴式、単精度で決まらなかった画素は、
 // 単精度 2 個の組で倍精度相当の桁を保つ。絶対座標でも画素の間隔が残るため、参照を替えずに続けられる。
 // bounded は、途中の値が組の範囲を越えないと分かっている式。指数を分けた演算は展開すると大きいので、使わない式には置かない。
-export function pairedAdvance(program, converge, locked, bounded = false) {
+// single は、組の精度の計算を、指数を分けた一種類だけにする場合。
+export function pairedAdvance(program, converge, locked, bounded = false, single = false) {
   const length = historyLength(program), points = historyPoints(program)
   return `
 ${pairedFloatFunctions}${bounded ? '' : widePairFunctions}
 ${program.history ? pairedHistory(program) : ''}
-${pairedStep(program, 'pairAdvance')}${bounded ? '' : widePairedStep(program, 'pairAdvanceWide')}
+${single ? 'fn pairAdvanceHold(c:vec4f){}' : pairedStep(program, 'pairAdvance')}${bounded ? '' : widePairedStep(program, 'pairAdvanceWide')}
 ${converge ? pairedStep(converge.seed, 'pairSeed') + pairedStep(converge.residual, 'pairResidual') : ''}
 var<private> zLow:vec2f;
 var<private> parameterPair:vec4f;
@@ -553,13 +556,13 @@ fn pairNext(z:vec4f)->vec4f{
 // 極から戻らない点は同じ値を繰り返し、どの間隔の差も 0 に見える。その動きから周期を読み取らない。
 fn stuck(z:vec4f)->bool{return z.x==1e20;}` : `// 途中の値が f32 の範囲を越えた画素は、その反復から指数を分けて進める。
 fn pairNext(z:vec4f)->vec4f{
-  var next:vec4f;
+  ${single ? 'return pairAdvanceWide(z,parameterPair,0.0);' : `var next:vec4f;
   if(!pairWide){
     next=pairAdvance(z,parameterPair,0.0);
     pairWide=pairWide || pOverflowed(next);
   }
   if(pairWide){next=pairAdvanceWide(z,parameterPair,0.0);}
-  return next;
+  return next;`}
 }
 fn stuck(z:vec4f)->bool{return false;}`}
 // 参照の m 番目の点から離れる。履歴式では、直前までの差分も絶対座標に直す。
@@ -737,7 +740,7 @@ fn trapLead(at:vec2f,rows:u32){
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true, bounded = false, cycle: closing = null }) {
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, lean = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true, bounded = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -757,7 +760,11 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   const locked = isLocked(program)
   // 収束式は許容値の近くまで残差の桁が要り、根の近くでは単精度の座標の丸めが収束回数に現れる。
   // 半整数べきは組の精度でも平方根と積だけで済む。偏角を通す単精度の計算では、浅い倍率の画素間の差に足りない。
-  const direct = program.special || locked || converge || exact || gap || hasHalfPower(program) ? pairedAdvance(program, converge, locked, bounded) : null
+  // 一反復の重い式では、二種類の計算が同じ組のレーンに混ざると、両方の時間がかかる。
+  const single = distant && !bounded && !program.history
+  const direct = program.special || locked || converge || exact || gap || hasHalfPower(program) ? pairedAdvance(program, converge, locked, bounded, single) : null
+  // 手順の上限は APART_RUN 反復ずつの回数で決まっているので、短く区切る分だけ増やす。
+  const run = pooled && program.ops.length >= HEAVY_OPERATIONS ? HEAVY_RUN : APART_RUN, shorter = APART_RUN / run
   // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
   const settles = period > 0 && !homing && !converging && !locked && !converge && !exact
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
@@ -844,9 +851,9 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
           hit=${tia ? 'select(vec4f(2.0,0.0,0.0,0.0),leaving,leaving.x>0.0)' : 'vec4f(2.0,0.0,0.0,0.0)'};
         }` : `hit=vec4f(2.0,${closing.end - closing.start + 1}.0,0.0,0.0);`
   return `
-${deltaShader(program, 0, false, false, 0, true, '', valued ? referenceValues(program) : null)}
-${rich && !program.ops.some(({ kind }) => isRichKind(kind)) ? richFunctions : ''}
-${converge ? deltaShader(converge.residual, 0, false, false, 0, true, 'Residual') : ''}
+${lean ? `fn advance(z:vec2f,c:vec2f)->vec2f{return pairAdvanceWide(vec4f(z.x,0.0,z.y,0.0),vec4f(c.x,0.0,c.y,0.0),0.0).xz;}` : deltaShader(program, 0, false, false, 0, true, '', valued ? referenceValues(program) : null)}
+${rich && (lean || !program.ops.some(({ kind }) => isRichKind(kind))) ? richFunctions : ''}
+${converge && !lean ? deltaShader(converge.residual, 0, false, false, 0, true, 'Residual') : ''}
 ${settles && valued ? deltaShader(program, 0, false, false, 0, true, 'Slope') : ''}
 ${direct ?? ''}
 ${distant ? distantShader('u32(table[u32(params[33])].w)') : ''}
@@ -1373,7 +1380,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     // 参照から離れた後の反復。大半は特別な扱いが要らないので、条件を一つにまとめて続け、例外だけを後の処理で調べる。
     // 収束式は、残差を毎回調べる。
     ${guarded ? `turns++;
-    if(turns>${handoff && !loose ? `u32(params[${TURN_LIMIT}])` : `${(loose ? LOOSE_STEP_LIMIT : stepLimit(program, gap)) / APART_RUN}u`}){hit=${loose ? 'failed' : handoff ? 'unfinished' : 'orbitEnded'};running=false;continue;}
+    if(turns>${handoff && !loose ? `u32(params[${TURN_LIMIT}])${shorter > 1 ? `*${shorter}u` : ''}` : `${(loose ? LOOSE_STEP_LIMIT : stepLimit(program, gap)) / run}u`}){hit=${loose ? 'failed' : handoff ? 'unfinished' : 'orbitEnded'};running=false;continue;}
     // 参照から離れたまま、または周期点のそばで内側の周期に落ち着いた画素も、同じ点を繰り返すので脱出しない。
     {let state=select(vec4f(d,f32(e),f32(m)),vec4f(z,${direct ? 'zLow' : '0.0,0.0'}),apart);
     if(all(state==resting)){hit=orbitEnded;running=false;continue;}
@@ -1385,11 +1392,11 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     if(remark){mark(vec4f(z.x,zLow.x,z.y,zLow.y),n);}` : ''}
     ${loose ? `if(loose>${LOOSE_LIMIT}u){hit=failed;running=false;continue;}` : ''}
     ${loose ? 'loose-=n;' : ''}
-    for(var run=0u;run<${pooled ? APART_RUN : 1}u;run++){${converge ? '\n      let point=z;' : ''}${converge && !program.bound ? settled('pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz') : ''}
+    for(var run=0u;run<${pooled ? run : 1}u;run++){${converge ? '\n      let point=z;' : ''}${converge && !program.bound ? settled('pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz') : ''}
       ${tia ? 'before=z;' : ''}
       ${program.history ? 'pairKeep(n,vec4f(z.x,zLow.x,z.y,zLow.y));' : ''}
       ${direct ? `let origin=vec4f(z.x,zLow.x,z.y,zLow.y);
-      ${bounded ? 'let moved=pairAdvance(origin,parameterPair,f32(n));' : `var moved:vec4f;
+      ${single ? 'let moved=pairAdvanceWide(origin,parameterPair,f32(n));' : bounded ? 'let moved=pairAdvance(origin,parameterPair,f32(n));' : `var moved:vec4f;
       if(!pairWide){
         moved=pairAdvance(origin,parameterPair,f32(n));
         // 途中の値が f32 の範囲を越えた画素は、その反復から指数を分けて進める。結果も範囲外なら脱出になる。
@@ -1435,7 +1442,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       if(joining){
         laps++;
         if((laps&(laps-1u))==0u && peakExponent(beside)> -127 && captured(beside*power(-peakExponent(beside)),-peakExponent(beside),dc,ec)){hit=orbitEnded;running=false;break;}
-        if(turns>${JOIN_AFTER / APART_RUN}u){
+        if(turns>${JOIN_AFTER / run}u){
           d=beside;
           apart=false;
           m=junction;
@@ -1477,9 +1484,12 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       let point=orbit[m].xy+d*power(-e);
       let pair=table[u32(params[23])+(m>>1u)];
       var residue=select(pair.xy,pair.zw,(m&1u)==1u);
-      ${distant ? 'if(series!=0u){residue=table[series].zw+seriesDelta(series,1u,d*power(-e));}else' : ''}{
+      ${distant ? 'if(series!=0u){residue=table[series].zw+seriesDelta(series,1u,d*power(-e));}' : ''}${lean ? `else if(!(orbit[m].w<0.0)){
+        // 係数のない点では残差を求められない。参照を離れてから、画素自身の点で確かめる。
+        residue=vec2f(1e10);
+      }` : `${distant ? 'else' : ''}{
         residue+=deltaResidual(orbit[m].xy,c,d,dc*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,0.0)*power(-e);
-      }${settled('residue')}
+      }`}${settled('residue')}
       ${settling ? `revisit(point,n);
       if(remark && m<last){let here=separate(m,d,e);mark(vec4f(here.x,zLow.x,here.y,zLow.y),n);}` : ''}
       // 参照が先に収束した点では、続きを絶対座標で求める。
@@ -1599,13 +1609,15 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
         e=0;
       }else ` : ''}${leap || distant ? `if(here.w==${UNRECORDED.toExponential()}){
         uncertain=true;
-      }else ` : ''}if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
+      }else ` : ''}${lean ? `if(!(here.w<0.0 && f32(1-e)<table[at+9u].y)){
+        uncertain=true;
+      }else{` : `if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
         ${held ? 'heldShift=power(e-ec);' : ''}
         d=delta(here.xy,c,d,dc*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,f32(e));
-      }else{
+      }else{`}
         var pair:vec4f;
-        if(here.w>0.0){pair=preciseDelta(at,d,dc,e,ec,m);}
-        else{pair=expandedDelta(at,d,dc,e,ec);}
+        ${lean ? 'pair=expandedDelta(at,d,dc,e,ec);' : `if(here.w>0.0){pair=preciseDelta(at,d,dc,e,ec,m);}
+        else{pair=expandedDelta(at,d,dc,e,ec);}`}
         let top=max(pair.y,pair.w);
         if(top<=NEVER){
           d=vec2f(0.0);

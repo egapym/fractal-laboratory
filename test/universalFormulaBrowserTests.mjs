@@ -35,6 +35,8 @@ const factorialSlope = "slope(s) = ((s+0.002)!-(s-0.002)!)/0.004;\nconverge(z+c,
 const heavy = [
   ["factorial slope", factorialSlope, [0, 0], 15, '-27564756508344320', '69434159294054400', 100],
   ["deep factorial slope", factorialSlope, [0, 0], 30, '-866830164555299028992', '-576021641224033140736', 100],
+  // 参照が先に収束し、画面の中央だけが後から収束する画角。最後の数は、画素を選ぶ中央の幅の割合。
+  ["late factorial slope", factorialSlope, [0, 0], 20, '-846511803201486848', '-562520264276967424', 100, 1 / 16],
 ]
 // 先頭の反復をまとめて飛ばす履歴式。飛ばした先で読む過去の点は、直前の点、固定の番号、反復番号で決まる番号の 3 通り。
 const histories = [
@@ -142,10 +144,11 @@ async function checkStable(device, view, slack = 1) {
   const cpu = new MandelbrotCustom({ shouldStop: stopped })
   const direct = async (x, y, shift) =>
     (await cpu.process({ ...shifted(task, shift), w: 1, h: 1, xOffset: x, yOffset: y })).values[0]
+  const central = (at, length) => Math.floor(length / 2 + (at - length / 2) * (view[7] ?? 1))
   let stable = 0
   const wrong = []
   for (let k = 0; k < 240; k++) {
-    const x = (k * 97 + 13) % size.w, y = Math.floor((k + 0.5) * size.h / 240), value = actual.values[y * size.w + x]
+    const x = central((k * 97 + 13) % size.w, size.w), y = central((k + 0.5) * size.h / 240, size.h), value = actual.values[y * size.w + x]
     const expected = await direct(x, y, 0)
     // 反復回数の 1 の違いは、脱出の直前の丸めだけでも起きる。
     if (Math.abs(value - expected) > slack) {

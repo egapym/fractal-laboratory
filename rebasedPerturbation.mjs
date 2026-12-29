@@ -47,6 +47,8 @@ export const HOME_GAP = 20
 const RIM = 2 ** -3
 // 高精度の記録が必要だが省いた反復の印。
 export const UNRECORDED = 2 ** 100
+// 差分の式を省いたカーネルで、参照を離れて進めてよい末尾の反復数と、そのときの差分の下限（log2）。
+const LEAN_TAIL = 4, LEAN_SPREAD = -12
 // 隙間を抜ける点の印。負の値に、係数の位置を 2 倍して足す。
 export const GAP_MARK = 2 ** 24
 export const GAP_ROWS = 14
@@ -1222,6 +1224,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   let last = orbit.length - 1, spread = Infinity, startSlope = 0
   // 反復ごとの、画面内の最も遠い点の差分の見積もり（log2）。
   const spreads = hasSeries(program, parameterFixed) && isAnalytic(program) ? [] : null
+  // 反復ごとの、収束する画素が出ない差分の幅と、展開係数を使える幅。
+  const margins = spreads && converge && !marked && !deepest ? [] : null
   const point = (n) => orbit[n] ?? orbit.tail[n - orbit.length]
   const folds = program.ops.some(({ kind }) => kind === 'abs')
   const pending = [], curves = [], gaps = orbit.gaps && new Map(orbit.gaps.map((gap) => [gap.at, gap]))
@@ -1273,6 +1277,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     const growth = gap ? grow(gap.across, gap.shear.m, gap.shear.e) : grow(step.a, step.b), arrived = spread
     spread = growth.peak - exponent
     if (spreads) spreads[n + 1] = spread
+    if (margins) margins[n] = { quiet, limit: step.limit }
     if (gap) Object.assign(step, { radius: 0, limit: 0, mode: 0 })
     if (noise && spread < 0) worst = Math.max(worst, noise(step.a, step.b, step.slope, Math.hypot(...step.b)))
     if (n >= last) {
@@ -1345,6 +1350,25 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   // 差分が三次までの展開係数の範囲を越える画素のために、高次の級数を加える。
   const distant = spreads && buildSeries(deep, reference, last, (n) => n >= Math.max(home, known) && spreads[n] > SERIES_SPREAD, marked)
   if (deep.stopped()) return null
+  // 参照に沿う間、どの反復も級数か展開係数で進められ、収束する画素も出ないなら、差分の式と残差の差分を省いたカーネルで描ける。
+  // 参照の終わり近くで画素が散らばっていれば、残りは参照を離れて進めるので、係数も要らない。
+  const begin = Math.max(home, known), expanded = new Set()
+  let lean = !!distant && !!margins
+  for (let n = begin; lean && n < last; n++) if (!distant.covers(n)) {
+    if (margins[n]?.quiet > 2 ** (spreads[n] + 0.5)) expanded.add(n)
+    else lean = last - n <= LEAN_TAIL && spreads[n] > LEAN_SPREAD
+  }
+  if (lean) {
+    const listed = new Set(pending.map(([n]) => n))
+    for (const n of expanded) if (!listed.has(n)) pending.push([n, 2, margins[n].limit])
+    for (const entry of pending) {
+      const n = entry[0]
+      if (!margins[n]) continue
+      if (expanded.has(n)) entry[1] = 2
+      // この幅より遠い画素は収束していることもあるので、参照を離れて確かめる。
+      entry[2] = Math.min(entry[2], margins[n].quiet)
+    }
+  }
   const spare = pending.filter(([n]) => n < known).length * program.ops.length > SPARE_RECORDS
   let recorder, expansion, records = 0
   for (let [n, mode, limit] of pending) {
@@ -1368,6 +1392,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       recorder ??= makeRecorder(program, precision, plan)
       record = recorder(fixed.at(n), fixedC, n, fixed)
     }
+    if (expanded.has(n) && (mode !== 2 || !(record[37] > spreads[n]))) lean = false
     points[4 * n + 3] = (mode === 2 ? -1 : 1) * (extraBase + extra.length / 4)
     for (const value of record) extra.push(value)
     if (extra.length > MAX_TABLE_VALUES) return null
@@ -1444,5 +1469,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, distant: !!distant, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, distant: !!distant, lean, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

@@ -774,8 +774,8 @@ The shared benchmark compares isolated revisions with an explicit sample seed an
 includes Worker completion.
 For seeded WebGPU parity across the formula presets, run
 `python3 test/buildBuddhabrotGpuParityReference.py` and open
-`test/test.html?suite=buddhabrot-gpu-functions`. The reference uses the renderer
-from before finite previews, with the same projection and palette semantics.
+`test/test.html?suite=buddhabrot-gpu-functions`. The reference is the first revision
+that draws the current sample sequence, together with every module it imports.
 Open `test/test.html?suite=buddhabrot-gpu-regressions` to check that finite renders
 do not repeat full-image readbacks, that Continuous Stop keeps every contribution,
 and that Fixed Samples keeps the orbits and palette at other zooms. Add
