@@ -37,8 +37,15 @@ async function check(buddhabrot) {
   const visible = () => get('anim-return').getClientRects().length > 0
   const playing = () => get('anim-play').textContent === 'Stop'
   const ready = () => !playing() && !get('anim-play').disabled
+  const assertMenuLocked = (phase) => {
+    const toggle = get('menu-toggle')
+    assert(toggle.disabled, `Settings toggle was enabled during ${phase}`)
+    toggle.click()
+    assert(!get('settings').classList.contains('hidden'), `Settings closed during ${phase}`)
+  }
   const prepare = async () => {
     get('anim-prepare').click()
+    assertMenuLocked('preparation')
     await waitFor(ready, `Prepare failed: ${get('anim-status').textContent}`)
   }
   const stopPartway = async () => {
@@ -46,9 +53,11 @@ async function check(buddhabrot) {
     get('anim-play').click()
     await waitFor(() => playing() && view() !== before, 'Playback did not start')
     assert(!visible(), 'Return was available during playback')
+    assertMenuLocked('playback')
     await delay(200)
     get('anim-play').click()
     await waitFor(ready, 'Stop failed')
+    assert(!get('menu-toggle').disabled, 'Settings toggle stayed disabled after Stop')
     assert(!atTarget(), 'Playback reached the destination before Stop')
   }
   const wheel = async () => {
@@ -95,6 +104,7 @@ async function check(buddhabrot) {
     await waitFor(playing, 'Replay did not start')
     await waitFor(ready, 'Replay did not finish')
     assert(atTarget() && !visible(), 'Completed playback offered Return')
+    assert(!get('menu-toggle').disabled, 'Settings toggle stayed disabled after playback')
     const completed = pixels()
     assert(returned.every((v, i) => v === completed[i]), 'Return differs from the end of playback')
   }

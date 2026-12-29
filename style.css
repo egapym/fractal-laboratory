@@ -945,6 +945,16 @@ kbd {
   background: var(--bs-secondary-bg);
 }
 
+:is(#menu-toggle, #fullscreen):disabled {
+  color: var(--bs-secondary-color);
+  background: rgba(28, 30, 34, .97);
+  cursor: not-allowed;
+}
+
+:is(#menu-toggle, #fullscreen):disabled .tool-icon {
+  opacity: .4;
+}
+
 :is(#menu-toggle, #fullscreen) .tool-icon {
   width: 1.125rem;
   height: 1.125rem;

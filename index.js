@@ -5647,6 +5647,8 @@ function updateAnimationUi() {
     busy || !!reason || !!adjustmentError || preparedAnimation.state === 'ready'
   const playButton = document.getElementById('anim-play')
   const canStop = preparedAnimation.busy || animationUiPending
+  // 設定欄の開閉はキャンバスのサイズを変えて画像を消すため、再描画できない準備中と再生中は操作させない。
+  document.getElementById('menu-toggle').disabled = canStop
   playButton.textContent = t(canStop ? 'Stop' : 'Play')
   playButton.classList.toggle('btn-success', !canStop)
   playButton.classList.toggle('btn-outline-danger', canStop)
