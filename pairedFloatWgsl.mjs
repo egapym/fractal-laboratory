@@ -38,6 +38,7 @@ var<private> pairGuard:u32;
 var<private> pairWide:bool;
 // 収束式で、次の点と一緒に求めた残差。
 var<private> pairBound:vec2f;
+var<private> pairBoundLow:vec2f;
 fn kept(v:f32)->f32{return bitcast<f32>(bitcast<u32>(v)^pairGuard);}
 fn pQuick(a:f32,b:f32)->vec2f{let s=kept(a+b);return vec2f(s,b-kept(s-a));}
 fn pSum(a:f32,b:f32)->vec2f{let s=kept(a+b);let t=kept(s-a);return vec2f(s,kept(a-kept(s-t))+kept(b-t));}
@@ -413,7 +414,10 @@ export function widePairedStep({ ops, output, reads, bound }, name) {
 fn ${name}(z:vec4f,c:vec4f,n:f32)->vec4f{
   let v0=qFit(vec3f(z.xy,0.0));let v1=qFit(vec3f(z.zw,0.0));let v2=qFit(vec3f(c.xy,0.0));let v3=qFit(vec3f(c.zw,0.0));
   ${historyReads({ ops, reads }, 'u32(n)', (r, k, slot) => `let read${r}=recallPair(${k},${slot});`)}
-  ${pairedBody(ops, [...output, ...(bound ?? [])], undefined, true)}${bound ? `\n  pairBound=vec2f(qPlain(v${bound[0]}).x,qPlain(v${bound[1]}).x);` : ''}
+  ${pairedBody(ops, [...output, ...(bound ?? [])], undefined, true)}${bound ? `\n  let rest0=qPlain(v${bound[0]});
+  let rest1=qPlain(v${bound[1]});
+  pairBound=vec2f(rest0.x,rest1.x);
+  pairBoundLow=vec2f(rest0.y,rest1.y);` : ''}
   let point=vec4f(qPlain(v${output[0]}),qPlain(v${output[1]}));
   // ここで値が決まらないのは 0 による除算だけなので、固定小数点の計算と同じ極の値にする。
   return select(point,vec4f(1e20,0.0,0.0,0.0),pOverflowed(point));

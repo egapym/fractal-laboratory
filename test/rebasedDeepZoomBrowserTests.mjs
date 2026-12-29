@@ -10,6 +10,7 @@ import { renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
 import { finishPixels, longSampler } from '../rebasedCpu.mjs'
 import { renderRebasedPeriod, staysUndecided } from '../rebasedOrbitGpu.mjs'
+import { prepareRebase } from '../rebasedPerturbation.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -432,6 +433,25 @@ try {
   await check('center', () => checkCenter(device))
   for (const digits of [1000, 10000]) await check('depth ' + digits, () => checkDepth(device, digits))
   for (const name of ['mandel-15', 'mandel-50']) await check('renderer ' + name, () => checkMandelbrot(device, find(name)))
+  // 一反復の重い式は、平面のマスごとに覚えた写像で進める。広げた表で描き直しても、直接計算と同じ像になる。
+  await check('mapped', async () => {
+    const row = { name: 'mapped' }, cpu = new MandelbrotCustom({ shouldStop: stopped })
+    const newton = 'slope(s) = ((s+0.002)!-(s-0.002)!)/0.004;\nconverge(z+c,res,(z)!-2,z-res/slope(z),2e-5)'
+    for (const [name, formula, center, bits] of [['newton', newton, [0.7, 0.2], 7], ['shifted', '0.5*(z+0.5)! + c', [0.3, 0.4], 3]]) for (const supersampling of [0, 2]) {
+      const half = 2 ** (1 - bits), corner = (sign) => center.map((value, i) => fromNumber(value + sign * half * (i ? h / w : 1), 96))
+      const task = { ...frame(find('ship-15'), { maxIter: 200, supersampling }), iterationFunction: formula, requiredPrecision: bits + 12, precision: 96, frameTopLeft: corner(-1), frameBottomRight: corner(1) }
+      const label = `mapped ${name} SS ${supersampling}`, expected = await cpu.process({ ...task, directOnly: true }), jitter = await cpu.process(shifted(task, 20))
+      // 階乗の収束式は、式を直接計算するカーネルでも丸めに敏感なので、ずらす量を 1/500 画素にする。
+      // 二度目は、広げた表と、これ以上は広げないという記録を使う。
+      for (const round of [1, 2]) row[`${name} ss${supersampling} ${round}`] = compare(label, expected, jitter, await renderCustomDeepGpu(device, task, stopped), colorDiffers).changed
+      const deep = new CustomDeepZoom(task, stopped, true, undefined, true)
+      deep.mapped = true
+      assert(prepareRebase(deep, deep.references[0])?.atlas, label + ': no map')
+      const trap = await renderDeepOrbits(device, { ...task, trapSpec: { mode: 'distance_closest', shape: 'cross', tx: 0.1, ty: -0.1 } }, stopped)
+      compare(label + ' trap', expected, jitter, trap, (a, b, i) => a.values[i] !== b.values[i])
+    }
+    return row
+  })
   // 全体が内側の画角は、GPU を使わずに終わる。終点の座標を求める描画では、最後の反復まで飛ばしても脱出と誤らず、一回の投入で終わる。
   await check('inside', async () => {
     const row = { name: 'inside' }

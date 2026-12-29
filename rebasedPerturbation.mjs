@@ -1,6 +1,7 @@
 // 任意の自律式を一本の参照軌道だけで描くための前計算。
 // 画素の軌道が参照の始点に近づいたら参照の先頭へ戻す（再基準化）ため、参照の追加や画素別の補正を減らせる。
 // 式の名前や形には依存せず、検証済みの実数演算列から微分・有効半径・高精度の中間値を求める。
+import { hasAtlas, prepareAtlas } from './formulaAtlas.mjs'
 import { sharedStart } from './convergingPeriod.mjs'
 import { fixedMath } from './customFixedMath.mjs'
 import { referenceValues } from './customDeltaShader.mjs'
@@ -49,6 +50,10 @@ const RIM = 2 ** -3
 export const UNRECORDED = 2 ** 100
 // 差分の式を省いたカーネルで、参照を離れて進めてよい末尾の反復数と、そのときの差分の下限（log2）。
 const LEAN_TAIL = 4, LEAN_SPREAD = -12
+// 写像の表がある式で、参照を離れて進めてよい、画素の広がり（log2）。
+const ATLAS_SPREAD = -28
+// 覚えた写像で進める方が速いので、組の精度で差分の桁が残る範囲で早く参照を離れる。
+export const ATLAS_EXPONENT = -20
 // 隙間を抜ける点の印。負の値に、係数の位置を 2 倍して足す。
 export const GAP_MARK = 2 ** 24
 export const GAP_ROWS = 14
@@ -1151,7 +1156,7 @@ const prepared = new WeakMap()
 export function prepareRebase(deep, reference, trap = null, tail = 0, returns = NEVER, marked = false) {
   const { task, span, size, mask, bailout } = deep
   const key = JSON.stringify([task.iterationFunction, task.maxIter, ...span.map(String), size, mask, bailout, reference.c, trap,
-    task.supersampling || 0, tail, returns, marked, task.cycle])
+    task.supersampling || 0, tail, returns, marked, task.cycle, deep.mapped])
   const last = prepared.get(reference.orbit)
   if (last?.key === key && !deep.stopped()) return last.data
   const data = buildRebase(deep, reference, trap, tail, returns, null, marked)
@@ -1215,6 +1220,49 @@ function gapValues({ start, exit, count, exact, period, pace, reach, phase, dela
 function guardValues({ guards, half }) {
   const [[u, p], [w, q]] = half, top = Math.max(-p, -q), x = 2 ** Math.max(-1000, -p - top) / u, y = 2 ** Math.max(-1000, -q - top) / w
   return guards.flatMap(({ values: [margin, a, b], slope, exponent }) => [margin, a * x, b * y, slope, top, Math.max(-1e6, Math.min(1e6, exponent)), 0, 0])
+}
+
+// 写像の表を作るときに軌道を追う、一辺あたりの画素の数と、表を広げるときに追う画素の数。
+const PROBES = 20, GROWTH_PIXELS = 1024, CHASED_PIXELS = 8192
+// 平均でこの反復数より短く終わる画面では、表を使わない。
+const SHORT_ORBIT = 8
+// 画面の幅のこの割合までの移動では、前の画角での判断を引き継ぐ。
+const NEARBY = 0.25
+
+// 最後に、軌道が短いので表を使わないと決めた式と画角。
+let brief = null
+// 画面に散らした画素の軌道が通るマスを用意する。grow は、表を外れた画素の軌道が通るマスを加える。
+function surveyView(deep, reference, program, options) {
+  const { orbit, c } = reference, [w, h] = deep.size, { mask } = deep
+  const step = deep.span.map((v, i) => toNumber(v, deep.precision) / deep.size[i])
+  const start = (x, y) => {
+    const at = [(x - reference.x) * step[0], (y - reference.y) * step[1]]
+    return [orbit[0].map((v, k) => v + (mask & (4 << k) ? at[k] : 0)), c.map((v, k) => v + (mask & (1 << k) ? 0 : at[k]))]
+  }
+  const prepare = (starts) => prepareAtlas(program, [deep.task.iterationFunction, deep.program.terms], c, starts, { ...options, stopped: () => deep.stopped() })
+  const spread = []
+  // 縦横に並ばないように少しずつずらした、PROBES 個ずつの画素。
+  const shifted = (i, j) => (i + ((j * 7) % PROBES) / PROBES) / PROBES
+  for (let j = 0; j < PROBES; j++) for (let i = 0; i < PROBES; i++) spread.push(start(shifted(i, j) * w, shifted(j, i) * h))
+  const corners = [start(0, 0), start(w, h)].map((at) => at.flat()), name = JSON.stringify([deep.task.iterationFunction, deep.program.terms, options])
+  // 画面の幅の NEARBY 倍までしか動いていない画角。
+  const near = (last) => !!last && corners.every((at, k) => at.every((v, i) => Math.abs(v - last[k][i]) <= NEARBY * Math.abs(corners[1][i] - corners[0][i])))
+  if (brief?.name === name && near(brief.corners)) return null
+  const atlas = prepare(spread)
+  // 軌道が数反復で終わる画面では、表を引く手間と、表用のカーネルを作る時間が勝る。
+  if (atlas?.length < SHORT_ORBIT) brief = { name, corners }
+  return atlas && atlas.length >= SHORT_ORBIT ? {
+    atlas,
+    // 近い画角で、広げても外れる画素が減らなくなっていれば、次の描画では広げない。
+    settled: () => near(atlas.settled),
+    settle: () => { atlas.settled = corners },
+    // sampler があれば GPU でまとめて作り、なければ軌道を一つずつ追う。
+    grow: async (pixels, sampler) => {
+      const starts = pixels.map(([x, y]) => start(x, y)), stopped = () => deep.stopped()
+      if (!sampler) return prepare(starts)
+      return (await atlas.spreadFar(sampler, stopped)) && (await atlas.chase(atlas.begin(starts), options.limit, sampler, stopped)) && prepare(starts.slice(0, GROWTH_PIXELS))
+    },
+  } : null
 }
 
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
@@ -1393,16 +1441,23 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       for (let i = 0; i < CUBIC_VALUES; i++) steps.cubic.push(NEVER)
     } else cubicStep(curve(...point(k + 1), c[0], c[1], k + 1), curves[k], steps.e[k * 3], steps.cubic)
   }
+  // 一反復の演算が多い式では、参照を離れた画素を、平面のマスごとに覚えた写像で進める。この表を読むカーネルだけが deep.mapped を立てる。
+  // 途中の点を見ない通常の配色では、複数の反復もまとめる。
+  const together = !trap && !tail && !marked && !task.recordOrbit
+  const atlas = deep.mapped && !deepest && hasAtlas(program, parameterFixed) && isAnalytic(program) ? surveyView(deep, reference, program, { limit: task.maxIter, bailout, together }) : null
   // 差分が三次までの展開係数の範囲を越える画素のために、高次の級数を加える。
-  const distant = spreads && buildSeries(deep, reference, last, (n) => n >= Math.max(home, known) && spreads[n] > SERIES_SPREAD, marked)
+  const distant = spreads && !atlas ? buildSeries(deep, reference, last, (n) => n >= Math.max(home, known) && spreads[n] > SERIES_SPREAD, marked) : null
   if (deep.stopped()) return null
   // 参照に沿う間、どの反復も級数か展開係数で進められ、収束する画素も出ないなら、差分の式と残差の差分を省いたカーネルで描ける。
   // 参照の終わり近くで画素が散らばっていれば、残りは参照を離れて進めるので、係数も要らない。
   const begin = Math.max(home, known), expanded = new Set()
-  let lean = !!distant && !!margins
-  for (let n = begin; lean && n < last; n++) if (!distant.covers(n)) {
+  // 画面の端の画素が参照を離れて表で進む反復では、残りの画素もそこで離れる。参照の記録は要らない。
+  const leaves = (n) => !!(atlas && spreads) && spreads[n] > ATLAS_EXPONENT
+  let lean = !!(distant || (atlas && spreads)) && !!margins
+  for (let n = begin; n < last; n++) if (leaves(n)) points[4 * n + 3] = UNRECORDED
+  for (let n = begin; lean && n < last; n++) if (!distant?.covers(n) && !leaves(n)) {
     if (margins[n]?.quiet > 2 ** (spreads[n] + 0.5)) expanded.add(n)
-    else lean = last - n <= LEAN_TAIL && spreads[n] > LEAN_SPREAD
+    else lean = atlas ? spreads[n] > ATLAS_SPREAD : last - n <= LEAN_TAIL && spreads[n] > LEAN_SPREAD
   }
   if (lean) {
     const listed = new Set(pending.map(([n]) => n))
@@ -1420,7 +1475,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   let recorder, expansion, precise = false, records = 0
   for (let [n, mode, limit] of pending) {
     // 全画素が飛ばす反復と、級数で進める反復の記録を省いた印。参照の先頭へ戻った画素や、級数の範囲を外れた画素だけが読む。
-    if ((n < known && (spare || (n > idle[0] && n <= idle[1]))) || distant?.covers(n)) {
+    if ((n < known && (spare || (n > idle[0] && n <= idle[1]))) || distant?.covers(n) || leaves(n)) {
       points[4 * n + 3] = UNRECORDED
       continue
     }
@@ -1484,6 +1539,9 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     size += length * stride
     return at
   })
+  // 覚えた写像の表は、後から広げられるように最後へ置く。
+  const cellsBase = size, cells = atlas?.atlas.rows(together, marked)
+  size += (cells?.length ?? 0) / 4
   if (size > MAX_TABLE_VALUES) return null
   const table = new Float32Array(size * 4)
   table.set(near)
@@ -1491,8 +1549,9 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   table.set(residuals, residualBase * 4)
   if (plan) table.set(plan.table, planBase * 4)
   table.set(values, valueBase * 4)
-  table.set([rim.length / 4, ...splitPair(bailout), distant ? distantBase : 0, ...rim], rimBase * 4)
+  table.set([rim.length / 4, ...splitPair(bailout), distant ? distantBase : atlas ? cellsBase : 0, ...rim], rimBase * 4)
   if (distant) table.set(distant.values, distantBase * 4)
+  if (cells) table.set(cells, cellsBase * 4)
   if (prefix) table.set(prefix.values, prefixBase * 4)
   table.set(gapRows, gapBase * 4)
   // f32 の軌道に足すと f64 相当になる下位の桁。周期の判定にだけ使う。
@@ -1517,5 +1576,16 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, distant: !!distant, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  // 表を外れた標本の一覧から、軌道が通るマスを加えた新しい表を作る。place は標本の画素の位置を返す。
+  const widen = async (list, place, sampler) => {
+    const every = Math.max(1, Math.floor(list.length / (sampler ? CHASED_PIXELS : GROWTH_PIXELS))), picked = []
+    for (let i = 0; i < list.length; i += every) picked.push(place(list[i]))
+    const grown = (await atlas.grow(picked, sampler))?.rows?.(together, marked)
+    if (!grown) return null
+    const wider = new Float32Array(cellsBase * 4 + grown.length)
+    wider.set(table.subarray(0, cellsBase * 4))
+    wider.set(grown, cellsBase * 4)
+    return wider
+  }
+  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }
