@@ -351,26 +351,32 @@ export class BuddhabrotWebGPU {
     const continuous = !!params.continuous
     const cacheOrbitDensity = params.mode === 'antibuddha' || params.mode === 'anti'
     const manySamples = (params.samples || this.samples) >= 32768
+    const perTrajectory = params.buddhaBandMode === 'perTrajectory'
+    // 軌道が閉じる式は、閉じる番号で反復を止める。Anti の周期の点には、残りの反復で通る回数分の色を一度に加える。
+    // 色の合計が 32 bit に収まらない反復数では、従来どおり最後まで進める。
+    const { cycle } = params.closed ?? {}
+    const closedAt = cycle && cycle[1] <= 32 && (!cacheOrbitDensity || this.maxIter <= 3e6) ? cycle[1] : 0
+    const folded = closedAt > 0 && cacheOrbitDensity
+    const loopIterations = closedAt || this.maxIter
     const maxBindingBytes = device.limits?.maxStorageBufferBindingSize || 134217728
     // 少数の標本では、列とシェーダーを増やす準備の方が高くつく。
     // 組の精度は一反復が重いので、少数でも反復が多ければ、投入を分けられる方式を使う。
-    const longPaired = extended && (params.samples || this.samples) * this.maxIter > 1e8
-    const useLanes = !!delta || (this.maxIter > 32 && (manySamples || longPaired))
+    const longPaired = extended && (params.samples || this.samples) * loopIterations > 1e8
+    const useLanes = !!delta || (loopIterations > 32 && (manySamples || longPaired))
     const totalSamples = continuous ? Infinity : Math.max(0, Math.floor(params.samples || this.samples))
     const laneCapacity = getLaneCapacity(len, totalSamples, maxGroups, maxBindingBytes, extended)
     // 1群で終わる描画には、先に投入しておく次の群がない。
     const laneFlights = totalSamples > laneCapacity ? 2 : 1
     const { invocations, completionBatches: completionBatchCount } = planBuddhabrotGpuBatches({
-      pixels: len, samples: totalSamples, maxIter: this.maxIter, maxGroups, maxBindingBytes,
+      pixels: len, samples: totalSamples, maxIter: loopIterations, maxGroups, maxBindingBytes,
       interactive: params.interactive,
     })
     const testMainBulbs = quadratic && !delta && !coordinateMask(false, params) && !cacheOrbitDensity && fractalType !== 'julia' && fractalType !== 'julia-custom' &&
       (params.z0Real ?? 0) === 0 && (params.z0Imag ?? 0) === 0 && Math.abs(params.escapeRadius ?? 4) >= 2
     // 色は軌道上のステップだけで決まる。多数のサンプルが共有する先頭部分を GPU 自身の丸めで求める。
-    const colorCount = manySamples ? Math.min(1024, maxGroups * 64,
+    const colorCount = manySamples || folded ? Math.min(1024, maxGroups * 64,
       Math.floor(device.limits.maxUniformBufferBindingSize / 16),
       Math.floor(device.limits.maxStorageBufferBindingSize / 16)) : 0
-    const perTrajectory = params.buddhaBandMode === 'perTrajectory'
     const samplingRadius = Number.isFinite(params.samplingRadius) && params.samplingRadius > 0 ? params.samplingRadius : 0
     // 座標の型と、標本から c と z0 を選ぶ部分だけが精度によって変わる。
     const points = delta ? {
@@ -388,9 +394,9 @@ export class BuddhabrotWebGPU {
       initial: 'select(vec2<f32>(u.z0x, u.z0y), sample, (vec2u(u.coordinateMask) & vec2u(4u, 8u)) != vec2u(0u))',
     }
     // GPU は常に1レーンにつき1標本を投入するので、標本番号をそのまま使う。
-    const sampleCoordinates = extended ? `
+    const sampleCoordinates = (limit = 'u.maxIter') => extended ? `
   ${points.enter}
-  let iterationLimit = u.maxIter;
+  let iterationLimit = ${limit};
   ${convergence ? '' : 'let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;'}
   let sample = ${points.sample}(id);
   let c = ${points.parameter};
@@ -399,7 +405,7 @@ export class BuddhabrotWebGPU {
   ${prepared.setup}
 ` : `
   // ユニフォームだけで決まる値はサンプリング中に変化しない。
-  let iterationLimit = u.maxIter;
+  let iterationLimit = ${limit};
   ${convergence ? '' : 'let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;'}
   // サンプリングで繰り返し使う不変値を先に計算しておく
   let scale_local = u.samplingZoom * f32(u.width);
@@ -448,11 +454,11 @@ ${historyAfter('iter')}
 `
     }
 
-    const replay = (record = false) => `	  // 採用した軌道を z0 からたどり直す。
+    const replay = (record = false, sum = false) => `	  // 採用した軌道を z0 からたどり直す。
     z = ${points.initial};
 ${historyReset}
     ${record ? 'var replayLength = 0u;' : ''}
-    ${perTrajectory ? `let trajectoryColor = ${record ? 'colorAtStep' : 'sampleColor'}(iter);` : ''}
+    ${perTrajectory && !sum ? `let trajectoryColor = ${record ? 'colorAtStep' : 'sampleColor'}(iter);` : ''}
     if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ` && dot(${points.high('sample')}, ${points.high('sample')}) <= escapeRadiusSquared`}) {
       let pcoords0 = ${(points.samplePixel ?? points.pixel)('sample')};
       let fx0 = pcoords0.x;
@@ -462,7 +468,7 @@ ${historyReset}
         let py0 = u32(fy0);
         let idx0 = py0 * u.width + px0;
         ${record ? `writeRecordedVisit(recordBase, replayLength, idx0, ${perTrajectory ? 'trajectoryColor' : 'colorAtStep(0u)'}.xyz);`
-          : `addDensity(idx0, ${perTrajectory ? 'trajectoryColor' : 'sampleColor(0u)'}.xyz);`}
+          : `addDensity(idx0, ${sum ? `colorAtStep(${perTrajectory ? 'u.maxIter' : '0u'})` : perTrajectory ? 'trajectoryColor' : 'sampleColor(0u)'}.xyz);`}
       }${record ? ' else { writeRecordedVisit(recordBase, replayLength, 0xffffffffu, vec3<u32>(0u)); }' : ''}
       ${record ? 'replayLength += 1u;' : ''}
     }
@@ -492,7 +498,7 @@ ${historyAfter('oi')}
         let px = u32(fx_px);
         let py = u32(fy_py);
         let idx = py * u.width + px;
-        let contribVec = ${perTrajectory ? 'trajectoryColor' : record ? 'colorAtStep(oi)' : 'sampleColor(oi)'};
+        let contribVec = ${perTrajectory && !sum ? 'trajectoryColor' : record ? 'colorAtStep(oi)' : 'sampleColor(oi)'};
         ${record ? 'writeRecordedVisit(recordBase, replayLength, idx, contribVec.xyz);' : cacheOrbitDensity ? `
         if (idx == cachedPixel0) {
           accumulateLocal(idx, &cachedColor0, contribVec.xyz);
@@ -531,7 +537,7 @@ fn addDensity(idx: u32, contribution: vec3<u32>) {
 }
 `
     const laneBody = `
-${sampleCoordinates}
+${sampleCoordinates()}
   ${testMainBulbs ? `if (insideMainBulbs(${points.high('c')})) { return; }` : ''}
 ${escapePass(`min(${SHORT_ORBIT_STEPS}u, iterationLimit)`)}
   // 短い軌道は脱出の選別と同じパスで投影する。未確定の軌道だけを列へ渡す。
@@ -604,8 +610,17 @@ ${colorCount ? `
 @group(0) @binding(12) var<uniform> stepColors: array<vec4<u32>, ${colorCount}>;
 @compute @workgroup_size(64)
 fn prepareColors(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x < ${colorCount}u) { colorOutput[gid.x] = colorAtStep(gid.x); }
+  if (gid.x < ${colorCount}u) { colorOutput[gid.x] = ${folded ? 'closedColor' : 'colorAtStep'}(gid.x); }
 }
+${folded ? `
+// 閉じた軌道の点が、残りの反復で通るたびに加える色の合計。
+fn closedColor(step: u32) -> vec4<u32> {
+  if (step >= ${closedAt}u) { return vec4<u32>(0u); }
+  let repeats = select(0u, (u.maxIter - 1u - step) / ${cycle[1] - cycle[0]}u, step >= ${cycle[0]}u);
+  ${perTrajectory ? 'return colorAtStep(u.maxIter) * (repeats + 1u);' : `var sum = colorAtStep(step);
+  for (var k = 1u; k <= repeats; k++) { sum += colorAtStep(step + k * ${cycle[1] - cycle[0]}u); }
+  return sum;`}
+}` : ''}
 
 fn sampleColor(step: u32) -> vec4<u32> {
   if (step < ${colorCount}u) { return stepColors[step]; }
@@ -658,11 +673,11 @@ ${entryPoints}
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let id = gid.x + u.invocationOffset;
   if (id >= min(u.invocations, u.invocationEnd)) { return; }
-${sampleCoordinates}
+${sampleCoordinates(closedAt ? `${closedAt}u` : undefined)}
     ${testMainBulbs ? `if (insideMainBulbs(${points.high('c')})) { return; }` : ''}
 ${escapePass('iterationLimit')}
 	    if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { return; }
-${replay()}
+${replay(false, folded)}
 }
 `, checkedDensity)
       } catch (e) {
@@ -702,7 +717,7 @@ fn recordTrajectory(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (id >= u.invocations) { return; }
   let recordBase = id * (1u + 4u * (u.maxIter + 1u));
   trajectoryWords[recordBase] = 0u;
-${sampleCoordinates}
+${sampleCoordinates()}
     ${testMainBulbs ? `if (insideMainBulbs(${points.high('c')})) { return; }` : ''}
 ${escapePass('iterationLimit')}
     if (!((escaped && u.mode == 0u) || (!escaped && u.mode == 1u))) { return; }

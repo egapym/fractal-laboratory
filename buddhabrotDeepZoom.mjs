@@ -22,7 +22,7 @@ function boundedPixel(value, error, size) {
 
 // 取得領域と投影領域は独立している。固定小数点を基準に、誤差内で変わらない画素だけを倍精度で確定する。
 export function createDeepTrajectory(opts, projection) {
-  // closedCycle は、どの軌道も閉じる式の番号 [始まり, 終わり]。その先は写像を続けず、一周期の点を繰り返す。
+  // closedCycle は、どの軌道も閉じる式の番号 [始まり, 終わり]。そこで止め、残りの反復は呼び出し側が一周期の点を繰り返す。
   const { width, height, maxIter, fixedView, fixedSampling, juliaFixed, closedCycle } = opts
   const precision =
     Math.max(128, fixedView?.zoom.scale ?? 0, fixedSampling?.zoom.scale ?? 0, juliaFixed?.[0].scale ?? 0) + 64
@@ -133,10 +133,7 @@ export function createDeepTrajectory(opts, projection) {
         const period = closedCycle[1] - closedCycle[0], from = count - 1 - period
         if (from >= 0) for (let k = 0; k < 2; k++) trajectory[2 * count - 2 + k] = trajectory[2 * from + k]
         else [trajectory[2 * count - 2], trajectory[2 * count - 1]] = first
-        renderTrajectory(points, count)
-        for (const end = count + maxIter - closedCycle[1]; count < end; count++)
-          for (let k = 0; k < 2; k++) points[2 * count + k] = points[2 * (count - period) + k]
-        return count
+        return renderTrajectory(points, count)
       }
       if (stationary || (autonomous && z[0] === frame.z[0] && z[1] === frame.z[1])) {
         // 固定点の残りの訪問も同じ回数・順序でヒストグラムへ渡す。

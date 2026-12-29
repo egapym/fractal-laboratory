@@ -516,6 +516,23 @@ async function runSampling(opts) {
 
   // 軌道が閉じる式は、閉じる番号 [始まり, 終わり] まで進める。
   const { closedCycle } = opts
+  const closedAnti = !!closedCycle && mode === 'antibuddha'
+  // 閉じた軌道の各点が、残りの反復で通るたびに加える色の合計。どの標本でも同じ。
+  let closedColors = null
+  function sumClosedColors(length) {
+    const end = length + maxIter - stepLimit, period = closedCycle[1] - closedCycle[0], sums = new Float64Array(length * 3)
+    let bi = 0
+    for (let k = 0; k < end; k++) {
+      const step = perTrajectory && useBands ? end : k, frac = step / iterationDenominator
+      while (bi < bandsLen - 1 && frac >= bandCums[bi]) bi++
+      const at = k < length ? k : length - period + ((k - length) % period)
+      for (let channel = 0; channel < 3; channel++) {
+        sums[at * 3 + channel] += !useBands ? (channel === (k < band1 ? 0 : k < band2 ? 1 : 2) ? 1.2 : 0) :
+          gradient ? gradientColor(bi, frac, channel) : bandColors[bi * 3 + channel] * 1.2
+      }
+    }
+    return sums
+  }
   const stepLimit = closedCycle ? closedCycle[1] : maxIter
 
   function traceOrbit(zx, zy, cr, ci) {
@@ -597,11 +614,16 @@ async function runSampling(opts) {
     return keep ? trajLen : 0
   }
 
-  // Anti では、閉じた軌道の一周期を残りの反復でも繰り返す。最後の点には丸めが残るので、周期の始まりの点に戻す。
-  function repeatClosed(length, startRe, startIm) {
-    const end = length + maxIter - stepLimit, start = length - 1 - (closedCycle[1] - closedCycle[0])
+  // 閉じた軌道の最後の点には丸めが残るので、周期の始まりの点に戻す。
+  function snapClosed(length, startRe, startIm) {
+    const start = length - 1 - (closedCycle[1] - closedCycle[0])
     trajBuf[2 * length - 2] = start < 0 ? startRe : trajBuf[2 * start]
     trajBuf[2 * length - 1] = start < 0 ? startIm : trajBuf[2 * start + 1]
+  }
+
+  // 一点ずつ表示するときは、閉じた軌道の一周期を残りの反復でも繰り返す。
+  function repeatClosed(length) {
+    const end = length + maxIter - stepLimit, start = length - 1 - (closedCycle[1] - closedCycle[0])
     while (length < end) {
       const count = Math.min(length - start - 1, end - length)
       trajBuf.copyWithin(length * 2, (start + 1) * 2, (start + 1 + count) * 2)
@@ -734,13 +756,22 @@ async function runSampling(opts) {
         }
       } else {
         trajLen = traceOrbit(sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm, cr, ci)
-        if (closedCycle && trajLen && mode === 'antibuddha')
-          trajLen = repeatClosed(trajLen, sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm)
+        if (closedAnti && trajLen) snapClosed(trajLen, sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm)
       }
       if (trajLen === 0) { rememberOrbit(sampleIndex, null); return }
       if (orbitCache && !orbitCache.flags[sampleIndex])
         rememberOrbit(sampleIndex, trajBuf.subarray(0, trajLen * 2))
     }
+    // まとめて描くときは、周期の点に残りの反復の色も一度に加える。
+    const folded = closedAnti && !stepped
+    if (closedAnti && stepped) {
+      if (cachedPoints) trajBuf.set(cachedPoints)
+      trajLen = repeatClosed(trajLen)
+    }
+    const stepColors = folded ? (closedColors ??= sumClosedColors(trajLen)) : colorsByStep
+    const stepColorCount = folded ? trajLen : colorCount
+    const oneColor = perTrajectory && !folded
+    const banded = useBands || folded
 
     // 色成分は元のパレットと同じ Float32 の丸めを保ち、倍精度で乗算して Float32 の密度に加算する。
     let colorR = 0
@@ -767,7 +798,7 @@ async function runSampling(opts) {
       }
     }
 
-    const points = cachedPoints || (stepped ? trajBuf.slice(0, trajLen * 2) : trajBuf)
+    const points = (!closedAnti || folded) && cachedPoints || (stepped ? trajBuf.slice(0, trajLen * 2) : trajBuf)
 
     // 同じ画素を通っても軌道が収束したとは限らない。拡大で後続の動きが見える場合があり、静止していても後の色の寄与は残す。
     // 表示やシード固定の有無にかかわらず、採用した全点を投影する。
@@ -787,12 +818,12 @@ async function runSampling(opts) {
 
       if (px >= 0 && px < chunkW_local && py >= 0 && py < chunkH_local) {
         const idx = py * chunkW_local + px
-        if (useBands) {
-          if (!perTrajectory && k < colorCount) {
-            colorR = colorsByStep[k * 3]
-            colorG = colorsByStep[k * 3 + 1]
-            colorB = colorsByStep[k * 3 + 2]
-          } else if (!perTrajectory) {
+        if (banded) {
+          if (!oneColor && k < stepColorCount) {
+            colorR = stepColors[k * 3]
+            colorG = stepColors[k * 3 + 1]
+            colorB = stepColors[k * 3 + 2]
+          } else if (!oneColor) {
             // k は単調に増えるため、以前の色帯には戻らない。
             const frac = k / iterationDenominator
             while (pointBand < bandsLen && frac >= bandCums[pointBand]) pointBand++

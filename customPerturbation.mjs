@@ -204,6 +204,9 @@ const LANCZOS = [
   12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
 ]
 const BERNOULLI = [1 / 12, -1 / 720, 1 / 30240, -1 / 1209600, 1 / 47900160, -691 / 1307674368000]
+// 項数を増やす画角では、補正も増やす方が和だけを延ばすより軽い。B₂ₖ/(2k)! = 2(-1)^(k+1)·ζ(2k)/(2π)^(2k)。
+const LONG_SUM = 96, LONG_CORRECTION = 18
+const bernoulli = (k) => BERNOULLI[k - 1] ?? (k % 2 ? 2 : -2) * (1 + 2 ** (-2 * k) + 3 ** (-2 * k) + 4 ** (-2 * k)) / (2 * Math.PI) ** (2 * k)
 function lower(tree, rich = null) {
   const ops = []
   const locals = new Map()
@@ -330,6 +333,19 @@ function lower(tree, rich = null) {
     const exponent = product([plus(w[0], constant(0.5)), w[1]], logarithm(t)).map((v, i) => sub(v, t[i]))
     return [exponent, scaled(Math.sqrt(2 * Math.PI), sum)]
   }
+  // Σ k^(-s) (k = 1..count)。(2k)^(-s) = 2^(-s)·k^(-s) なので、奇数の項だけを指数関数で求め、
+  // 偶数の項は、途中までの和に 2^(-s) を掛けて足す。
+  function powerSum(term, count) {
+    const partial = [], add = (x, y) => x.map((v, i) => plus(v, y[i]))
+    let sum = [one, zero]
+    for (let k = 1; k <= count; k++) {
+      if (k > 1 && k % 2) sum = add(sum, term(k))
+      partial[k] = sum
+    }
+    const half = term(2)
+    const upTo = (limit) => (limit < 2 ? partial[limit] : add(partial[limit], product(half, upTo(limit >> 1))))
+    return upTo(count)
+  }
   // 右半平面は Euler–Maclaurin 展開、左半平面は反射公式。
   function zeta(s) {
     special = true
@@ -337,15 +353,15 @@ function lower(tree, rich = null) {
     const left = s[0], reflected = [sub(one, s[0]), sub(zero, s[1])]
     const w = merge(left, reflected, s)
     const term = (k) => complexExp(scaled(-Math.log(k), w))
-    let sum = [one, zero]
-    for (let k = 2; k < terms; k++) sum = term(k).map((v, i) => plus(sum[i], v))
+    const sum = powerSum(term, terms - 1)
     const n = constant(1 / terms)
     let rising = [mul(w[0], n), mul(w[1], n)], correction = [zero, zero]
-    BERNOULLI.forEach((coefficient, k) => {
-      correction = scaled(coefficient, rising).map((v, i) => plus(correction[i], v))
+    const depth = terms >= LONG_SUM ? LONG_CORRECTION : BERNOULLI.length
+    for (let k = 0; k < depth; k++) {
+      correction = scaled(bernoulli(k + 1), rising).map((v, i) => plus(correction[i], v))
       const step = (j) => [mul(plus(w[0], constant(2 * k + j)), n), mul(w[1], n)]
-      if (k + 1 < BERNOULLI.length) rising = product(product(rising, step(1)), step(2))
-    })
+      if (k + 1 < depth) rising = product(product(rising, step(1)), step(2))
+    }
     const tail = plainDivide([constant(terms), zero], [sub(w[0], one), w[1]])
     const factor = [plus(plus(constant(0.5), tail[0]), correction[0]), plus(tail[1], correction[1])]
     const value = product(term(terms), factor).map((v, i) => plus(sum[i], v))
@@ -562,15 +578,17 @@ function lower(tree, rich = null) {
         return null
     }
   }
+  let bound = null
   if (rich?.bound) {
-    const value = visit(rich.bound[1])
-    if (!Array.isArray(value)) return null
-    locals.set(rich.bound[0], value)
+    bound = visit(rich.bound[1])
+    if (!Array.isArray(bound)) return null
+    locals.set(rich.bound[0], bound)
   }
   let output = visit(tree)
   if (!Array.isArray(output) || ops.length > (rich ? richLimit(terms) : 512)) return null
   if (rich) {
-    output = compact(ops, output)
+    // 収束式が次の点を求める途中で残差も計算していれば、その番号を残す。
+    ;[output, bound] = compact(ops, output, bound)
     // 展開した比較は固定小数点の評価器と番号が対応しないので、演算列の順に振り直す。
     comparisons = 0
     for (const item of ops) if (item.kind === 'test') item.b = comparisons++
@@ -614,11 +632,11 @@ function lower(tree, rich = null) {
   // 分母、折り返し、履歴や座標に依存する添字は従来の標本別判定に任せる。
   const branchBound = !rich && !history && comparisons > 0 && ops.length <= 128 &&
     ops.every(({ kind }) => ['const', 'index', '+', '-', '*', 'sin', 'cos', 'sinh', 'cosh', 'exp', 'test', 'choose'].includes(kind))
-  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk, branchBound, reads, ...(rich ? { rich: true, special, terms } : {}) }
+  return { ops, output, history, dynamic, comparisons, parameterQuadratic, parameterMultiple, disk, branchBound, reads, ...(rich ? { rich: true, special, terms, ...(bound && { bound }) } : {}) }
 }
 
-// 展開で生じた定数だけの演算と重複、使われない演算を除く。
-function compact(ops, output) {
+// 展開で生じた定数だけの演算と重複、使われない演算を除く。extra は、残った演算で求まる場合だけ番号を返す値。
+function compact(ops, output, extra = null) {
   const kept = [], renamed = [0, 1, 2, 3], known = new Map()
   const fold = { '+': (x, y) => x + y, '-': (x, y) => x - y, '*': (x, y) => x * y }
   for (const { kind, a, b, read } of ops) {
@@ -677,9 +695,9 @@ function compact(ops, output) {
     }
     final.push(result.push(next) + 3)
   })
-  const mapped = output.map((i) => final[renamed[i]])
+  const place = (i) => final[renamed[i]]
   ops.splice(0, ops.length, ...result)
-  return mapped
+  return [output.map(place), extra?.every((i) => place(i) >= 0) ? extra.map(place) : null]
 }
 
 // 参照と同じ反復番号で進めるカーネルでは、番号だけで決まる添字の点を全画素が同時に読む。
@@ -701,7 +719,7 @@ export function kernelProgram(program) {
     // 添字が座標に依存する読み出しが残る式は、共通カーネルでは描けない。
     if (!reads.length || ops.some(({ kind }) => kind === 'lookup' || kind === 'lag')) kernel = program
     else {
-      const output = compact(ops, program.output)
+      const [output] = compact(ops, program.output)
       kernel = { ...program, ops, output, reads, dynamic: false }
     }
     kernels.set(program, kernel)

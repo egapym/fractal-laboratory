@@ -13,6 +13,7 @@ import { historyLength, historyPoints, splitPair } from './pairedFloatWgsl.mjs'
 import { planHistory } from './rebasedHistory.mjs'
 import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE, trapAggregate } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
+import { buildSeries, hasSeries, readsParameter } from './referenceSeries.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // f32 の仮数より 2 ビット粗い相対誤差まで、二次以上の項を省略する。
@@ -595,8 +596,36 @@ function makeRecorder({ ops }, precision, plan) {
   }
 }
 
+// 実軸に沿って並ぶ 5 点の値から四次の多項式を決め、確認用の二点（i と 1+i）で合えば、軸の外の点の値を返す。
+// 三次の係数が f32 の計算に影響しない程度まで合うことを求める。step は点の間隔の log2 の符号を変えたもの。
+function holomorphicPoints(line, checks, step) {
+  const s = BigInt(step), [a, b, o, c, d] = line
+  // 24 倍した係数。割り算の丸めを最後の一回だけにする。
+  const terms = [0, 1].map((k) => [
+    2n * (a[k] - 8n * b[k] + 8n * c[k] - d[k]), 16n * (b[k] + c[k]) - 30n * o[k] - a[k] - d[k],
+    2n * (d[k] - a[k]) + 4n * (b[k] - c[k]), a[k] + d[k] - 4n * (b[k] + c[k]) + 6n * o[k],
+  ])
+  const value = (x, y) => {
+    let re = 0n, im = 0n, u = 1n, v = 0n
+    for (let j = 0; j < 4; j++) {
+      ;[u, v] = [u * x - v * y, u * y + v * x]
+      const p = terms[0][j], q = terms[1][j]
+      re += p * u - q * v
+      im += p * v + q * u
+    }
+    return [o[0] + re / 24n, o[1] + im / 24n]
+  }
+  const size = (j) => terms.reduce((sum, list) => sum + (list[j] < 0n ? -list[j] : list[j]), 0n)
+  const allowed = 2n + ((size(0) >> (2n * s + 6n)) + (size(1) >> (s + 12n)) + (size(2) >> 8n)) / 24n
+  const near = ([x, y], [u, v]) => x - u <= allowed && u - x <= allowed && y - v <= allowed && v - y <= allowed
+  const n = value(0n, 1n), ne = value(1n, 1n)
+  if (!near(n, checks[0]) || !near(ne, checks[1])) return null
+  return [n, ne, value(0n, -1n), value(0n, 2n), value(0n, -2n), value(-1n, -1n), value(1n, -1n), value(-1n, 1n)]
+}
+
 // 微分どうしが打ち消し合う点では、固定小数点の差分商から三次までの展開係数を求める。
-function makeExpansion(evaluate, precision, mask) {
+// moving は、式が c を読むかどうか。
+function makeExpansion(evaluate, precision, mask, moving) {
   // 刻みの三乗が評価器の丸めより十分大きく、二乗が f32 の桁より十分小さくなる幅にする。
   const s = Math.floor(precision / 6), step = 1n << BigInt(precision - s)
   return (z, c, limit, iteration) => {
@@ -611,12 +640,13 @@ function makeExpansion(evaluate, precision, mask) {
       return point
     }
     const o = at(0, 0)
-    const e = at(1, 0), w = at(-1, 0), n = at(0, 1), t = at(0, -1)
-    const ee = at(2, 0), ww = at(-2, 0), nn = at(0, 2), tt = at(0, -2)
-    const ne = at(1, 1), sw = at(-1, -1), se = at(1, -1), nw = at(-1, 1)
+    const e = at(1, 0), w = at(-1, 0), ee = at(2, 0), ww = at(-2, 0), checks = [at(0, 1), at(1, 1)]
+    // 正則な写像なら、実軸の向きの差分だけで他の点の値も決まる。軸上と斜めの二点で確かめ、合わなければ全部の点を計算する。
+    const [n, ne, t, nn, tt, sw, se, nw] = holomorphicPoints([ww, w, o, e, ee], checks, s) ??
+      [...checks, ...[[0, -1], [0, 2], [0, -2], [-1, -1], [1, -1], [-1, 1]].map(([x, y]) => at(x, y))]
     const none = [0n, 0n]
     const parameter = [[1, 0], [0, 1]].map(([p, q], i) => {
-      if (mask & (1 << i)) return { b: none, m: [none, none] }
+      if (!moving || mask & (1 << i)) return { b: none, m: [none, none] }
       const up = at(0, 0, p, q), down = at(0, 0, -p, -q)
       return {
         b: [0, 1].map((k) => (up[k] - down[k]) / 2n),
@@ -1099,6 +1129,9 @@ export function fitSharedRebase(data, deep, reference) {
   return data
 }
 
+// 高次の級数を用意し始める差分の大きさ（log2）。
+const SERIES_SPREAD = -10
+
 // 画面の幅が 1 前後の仮数になる指数。
 const viewExponent = ({ span, precision }) => -Math.max(...span.map((v) => extended(v, precision)[1]))
 
@@ -1187,9 +1220,11 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   const lead = !(program.history && deepest) && exponent < 900 && !task.cycle &&
     (trap ? !isBitmapTrap(trap) : tail ? marked || tail < task.maxIter : !task.recordOrbit) ? [] : null
   let last = orbit.length - 1, spread = Infinity, startSlope = 0
+  // 反復ごとの、画面内の最も遠い点の差分の見積もり（log2）。
+  const spreads = hasSeries(program, parameterFixed) && isAnalytic(program) ? [] : null
   const point = (n) => orbit[n] ?? orbit.tail[n - orbit.length]
   const folds = program.ops.some(({ kind }) => kind === 'abs')
-  const pending = [], gaps = orbit.gaps && new Map(orbit.gaps.map((gap) => [gap.at, gap]))
+  const pending = [], curves = [], gaps = orbit.gaps && new Map(orbit.gaps.map((gap) => [gap.at, gap]))
   for (let n = 0; ; n++) {
     if (!(n & 127) && deep.stopped()) return null
     const [x, y] = point(n)
@@ -1237,6 +1272,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     if (n < orbit.length - 1) lead?.push(step.lost ? 0 : Math.min(quiet, step.limit))
     const growth = gap ? grow(gap.across, gap.shear.m, gap.shear.e) : grow(step.a, step.b), arrived = spread
     spread = growth.peak - exponent
+    if (spreads) spreads[n + 1] = spread
     if (gap) Object.assign(step, { radius: 0, limit: 0, mode: 0 })
     if (noise && spread < 0) worst = Math.max(worst, noise(step.a, step.b, step.slope, Math.hypot(...step.b)))
     if (n >= last) {
@@ -1273,11 +1309,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
         const away = top + clampLog(Math.hypot(near[2 * n], near[2 * n + 1]))
         const moved = Math.max(clampLog(step.large) + away, clampLog(step.bend) + 2 * away)
         const turn = moved > Math.max(clampLog(singularValues(step.b)[1]) + logDc - (finest - exponent) + 4, startSlope + away + 2) ? 2 ** (away - 1) : Infinity
-        cubicStep(curve(x, y, c[0], c[1], n), {
-          reach: reachOf(step.a, 0),
-          limit: step.radius > 0 && room > 0 ? Math.min(step.limit, quiet, turn) : 0,
-          room, large: step.large, exponent, parameterFixed,
-        }, steps.e[k * 3], steps.cubic)
+        curves.push({ reach: reachOf(step.a, 0), limit: step.radius > 0 && room > 0 ? Math.min(step.limit, quiet, turn) : 0,
+          room, large: step.large, exponent, parameterFixed })
       }
     }
   }
@@ -1298,18 +1331,32 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   const extraBase = Math.ceil(near.length / 4), extra = []
   // 共有する表は画角ごとに飛ばす長さが違うので、記録をすべて残す。
   const known = prefix && leap && !deepest ? prefix.values[2] : 0
+  // 先頭をまとめて飛ばした画素が、残りの反復で読む参照の点は、飛ばした先と、乗り換えた後の先頭だけになる。
+  // 通常の配色の表は、先頭から進める CPU の計算でも使うので省かない。
+  const idle = (trap || tail) && known && !join && !orbit.gaps ? [task.maxIter - known + 2, known - 1] : [0, 0]
+  // 三次の係数は、飛ばす番号が決まってから、使う反復だけで求める。
+  for (let k = 0; k < curves.length; k++) {
+    if (!(k & 127) && deep.stopped()) return null
+    if (k >= idle[0] && k < idle[1]) {
+      steps.e[k * 3 + 2] = NEVER
+      for (let i = 0; i < CUBIC_VALUES; i++) steps.cubic.push(NEVER)
+    } else cubicStep(curve(...point(k + 1), c[0], c[1], k + 1), curves[k], steps.e[k * 3], steps.cubic)
+  }
+  // 差分が三次までの展開係数の範囲を越える画素のために、高次の級数を加える。
+  const distant = spreads && buildSeries(deep, reference, last, (n) => n >= Math.max(home, known) && spreads[n] > SERIES_SPREAD, marked)
+  if (deep.stopped()) return null
   const spare = pending.filter(([n]) => n < known).length * program.ops.length > SPARE_RECORDS
   let recorder, expansion, records = 0
   for (let [n, mode, limit] of pending) {
-    // 全画素が飛ばす反復の記録を省いた印。参照の先頭へ戻った画素だけが読む。
-    if (spare && n < known) {
+    // 全画素が飛ばす反復と、級数で進める反復の記録を省いた印。参照の先頭へ戻った画素や、級数の範囲を外れた画素だけが読む。
+    if ((n < known && (spare || (n > idle[0] && n <= idle[1]))) || distant?.covers(n)) {
       points[4 * n + 3] = UNRECORDED
       continue
     }
     if (deep.stopped()) return null
     let record
     if (mode === 2) {
-      expansion ??= makeExpansion(deep.evaluate, precision, mask)
+      expansion ??= makeExpansion(deep.evaluate, precision, mask, readsParameter(program))
       try {
         record = expansion(fixed.at(n), fixedC, limit, n)
       } catch (error) {
@@ -1326,12 +1373,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     if (extra.length > MAX_TABLE_VALUES) return null
     records++
   }
-  // 先頭をまとめて飛ばした画素が、残りの反復で読む参照の点は、飛ばした先と、乗り換えた後の先頭だけになる。
-  // 通常の配色の表は、先頭から進める CPU の計算でも使うので省かない。
-  const idle = series && known && !join && !orbit.gaps ? [task.maxIter - known + 2, known - 1] : [0, 0]
   for (let k = 0; series && k < steps.e.length / 3; k++) {
     carried.fill(0)
-    if (k >= idle[0] && k < idle[1]) steps.e[k * 3 + 2] = steps.cubic[k * CUBIC_VALUES + 22] = NEVER
     const map = describeMap(steps.cubic, k * CUBIC_VALUES, { m: steps.m, x: k * 8, ka: steps.e[k * 3], kb: steps.e[k * 3 + 1], exponent, still: parameterFixed })
     if (map) {
       series.expand(...point(k + 2), local)
@@ -1361,7 +1404,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   orbit.gaps?.forEach(({ at }, k) => {
     points[4 * at + 3] = -(GAP_MARK + 2 * (gapBase + k * GAP_ROWS))
   })
-  let size = gapBase + gapRows.length / 4
+  const distantBase = gapBase + gapRows.length / 4
+  let size = distantBase + (distant?.values.length ?? 0) / 4
   const bases = levels.map(({ length }) => {
     const at = size
     size += length * stride
@@ -1374,7 +1418,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   table.set(residuals, residualBase * 4)
   if (plan) table.set(plan.table, planBase * 4)
   table.set(values, valueBase * 4)
-  table.set([rim.length / 4, ...splitPair(bailout), 0, ...rim], rimBase * 4)
+  table.set([rim.length / 4, ...splitPair(bailout), distant ? distantBase : 0, ...rim], rimBase * 4)
+  if (distant) table.set(distant.values, distantBase * 4)
   if (prefix) table.set(prefix.values, prefixBase * 4)
   table.set(gapRows, gapBase * 4)
   // f32 の軌道に足すと f64 相当になる下位の桁。周期の判定にだけ使う。
@@ -1399,5 +1444,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, distant: !!distant, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

@@ -902,11 +902,28 @@ async function checkClosedOrbits() {
         const short = await render(2, gpu && place === 'wide')
         const factor = mode === 'buddha' ? 1 : 500, total = short.reduce((sum, v) => sum + factor * v, 0)
         const off = long.reduce((sum, v, i) => sum + Math.abs(v - factor * short[i]), 0)
-        // CPU の密度は、同じ画素へ数十万回足す単精度の丸めで 0.3% ほどずれる。
-        assert(off <= 5e-3 * total, `${name}: density differs by ${off} of ${total}`)
+        assert(off <= 1e-3 * total, `${name}: density differs by ${off} of ${total}`)
         if (mode === 'antibuddha' && (place === 'wide' || iterationFunction === 'c/z^(c/z)')) assert(total > 0, name + ': empty density')
         checked++
       }
+    // まとめて加えた色の合計を、一点ずつ描く低速再生と比べる。反復の上限が偶数でも奇数でも、色の帯の境目をまたいでも変わらない。
+    for (const gpu of [true, false]) for (const maxIter of [40, 101]) for (const gradient of [true, false]) for (const buddhaBandMode of ['perPoint', 'perTrajectory']) {
+      const scene = { ...params, ...wide, width: 48, height: 32, iterationFunction: 'c/z^(c/z)', z0Real: 1, z0Imag: 0, z0Components: 'both', fractalType: 'custom',
+        mode: 'antibuddha', gpu, buddhaBandMode, palette: { ...params.palette, gradient }, samples: 24, maxIter, renderPointBatchSize: 24 }
+      const [fast, slow] = [[], []]
+      for (const [renderDelay, result] of [[0, fast], [1, slow]]) {
+        const runner = gpu ? new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) }) : new BuddhabrotRunner({ ...scene, workerCount: 1 })
+        try {
+          const done = new Promise(resolve => { runner.onComplete = resolve })
+          await runner.start({ ...scene, renderDelay })
+          assert(!(await done)?.error, 'Closed orbit colors failed')
+          result.push(...channels(runner).flatMap(values => [...values]))
+        } finally { gpu ? runner.dispose() : runner.terminate() }
+      }
+      const total = slow.reduce((sum, v) => sum + v, 0), off = slow.reduce((sum, v, i) => sum + Math.abs(v - fast[i]), 0)
+      assert(total > 0 && off <= (gpu ? 0 : 1e-5 * total), `closed colors ${gpu} ${maxIter} ${gradient} ${buddhaBandMode}: ${off} of ${total}`)
+      checked++
+    }
   } finally { device.destroy() }
   return `${checked} closed-orbit densities`
 }

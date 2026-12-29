@@ -2,7 +2,7 @@ import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { deltaProgram } from '../customPerturbation.mjs'
-import { FxP } from '../fxp.mjs'
+import { FxP, fromNumber } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { pairedFloatFunctions, pairedStep, splitPair, widePairedStep, widePairFunctions } from '../pairedFloatWgsl.mjs'
 import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
@@ -29,6 +29,12 @@ const views = [
   ["square root", "sqrt(z^3) + c", [0, 0], 45, '-46943555872261677585755575', '14584408715520863191508114', 1110],
   ["logarithm", "ln(z^2+1) + c*z^2", [1, 0], 45, '-21047402098984550021913454', '-42747622926134498557053221', 1110],
   ["parameter power", "z^c + c", [0, 0], 45, '63453823934705480840436589', '36314948411837508314951094', 1110],
+]
+// 一反復の演算が多く、参照の各点の高次の級数で進める式。
+const factorialSlope = "slope(s) = ((s+0.002)!-(s-0.002)!)/0.004;\nconverge(z+c,res,(z)!-2,z-res/slope(z),2e-5)"
+const heavy = [
+  ["factorial slope", factorialSlope, [0, 0], 15, '-27564756508344320', '69434159294054400', 100],
+  ["deep factorial slope", factorialSlope, [0, 0], 30, '-866830164555299028992', '-576021641224033140736', 100],
 ]
 // 先頭の反復をまとめて飛ばす履歴式。飛ばした先で読む過去の点は、直前の点、固定の番号、反復番号で決まる番号の 3 通り。
 const histories = [
@@ -80,7 +86,7 @@ function frame(view, options = {}, shallow = false) {
   return { w, h, frameWidth: w, frameHeight: h, xOffset: 0, yOffset: 0, frameTopLeft: corner(-1n), frameBottomRight: corner(1n),
     precision, requiredPrecision: (shallow ? 0 : depth) + 14, iterationFunction, fractalType: 'custom', z0, z0Real: z0[0], z0Imag: z0[1],
     juliaRe: 0, juliaIm: 0, maxIter: shallow ? 500 : maxIter, escapeRadius: 4, smooth: true, supersampling: 0,
-    skipTopLeft: false, readEscapeZ: iterationFunction.startsWith('converge'), finalOnly: false, ...options }
+    skipTopLeft: false, readEscapeZ: iterationFunction.includes('converge('), finalOnly: false, ...options }
 }
 // 画面を横に shift/1000 画素ずらす。単精度の差分で許す変化の目安にする。
 function shifted(task, shift, options = { directOnly: true }) {
@@ -112,9 +118,24 @@ async function checkColors(device, view, options) {
   return compare(name, direct(0), direct(1), actual, (a, b, i) => a.values[i] !== b.values[i] || a.signs[i] !== b.signs[i])
 }
 
+// 固定小数点の計算では、階乗などが上限を越えた点を極とみなして打ち切る。本来の値まで追う GPU とは比べられない。
+function clipped(task, x, y) {
+  const { precision, frameTopLeft, frameBottomRight, w, h } = task, { evaluate } = fixedFormula(task.iterationFunction, precision)
+  const at = (k, place, size) => frameTopLeft[k].bigInt + (frameBottomRight[k].bigInt - frameTopLeft[k].bigInt) * BigInt(place) / BigInt(size)
+  const c = [at(0, x, w), -at(1, y, h)], pole = BigInt(1e19) << BigInt(precision)
+  let z = task.z0.map((v) => fromNumber(v, precision).bigInt)
+  for (let n = 0; n < task.maxIter; n++) {
+    z = evaluate({ z, c, n, history: [] })
+    // 収束した点では 0/0 になって終わる。
+    if (!z) return false
+    if (z[0] > pole) return true
+  }
+  return false
+}
+
 // 枝をまたいだ画素は、小さい画面や変化した画素の総数では丸め誤差と区別できない。実際の画面の大きさで描き、
 // 1/1000 画素ずらしても直接計算が変わらない画素だけを比べる。
-async function checkStable(device, view) {
+async function checkStable(device, view, slack = 1) {
   const size = { w: 640, h: 384, frameWidth: 640, frameHeight: 384 }, task = frame(view, size)
   const actual = await renderCustomDeepGpu(device, task, stopped)
   assert(actual && !actual.customCpuFallback, view[0] + ': missing GPU frame')
@@ -127,10 +148,10 @@ async function checkStable(device, view) {
     const x = (k * 97 + 13) % size.w, y = Math.floor((k + 0.5) * size.h / 240), value = actual.values[y * size.w + x]
     const expected = await direct(x, y, 0)
     // 反復回数の 1 の違いは、脱出の直前の丸めだけでも起きる。
-    if (Math.abs(value - expected) > 1) {
+    if (Math.abs(value - expected) > slack) {
       let moved = false
-      for (const shift of [1, -1, 0.5, -0.5, 2, -2]) moved ||= Math.abs(await direct(x, y, shift) - expected) > 1
-      if (moved) continue
+      for (const shift of [1, -1, 0.5, -0.5, 2, -2]) moved ||= Math.abs(await direct(x, y, shift) - expected) > slack
+      if (moved || clipped(task, x, y)) continue
       wrong.push(`(${x},${y}) ${value}, expected ${expected}`)
     }
     stable++
@@ -144,7 +165,7 @@ async function checkStable(device, view) {
 async function checkTraps(device, view) {
   const size = { w: 640, h: 384, frameWidth: 640, frameHeight: 384 }, shape = { shape: 'ring', tx: 0.1, ty: -0.1, size: 0.7, threshold: 1 }
   const cpu = new MandelbrotCustom({ shouldStop: stopped }), rows = {}
-  cpu.escapeRadius = view[1].startsWith('converge') ? Infinity : 4
+  cpu.escapeRadius = view[1].includes('converge(') ? Infinity : 4
   for (const trapSpec of [{ mode: 'tia' }, ...['distance_average', 'distance_closest', 'distance_farthest', 'capture_first', 'capture_step'].map((mode) => ({ mode, ...shape, startIter: 40, captureStep: 60 }))]) {
     const task = frame(view, { ...size, trapSpec }), actual = await renderDeepOrbits(device, task, stopped), name = `${view[0]} ${trapSpec.mode}`
     assert(actual?.otData && !actual.customCpuFallback, name + ': missing GPU frame')
@@ -348,12 +369,14 @@ async function check(name, run) {
 try {
   await check('pairs', () => checkPairs(device))
   for (const view of views) await check('colors ' + view[0], () => checkColors(device, view))
+  // 収束の判定に使う残差の誤りは、反復回数の 1 の違いとして現れる。
+  for (const view of heavy) await check('stable ' + view[0], () => checkStable(device, view, 0))
   await check('colors supersampling', () => checkColors(device, find('square root'), { supersampling: 2 }))
   await check('stable power branch', () => checkStable(device, branch))
   // 参照を使わない直接計算は、レーンの数より画素の多い画面で、前の画素の状態を次へ持ち越さないことも確かめる。
   for (const name of ['zAt', 'zDelay']) await check('stable ' + name, () => checkStable(device, find(name)))
   for (const view of histories) await check('stable ' + view[0], () => checkStable(device, view))
-  for (const view of [...histories, find('newton cube'), find('logarithm')]) await check('traps ' + view[0], () => checkTraps(device, view))
+  for (const view of [...histories, find('newton cube'), find('logarithm'), heavy[0]]) await check('traps ' + view[0], () => checkTraps(device, view))
   for (const cycle of cycles) await check('period ' + cycle[0][0], () => checkCycle(device, cycle))
   for (const cycle of closed) for (const shallow of [true, false]) await check('closed ' + cycle[0][0], () => checkClosed(device, cycle, shallow))
   for (const view of shallowPowers) await check('stable ' + view[0], () => checkStable(device, view))

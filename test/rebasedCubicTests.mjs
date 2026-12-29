@@ -173,14 +173,17 @@ test('同じ形の演算の繰り返しは、値を変えずにループへま�
   const program = { ops, output: [sum, sum] }
   const parts = findRepeats(program), loop = parts.find(({ count }) => count)
   assert.ok(loop.count >= 7 && loop.length === 4)
-  const run = (code) => new Function('v0', 'v1', `${code};return v${sum}`)(0.3, 0.7)
+  const run = (code, id = sum) => new Function('v0', 'v1', `${code};return v${id}`)(0.3, 0.7)
   const line = ({ kind, a, b }, k) => `let v${k + 4}=${kind === 'const' ? a : kind === 'sin' ? `Math.sin(v${a})` : `v${a}${kind}v${b}`};`
-  const looped = emitRepeats(program, parts, {
+  const emit = (source, found) => emitRepeats(source, found, {
     line, types: [['v', 'f32']], constant: (id, values, table) => `let v${id}=${table(values, 'f32')};`,
   }).replace(/const (\w+)=array<f32,\d+>\(([^)]*)\)/g, 'const $1=[$2]').replace(/(\d+)u\b/g, '$1').replace(/:f32/g, '')
-  assert.equal(run(looped), run(ops.map(line).join('')))
-  // 途中の和をループの外で使う場合は、その項の手前で区切る。
-  assert.ok((findRepeats({ ops, output: [sum, sum - 4 * 5] })?.find(({ count }) => count)?.count ?? 0) < loop.count)
+  const plain = ops.map(line).join('')
+  assert.equal(run(emit(program, parts)), run(plain))
+  // 途中の和をループの外で使う場合は、ループを区切らずに、その項の値を取り出す。
+  const middle = sum - 5 * 5, tapped = { ops, output: [sum, middle] }, pieces = findRepeats(tapped)
+  assert.equal(pieces.find(({ count }) => count).count, loop.count)
+  for (const id of [sum, middle]) assert.equal(run(emit(tapped, pieces), id), run(plain, id))
 })
 
 test('先頭の多項式は、画面のどの画素でも固定小数点の軌道と一致する', () => {

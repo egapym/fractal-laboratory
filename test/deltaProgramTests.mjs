@@ -16,8 +16,8 @@ const PRECISION = 220
 const fixed = (value) => BigInt(Math.round(value * 2 ** 60)) << BigInt(PRECISION - 60)
 
 // 演算列から求めた差分を、固定小数点の評価器で 2 点を引いた差と比べる。
-function deltaError(formula, z, c, size) {
-  const program = deltaProgram(formula)
+function deltaError(formula, z, c, size, terms) {
+  const program = deltaProgram(formula, terms)
   assert.ok(program, formula)
   const { evaluate } = fixedFormula(formula, PRECISION)
   const at = (x, y) => evaluate({ z: x, c: y, n: 1, history: [] })
@@ -29,6 +29,15 @@ function deltaError(formula, z, c, size) {
   const actual = makeDelta(program)(z, c, d, e, 1, [z, z])
   return Math.hypot(actual[0] - exact[0], actual[1] - exact[1]) / Math.hypot(...exact)
 }
+
+test('項数を増やしたゼータの差分は、虚部が項数の数倍でも正しい', () => {
+  // 補正の段数が 6 のままだと、96 項では虚部 350 で 7e-5 ずれる。
+  for (const [y, terms] of [[40, 24], [350, 96]])
+    for (const size of [0.2, 1e-6]) {
+      const error = deltaError('zeta(z) + c', [0.5, y], [0.1, 0.2], size, terms)
+      assert.ok(error < 1e-8, `${y} ${terms} ${size}: ${error}`)
+    }
+})
 
 test('対数・偏角・べき・剰余・特殊関数の差分は、極小の幅でも高精度の差と一致する', () => {
   for (const formula of [

@@ -5,6 +5,8 @@ const REPEATABLE = new Set(['+', '-', '*', '/', 'max', 'abs', 'hypot', 'fract', 
 const MAX_LENGTH = 40
 // ループの前後で変数を写す手間に見合う、省ける演算数の下限。
 const MIN_SAVED = 16
+// ループの途中の項の値を、外で使うために取り出す数の上限。
+const MAX_TAPS = 16
 const inputsOf = ({ kind, a, b }) => (kind === 'merge' ? [a, ...b] : b === undefined ? [a] : [a, b])
 const rebuild = (op, [a, ...rest]) => ({ ...op, a, b: op.kind === 'merge' ? rest : rest[0] })
 
@@ -44,13 +46,16 @@ function measure(items, position, users, constant, start, length) {
       return id === (kind === 'outer' ? outer : at(kind === 'local' ? count : count - 1, slot).id)
     })
   })) count++
-  // 途中の項の値をループの外で使う場合は、その項までで区切る。
+  // 途中の項の値をループの外で使う場合は、その項で値を取り出す。多すぎる場合は、上限に達した項までで区切る。
+  const taps = [], end = start + count * length
   for (let t = 0; t < count - 1; t++) {
-    const end = start + count * length
-    for (let j = 0; j < length; j++) if (users.get(at(t, j).id)?.some((p) => p >= end)) { count = t + 1; break }
+    const outside = []
+    for (let j = 0; j < length; j++) if (users.get(at(t, j).id)?.some((p) => p >= end)) outside.push({ t, slot: j })
+    if (taps.length + outside.length > MAX_TAPS) count = t + 1
+    else taps.push(...outside)
   }
   if (count < 3 || (count - 1) * length < MIN_SAVED) return null
-  return { start, length, count, carried, template }
+  return { start, length, count, carried, template, taps }
 }
 
 // 演算の一部（subset）だけを出力する場合は、keep に後で読む値の番号を渡す。繰り返しがなければ null。
@@ -76,7 +81,7 @@ export function findRepeats({ ops, output }, subset = null, keep = output) {
     for (let length = 1; length <= MAX_LENGTH; length++) {
       const loop = measure(items, position, users, constant, p, length)
       if (!loop) continue
-      const total = length + 4 + cost[p + length * loop.count]
+      const total = length + 4 + loop.taps.length + cost[p + length * loop.count]
       if (total < cost[p]) {
         cost[p] = total
         choice[p] = loop
@@ -90,11 +95,11 @@ export function findRepeats({ ops, output }, subset = null, keep = output) {
       parts.push({ k: items[p++].k })
       continue
     }
-    const { start, length, count, carried, template } = loop
+    const { start, length, count, carried, template, taps } = loop
     const at = (t, j) => items[start + t * length + j]
     const results = []
     for (let j = 0; j < length; j++) if (users.get(at(count - 1, j).id)?.some((q) => q >= start + length * count)) results.push(j)
-    parts.push({ length, count, carried, template, results, at })
+    parts.push({ length, count, carried, template, taps, results, at })
     p += length * count
   }
   return parts.some(({ count }) => count) ? parts : null
@@ -114,7 +119,7 @@ export function emitRepeats({ ops }, parts, { line, types, constant }) {
       if (kind === 'powr') for (const id of [ops[a - 4].a, ops[a - 4].b]) note(id)
       return line(ops[part.k], part.k, `${part.k}u`)
     }
-    const { length, count, carried, template, results, at } = part
+    const { length, count, carried, template, taps, results, at } = part
     const step = `i${at(0, 0).id}`, arrays = [], reads = [], seen = new Map()
     const table = (values, type) => {
       const name = `${step}_${arrays.length}`
@@ -146,14 +151,16 @@ export function emitRepeats({ ops }, parts, { line, types, constant }) {
       `var ${prefix}${name(slot)}${carried.has(slot) ? `=${prefix}${note(carried.get(slot))}` : `:${type}`};`).join('')).join('')
     const keep = [...held].map((slot) => types.map(([prefix]) => `${prefix}${name(slot)}=${prefix}${at(0, slot).id};`).join('')).join('')
     const restore = results.map((slot) => types.map(([prefix]) => `let ${prefix}${at(count - 1, slot).id}=${prefix}${name(slot)};`).join('')).join('')
+    const tapped = (pick) => taps.map(({ t, slot }) => pick(at(t, slot).id, t, slot)).join('')
     return `${arrays.join('\n')}
-${declare}
+${declare}${tapped((id) => types.map(([prefix, type]) => `var ${prefix}t${id}:${type};`).join(''))}
 for(var ${step}=0u;${step}<${count}u;${step}++){
 ${reads.join('')}
 ${lines.join('\n')}
+${tapped((id, t, slot) => `if(${step}==${t}u){${types.map(([prefix]) => `${prefix}t${id}=${prefix}${at(0, slot).id};`).join('')}}`)}
 ${keep}
 }
-${restore}`
+${restore}${tapped((id) => types.map(([prefix]) => `let ${prefix}${id}=${prefix}t${id};`).join(''))}`
   })
   const constants = [...used].sort((a, b) => a - b).map((id) => line(ops[id - 4], id - 4, `${id - 4}u`))
   return [...constants, ...body].join('\n')

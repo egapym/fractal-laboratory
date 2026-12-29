@@ -115,13 +115,13 @@ test('Buddhabrot の標本を取る範囲でも、閉じる軌道だけを置き
     assert.equal(closeSamples(params), params, params.iterationFunction)
 })
 
-test('深い画角の軌道は、閉じた後も同じ点を通り、脱出しない', () => {
+test('深い画角の軌道は、閉じた所で止まり、周期の始まりと同じ点で終わる', () => {
   const fixed = (v) => fxp.fromNumber(v).withScale(140).toJSON(), fixedView = { zoom: fixed(1e13), center: [fixed(-3.1), fixed(0.4)] }
   for (const [formula, z0, cycle] of closing) for (const mode of ['buddha', 'antibuddha']) {
     const options = { ...sampled(formula, z0, { mode, zoom: 1e13, center: { x: -3.1, y: 0.4 }, fixedView }), closedCycle: cycle, directOnly: true }
     const points = new Float64Array(2 * options.maxIter), period = cycle[1] - cycle[0]
     const count = createDeepTrajectory(options, getBuddhabrotProjection(formula, 'custom'))(points, 0.3, 0.7, 0, 0)
-    assert.equal(count, mode === 'buddha' ? 0 : options.maxIter, formula)
+    assert.equal(count, mode === 'buddha' ? 0 : cycle[1], formula)
     for (let n = cycle[0] + period; n < count; n++)
       assert.deepEqual([...points.subarray(2 * n, 2 * n + 2)], [...points.subarray(2 * (n - period), 2 * (n - period) + 2)], `${formula} ${n}`)
   }

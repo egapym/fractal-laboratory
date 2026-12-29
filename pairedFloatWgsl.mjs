@@ -36,6 +36,8 @@ export const pairedFloatFunctions = `
 var<private> pairGuard:u32;
 // 途中の値が f32 の範囲を越えたか、桁を失うほど極端な値で割った印。以後の反復は、指数を分けた演算で進める。
 var<private> pairWide:bool;
+// 収束式で、次の点と一緒に求めた残差。
+var<private> pairBound:vec2f;
 fn kept(v:f32)->f32{return bitcast<f32>(bitcast<u32>(v)^pairGuard);}
 fn pQuick(a:f32,b:f32)->vec2f{let s=kept(a+b);return vec2f(s,b-kept(s-a));}
 fn pSum(a:f32,b:f32)->vec2f{let s=kept(a+b);let t=kept(s-a);return vec2f(s,kept(a-kept(s-t))+kept(b-t));}
@@ -334,10 +336,12 @@ function algebraicPowers({ ops, output }) {
 // 演算列を組の精度で一回評価する関数。z と c は (実部上位, 実部下位, 虚部上位, 虚部下位)。
 // 履歴を読む式は pairedHistory と組み合わせ、反復の前に pairKeep でその点を残す。
 // c だけで決まる部分は、name に Hold を付けた関数で画素ごとに一度だけ求める。
-export function pairedStep({ reads, ...source }, name) {
-  const { ops, output } = algebraicPowers(source)
+// 収束式では、次の点を求める途中の残差も pairBound に残す。
+export function pairedStep({ reads, bound, ...source }, name) {
+  const { ops, output: all } = algebraicPowers({ ...source, output: [...source.output, ...(bound ?? [])] })
+  const output = all.slice(0, 2), rest = bound && all.slice(2)
   const { fixed, needed } = parameterOnly({ ops, output }) ?? {}
-  const body = pairedBody(ops, output, fixed && ((k) => !fixed[k + 4]))
+  const body = pairedBody(ops, all, fixed && ((k) => !fixed[k + 4]))
   return `
 ${needed ? `var<private> ${name}Held:array<vec2f,${needed.length}>;` : ''}
 fn ${name}Hold(c:vec4f){
@@ -349,18 +353,18 @@ fn ${name}(z:vec4f,c:vec4f,n:f32)->vec4f{
   let v0=z.xy;let v1=z.zw;let v2=c.xy;let v3=c.zw;
   ${historyReads({ ops, reads }, 'u32(n)', (r, k, slot) => `let read${r}=recallPair(${k},${slot});`)}
   ${needed?.map((i, k) => `let v${i}=${name}Held[${k}];`).join('') ?? ''}
-  ${body}
+  ${body}${rest ? `\n  pairBound=vec2f(v${rest[0]}.x,v${rest[1]}.x);` : ''}
   return vec4f(v${output[0]},v${output[1]});
 }`
 }
 
 // 同じ演算列を、途中の値の指数を分けて計算する関数。f32 の範囲を越えた反復だけで使う。
-export function widePairedStep({ ops, output, reads }, name) {
+export function widePairedStep({ ops, output, reads, bound }, name) {
   return `
 fn ${name}(z:vec4f,c:vec4f,n:f32)->vec4f{
   let v0=qFit(vec3f(z.xy,0.0));let v1=qFit(vec3f(z.zw,0.0));let v2=qFit(vec3f(c.xy,0.0));let v3=qFit(vec3f(c.zw,0.0));
   ${historyReads({ ops, reads }, 'u32(n)', (r, k, slot) => `let read${r}=recallPair(${k},${slot});`)}
-  ${pairedBody(ops, output, undefined, true)}
+  ${pairedBody(ops, [...output, ...(bound ?? [])], undefined, true)}${bound ? `\n  pairBound=vec2f(qPlain(v${bound[0]}).x,qPlain(v${bound[1]}).x);` : ''}
   let point=vec4f(qPlain(v${output[0]}),qPlain(v${output[1]}));
   // ここで値が決まらないのは 0 による除算だけなので、固定小数点の計算と同じ極の値にする。
   return select(point,vec4f(1e20,0.0,0.0,0.0),pOverflowed(point));

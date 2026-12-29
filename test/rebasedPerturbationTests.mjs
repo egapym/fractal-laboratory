@@ -6,7 +6,10 @@ import { canRenderPaired } from '../pairedDirectGpu.mjs'
 import { canClassifyPeriod } from '../rebasedOrbitGpu.mjs'
 import { FxP, toNumber } from '../fxp.mjs'
 import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
-import { directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareRebase } from '../rebasedPerturbation.mjs'
+import { buildSeries, hasSeries } from '../referenceSeries.mjs'
+import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
+import { directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareRebase, UNRECORDED } from '../rebasedPerturbation.mjs'
+import { rebasedShader } from '../rebasedPerturbationGpu.mjs'
 import { summarizeTrap, trapAggregate, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
 import { makeSeries, SERIES_VALUES } from '../rebasedTrapSeries.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
@@ -391,4 +394,46 @@ test('どの画素も反発的な周期にちょうど乗る式は、その周�
   // 一画素だけの補正では調べる点が重なるので、その画素の軌道が動かなくても画面全体の等式とはみなさない。
   const one = viewTask('1.02*z+c', 85, ['0', '0'], 600, { w: 1, h: 1, xOffset: 32, yOffset: 18, directOnly: true })
   assert.equal(new CustomDeepZoom(one, () => false).exactCycle(), 0)
+})
+
+test('高次の級数は、使える半径の縁まで固定小数点の反復と一致する', () => {
+  const formula = 'slope(s) = ((s+0.002)!-(s-0.002)!)/0.004;\nconverge(z+c,res,(z)!-2,z-res/slope(z),2e-5)'
+  const fits = (expression, still = false) => hasSeries(kernelProgram(deltaProgram(expression)), still)
+  assert.ok(fits(formula))
+  // 軽い式、c を読みながら画素ごとに c が変わる式、折り目のある式には使わない。
+  assert.ok(!fits('z*z + c'))
+  assert.ok(!fits(formula.replace('z-res/slope(z)', 'z-res/slope(z)+c')) && fits(formula.replace('z-res/slope(z)', 'z-res/slope(z)+c'), true))
+  assert.ok(!fits(formula.replace('z-res/slope(z)', 'z-res/slope(|Re(z)|+i*Im(z))')))
+  // 級数で進める反復は展開係数を記録しない。先頭を飛ばさない表でも、範囲を外れた画素が記録のない行を読まないようにする。
+  const shader = (distant) => rebasedShader(kernelProgram(deltaProgram(formula)), { hasTable: true, distant })
+  assert.ok(shader(true).includes(UNRECORDED.toExponential()) && !shader(false).includes(UNRECORDED.toExponential()))
+  // 倍精度の指数の範囲を越える桁数でも、同じように表せる。
+  for (const precision of [100, 1200]) {
+    const place = (value) => BigInt(value) << BigInt(precision - 55), half = (2n << BigInt(precision)) >> 15n
+    const corner = (sign) => [new FxP(place('-27564756508344320') + sign * half, precision), new FxP(place('69434159294054400') + sign * half, precision)]
+    const task = { fractalType: 'custom', iterationFunction: formula, w: 16, h: 16, frameWidth: 16, frameHeight: 16, xOffset: 0, yOffset: 0, smooth: true,
+      supersampling: 0, maxIter: 40, escapeRadius: 4, z0: [0, 0], z0Real: 0, z0Imag: 0, precision, requiredPrecision: 31, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+    const deep = new CustomDeepZoom(task, () => false, true, undefined, true), { orbit, c } = deep.references[0], last = orbit.length - 1
+    const { values, covers } = buildSeries(deep, { orbit, c }, last, () => true, true), order = 16, unit = 2 ** 40
+    let checked = 0, worst = 0
+    for (let n = values[0]; n < values[0] + values[1]; n++) {
+      if (!covers(n)) continue
+      const row = 4 + 4 * (order + 1) * (n - values[0]), radius = values[row]
+      for (const turn of [0.3, 2.9, 5.1]) for (const share of [0.99, 0.4]) {
+        const d = [Math.cos(turn), Math.sin(turn)].map((v) => Math.round(v * share * radius * unit) / unit), u = d.map((v) => v / radius)
+        let re = 0, im = 0
+        for (let k = order; k > 0; k--) {
+          re += values[row + 4 + 2 * (k - 1)]
+          im += values[row + 5 + 2 * (k - 1)]
+          ;[re, im] = [re * u[0] - im * u[1], re * u[1] + im * u[0]]
+        }
+        const z = orbit.fixed[n].map((v, k) => v + (BigInt(d[k] * unit) << BigInt(deep.precision - 40)))
+        const actual = deep.evaluate({ z, c: orbit.fixedC, n, history: [] }).map((v, k) => toNumber(v - orbit.fixed[n + 1][k], deep.precision))
+        worst = Math.max(worst, Math.hypot(re - actual[0], im - actual[1]) / Math.hypot(...actual))
+        checked++
+      }
+    }
+    assert.ok(checked >= 60, `${precision}: ${checked}`)
+    assert.ok(worst < 2 ** -18, `${precision}: 2^${Math.log2(worst)}`)
+  }
 })

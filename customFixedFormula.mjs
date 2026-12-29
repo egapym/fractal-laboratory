@@ -47,6 +47,15 @@ export function fixedSpecialCoefficients(m) {
   return { order, coefficients }
 }
 
+const factors = []
+// 最小の素因数。1 と素数では自分自身を返す。
+function smallestFactor(k) {
+  if (factors[k]) return factors[k]
+  let factor = 2
+  while (factor * factor <= k && k % factor) factor++
+  return (factors[k] = factor * factor <= k ? factor : k)
+}
+
 function specialFunctions(m) {
   const { unit, real, one, functions: f, add, sub, product, divide, integer, abs, log, pi, check } = m
   const { order, coefficients } = fixedSpecialCoefficients(m)
@@ -79,7 +88,8 @@ function specialFunctions(m) {
   }
   // 中心差分の実軸・虚軸の探査で片方の座標だけが変わる。
   // k^(-s) の絶対値と角度を別々に、固定小数点の座標が一致する間だけ再利用する。
-  function termCache(evaluate) {
+  // (jk)^(-s) = j^(-s)·k^(-s) なので、指数関数と三角関数は素数の項だけで求め、残りは combine で掛け合わせる。
+  function termCache(evaluate, combine) {
     const rows = []
     return (coordinate) => {
       let row = rows.find((item) => item.coordinate === coordinate)
@@ -88,11 +98,15 @@ function specialFunctions(m) {
         rows.unshift(row)
         if (rows.length > 3) rows.pop()
       }
-      return (k) => (row.terms[k] ??= evaluate(m.mul(coordinate, -logInt(k))))
+      const term = (k) => {
+        const factor = smallestFactor(k)
+        return (row.terms[k] ??= factor === k ? evaluate(m.mul(coordinate, -logInt(k))) : combine(term(factor), term(k / factor)))
+      }
+      return term
     }
   }
-  const magnitudes = termCache(m.exp)
-  const angles = termCache(m.sincos)
+  const magnitudes = termCache(m.exp, m.mul)
+  const angles = termCache(m.sincos, product)
   // 虚部が大きいと、正弦は指数関数的に大きく、ガンマ関数は同じ割合で小さくなり、別々に求めると桁が残らない。
   // 2sin(πs/2) = ±i·exp(∓iπs/2)·(1-exp(±iπs)) と分け、大きさを対数のまま打ち消してから戻す。
   function mirroredZeta(s) {
@@ -115,8 +129,12 @@ function specialFunctions(m) {
     // 256 項付近で軸の再利用を一斉に捨てない。各軸 3 行の各成分は最大で約 2^19 ビット分まで。
     const cache = count <= 512 && count * Number(m.bits) <= 2 ** 19
     const magnitude = cache && magnitudes(s[0]), angle = cache && angles(s[1])
+    const terms = []
     const term = (k) => {
-      if (!cache) return f.complexExp(product(s, [-logInt(k), 0n]))
+      if (!cache) {
+        const factor = smallestFactor(k)
+        return (terms[k] ??= factor === k ? f.complexExp(product(s, [-logInt(k), 0n])) : product(term(factor), term(k / factor)))
+      }
       const radius = magnitude(k)
       const [cos, sin] = angle(k)
       return [m.mul(radius, cos), m.mul(radius, sin)]

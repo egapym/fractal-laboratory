@@ -91,6 +91,8 @@ const equalPreparation = (a, b) => a.every((v, i) => Object.is(v, b[i]))
 const zero = [0, 0]
 // ゼータ関数を展開する項数の上限。虚部がおよそ 1000 の点まで足りる。
 const MAX_ZETA_TERMS = 768
+// 展開した級数と固定小数点の軌道の、許す相対的なずれ。画素ごとの反復も同じ級数で進めるので、隣の画素との差より十分に小さくする。
+const EXPANSION_ERROR = 1e-8
 // 級数が有効範囲に収まると確かめた軌道と、その項数。タイルごとに同じ軌道を調べ直さない。
 const expansions = new WeakMap()
 const inside = [2, 0, 0, 0]
@@ -269,7 +271,7 @@ export class CustomDeepZoom {
     for (let n = this.program.converge ? 1 : 0; n + 1 < orbit.length; n++) {
       this.delta(orbit[n], c, zero, zero, n, orbit)
       const [re, im] = this.delta.value(), next = orbit[n + 1], size = Math.hypot(...next)
-      if (size < 1e6 && !(Math.hypot(re - next[0], im - next[1]) < 1e-5 * (1 + size + Math.hypot(...orbit[n])))) return false
+      if (size < 1e6 && !(Math.hypot(re - next[0], im - next[1]) < EXPANSION_ERROR * (1 + size + Math.hypot(...orbit[n])))) return false
     }
     expansions.set(orbit, this.program.terms)
     return true

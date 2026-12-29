@@ -252,23 +252,28 @@ test('高精度の平方根は軸上と完全平方の前後を厳密に切り�
   }
 })
 
-test('ゼータと階乗は係数表の再利用や項数切り替え後も既存の固定小数点の全桁を保つ', () => {
+test('階乗は係数表の再利用後も全桁を保ち、ゼータは項数切り替え後も丸め誤差の範囲で正しい', () => {
   const references = new Map([
-    [128, '14f9c74218fee3c844551c81bd57780ff4a9608382ec8ef8ca903eacd828ba84'],
-    [1024, 'd9a328956906cd4703b8577507651dd192d1516d7a9f84dfb3a33326395b4e98'],
-    [1300, 'd09e209297aacddc48144652e74a0dc7067dc61ca7a8068d1fd973b884b08b20'],
-    [1760, '9474a5e45e43bcf1e91d964db1ad70917d08f9c4c334d156f906de914d77c3e7'],
+    [128, '4b33cb92dc56aa8895c4e02886284e19fc4a13217eeda007c774857df6a0bcaf'],
+    [1024, 'a82b5688221194dea5a77e7cbde959d1c8e793202a13b5e53da08803ddc57808'],
+    [1300, '385ef6a87fc6453034e0c7aa8c764c028870f429fd016090b66e0514164b8849'],
+    [1760, '1a084e09d01195e014a3c8ab893abaec05d36e39aaf0408a81aa19577a21c55f'],
   ])
-  // 正・反射側、軸付近、旧 256 項の前後と、キャッシュ上限外を含む変更前の値。
+  const extra = 256
+  // 正・反射側、軸付近、旧 256 項の前後と、キャッシュ上限外を含む。
   for (const bits of [128, 1024, 1300, 1760, 128]) {
-    const { math } = fixedFormula('zeta(z)+(z)!', bits)
+    const { math } = fixedFormula('zeta(z)+(z)!', bits), fine = fixedFormula('zeta(z)', bits + extra).math
     const values = []
-    for (const [x, y] of [['2.125', '0.3125'], ['-0.625', '0.21875'], ['-1.125', '-0.171875'], ['0.875', '0'], ['0', '0.3125']]) {
-      const z = [math.literal(x), math.literal(y)]
-      values.push(...math.functions.complexFactorial(z), ...math.functions.complexZeta(z))
+    for (const point of [['2.125', '0.3125'], ['-0.625', '0.21875'], ['-1.125', '-0.171875'], ['0.875', '0'], ['0', '0.3125']]) {
+      values.push(...math.functions.complexFactorial(point.map(math.literal)))
+      // 項ごとの丸めは項数に比例して積み重なる。桁を増やした値との差を、最下位の桁を単位に調べる。
+      const exact = fine.functions.complexZeta(point.map(fine.literal))
+      math.functions.complexZeta(point.map(math.literal)).forEach((value, k) => {
+        const error = Math.abs(Number(((value << BigInt(extra)) - exact[k]) >> BigInt(extra)))
+        assert.ok(error < 2 ** 18, `${bits} ${point}: ${error}`)
+      })
     }
-    const digest = createHash('sha256').update(values.join(',')).digest('hex')
-    assert.equal(digest, references.get(bits))
+    assert.equal(createHash('sha256').update(values.join(',')).digest('hex'), references.get(bits))
   }
 })
 
