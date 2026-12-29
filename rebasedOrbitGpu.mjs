@@ -3,17 +3,17 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, isLight, iterationLimit, MAX_DELTA_BITS, MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { convergingPeriod } from './convergingPeriod.mjs'
-import { compileIterationFunction, getQuadraticOrbitVariant } from './customFunctionParser.mjs'
+import { compileIterationFunction, getQuadraticOrbitVariant, isAutonomousStep } from './customFunctionParser.mjs'
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { closeCycle, viewCycle } from './exactCycle.mjs'
 import { returnsHome } from './homePeriod.mjs'
-import { findsConverging, homeRange, ORBIT_PERIOD_CPU_PIXEL, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit, uniformPeriod } from './orbitPeriod.mjs'
+import { findsConverging, homeRange, ORBIT_PERIOD_CPU_PIXEL, periodSharingRadius, referencePeriod, REPEATS, SHORT_ORBIT_PERIOD, shortPeriodLimit, uniformPeriod } from './orbitPeriod.mjs'
 import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refineOnCpu } from './orbitPeriodWebGPU.mjs'
 import { staysPaired } from './pairedFloatWgsl.mjs'
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
-import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
+import { canShareKernel, prepareRebase, staysNear } from './rebasedPerturbation.mjs'
 import { COLOR_PARAMETERS, dispatchPool, dispatchSamples, escapeLog, FREE_EXPONENT, isWide, MAX_DISPATCH_SAMPLES, packing, POOL_BYTES, PROLONGED, rebasedShader, repairCost, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
@@ -143,6 +143,19 @@ async function pipelineFor(device, deep, { bases, cubic, distant, lean, precise,
   return pipeline
 }
 
+// 画面のどの点も参照の近くに留まり、同じ周期になると分かる場合に、その周期を返す。決められなければ -1。
+function sharedPeriod(deep, reference, task) {
+  const { orbit } = reference
+  if (orbit.length <= task.maxIter) return -1
+  const reach = periodSharingRadius(orbit, task)
+  if (!(reach > 0) || !staysNear(deep, reference, reach)) return -1
+  const period = referencePeriod(orbit, Math.floor(orbit.length / REPEATS))
+  // 同じ写像を繰り返す式では、縮み方からも周期を求める。遅い収束の途中では答えが食い違うので、画素ごとの判定に任せる。
+  if (isAutonomousStep(deep.task.iterationFunction) &&
+      !(period && convergingPeriod(...[0, 1].map((axis) => Float64Array.from(orbit, (point) => point[axis])), orbit.length) === period)) return -1
+  return period
+}
+
 // 周期判定は倍率によらず同じカーネルで行える。浅い画角では参照からすぐ離れ、単精度の反復と
 // 縮小写像の外挿で判定する。確かめられない画素だけを CPU の倍精度へ回す。
 export function canClassifyPeriod(view) {
@@ -164,7 +177,7 @@ export async function renderRebasedPeriod(device, task, stopped, borrowWorker, o
   if (stopped()) return null
   // 反発的な周期にちょうど乗る式は、画素ごとに求めると丸めで周期から外れる。通常の配色が全画素を内側とする画角に合わせる。
   const cycle = needsCustomDeepZoom({ ...task, periodRotation: null, trapSpec: null }, true) ? deep.exactCycle() : 0
-  if (cycle) return { ...uniformPeriod(task, cycle), repaired: 0 }
+  if (cycle) return { ...uniformPeriod(task, cycle), repaired: 0, uniform: true }
   const closed = viewCycle(task)?.cycle
   const settled = closed ? new CustomDeepZoom({ ...deep.task, maxIter: closed[1], closeOrbit: false, cycle: closed }, stopped, true) : deep
   return stopped() ? null : renderRebasedOrbits(device, settled, task, stopped, onProgress, borrowWorker)
@@ -217,6 +230,9 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   const homing = range > 0 && (!!orbit.period || returnsHome(orbit, range))
   // 拡大した画角では、収束の途中の軌道からも周期を求める。周期の長さは問わない。
   const converging = period > 0 && !homing && !cycle && findsConverging(task)
+  // 画面全体が参照と同じ周期になる画角は、参照の軌道だけで決まる。
+  const uniform = period && !cycle && reached === 2 && !orbit.period ? sharedPeriod(deep, deep.references[0], task) : -1
+  if (uniform >= 0) return { ...uniformPeriod(task, uniform), repaired: 0, uniform: true }
   // 参照が長い周期に収束する画角では、画面の大半が同じ周期になる。CPU へ回さずに済むよう、その周期まで GPU で調べる。
   if (period && !homing && !converging && !cycle && reached === 2) {
     const longest = Math.min(MAX_TAIL_PERIOD, Math.floor((task.maxIter + 1) / REPEATS))

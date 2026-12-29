@@ -1,53 +1,72 @@
-const VISITED = 0xffffffff
 const REFERENCE_FONT_SIZE = 100
 
+// 横に連続する同じ周期の画素を一つの区間とし、上下に接する区間をつなげて 4 近傍の領域を求める。
 function collectRegions(periods, width, measure, { minSize, padding }) {
   const regionIds = new Uint32Array(periods.length)
-  const queue = new Uint32Array(periods.length)
   const regions = [null]
+  // 区間ごとの、左端の画素、右端の次の画素、つながる区間のうち最初のもの。
+  let starts = new Uint32Array(4096), ends = new Uint32Array(4096), parents = new Uint32Array(4096)
+  let count = 0
+  const grow = (values) => {
+    const next = new Uint32Array(2 * values.length)
+    next.set(values)
+    return next
+  }
+  const rootOf = (run) => {
+    while (parents[run] !== run) run = parents[run] = parents[parents[run]]
+    return run
+  }
 
-  for (let start = 0; start < periods.length; start++) {
-    const period = periods[start]
-    if (!period || regionIds[start]) continue
-    let length = 0
-    let sumX = 0
-    let sumY = 0
-
-    // 4 近傍で連結した領域を集め、画素の重心を求める。
-    function visit(index) {
-      if (periods[index] === period && !regionIds[index]) {
-        regionIds[index] = VISITED
-        queue[length++] = index
+  for (let row = 0, above = 0; row < periods.length; row += width) {
+    const first = count, end = row + width
+    for (let i = row; i < end;) {
+      const period = periods[i], start = i++
+      while (i < end && periods[i] === period) i++
+      if (!period) continue
+      if (count === starts.length) [starts, ends, parents] = [starts, ends, parents].map(grow)
+      starts[count] = start
+      ends[count] = i
+      parents[count] = count
+      // 上の行の区間は左から順に並ぶので、続きから調べる。
+      while (above < first && ends[above] + width <= start) above++
+      for (let k = above; k < first && starts[k] + width < i; k++) {
+        if (periods[starts[k]] !== period) continue
+        const a = rootOf(k), b = rootOf(count)
+        parents[Math.max(a, b)] = Math.min(a, b)
       }
+      count++
     }
+    above = first
+  }
 
-    visit(start)
-    for (let j = 0; j < length; j++) {
-      const i = queue[j]
-      const x = i % width
-      sumX += x
-      sumY += Math.floor(i / width)
-      if (x > 0) visit(i - 1)
-      if (x < width - 1) visit(i + 1)
-      visit(i - width)
-      visit(i + width)
+  const lengths = new Float64Array(count), sumX = new Float64Array(count), sumY = new Float64Array(count)
+  for (let run = 0; run < count; run++) {
+    const root = rootOf(run), start = starts[run], length = ends[run] - start
+    lengths[root] += length
+    sumX[root] += length * (start % width) + (length * (length - 1)) / 2
+    sumY[root] += length * Math.floor(start / width)
+  }
+
+  const ids = new Uint32Array(count)
+  for (let run = 0; run < count; run++) {
+    const root = parents[run]
+    if (root === run) {
+      const period = periods[starts[run]], length = lengths[run]
+      const ink = measure(period)
+      const minWidth = ink.width * minSize + 2 * padding
+      const minHeight = ink.height * minSize + 2 * padding
+      if (length < Math.ceil(minWidth) * Math.ceil(minHeight)) continue
+      ids[run] = regions.length
+      regions.push({
+        period,
+        ink,
+        centerX: sumX[run] / length + 0.5,
+        centerY: sumY[run] / length + 0.5,
+        label: null,
+        distance: Infinity,
+      })
     }
-
-    const ink = measure(period)
-    const minWidth = ink.width * minSize + 2 * padding
-    const minHeight = ink.height * minSize + 2 * padding
-    if (length < Math.ceil(minWidth) * Math.ceil(minHeight)) continue
-
-    const id = regions.length
-    regions.push({
-      period,
-      ink,
-      centerX: sumX / length + 0.5,
-      centerY: sumY / length + 0.5,
-      label: null,
-      distance: Infinity,
-    })
-    for (let j = 0; j < length; j++) regionIds[queue[j]] = id
+    if (ids[root]) regionIds.fill(ids[root], starts[run], ends[run])
   }
   return { regions, regionIds }
 }

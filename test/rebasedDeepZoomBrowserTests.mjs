@@ -432,15 +432,17 @@ try {
   await check('center', () => checkCenter(device))
   for (const digits of [1000, 10000]) await check('depth ' + digits, () => checkDepth(device, digits))
   for (const name of ['mandel-15', 'mandel-50']) await check('renderer ' + name, () => checkMandelbrot(device, find(name)))
-  // 全体が内側の画角は、最後の反復まで飛ばしても脱出と誤らず、一回の投入で終わる。
+  // 全体が内側の画角は、GPU を使わずに終わる。終点の座標を求める描画では、最後の反復まで飛ばしても脱出と誤らず、一回の投入で終わる。
   await check('inside', async () => {
     const row = { name: 'inside' }
     for (const formula of ['0.3*zeta(z+2)+c', 'z*z*z + 0.2*c', 'z*z + c - 0.15*zAt(20)', 'z*z + c + 0.2*zDelay(5)']) {
       const task = frame(['', formula, 0, 160, String(-3n * (1n << 160n) / 100n), String((1n << 160n) / 100n), 21, 50])
-      const [actual, submissions] = await counted(device, () => renderCustomDeepGpu(device, task, stopped))
-      assert(actual?.values.every((value) => value === 2), 'inside: escaped pixels in ' + formula)
-      assert(submissions === 1, `inside: ${submissions} submissions for ${formula}`)
-      row[formula] = submissions
+      for (const readEscapeZ of [false, true]) {
+        const [actual, submissions] = await counted(device, () => renderCustomDeepGpu(device, { ...task, readEscapeZ }, stopped))
+        assert(actual?.values.every((value) => value === 2), 'inside: escaped pixels in ' + formula)
+        assert(submissions === Number(readEscapeZ), `inside: ${submissions} submissions for ${formula}`)
+      }
+      row[formula] = true
     }
     return row
   })

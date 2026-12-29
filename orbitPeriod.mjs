@@ -447,7 +447,7 @@ export function oppositePeriodRow(ys, y, opposite, samples) {
 // どの画素も同じ周期になる画面。
 export function uniformPeriod({ w, h, periodRotation, periodStyle, showPeriodLabels }, period) {
   const rgba = new Uint8ClampedArray(w * h * 4), [r, g, b] = orbitPeriodRgb(period, periodRotation, periodStyle)
-  for (let i = 0; i < rgba.length; i += 4) rgba.set([r, g, b, 255], i)
+  new Uint32Array(rgba.buffer).fill(((255 << 24) | (b << 16) | (g << 8) | r) >>> 0)
   return { rgba, orbitPeriods: showPeriodLabels ? new Uint32Array(w * h).fill(period) : null }
 }
 

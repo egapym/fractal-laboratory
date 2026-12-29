@@ -9,7 +9,7 @@ import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { staysPaired } from './pairedFloatWgsl.mjs'
 import { FAILED, FIRST_TURNS, flowPixels, MAX_TURNS, TURN_TIME } from './pixelFlow.mjs'
-import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase } from './rebasedPerturbation.mjs'
+import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase, staysNear } from './rebasedPerturbation.mjs'
 import { handoffSteps } from './rebasedCpu.mjs'
 import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isResumable, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, stepLimit, STRICT_START, tiledGroups, tiledPixel, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
@@ -377,6 +377,9 @@ function unpack(result, request, missing, offset, { values, signs, smooth, bits,
   return count
 }
 
+// 全画素を内側とみなすときに、参照からの距離に認める上限。差分の一次の項が大半を占める範囲に抑える。
+const INSIDE_REACH = 2 ** -10
+
 export async function renderCustomDeepGpu(device, task, stopped, onProgress, borrowWorker) {
   // 参照の先頭へ戻れない式は、組の精度に収まる倍率なら参照なしで直接描く。
   const paired = !task.readEscapeZ && canRenderPaired(task)
@@ -397,9 +400,11 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
     throw new Error('Custom deep zoom requires CPU precision')
   }
   const { w, h } = task
-  if (!task.convergenceSupersampling && deep.staysOnCycle()) {
+  // 画面のどの点も参照の近くに留まり、最後まで脱出しない画角では、終点の座標を求める場合を除き、画素ごとの計算が要らない。
+  const inside = () => !task.readEscapeZ && (!!deep.insideReference || (reference.result[0] === 2 && staysNear(deep, reference, INSIDE_REACH)))
+  if (!task.convergenceSupersampling && (deep.staysOnCycle() || inside())) {
     const { values, smooth, signs } = new MandelbrotCustom().insideTile(task)
-    return { values, smooth, signs, zreal: null, zimag: null }
+    return { values, smooth, signs, zreal: null, zimag: null, uniform: true }
   }
   const samples = task.supersampling || 1
   const packed = deep.bailout !== Infinity && !task.convergenceSupersampling && !task.readEscapeZ

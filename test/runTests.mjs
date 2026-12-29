@@ -30,6 +30,7 @@ const suites = [
   'inputLimitsTests.mjs',
   'longIterationTests.mjs',
   'orbitCaptureTests.mjs',
+  'orbitPeriodLabelTests.mjs',
   'orbitPrecisionTests.mjs',
   'paletteEditorTests.mjs',
   'randomIterationFunctionGeneratorTests.mjs',
@@ -40,6 +41,7 @@ const suites = [
   'renderPerformanceHistoryTests.mjs',
   'settingsStateTests.mjs',
   'siteLocalizationTests.mjs',
+  'uniformViewTests.mjs',
 ]
 const args = process.argv.slice(2)
 if (args.includes('--help')) {

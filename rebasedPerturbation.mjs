@@ -924,6 +924,39 @@ function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d
   return { path, reach, home }
 }
 
+// 画面のどの点も、軌道の最後まで参照から reach より離れず、脱出もしないかどうか。別の条件で終わる収束式、比較で値が跳ぶ式、計算の量が多い画角では調べない。
+// 差分がごく小さい範囲では一次の項が大半を占め、四隅のどれかで最大になる。間の点には余裕を見込む。
+const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+const nearViews = new WeakMap()
+export function staysNear(deep, reference, reach) {
+  // 参照の軌道は、式・精度・初期値・反復数が変われば別のオブジェクトになる。同じ画角の再描画では、前の結果を使う。
+  const { task, step, mask } = deep, { x, y, orbit } = reference
+  const key = [x, y, task.w, task.h, ...step, mask, task.maxIter, task.escapeRadius ?? 4, reach].join()
+  const known = nearViews.get(orbit)
+  if (known?.key === key) return known.near
+  const near = followCorners(deep, reference, reach)
+  if (!deep.stopped()) nearViews.set(orbit, { key, near })
+  return near
+}
+
+function followCorners(deep, { x, y, orbit, c }, reach) {
+  const { task, step, mask, program } = deep, lanes = CORNERS.length, last = task.maxIter
+  if (!program?.ops || program.converge || program.comparisons || orbit.length <= last || last * lanes * program.ops.length > LEAD_WORK) return false
+  // 画素の間隔が倍精度で 0 に近づく倍率では、画面の端も参照と同じ点になってしまう。
+  if (!step.every((v) => Math.abs(v) > 2 ** -1000)) return false
+  const half = [Math.max(x, task.w - x), Math.max(y, task.h - y)], zero = new Float64Array(lanes)
+  const place = (axis) => Float64Array.from(CORNERS, (edge) => edge[axis] * half[axis] * step[axis])
+  const dc = [0, 1].map((axis) => (mask & (1 << axis) ? zero : place(axis))), delta = makeDeltas(program, lanes)
+  let d = [0, 1].map((axis) => (mask & (4 << axis) ? place(axis) : zero))
+  for (let n = 0; ; n++) {
+    const size = leadSize(d)
+    if (!(size <= reach && Math.hypot(orbit[n][0], orbit[n][1]) + size < (task.escapeRadius ?? 4))) return false
+    if (n === last) return true
+    if (n % 256 === 0 && deep.stopped()) return false
+    d = delta(orbit[n], c, d, dc, n, orbit)
+  }
+}
+
 // 差分を多項式に当てはめ、別の点で相対誤差が tolerance に収まる場合だけ返す。
 function fitDeltas(d, tolerance) {
   const { nodes, matrix, checks } = fitLead(), largest = leadSize(d) / 1.5

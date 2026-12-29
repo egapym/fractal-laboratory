@@ -821,6 +821,8 @@ function createTimer(gpu) {
       const output = await render()
       const wallMs = performance.now() - start
       if (!usesGpu) return { wallMs, gpuMs: null, output }
+      // 画面全体の値が参照だけで決まったと製品が示した場合に限り、GPU を使わない結果を認める。
+      if (count === 0 && output?.uniform) return { wallMs, gpuMs: 0, output }
       if (count === 0) throw new Error('No WebGPU compute pass was submitted')
 
       // タイムスタンプの読み戻しは測定対象の完了時間に含めない。
