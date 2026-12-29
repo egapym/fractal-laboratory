@@ -2,7 +2,8 @@
 // 全反復の点を読み戻さず、画素ごとに集計した値だけを転送する。
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, isLight, iterationLimit, MAX_DELTA_BITS, MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
-import { getQuadraticOrbitVariant } from './customFunctionParser.mjs'
+import { convergingPeriod } from './convergingPeriod.mjs'
+import { compileIterationFunction, getQuadraticOrbitVariant } from './customFunctionParser.mjs'
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { closeCycle, viewCycle } from './exactCycle.mjs'
@@ -13,7 +14,7 @@ import { staysPaired } from './pairedFloatWgsl.mjs'
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canShareKernel, prepareRebase } from './rebasedPerturbation.mjs'
-import { COLOR_PARAMETERS, dispatchPool, dispatchSamples, escapeLog, isWide, MAX_DISPATCH_SAMPLES, packing, POOL_BYTES, rebasedShader, repairCost, tiledGroups, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { COLOR_PARAMETERS, dispatchPool, dispatchSamples, escapeLog, FREE_EXPONENT, isWide, MAX_DISPATCH_SAMPLES, packing, POOL_BYTES, PROLONGED, rebasedShader, repairCost, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
 // 残った標本を CPU の固定小数点で補う上限。反復数との積で決める。
@@ -21,6 +22,9 @@ const REPAIR_ITERATIONS = 2 ** 20
 const MAX_REFERENCES = 32
 // 組の精度で求め直す画素の上限。演算数の見積もりで、通常の投入の約 1/8 に抑える。
 const EXACT_OPERATIONS = 4e11
+// 画面のおおよその様子を倍精度で調べる標本の数と、演算数の上限。
+const PROBES = 32
+const PROBE_OPERATIONS = 2 ** 23
 // 組の精度（48 bit）の絶対座標でも、画素の間隔に 8 bit の余裕が残る倍率。
 const MAX_ABSOLUTE_BITS = 40
 
@@ -114,20 +118,19 @@ const entryPoint = `
 `
 
 const pipelines = new WeakMap()
-// 末尾の点から決める周期の判定は、重い確認を決まった反復番号で行う。画素を順に補充せず、全レーンの番号をそろえる。
-const isPooled = (period, homing, converging) => !period || homing || converging
 
 async function pipelineFor(device, deep, { bases, cubic, distant, lean, precise, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute, limit) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
   const { cycle } = deep.task
+  const prolonged = period > 0 && !homing && !converging && limit > PROLONGED
   const wide = isWide(deep.task), bounded = staysPaired(kernelProgram(deep.program), deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, distant, lean, precise, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, degree, leap, rimWidth > 0, !!trap && wide, cycle && [...cycle, limit]])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, distant, lean, precise, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, prolonged, degree, leap, rimWidth > 0, !!trap && wide, cycle && [...cycle, limit]])
   let pipeline = cache.get(key)
   cache.delete(key)
   // 作っている途中でも同じカーネルを二度作らないよう、完成を待つ Promise のまま残す。
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: !cycle && bases.length > 0, cycle: cycle && { start: cycle[0], end: cycle[1], limit }, cubic, distant, lean, precise, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, pooled: isPooled(period, homing, converging), bounded }) +
+    const code = rebasedShader(deep.program, { hasTable: !cycle && bases.length > 0, cycle: cycle && { start: cycle[0], end: cycle[1], limit }, cubic, distant, lean, precise, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, prolonged, bounded }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = device.createComputePipelineAsync({
       layout: 'auto',
@@ -165,6 +168,32 @@ export async function renderRebasedPeriod(device, task, stopped, borrowWorker, o
   const closed = viewCycle(task)?.cycle
   const settled = closed ? new CustomDeepZoom({ ...deep.task, maxIter: closed[1], closeOrbit: false, cycle: closed }, stopped, true) : deep
   return stopped() ? null : renderRebasedOrbits(device, settled, task, stopped, onProgress, borrowWorker)
+}
+
+// 単精度の軌道だけでは脱出しない画素の周期を決められず、組の精度で最初から求め直す。そうなる画素が半分を超える画角かどうかを、
+// 少数の標本で見積もる。超えるなら、はじめから組の精度で描く方が速く、脱出の判定も二つの計算の片方に偏らない。
+export function staysUndecided({ task, step, mask, program }, { x, y, c, orbit }) {
+  if (program.converge || PROBES * task.maxIter * program.ops.length > PROBE_OPERATIONS) return false
+  // 参照が周期へ収束する画角では、参照に沿ったままの画素が多く、求め直しは少ない。
+  if (convergingPeriod(...[0, 1].map((axis) => Float64Array.from(orbit, (point) => point[axis])), orbit.length)) return false
+  const formula = compileIterationFunction(task.iterationFunction), next = formula.orbitPeriodEvaluator?.() ?? formula
+  const bailout = (task.escapeRadius ?? 4) ** 2, far = 2 ** FREE_EXPONENT
+  // 標本は、格子や座標軸に重ならないように散らす。
+  let points = Array.from({ length: PROBES }, (_, k) => {
+    const place = [(((k + 0.5) * 0.7548776662466927) % 1) * task.w - x, (((k + 0.5) * 0.5698402909980532) % 1) * task.h - y].map((v, axis) => v * step[axis])
+    return { c: c.map((v, axis) => (mask & (1 << axis) ? v : v + place[axis])), z: orbit[0].slice(0, 2).map((v, axis) => (mask & (4 << axis) ? v + place[axis] : v)), apart: false }
+  })
+  for (let n = 0; n < task.maxIter && points.length > PROBES / 2; n++) {
+    const reference = orbit[n + 1]
+    points = points.filter((point) => {
+      // 式によっては、返す配列を次の呼び出しで使い回す。
+      const [re, im] = next(point.z[0], point.z[1], point.c[0], point.c[1], n)
+      point.z = [re, im]
+      point.apart ||= !reference || Math.max(Math.abs(re - reference[0]), Math.abs(im - reference[1])) > far
+      return re * re + im * im <= bailout
+    })
+  }
+  return points.filter(({ apart }) => apart).length > PROBES / 2
 }
 
 // 対応しない条件と、確定できない画素が多い場合は null を返し、従来の経路に任せる。
@@ -220,15 +249,17 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     return { pipeline, ...uploadRebased(device, allocate, deep, reference, data, colors ?? [setting]) }
   }
   try {
-    const primary = await prepare(deep.references[0], !!cycle)
+    const affordable = w * rows * count * task.maxIter * deep.program.ops.length <= EXACT_OPERATIONS
+    const straight = !!cycle || (converging && affordable && staysUndecided(deep, deep.references[0]))
+    const primary = await prepare(deep.references[0], straight)
     if (!primary) return null
     const input = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
     const output = allocate(w * rows * words * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const read = allocate(output.size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
     const retry = allocate(w * rows * 4, input)
-    const pool = isPooled(cycle ? 0 : period, homing, converging) ? allocate(POOL_BYTES, input) : null
+    const pool = allocate(POOL_BYTES, input)
     const shared = [[1, output], [3, retry]]
-    if (pool) shared.push([7, pool])
+    shared.push([7, pool])
     const source = bitmap ?? (period ? orbitPeriodColors(task, homing || converging ? task.maxIter : undefined) : null)
     if (source) {
       const buffer = allocate(source.byteLength, input)
@@ -251,8 +282,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
-      if (pool) dispatchPool(device, pass, pool, size)
-      else pass.dispatchWorkgroups(indices ? Math.ceil(size / 64) : tiledGroups(w, size))
+      dispatchPool(device, pass, pool, size)
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, size * words * 4)
       device.queue.submit([encoder.finish()])
@@ -311,7 +341,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
         const stalled = period > 0 && used > 3 && missing > 0.8 * size
         size = missing
         // まず同じ参照のまま、離れた後を組の精度で求め直す。以降の参照もこのカーネルで進める。
-        if (used === 1 && missing * count * repairCost(deep) > 2 && missing * count * task.maxIter * deep.program.ops.length <= EXACT_OPERATIONS) {
+        if (used === 1 && !straight && missing * count * repairCost(deep) > 2 && missing * count * task.maxIter * deep.program.ops.length <= EXACT_OPERATIONS) {
           kernel = await prepare(deep.references[0], true)
           if (stopped()) return null
           if (!kernel) break

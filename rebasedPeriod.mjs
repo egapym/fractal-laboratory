@@ -133,6 +133,7 @@ fn returned(d:vec2f,e:i32,n:u32)->u32{
 // precise は、組の精度の絶対座標だけで軌道を進める場合。
 // 参照が長い周期に収束する画角（limit が 65 以上）では、その周期へ近づく途中の画素が多い。長い周期の候補を一組の点だけで選ぶと、
 // その大半が CPU へ回るので、残した点をすべて比べる。
+// 周期の確認は重く、画素ごとに違う反復で要る。その場では続けず、同じ組のレーンでまとめて行えるように、必要になった時点の状態だけを残す（doubt）。
 // slope は任意の点で差分を求める関数。参照の点に限って中間値を表から読む delta は使えない。
 export const periodShader = (limit, { held = false, settles = true, precise = false, slope = 'delta' } = {}) => {
   const long = limit > SHORT_ORBIT_PERIOD
@@ -160,7 +161,13 @@ var<private> lateAt:u32;
 var<private> nextLate:u32;
 var<private> candidate:bool;
 
+${settles ? `var<private> doubt:u32;
+var<private> askedZ:vec2f;
+var<private> askedGap:vec2f;
+var<private> askedSpan:u32;
+var<private> askedAt:u32;` : ''}
 fn periodStart(z:vec2f,n:u32){
+  ${settles ? 'doubt=0u;' : ''}
   tailNoise=0.0;
   anchor=z;
   anchorAt=n;
@@ -360,9 +367,13 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   ${settles ? `let gap=z-anchor;
   let span=n-anchorAt;
   if(dot(gap,gap)<${NEAR * NEAR} && n>=nextTest){
-    let found=settle(z,c,gap,span,n,limit);
-    uncertain=false;
-    if(found!=0u){return found;}
+    if(span>0u){
+      doubt=1u;
+      askedZ=z;
+      askedGap=gap;
+      askedSpan=span;
+      askedAt=n;
+    }
     // 反発する周期の近くに長く留まる軌道では、確認の間隔を延ばす。
     nextTest=n+testWait;
     testWait*=2u;
@@ -374,6 +385,12 @@ fn follow(z:vec2f,high:vec2f,low:vec2f,plain:bool,c:vec2f,n:u32,limit:u32)->u32{
   }` : ''}
   return 0u;
 }
+${settles ? `fn resolveDoubt(c:vec2f,limit:u32)->u32{
+  let found=settle(askedZ,c,askedGap,askedSpan,askedAt,limit);
+  uncertain=false;
+  doubt=0u;
+  return found;
+}` : ''}
 fn separation(a:vec4f,b:vec4f)->f32{return length((a.xy-b.xy)+(a.zw-b.zw));}
 // 最後の ${REPEATS} 周を従来と同じ順に比べる。誤差の範囲で決まらない標本だけを残す。
 // 長い周期の軌道は、反発する短い周期の近くに長く留まり、末尾だけが短い周期に見えることがある。

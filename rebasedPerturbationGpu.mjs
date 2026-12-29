@@ -456,6 +456,11 @@ export const APART_RUN = 64
 // 一反復の演算が多い式では、組の中で先に終わったレーンが待つ時間の方が投票より長いので、短く区切る。
 const HEAVY_OPERATIONS = 96, HEAVY_RUN = 8
 const NEAR_RUN = 16
+// 周期の判定では、重い確認と、参照への短い寄り道で、レーンがばらばらに抜ける。長い反復では寄り道の割合が減るので、区切りを延ばす。
+// 長さがレーンごとに違うと、組の全体が最も長いレーンを待つので、全レーンで同じにする。
+// 描画時に変わる値にすると、ループが展開されずに遅くなる。
+const SETTLE_RUN = 16
+export const PROLONGED = 2048
 // 少数の側のレーンが待つ回数の上限。カウンターの読み取りがずれても、待ち続けて止まらないようにする。
 const PATIENCE = 256
 const LATE_PATIENCE = 0, LATE_LANES = 4096
@@ -740,7 +745,7 @@ fn trapLead(at:vec2f,rows:u32){
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, lean = false, precise = true, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true, bounded = false, cycle: closing = null }) {
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, lean = false, precise = true, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -763,11 +768,11 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   // 一反復の重い式では、二種類の計算が同じ組のレーンに混ざると、両方の時間がかかる。
   const single = distant && !bounded && !program.history
   const direct = program.special || locked || converge || exact || gap || hasHalfPower(program) ? pairedAdvance(program, converge, locked, bounded, single) : null
-  // 級数を使わない収束式は、どの画素も近い回数で終わるので、短く区切る利点がない。
-  // 手順の上限は APART_RUN 反復ずつの回数で決まっているので、短く区切る分だけ増やす。
-  const run = pooled && program.ops.length >= HEAVY_OPERATIONS && (distant || !converge) ? HEAVY_RUN : APART_RUN, shorter = APART_RUN / run
   // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
   const settles = period > 0 && !homing && !converging && !locked && !converge && !exact
+  // 級数を使わない収束式は、どの画素も近い回数で終わるので、短く区切る利点がない。
+  // 手順の上限は APART_RUN 反復ずつの回数で決まっているので、短く区切る分だけ増やす。
+  const run = settles ? (prolonged ? 2 : 1) * SETTLE_RUN : program.ops.length >= HEAVY_OPERATIONS && (distant || !converge) ? HEAVY_RUN : APART_RUN, shorter = APART_RUN / run
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
   const held = parameterOnly(program)
   // 残差は参照の値に差分を足して求め、許容値の近くでも画素間の桁を保つ。
@@ -777,7 +782,7 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   // 長い反復では、参照の先頭へ戻らない画素の繰り返しも調べる。
   const guarded = (lengthy || strict) && !trap && !period && !locked
   // 長い反復では、各レーンが途中の状態を残して投入を終え、次の投入で続きから進める。
-  const resumes = guarded && packed && pooled
+  const resumes = guarded && packed
   // 単精度で長く進めた画素を、組の精度のカーネルへ回す。
   const loose = strict && !direct && !trap && !period
   // 参照の周期表がない画角でも、組の精度の反復から画素自身の吸引的な周期を確かめる。
@@ -827,6 +832,10 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   // 途中の点を使わない描画では、多項式で表せる最後の反復から始める（leap）。それ以外は、その範囲の差分だけを多項式から求める。
   // 決まらない周期の候補を、組の精度で続きを進めて調べ直す。
   const retests = converging && !!direct
+  // 途中の反復で要る重い確認は、多数決に加えて、組の中でまとめて行う。
+  const stalls = retests || settles
+  // 参照の先頭へ戻った画素が数反復で再び離れる周期の判定では、多数が離れたままになる。戻った画素を待たせると、その画素だけが最後に残る。
+  const eager = period > 0 && !homing && !converging
   const finish = period ? `var found=tailPeriod(select(0u,m,params[${COLOR_PARAMETERS}]>0.0 && !apart));
   ${retests ? `if(found==${UNKNOWN_PERIOD}u){
     var high=z;
@@ -1110,7 +1119,7 @@ var<private> entered:vec4f;
 var<private> entries:u32;` : ''}
 ${loose ? 'var<private> loose:u32;' : ''}
 ${guarded ? 'var<private> turns:u32;\nvar<private> resting:vec4f;' : ''}
-${pooled ? `@group(0) @binding(7) var<storage,read_write> pool:array<atomic<u32>,4>;` : ''}
+@group(0) @binding(7) var<storage,read_write> pool:array<atomic<u32>,4>;
 ${resumes ? `// 途中の画素の状態。前の投入が残した側を先頭のレーンから順に引き継ぎ、残すときはもう一方の側へ詰めて置く。
 // GPU が同時に動かせるレーンには限りがあるので、少数の画素が多くのレーンに散らばると、順番待ちが増える。
 @group(0) @binding(8) var<storage,read_write> parked:array<array<vec4u,${PARKED_ROWS}>>;` : ''}
@@ -1118,10 +1127,9 @@ ${tiledPixel}
 // 終わったレーンで待っている画素をすぐに始め、反復数の違う画素が並んでも計算の空きを作らない。
 // 描画側は、画素の始め（pixelStart）、標本の追加（pixelAdd）、画素の終わり（pixelEnd）だけを用意する。
 // packed でない描画は標本ごとに結果を分けるので、画素の代わりに標本を一つずつ引き受ける。
-${pooled ? `// レーンが次に待つ処理ごとの人数。0 は次の画素の開始、1 は参照から離れた後の反復、2 は参照に沿う反復、3 は脱出後の集計、または周期の調べ直し。
-var<workgroup> crowd:array<atomic<u32>,4>;` : `// 重い確認を決まった反復番号で行う処理は、補充で番号がずれると確認がばらばらに走る。
-// 一レーンが一画素だけを受け持ち、全レーンが同じ番号で進む。`}
-@compute @workgroup_size(${pooled ? CREW : 64})
+// レーンが次に待つ処理ごとの人数。0 は次の画素の開始、1 は参照から離れた後の反復、2 は参照に沿う反復、3 は脱出後の集計、または周期の確認。
+var<workgroup> crowd:array<atomic<u32>,4>;
+@compute @workgroup_size(${CREW})
 fn main(@builtin(global_invocation_id) lane:vec3u${resumes ? ',@builtin(local_invocation_index) seat:u32,@builtin(workgroup_id) crew:vec3u,@builtin(num_workgroups) crews:vec3u' : ''}){
   let width=u32(params[2]);
   let size=u32(params[0]);
@@ -1172,9 +1180,9 @@ ${prefix ? 'var place:vec2f;\n  var known:u32;' : ''}
     held=true;
     pixelRestore(parked[origin+rank][1]);
   }` : ''}
-  ${pooled ? `var voted=0u;
+  var voted=0u;
   var waited=0u;
-  atomicAdd(&crowd[0],1u);` : 'var next=lane.x;'}
+  atomicAdd(&crowd[0],1u);
   loop{
     // 同時に動くレーンは、違う処理が混ざるとすべての処理の時間を待つ。多数が待つ処理を選び、同じ処理だけをまとめて続ける。
     // 次の画素の開始は軽く数える。始める画素がそろうまで待つほど、始めた後も同じ処理を一緒に進めやすい。
@@ -1210,21 +1218,21 @@ ${prefix ? 'var place:vec2f;\n  var known:u32;' : ''}
     }` : ''}
     var phase=0u;
     if(running){phase=select(select(2u,1u,apart),3u,${deferred ? 'escaped' : 'false'});}
-    ${retests ? 'if(doubt!=0u){phase=3u;}' : ''}
+    ${stalls ? 'if(doubt!=0u){phase=3u;}' : ''}
     ${settling ? 'if(running && trial!=0u){phase=3u;}' : ''}
-    ${pooled ? `if(phase!=voted){
+    if(phase!=voted){
       atomicSub(&crowd[voted],1u);
       atomicAdd(&crowd[phase],1u);
       voted=phase;
     }
-    let votes=vec4u(atomicLoad(&crowd[0]),atomicLoad(&crowd[1]),atomicLoad(&crowd[2]),atomicLoad(&crowd[3]))*vec4u(1u,2u,2u,${retests || settling ? 8 : 2}u);
-    if(votes[phase]<max(max(votes.x,votes.y),max(votes.z,votes.w)) && waited<${resumes ? 'patience' : `${PATIENCE}u`}){
+    let votes=vec4u(atomicLoad(&crowd[0]),atomicLoad(&crowd[1]),atomicLoad(&crowd[2]),atomicLoad(&crowd[3]))*vec4u(1u,2u,2u,${stalls || settling ? 8 : 2}u);
+    if(votes[phase]<max(max(votes.x,votes.y),max(votes.z,votes.w)) && waited<${resumes ? 'patience' : eager ? `select(${PATIENCE}u,1u,phase==2u)` : `${PATIENCE}u`}){
       waited++;
       continue;
     }
-    waited=0u;` : ''}
-    ${retests ? `if(doubt!=0u){
-      let found=resolveDoubt();
+    waited=0u;
+    ${stalls ? `if(doubt!=0u){
+      let found=resolveDoubt(${settles ? 'parameter,limit' : ''});
       if(found!=0u){
         hit=vec4f(2.0,f32(found),0.0,0.0);
         running=false;
@@ -1255,15 +1263,14 @@ ${prefix ? 'var place:vec2f;\n  var known:u32;' : ''}
           atomicSub(&crowd[voted],1u);
           break;
         }` : ''}
-        ${pooled ? 'let next=atomicAdd(&pool[0],1u);' : ''}
+        let next=atomicAdd(&pool[0],1u);
         if(next>=total){
           ${resumes ? '// 後から画素を継ぎ足せるように、始められなかった分の番号を戻す。\n          atomicSub(&pool[0],1u);' : ''}
-          ${pooled ? 'atomicSub(&crowd[0],1u);' : ''}
+          atomicSub(&crowd[0],1u);
           break;
         }
         thread=next;
         if(!ordered){thread=tiledPixel(next,width);}
-        ${pooled ? '' : 'next=total;'}
         if(thread>=size){continue;}
 ${packed ? `        index=thread;
         if(listed){index=retry[thread];}
@@ -1348,7 +1355,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
   }` : ''}
   ${converge && (trap || period) ? `// 初回の式を通した点も、軌道の最初の点として数える。
   {let point=orbit[m].xy+d*power(-e);${trap ? leap && prefix ? '' : 'visit(point,parameter,n);' : leap && prefix && converging ? '' : 'let begun=follow(point,orbit[m].xy,lowDigits(m)+d*power(-e),false,parameter,n,limit);'}}` : ''}
-  ${absolute ? `apart=true;\n  z=separate(m,d,e);${closing ? '\n  // 閉じるまでの数回を、参照との差分では進めない。\n  continue;' : ''}` : ''}
+  ${absolute ? 'apart=true;\n  z=separate(m,d,e);\n  // 次の多数決から、離れた後の反復として進める。続けて参照に沿う反復へ入ると、反復番号だけが先に進む。\n  continue;' : ''}
   ${resumes ? `if(waking){
     waking=false;
     let at=origin+rank;
@@ -1401,7 +1408,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     if(remark){mark(vec4f(z.x,zLow.x,z.y,zLow.y),n);}` : ''}
     ${loose ? `if(loose>${LOOSE_LIMIT}u){hit=failed;running=false;continue;}` : ''}
     ${loose ? 'loose-=n;' : ''}
-    for(var run=0u;run<${pooled ? run : 1}u;run++){${converge ? '\n      let point=z;' : ''}${converge && !program.bound ? settled('pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz') : ''}
+    for(var run=0u;run<${run}u;run++){${converge ? '\n      let point=z;' : ''}${converge && !program.bound ? settled('pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz') : ''}
       ${tia ? 'before=z;' : ''}
       ${program.history ? 'pairKeep(n,vec4f(z.x,zLow.x,z.y,zLow.y));' : ''}
       ${direct ? `let origin=vec4f(z.x,zLow.x,z.y,zLow.y);
@@ -1466,12 +1473,12 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
         e=0;${homeward('d', '0')}${cycle('vec3f(d,0.0)', true)}
         break;
       }`}
-      ${retests ? 'if(doubt!=0u){break;}' : ''}
+      ${stalls ? 'if(doubt!=0u){break;}' : ''}
     }
     ${loose ? 'loose+=n;' : ''}
     continue;
     }
-    for(var step=0u;step<${pooled ? NEAR_RUN : 1}u${retests ? ' && doubt==0u' : ''};step++){
+    for(var step=0u;step<${NEAR_RUN}u${stalls ? ' && doubt==0u' : ''};step++){
     var skipped=false;
     let shift=peakExponent(d);
     if(shift== -127){

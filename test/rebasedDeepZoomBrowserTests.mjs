@@ -9,7 +9,7 @@ import { MandelbrotWebGPU } from '../mandelbrotWebGPU.mjs'
 import { renderOrbitPeriod } from '../orbitPeriod.mjs'
 import { renderOrbitPeriodWebGPU } from '../orbitPeriodWebGPU.mjs'
 import { finishPixels, longSampler } from '../rebasedCpu.mjs'
-import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
+import { renderRebasedPeriod, staysUndecided } from '../rebasedOrbitGpu.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -592,6 +592,28 @@ try {
       row[`${iterationFunction} 2^${bits}`] = right
       assert(right === w * h && repaired === 0, `resumed mark: ${right}/${w * h} pixels of period ${period} for ${iterationFunction} at 2^${bits}, ${repaired} samples on CPU`)
     }
+    return row
+  })
+  // はじめから組の精度で描く画角でも、反復番号は実際の反復とそろう。ずれると、上限の直前の脱出を見落とす。
+  await check('late escape', async () => {
+    const [w, h] = [192, 188], center = [-0.7422572544642858, -0.10484095982142858], maxIter = 300, half = 2 ** -14, row = { name: 'late escape' }
+    const corner = (sign) => center.map((value, i) => fromNumber(value + sign * half * (i ? h / w : 1), 96))
+    const task = { ...frame(find('ship-15'), { maxIter, periodRotation: 0, showPeriodLabels: true }), w, h, frameWidth: w, frameHeight: h,
+      iterationFunction: 'z^2 + c', requiredPrecision: 29, frameTopLeft: corner(-1), frameBottomRight: corner(1) }
+    const deep = new CustomDeepZoom({ ...task, periodRotation: null, recordOrbit: true, closeOrbit: true }, stopped, true)
+    assert(staysUndecided(deep, deep.references[0]), 'late escape: the view is not drawn in paired precision from the start')
+    const { rgba } = await renderRebasedPeriod(device, task, stopped)
+    let late = 0, wrong = 0
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const re = center[0] + (2 * x / w - 1) * half, im = center[1] + (2 * y / h - 1) * half * h / w
+      let a = 0, b = 0, n = 0
+      while (n < maxIter && a * a + b * b <= task.escapeRadius ** 2) [a, b, n] = [a * a - b * b + re, 2 * a * b + im, n + 1]
+      if (n < maxIter - 40 || a * a + b * b <= task.escapeRadius ** 2) continue
+      late++
+      if (rgba.subarray(4 * (y * w + x), 4 * (y * w + x) + 3).some((value) => value !== 255)) wrong++
+    }
+    Object.assign(row, { late, wrong })
+    assert(late > 200 && wrong <= 0.02 * late, `late escape: ${wrong}/${late} pixels escaping just before the limit are missed`)
     return row
   })
   // 狭い帯を巡るカオス的な軌道を、4 周の縮みだけで周期 63 としない。

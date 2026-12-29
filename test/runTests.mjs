@@ -30,6 +30,7 @@ const suites = [
   'inputLimitsTests.mjs',
   'longIterationTests.mjs',
   'orbitCaptureTests.mjs',
+  'orbitPrecisionTests.mjs',
   'paletteEditorTests.mjs',
   'randomIterationFunctionGeneratorTests.mjs',
   'rebasedCubicTests.mjs',
