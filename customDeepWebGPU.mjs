@@ -9,7 +9,7 @@ import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { staysPaired } from './pairedFloatWgsl.mjs'
 import { FAILED, FIRST_TURNS, flowPixels, MAX_TURNS, TURN_TIME } from './pixelFlow.mjs'
-import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase, staysNear } from './rebasedPerturbation.mjs'
+import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase, staysInside } from './rebasedPerturbation.mjs'
 import { handoffSteps } from './rebasedCpu.mjs'
 import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isResumable, isVast, isWide, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, stepLimit, STRICT_START, tiledGroups, tiledPixel, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
@@ -285,7 +285,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   const fixedPooled = !!fixed && packed && !parallelSamples
   const bounded = !!rebased && staysPaired(kernelProgram(program), task)
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, rebased.lean, rebased.precise, !!rebased.valued, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
+    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -297,7 +297,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   }
   const module = device.createShaderModule({
     code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0, cubic: rebased.cubic, distant: rebased.distant, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded }) : fixed
+      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded }) : fixed
         ? quadraticShader(fixed, false, fixedPooled)
         : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
       (rebased || fixedPooled ? pooledPoint(packed, isWide(task), isVast(task), handoff === FLOWING ? FAILED : 0) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task))),
@@ -377,9 +377,6 @@ function unpack(result, request, missing, offset, { values, signs, smooth, bits,
   return count
 }
 
-// 全画素を内側とみなすときに、参照からの距離に認める上限。差分の一次の項が大半を占める範囲に抑える。
-const INSIDE_REACH = 2 ** -10
-
 export async function renderCustomDeepGpu(device, task, stopped, onProgress, borrowWorker) {
   // 参照の先頭へ戻れない式は、組の精度に収まる倍率なら参照なしで直接描く。
   const paired = !task.readEscapeZ && canRenderPaired(task)
@@ -401,8 +398,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   }
   const { w, h } = task
   // 画面のどの点も参照の近くに留まり、最後まで脱出しない画角では、終点の座標を求める場合を除き、画素ごとの計算が要らない。
-  const inside = () => !task.readEscapeZ && (!!deep.insideReference || (reference.result[0] === 2 && staysNear(deep, reference, INSIDE_REACH)))
-  if (!task.convergenceSupersampling && (deep.staysOnCycle() || inside())) {
+  if (!task.convergenceSupersampling && (deep.staysOnCycle() || (!task.readEscapeZ && staysInside(deep)))) {
     const { values, smooth, signs } = new MandelbrotCustom().insideTile(task)
     return { values, smooth, signs, zreal: null, zimag: null, uniform: true }
   }
@@ -446,12 +442,13 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
     return task.requiredPrecision <= 95 ? checkedCandidate : null
   }
   const primaryParameters = parameters(deep, reference)
-  // 折り返しのある二次式を 9 桁の固定小数点で計算できる倍率では、厳密な計算も同じくらい速い。
-  const exact = compactFixed && task.maxIter <= MAX_ITERATIONS && /fold|ship/.test(fixed.variant)
   // 全画素が同じ区間に収まる場合を除き、参照の先頭へ戻せる式は一本の軌道で最後まで進める。
-  const rebased = deep.rebasable && !exact && !deep.insideReference && primaryParameters[13] !== iterationCap(task)
+  const prepared = deep.rebasable && !deep.insideReference && primaryParameters[13] !== iterationCap(task)
     ? shared ? fitSharedRebase(shared.data, deep, reference) : prepareRebase(deep, reference)
     : null
+  // 折り返しのある二次式の浅い画角は、わずかな丸めでも多くの画素の値が変わる。参照から大きく離れるまで差分のまま進め、桁を保つ。
+  // この条件では区間の表で飛ばせる反復が少なく、表を引く手間の方が大きいので使わない。
+  const rebased = prepared && { ...prepared, late: compactFixed && task.maxIter <= MAX_ITERATIONS && /fold|ship/.test(fixed.variant) }
   if (stopped()) return null
   // 長い反復は一本の参照で進める場合だけ現実的な時間で終わる。画素ごとの補正が前提の経路には進まない。
   const long = task.maxIter > MAX_ITERATIONS && !deep.insideReference && primaryParameters[13] !== iterationCap(task)

@@ -59,9 +59,9 @@ async function checkDeepZoom(device, name, fallback = false) {
   }
   for (let i = 0; i < w * h; i += spec.viewportSize ? 79 : 349) points.push(i)
   const cpu = new MandelbrotCustom({ shouldStop: stopped })
-  // shift は横方向のずれで、単位は 1/1000 画素。
-  function direct(shift) {
-    const offset = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) * BigInt(shift) / BigInt(1000 * w)
+  // 横に 1/parts 画素ずらした直接計算。0 ならずらさない。
+  function direct(parts) {
+    const offset = parts ? (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) / BigInt(parts * w) : 0n
     const move = ([x, y]) => [new FxP(x.bigInt + offset, x.scale), y]
     const deep = new CustomDeepZoom({ ...task, directOnly: true,
       frameTopLeft: move(task.frameTopLeft), frameBottomRight: move(task.frameBottomRight) }, stopped)
@@ -70,10 +70,10 @@ async function checkDeepZoom(device, name, fallback = false) {
   }
   const expected = directSamples.get(name) ?? direct(0)
   directSamples.set(name, expected)
-  // 9 桁の固定小数点で計算できる倍率と従来の計算は、直接計算と一致する。共通カーネルは単精度の差分なので、
-  // 境界に接する画素では丸めが結果に届く。画面を 1/1000 画素ずらした変化より小さいことを確かめる。
-  const exact = fallback || task.requiredPrecision <= 54
-  const jitter = exact ? null : direct(1)
+  // 従来の計算は、直接計算と一致する。共通カーネルは単精度の差分なので、境界に接する画素では丸めが結果に届く。
+  // 画面を 1/1000 画素ずらした変化より小さいことを確かめる。浅い倍率では差分を長く保つので、1/2000 画素の変化と比べる。
+  const exact = fallback, parts = task.requiredPrecision <= 54 ? 2000 : 1000
+  const jitter = exact ? null : direct(parts)
   let inside = 0
   let maxSmoothDelta = 0
   let changed = 0
@@ -91,7 +91,7 @@ async function checkDeepZoom(device, name, fallback = false) {
         `${expected.values[i]}/${gpu.values[pixel]}, signs ${expected.signs[i]}/${gpu.signs[pixel]}, Smooth Δ${delta}`)
     }
   }
-  if (!exact && changed > allowed) throw new Error(`${name}: ${changed} changed samples, 1/1000 pixel shift changes ${allowed}`)
+  if (!exact && changed > allowed) throw new Error(`${name}: ${changed} changed samples, 1/${parts} pixel shift changes ${allowed}`)
   if (name === 'deep-fold-inside' && inside < points.length * 0.9) throw new Error('Expected a mostly bounded frame')
   return { name, fallback, w, h, requiredPrecision: task.requiredPrecision, samples: points.length, inside, maxSmoothDelta,
     changed, allowed, prefixSteps }

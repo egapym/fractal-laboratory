@@ -419,6 +419,12 @@ fn raise(v:vec2f)->vec2f{
 
 // 差分がこの大きさに達した点は、参照と共有できる桁がほとんど残っていない。
 export const FREE_EXPONENT = -4
+// 丸めに敏感な式では、差分の桁をより長く保つ。
+const LATE_EXPONENT = -1
+// 短いループを抜けて区間の表へ移る、最短の区間の段。これより短い区間は、一反復ずつ進める方が速い。
+const WORTHY_LEVEL = 3
+// 短いループを使う画角の境。16 反復の区間が使える差分の大きさの中央値を、2 の指数で表す。
+const STEADY_EXPONENT = -31
 // 描画条件の後に配色の設定、区間の位置を続ける。
 // その手前に、一回の投入で各レーンが回る回数と、CPU へ引き渡すまでに一つの標本が回る回数を置く。
 export const COLOR_PARAMETERS = 36
@@ -745,7 +751,8 @@ fn trapLead(at:vec2f,rows:u32){
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, lean = false, precise = true, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, cycle: closing = null }) {
+// late は、参照から大きく離れるまで差分のまま進めるカーネル。
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -788,6 +795,10 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   // 参照の周期表がない画角でも、組の精度の反復から画素自身の吸引的な周期を確かめる。
   const settling = guarded && !!direct && !absolute
   const captures = loop && cubic && !trap && !period
+  // 参照に沿う反復は、毎回の指数の調整や表の確認を省き、差分の式だけを短いループで進める。
+  // 逆正接やべきなど一反復の重い式では、例外の反復を二度計算する時間を取り戻せない。
+  const quick = !rich && !direct && !distant && !lean && !gap && !trap && !period && !converge && !locked && !program.history && !guarded && program.ops.length < HEAVY_OPERATIONS
+  const worthy = 1 << (FIRST_LEVEL + WORTHY_LEVEL)
   const joins = captures && !!direct && guarded && !gap
   // 反復数。vast では f32 に収まる符号へ直す。
   const counted = (value) => (vast ? `countCode(${value})` : `f32(${value})`)
@@ -931,7 +942,13 @@ fn peakExponent(d:vec2f)->i32{
   return i32((bitcast<u32>(max(abs(d.x),abs(d.y)))>>23u)&255u)-127;
 }
 ${prefix ? prefixShader(prefix) + (leap && trap ? leadShader(prefix, trap.mode) : '') : ''}
-const failed=vec4f(-1.0);
+${quick && hasTable ? `// まとめて飛ばす価値のある長さの区間が、この大きさの差分に使えるかどうか。大きさは、実際の値を越えない指数で受け取る。
+fn tabled(m:u32,size:f32)->bool{
+  if(${WORTHY_LEVEL}.0>=params[16]){return false;}
+  let base=u32(params[${levels + WORTHY_LEVEL}u])+${stride}u*(m/${worthy}u);
+  return ${cubic ? 'max(table[base+2u].z,table[base+8u].z)' : 'table[base+2u].z'}>size+0.5;
+}
+` : ''}const failed=vec4f(-1.0);
 const orbitEnded=vec4f(${ENDED}.0);
 const unfinished=vec4f(-2.0);
 // 反復を終えた標本の集計。
@@ -1489,7 +1506,37 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       let next=select(min(e-shift,ec+60),e-shift,still);
       d*=power(next-e);
       e=next;
-    }${distant ? '\n    let series=seriesRow(m,d,e);' : ''}${settling && !converge ? `
+    }${quick ? `
+    // 特別な扱いが要らない反復は、指数を固定したまま、条件を一つにまとめて続ける。例外の反復は、進めずに後の処理へ渡す。
+    if(${loop ? 'm!=junction && ' : ''}${hasTable ? `params[34]>0.0 && (m==0u || ((m-1u)&${worthy - 1}u)!=0u || !tabled(m-1u,f32(peakExponent(d)-e)))` : 'true'}){
+      let lift=power(min(e,100));
+      let real=select(power(-e),0.0,e>126);
+      let drift=dc*power(e-ec);
+      for(var stride=0u;stride<${NEAR_RUN}u;stride++){
+        let here=orbit[m];
+        let ahead=orbit[m+1u];
+        let moved=delta(here.xy,c,d,drift,lift,real,m,f32(e));
+        let offset=moved*real;
+        let point=ahead.xy+offset;
+        let away=point-start.xy;
+        let size=peakExponent(moved);
+        // 参照の先頭までの距離が差分より明らかに長ければ、先頭からの差分に置き換える必要はない。
+        let distantHome=(i32(ahead.z)+e>=3+size) | (dot(away,away)>4.0*dot(offset,offset)+0x1p-40);
+        if(!((here.w==0.0) & (dot(point,point)<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n+1u<limit) & (m+1u<last) & (size-e<${late ? LATE_EXPONENT : FREE_EXPONENT}) & (abs(size)<30) & distantHome & !uncertain${loop ? ' & (m+1u!=junction)' : ''})){break;}
+        d=moved;
+        m++;
+        n++;
+        ${hasTable ? `// 表でまとめて飛ばせる点では、短いループを抜ける。
+        if(((m-1u)&${worthy - 1}u)==0u && tabled(m-1u,f32(size-e))){break;}` : ''}
+      }
+      uncertain=false;
+      let grown=peakExponent(d);
+      if(grown> -127){
+        let next=select(min(e-grown,ec+60),e-grown,still);
+        d*=power(next-e);
+        e=next;
+      }
+    }` : ''}${distant ? '\n    let series=seriesRow(m,d,e);' : ''}${settling && !converge ? `
     // 参照に沿ったまま周期を回り続け、まとめて進められない画素も、離れた画素と同じ方法で確かめる。
     // 目印と同時に resting も記録するので、少なくとも一反復は進めてから判定へ移る。
     if(ec<=${PAIRED_EXPONENT}){
@@ -1672,7 +1719,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
         // 差分の実数値が f32 の範囲を下回っても、参照が軸上なら仮数で象限を決められる。
         {hit=vec4f(${counted('n+3u')},select(point,sign(d)*1e-30,point==vec2f(0.0)),q);running=false;break;}
       }`}${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
-      if(peakExponent(d)-e>=${FREE_EXPONENT}${distant ? ' && seriesRow(m,d,e)==0u' : ''}){
+      if(peakExponent(d)-e>=${late ? LATE_EXPONENT : FREE_EXPONENT}${distant ? ' && seriesRow(m,d,e)==0u' : ''}){
         apart=true;
         z=${direct ? 'separate(m,d,e)' : 'select(point,sign(d)*1e-30,point==vec2f(0.0))'};
         if(n>=limit){hit=orbitEnded;running=false;break;}
@@ -1751,7 +1798,18 @@ export function rebasedParameters(deep, reference, data, scaledStep, colors = []
   params[26] = data.plan
   params[30] = data.rimWidth
   params[33] = data.rim
+  params[34] = Number(isSteady(data))
   return params
+}
+
+// 一反復ずつの短いループが、短い区間を表で飛ばすより速い画角かどうか。
+// 16 反復の区間が大きな差分まで使える画角では、差分の大きい反復も参照に沿い続け、短いループが長く続く。
+// そうでない画角は参照からすぐ離れ、短いループに入り直す手間が勝る。
+function isSteady({ bases, table, stride, last }) {
+  const level = 2, count = Math.floor((last - 1) / (1 << (FIRST_LEVEL + level)))
+  if (bases.length <= level || !count) return false
+  const reach = Float32Array.from({ length: count }, (_, i) => table[(bases[level] + i * stride + 2) * 4 + 2]).sort()
+  return reach[count >> 1] > STEADY_EXPONENT
 }
 
 // 周期点への合流と、f32 に収まらない反復の上限。

@@ -230,7 +230,7 @@ export class MandelbrotCustomWebGPU {
         const device = await this.devicePromise
         const stopped = () => this.shouldStop()
         const result = deepOrbit
-          ? await renderDeepOrbits(device, task, stopped, true, onProgress)
+          ? await renderDeepOrbits(device, { ...task, colorOnly: true }, stopped, true, onProgress)
           : await renderCustomDeepGpu(device, task, stopped, onProgress, () => this.borrowWorker())
         // CPU は一反復ずつ進めるので、長い反復を任せられない。
         if (result?.customCpuFallback && task.maxIter > MAX_REFERENCE_LENGTH) throw new RangeError(TOO_LONG)

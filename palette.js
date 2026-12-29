@@ -626,6 +626,8 @@ class PatternPalette {
 // コンストラクタに渡すだけで、任意の組み合わせのパレットを作成できる。
 // ============================================================
 
+const HSL_OFFSETS = [0, 4, 2] // R, G, B チャンネルのオフセット
+
 /**
  * HSL → RGB 変換 (Pythonのget_color_hslと同等)
  * @param {number} h - 色相 0〜1
@@ -633,12 +635,12 @@ class PatternPalette {
  * @param {number} l - 輝度 0〜1
  * @returns {[number, number, number]} RGB 各0〜255
  */
-function hslToRgb(h, s, l) {
-	const coef = [0, 4, 2] // R, G, B チャンネルのオフセット
-return coef.map((c) => {
-  const val = Math.max(0, Math.min(1, Math.abs(((c + 6 * h) % 6) - 3) - 1))
-  return Math.round((l + s * (val - 0.5) * (1 - Math.abs(2 * l - 1))) * 255)
-})
+function hslToRgb(h, s, l, out = [0, 0, 0]) {
+  for (let i = 0; i < 3; i++) {
+    const val = Math.max(0, Math.min(1, Math.abs(((HSL_OFFSETS[i] + 6 * h) % 6) - 3) - 1))
+    out[i] = Math.round((l + s * (val - 0.5) * (1 - Math.abs(2 * l - 1))) * 255)
+  }
+  return out
 }
 
 /**
@@ -704,6 +706,7 @@ export class OrbitTrapPalette {
     const background = hexColorToRgb(this.trapSpec?.bitmapBackgroundColor)
     const { bitmapData, bitmapWidth, bitmapHeight } = this.trapSpec ?? {}
 
+    const color = [0, 0, 0]
     const hasBitmapImage = isBitmapShape && bitmapData && bitmapWidth > 0 && bitmapHeight > 0
 
     for (let i = 0; i < values.length; i++) {
@@ -736,7 +739,7 @@ export class OrbitTrapPalette {
         continue
       }
 
-      const rgb = this._colorFn(val, iter)
+      const rgb = this._colorFn(val, iter, color)
       if (!rgb) {
         bufferData[i * 4] = inR
         bufferData[i * 4 + 1] = inG
@@ -783,8 +786,9 @@ export const COLOR_PATTERN = {
 
 const CROSS_COSINE_PHASES = [Math.PI, 0.75 * Math.PI, 0.5 * Math.PI]
 
-function crossCosineColor(alpha) {
-  return CROSS_COSINE_PHASES.map((phase) => Math.round((Math.cos(alpha - phase) + 1) * 127.5))
+function crossCosineColor(alpha, out = [0, 0, 0]) {
+  for (let i = 0; i < 3; i++) out[i] = Math.round((Math.cos(alpha - CROSS_COSINE_PHASES[i]) + 1) * 127.5)
+  return out
 }
 
 const CROSS_COSINE_SWATCHES = [crossCosineColor(0), crossCosineColor(Math.PI)]
@@ -816,8 +820,9 @@ export function rgbToHsl(color) {
   return [((hue + 6) % 6) / 6, saturation, lightness]
 }
 
-function mixChannel(start, end, amount) {
-  return Math.round(start + (end - start) * amount)
+function mixColor(start, end, amount, out = [0, 0, 0]) {
+  for (let i = 0; i < 3; i++) out[i] = Math.round(start[i] + (end[i] - start[i]) * amount)
+  return out
 }
 
 export function makeOrbitTrapColorFn(
@@ -830,33 +835,33 @@ export function makeOrbitTrapColorFn(
       const frequency = cycles * 2 * Math.PI
       if (colors) {
         const [dark, light] = colors
-        return (distance) => {
+        return (distance, _iter, out) => {
           const alpha = Math.sqrt(Math.max(distance, 0)) * frequency
           const amount = (1 - Math.cos(alpha)) * 0.5
-          return dark.map((channel, i) => mixChannel(channel, light[i], amount))
+          return mixColor(dark, light, amount, out)
         }
       }
-      return (distance) => crossCosineColor(Math.sqrt(Math.max(distance, 0)) * frequency)
+      return (distance, _iter, out) => crossCosineColor(Math.sqrt(Math.max(distance, 0)) * frequency, out)
     }
     case COLOR_PATTERN.HSL_CAPTURE: {
       const [baseHue, saturation, lightness] = rgbToHsl((colors ?? DEFAULT_ORBIT_TRAP_PATTERN_COLORS[patternId])[0])
-      return (encoded) => {
+      return (encoded, _iter, out) => {
         if (encoded === 0) return null
         const capturedIter = Math.floor(encoded)
         const phase = capturedIter / 6 + baseHue
-        return hslToRgb(phase - Math.floor(phase), saturation, (encoded - capturedIter) * lightness * 1.5)
+        return hslToRgb(phase - Math.floor(phase), saturation, (encoded - capturedIter) * lightness * 1.5, out)
       }
     }
     default: {
       const [dark, midpoint, light] = colors ?? DEFAULT_ORBIT_TRAP_PATTERN_COLORS[COLOR_PATTERN.TIA_TRIANGLE]
       const frequency = cycles ?? DEFAULT_ORBIT_TRAP_CYCLES[COLOR_PATTERN.TIA_TRIANGLE]
-      return (tia) => {
+      return (tia, _iter, out) => {
         const phase = tia * frequency - Math.floor(tia * frequency)
         const luminance = 1 - 2 * Math.abs(phase - 0.5)
         const start = luminance < 0.5 ? dark : midpoint
         const end = luminance < 0.5 ? midpoint : light
         const amount = luminance < 0.5 ? luminance * 2 : luminance * 2 - 1
-        return start.map((channel, i) => mixChannel(channel, end[i], amount))
+        return mixColor(start, end, amount, out)
       }
     }
   }
@@ -1024,13 +1029,13 @@ export function convergenceLight(value) {
   return 220 / (1 + Math.max(0, value - 1) / 18)
 }
 
-export function convergenceRgb(converged, real, imag, light, rotate, saturation = 0.82) {
+export function convergenceRgb(converged, real, imag, light, rotate, saturation = 0.82, out = [0, 0, 0]) {
   if (converged) {
     const hue = Math.atan2(-imag, real) / (2 * Math.PI) + rotate / 360
-    return hslToRgb(hue - Math.floor(hue), saturation, 0.12 + light / 560)
+    return hslToRgb(hue - Math.floor(hue), saturation, 0.12 + light / 560, out)
   }
-  const gray = Math.round(light * 0.24)
-  return [gray, gray, gray]
+  out[0] = out[1] = out[2] = Math.round(light * 0.24)
+  return out
 }
 
 class ConvergencePalette extends NormalPalette {
@@ -1050,10 +1055,11 @@ class ConvergencePalette extends NormalPalette {
   }
 
   renderPixels(buffer, _smoothData, values, _smooth, signs, lookup, _withSmooth, real, imag, _otData, rotate) {
+    const color = [0, 0, 0]
     for (let i = 0; i < values.length; i++) {
       const offset = i * 4
       const light = lookup[values[i] * 4] ?? 0
-      const [r, g, b] = convergenceRgb(signs[i] & CONVERGED_FLAG, real[i], imag[i], light, rotate, this.saturation)
+      const [r, g, b] = convergenceRgb(signs[i] & CONVERGED_FLAG, real[i], imag[i], light, rotate, this.saturation, color)
       buffer[offset] = r
       buffer[offset + 1] = g
       buffer[offset + 2] = b

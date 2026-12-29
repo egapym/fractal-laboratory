@@ -13,6 +13,7 @@ import {
   COLOR_PATTERN, CustomOrbitTrapPalette, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, getPalette, initPallet, makeOrbitTrapColorFn,
   orbitPeriodRgb,
 } from '../palette.js'
+import { CONVERGED_FLAG } from '../sharedCalculations.mjs'
 
 const context = { shouldStop: () => false }
 const baseTask = {
@@ -572,6 +573,39 @@ test('custom palettes start with the corresponding Mandelbrot and Cross colors',
   assert.deepEqual(customTrap._colorFn(0), [0, 0, 0])
   customTrap.resetTrapSpec()
   assert.deepEqual(customTrap._colorFn(0), crossTrap._colorFn(0))
+})
+
+test('軌道と収束の配色は、画素の並びによらず、値ごとの色をそのまま塗る', () => {
+  const count = 300, values = Int32Array.from({ length: count }, (_, i) => (i % 11 ? 4 + i % 40 : 2)), rgba = new Uint8ClampedArray(4 * count)
+  const traps = Float32Array.from({ length: count }, (_, i) => (i % 7 ? ((i * 0.6180339887) % 1) * (1 + i % 5) : 0)), inside = [17, 34, 51]
+  const channel = (hue, saturation, light, offset) => {
+    const v = Math.max(0, Math.min(1, Math.abs(((offset + 6 * hue) % 6) - 3) - 1))
+    return Math.round((light + saturation * (v - 0.5) * (1 - Math.abs(2 * light - 1))) * 255)
+  }
+  const colors = [[10, 200, 30], [250, 5, 90], [60, 70, 240]]
+  const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t))
+  for (const [pattern, chosen, color] of [
+    [COLOR_PATTERN.COSINE_RGB, undefined, (v) => [1, 0.75, 0.5].map((phase) => Math.round((Math.cos(Math.sqrt(v) * 6 * Math.PI - phase * Math.PI) + 1) * 127.5))],
+    [COLOR_PATTERN.COSINE_RGB, colors, (v) => mix(colors[0], colors[1], (1 - Math.cos(Math.sqrt(v) * 6 * Math.PI)) * 0.5)],
+    [COLOR_PATTERN.HSL_CAPTURE, undefined, (v) => (v ? [0, 4, 2].map((offset) => channel((Math.floor(v) / 6) % 1, 1, (v % 1) * 0.75, offset)) : inside)],
+    [COLOR_PATTERN.TIA_TRIANGLE, colors, (v) => {
+      const light = 1 - 2 * Math.abs(((v * 4) % 1) - 0.5)
+      return light < 0.5 ? mix(colors[0], colors[1], light * 2) : mix(colors[1], colors[2], light * 2 - 1)
+    }],
+  ]) {
+    const palette = new CustomOrbitTrapPalette()
+    palette.inSetColor = inside
+    palette._colorFn = makeOrbitTrapColorFn(pattern, chosen)
+    palette.renderPixels(rgba, null, values, null, null, null, false, null, null, traps)
+    assert.deepEqual([...rgba], [...traps].flatMap((v, i) => [...(values[i] <= 3 ? inside : color(v)), 255]), `${pattern} ${!!chosen}`)
+  }
+  const re = traps.map((v) => v - 1), im = traps.map((v, i) => Math.sin(i)), signs = Int8Array.from(values, (_, i) => (i % 3 ? CONVERGED_FLAG : 0))
+  const lookup = Uint8ClampedArray.from({ length: 4 * 50 }, (_, i) => (i % 4 === 3 ? 255 : i))
+  getPalette('convergence').renderPixels(rgba, null, values, null, signs, lookup, false, re, im, null, 30)
+  assert.deepEqual([...rgba], [...values].flatMap((value, i) => {
+    const light = lookup[4 * value], hue = Math.atan2(-im[i], re[i]) / (2 * Math.PI) + 30 / 360, turn = hue - Math.floor(hue)
+    return [...(signs[i] ? [0, 4, 2].map((offset) => channel(turn, 0.82, 0.12 + light / 560, offset)) : Array(3).fill(Math.round(light * 0.24))), 255]
+  }))
 })
 
 test('Bitmap Orbit Trap uses Background even with no image selected', () => {

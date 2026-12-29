@@ -13,7 +13,7 @@ import { canRenderOrbitPeriodWebGPU, LONG_PERIOD_PIXEL, orbitPeriodColors, refin
 import { staysPaired } from './pairedFloatWgsl.mjs'
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
-import { canShareKernel, prepareRebase, staysNear } from './rebasedPerturbation.mjs'
+import { canShareKernel, prepareRebase, staysInside, staysNear } from './rebasedPerturbation.mjs'
 import { COLOR_PARAMETERS, dispatchPool, dispatchSamples, escapeLog, FREE_EXPONENT, isWide, MAX_DISPATCH_SAMPLES, packing, POOL_BYTES, PROLONGED, rebasedShader, repairCost, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
@@ -209,6 +209,43 @@ export function staysUndecided({ task, step, mask, program }, { x, y, c, orbit }
   return points.filter(({ apart }) => apart).length > PROBES / 2
 }
 
+// GPU の結果を画素ごとの配列へ分け、決まらなかった画素の番号を missing に並べて、その数を返す。
+// 非同期の長い関数の中に置くと最適化されにくいので、独立した関数にする。
+function unpackTraps(data, request, missing, offset, { values, signs, smooth, otData, bits, levels }) {
+  const result = new Uint32Array(data), numbers = new Float32Array(data)
+  const mask = (1 << bits) - 1, shift = bits + 2, scale = 255 / levels
+  let count = 0
+  for (let i = 0; i < missing.length; i++) {
+    const value = result[2 * i] | 0, pixel = request ? request[i] : i
+    if (!value) {
+      missing[count++] = pixel
+      continue
+    }
+    const dest = offset + pixel
+    values[dest] = value & mask
+    signs[dest] = (value >>> bits) & 3
+    if (smooth) smooth[dest] = (value >>> shift) * scale
+    otData[dest] = numbers[2 * i + 1]
+  }
+  return count
+}
+
+function unpackPeriods(data, request, missing, offset, { packed, orbitPeriods, colors }) {
+  const result = new Uint32Array(data)
+  let count = 0
+  for (let i = 0; i < missing.length; i++) {
+    const value = result[i], pixel = request ? request[i] : i, kind = value >>> 24
+    if (kind === UNKNOWN_PIXEL) {
+      missing[count++] = pixel
+      continue
+    }
+    const long = kind === LONG_PERIOD_PIXEL, found = long ? value & 0xffffff : kind
+    packed[offset + pixel] = (long ? colors[((found - 1) % ORBIT_PERIOD_COLORS) + 2] : value) | 0xff000000
+    if (orbitPeriods) orbitPeriods[offset + pixel] = found
+  }
+  return count
+}
+
 // 対応しない条件と、確定できない画素が多い場合は null を返し、従来の経路に任せる。
 export async function renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker) {
   const { w, h, trapSpec: trap } = task
@@ -233,6 +270,8 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   // 画面全体が参照と同じ周期になる画角は、参照の軌道だけで決まる。
   const uniform = period && !cycle && reached === 2 && !orbit.period ? sharedPeriod(deep, deep.references[0], task) : -1
   if (uniform >= 0) return { ...uniformPeriod(task, uniform), repaired: 0, uniform: true }
+  // 内側の画素は軌道の値によらず集合の色で塗る。色だけが要り、画面全体が内側なら、軌道を集計しなくてよい。
+  if (trap && task.colorOnly && !cycle && staysInside(deep)) return { ...new MandelbrotCustom().insideTile(task), otData: new Float32Array(w * h), repaired: 0, uniform: true }
   // 参照が長い周期に収束する画角では、画面の大半が同じ周期になる。CPU へ回さずに済むよう、その周期まで GPU で調べる。
   if (period && !homing && !converging && !cycle && reached === 2) {
     const longest = Math.min(MAX_TAIL_PERIOD, Math.floor((task.maxIter + 1) / REPEATS))
@@ -331,25 +370,11 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       for (let used = 1; ; used++) {
         const data = await compute(kernel, y, size, indices)
         if (stopped()) return null
-        const result = new Uint32Array(data), numbers = new Float32Array(data)
         const request = indices
-        missing = 0
-        for (let i = 0; i < size; i++) {
-          const pixel = request ? request[i] : i, value = result[i * words], dest = y * w + pixel
-          if (trap ? !value : value >>> 24 === UNKNOWN_PIXEL) {
-            indices ??= new Uint32Array(size)
-            indices[missing++] = pixel
-          } else if (trap) {
-            values[dest] = value & ((1 << bits) - 1)
-            signs[dest] = (value >>> bits) & 3
-            if (smooth) smooth[dest] = (value >>> (bits + 2)) * (255 / levels)
-            otData[dest] = numbers[2 * i + 1]
-          } else {
-            const long = value >>> 24 === LONG_PERIOD_PIXEL, found = long ? value & 0xffffff : value >>> 24
-            packed[dest] = ((long ? source[((found - 1) % ORBIT_PERIOD_COLORS) + 2] : value) | 0xff000000) >>> 0
-            if (orbitPeriods) orbitPeriods[dest] = found
-          }
-        }
+        indices = new Uint32Array(size)
+        missing = trap
+          ? unpackTraps(data, request, indices, y * w, { values, signs, smooth, otData, bits, levels })
+          : unpackPeriods(data, request, indices, y * w, { packed, orbitPeriods, colors: source })
         read.unmap()
         if (!missing) break
         indices = indices.subarray(0, missing)

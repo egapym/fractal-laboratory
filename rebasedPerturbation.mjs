@@ -939,6 +939,15 @@ export function staysNear(deep, reference, reach) {
   return near
 }
 
+// 全画素を内側とみなすときに、参照からの距離に認める上限。差分の一次の項が大半を占める範囲に抑える。
+const INSIDE_REACH = 2 ** -10
+
+// 画面のどの点も参照の近くに留まり、最後まで脱出しない画角かどうか。
+export function staysInside(deep) {
+  const [reference] = deep.references
+  return !!deep.insideReference || (reference?.result[0] === 2 && staysNear(deep, reference, INSIDE_REACH))
+}
+
 function followCorners(deep, { x, y, orbit, c }, reach) {
   const { task, step, mask, program } = deep, lanes = CORNERS.length, last = task.maxIter
   if (!program?.ops || program.converge || program.comparisons || orbit.length <= last || last * lanes * program.ops.length > LEAD_WORK) return false

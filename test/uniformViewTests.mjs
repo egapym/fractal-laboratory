@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
+import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { FxP } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { makeOrbitTrapColorFn, OrbitTrapPalette } from '../palette.js'
 import { renderRebasedPeriod } from '../rebasedOrbitGpu.mjs'
 
 const w = 24, h = 16
@@ -54,6 +56,26 @@ test('通常配色も、全画素が内側と分かる画角では画素ごと�
     assert.deepEqual(new Set(values), new Set([2]), formula)
     // 終点の座標も求める描画は省けない。
     await assert.rejects(renderCustomDeepGpu(null, { ...task, readEscapeZ: true }, running), TypeError, formula)
+  }
+})
+
+test('軌道の配色は、色だけが要り全画素が内側なら、軌道を集計しない', async () => {
+  const palette = new OrbitTrapPalette('test', 'test', { mode: 'tia' }, makeOrbitTrapColorFn('tia_triangle'), { inSetColor: [9, 8, 7] })
+  const paint = ({ values, otData }) => {
+    const rgba = new Uint8ClampedArray(4 * w * h)
+    palette.renderPixels(rgba, null, values, null, null, null, false, null, null, otData)
+    return [...rgba]
+  }
+  for (const trapSpec of [{ mode: 'tia' }, { mode: 'capture_first', shape: 'cross', tx: 0, ty: 0, threshold: 1 }]) for (const supersampling of [0, 2]) {
+    const task = view('z^2 + c', [-0.1, 0.1], 60, 400, { trapSpec, supersampling }), name = `${trapSpec.mode} ${supersampling}`
+    const result = await renderDeepOrbits(null, { ...task, colorOnly: true }, running), cpu = await drawOnCpu(task)
+    assert.equal(result.uniform, true, name)
+    assert.deepEqual([...result.values], [...cpu.values], name)
+    assert.deepEqual(paint(result), paint(cpu), name)
+    assert.deepEqual(paint(result).slice(0, 4), [9, 8, 7, 255], name)
+    // 軌道の値を読む呼び出しと、脱出する画素を含みうる画角では省けない。
+    await assert.rejects(renderDeepOrbits(null, task, running), TypeError, name)
+    await assert.rejects(renderDeepOrbits(null, { ...view('z^2 + c', [-2, 0], 60, 400), trapSpec, supersampling, colorOnly: true }, running), TypeError, name)
   }
 })
 
