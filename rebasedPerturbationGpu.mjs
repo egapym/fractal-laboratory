@@ -740,7 +740,7 @@ fn trapLead(at:vec2f,rows:u32){
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, lean = false, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true, bounded = false, cycle: closing = null }) {
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, lean = false, precise = true, valued = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, pooled = true, bounded = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -763,8 +763,9 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   // 一反復の重い式では、二種類の計算が同じ組のレーンに混ざると、両方の時間がかかる。
   const single = distant && !bounded && !program.history
   const direct = program.special || locked || converge || exact || gap || hasHalfPower(program) ? pairedAdvance(program, converge, locked, bounded, single) : null
+  // 級数を使わない収束式は、どの画素も近い回数で終わるので、短く区切る利点がない。
   // 手順の上限は APART_RUN 反復ずつの回数で決まっているので、短く区切る分だけ増やす。
-  const run = pooled && program.ops.length >= HEAVY_OPERATIONS ? HEAVY_RUN : APART_RUN, shorter = APART_RUN / run
+  const run = pooled && program.ops.length >= HEAVY_OPERATIONS && (distant || !converge) ? HEAVY_RUN : APART_RUN, shorter = APART_RUN / run
   // 縮小写像としての外挿は、同じ写像を繰り返す式だけに使える。
   const settles = period > 0 && !homing && !converging && !locked && !converge && !exact
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
@@ -903,7 +904,7 @@ ${historyShader(program, slots)}
 ${fineFunctions}
 ${extendedHelpers}
 ${rich ? richExtended : tia ? wideExponential : ''}
-${extendedDelta(program)}
+${precise && !lean ? extendedDelta(program) : ''}
 ${direct && rim ? rimShader : ''}
 ${tia ? extendedAdvance(program) : ''}
 ${trap ? trapShader(trap, COLOR_PARAMETERS) : homing ? homePeriodShader(COLOR_PARAMETERS) : converging ? convergingShader(retests, converge ? converge.tolerance : null) : period ? periodShader(period, { held: !!held, settles, precise: absolute, slope: valued ? 'deltaSlope' : 'delta' }) : ''}${closing && trap ? `\nvar<private> rounds:array<vec4f,${closing.end + 1}>;${tia ? '\nvar<private> leaving:vec4f;' : ''}` : ''}
@@ -1616,7 +1617,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
         d=delta(here.xy,c,d,dc*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,f32(e));
       }else{`}
         var pair:vec4f;
-        ${lean ? 'pair=expandedDelta(at,d,dc,e,ec);' : `if(here.w>0.0){pair=preciseDelta(at,d,dc,e,ec,m);}
+        ${lean || !precise ? 'pair=expandedDelta(at,d,dc,e,ec);' : `if(here.w>0.0){pair=preciseDelta(at,d,dc,e,ec,m);}
         else{pair=expandedDelta(at,d,dc,e,ec);}`}
         let top=max(pair.y,pair.w);
         if(top<=NEVER){

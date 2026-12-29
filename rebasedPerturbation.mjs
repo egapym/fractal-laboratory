@@ -1370,7 +1370,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     }
   }
   const spare = pending.filter(([n]) => n < known).length * program.ops.length > SPARE_RECORDS
-  let recorder, expansion, records = 0
+  // 途中の値の記録がなければ、その値から差分を求める式はカーネルに要らない。
+  let recorder, expansion, precise = false, records = 0
   for (let [n, mode, limit] of pending) {
     // 全画素が飛ばす反復と、級数で進める反復の記録を省いた印。参照の先頭へ戻った画素や、級数の範囲を外れた画素だけが読む。
     if ((n < known && (spare || (n > idle[0] && n <= idle[1]))) || distant?.covers(n)) {
@@ -1393,6 +1394,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       record = recorder(fixed.at(n), fixedC, n, fixed)
     }
     if (expanded.has(n) && (mode !== 2 || !(record[37] > spreads[n]))) lean = false
+    if (mode !== 2) precise = true
     points[4 * n + 3] = (mode === 2 ? -1 : 1) * (extraBase + extra.length / 4)
     for (const value of record) extra.push(value)
     if (extra.length > MAX_TABLE_VALUES) return null
@@ -1469,5 +1471,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
   })
-  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, distant: !!distant, lean, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points), table, bases: bases.slice(0, count), low, stride, cubic: !!curve, distant: !!distant, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[count], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

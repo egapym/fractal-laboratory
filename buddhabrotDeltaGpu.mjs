@@ -183,13 +183,13 @@ export function prepareDeltaBuddhabrot(params, size, stopped = () => false) {
     ...(data.seed ?? Array(8).fill(0)),
   ])
   return {
-    program, detached, valued: !!data.valued, slots: data.slots, locked: isLocked(program),
+    program, detached, precise: data.precise, valued: !!data.valued, slots: data.slots, locked: isLocked(program),
     buffers: { orbit: rows, table: data.table, settings },
   }
 }
 
 /** 差分で進める反復・標本座標・投影の WGSL。状態は、差分なら (差分, 指数, 参照の番号)、離れた後は組の精度の座標。 */
-export function deltaBuddhabrotShader({ program, detached, valued, slots, locked }, projection, { samplingRadius }) {
+export function deltaBuddhabrotShader({ program, detached, precise, valued, slots, locked }, projection, { samplingRadius }) {
   const { converge } = program, home = converge ? 1 : 0
   const parts = [program, converge?.residual], rich = parts.some((part) => part?.ops.some(({ kind }) => isRichKind(kind)))
   const held = parameterOnly(program)
@@ -212,7 +212,7 @@ ${historyShader(program, slots)}
 ${fineFunctions}
 ${extendedHelpers}
 ${rich ? richExtended : ''}
-${extendedDelta(program)}
+${precise ? extendedDelta(program) : ''}
 fn lowDigits(m:u32)->vec2f{
   let pair=table[u32(params[17])+(m>>1u)];
   return select(pair.xy,pair.zw,(m&1u)==1u);
@@ -356,8 +356,8 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
         d=delta(here.xy,c,d,sampleOffset*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,f32(e));
       }else{
         var pair:vec4f;
-        if(here.w>0.0){pair=preciseDelta(at,d,sampleOffset,e,ec,m);}
-        else{pair=expandedDelta(at,d,sampleOffset,e,ec);}
+        ${precise ? `if(here.w>0.0){pair=preciseDelta(at,d,sampleOffset,e,ec,m);}
+        else{pair=expandedDelta(at,d,sampleOffset,e,ec);}` : 'pair=expandedDelta(at,d,sampleOffset,e,ec);'}
         let top=max(pair.y,pair.w);
         if(top<=NEVER){
           d=vec2f(0.0);

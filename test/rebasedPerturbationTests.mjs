@@ -437,3 +437,19 @@ test('高次の級数は、使える半径の縁まで固定小数点の反復�
     assert.ok(worst < 2 ** -18, `${precision}: 2^${Math.log2(worst)}`)
   }
 })
+
+test('途中の値から差分を求める式は、その記録を持つ表のカーネルにだけ入れる', () => {
+  for (const [formula, depth, center, maxIter, expected] of [
+    ['fract(z) + c*2', 15, ['47109361057511131', '-18057122389875566'], 570, true],
+    ['z*z + c', 15, ['-26742635956947237', '-3777293660679607'], 570, false],
+  ]) {
+    const deep = new CustomDeepZoom(viewTask(formula, depth, center, maxIter), () => false, true, undefined, true)
+    const data = prepareRebase(deep, deep.references[0])
+    const recorded = data.points.some((value, k) => k % 4 === 3 && value > 0 && value !== UNRECORDED)
+    assert.equal(recorded, expected, formula)
+    assert.equal(data.precise, recorded, formula)
+    const code = rebasedShader(kernelProgram(deep.program), { hasTable: data.bases.length > 0, precise: data.precise, valued: !!data.valued })
+    assert.equal(code.includes('preciseDelta('), recorded, formula)
+    assert.ok(code.includes('expandedDelta('), formula)
+  }
+})
