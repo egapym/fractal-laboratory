@@ -7,6 +7,7 @@
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGHTNESS, getDensityExposure } from './buddhabrotExposure.mjs'
 
 import { historyDiskTest } from './customDeltaShader.mjs'
+import { closeSamples } from './exactCycle.mjs'
 import { MAIN_BULBS_WGSL, coordinateMask } from './sharedCalculations.mjs'
 import { createGpuSamplingPipelines, planBuddhabrotGpuBatches } from './buddhabrotGpuSampling.mjs'
 import { createLanePipelines, getLaneCapacity, laneClassifyWgsl, laneDensityWgsl, laneShader, planLaneGroup, SHORT_ORBIT_STEPS } from './buddhabrotLaneGpu.mjs'
@@ -1409,6 +1410,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
     this.setRenderPointBatchSize(params.renderPointBatchSize ?? this.renderPointBatchSize)
     this.width = params.width || this.width
     this.height = params.height || this.height
+    params = closeSamples({ ...params, maxIter: this.maxIter, width: this.width, height: this.height })
 
     const total = Math.max(0, this.width * this.height)
     for (const key of ['densityR', 'densityG', 'densityB']) {
@@ -1428,7 +1430,8 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
     try {
       // 組の精度でも差分でも計算できない式は、固定小数点で確かめる Worker に任せる。
       const settings = { ...params, maxIter: this.maxIter }
-      const supported = !(params.fixedView || params.fixedSampling) || canExtendBuddhabrot(settings, this.width)
+      // 軌道が閉じる式も、深い画角では数反復で済む Worker の方がずっと速い。
+      const supported = !(params.fixedView || params.fixedSampling) || (!params.closed && canExtendBuddhabrot(settings, this.width))
       let device = params.gpu && supported ? await this.devicePromise : null
       if (!isCurrent()) return
       if (device) {

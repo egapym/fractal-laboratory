@@ -6,6 +6,7 @@
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA } from './buddhabrotExposure.mjs'
 import { getRenderPointBatchLimit, MAX_SAMPLE_ITERATIONS, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
+import { closeSamples } from './exactCycle.mjs'
 import { buddhabrotWorkerScript, createWorkerFrom } from './workerLoader.mjs'
 
 // CPU 描画をやり直すときも待機中の Worker は再利用し、Render のたびにモジュールと依存先を取得するのを防ぐ。ページが所有し、停止・終了後に解放する。
@@ -319,6 +320,10 @@ export class BuddhabrotRunner {
     this.samples = this.continuous ? Infinity : (params.samples ?? this.samples)
     this.width = params.width || this.width
     this.height = params.height || this.height
+    // どの標本の軌道も同じ番号で閉じる式は、丸めだけで脱出しないように、閉じた後は同じ点を繰り返す。
+    params = closeSamples({ ...params, maxIter: this.maxIter, width: this.width, height: this.height })
+    // Worker は元の式で軌道が閉じるまで進め、記録した点を繰り返す。
+    const { closed } = params
     // 指定があれば待ち時間を更新する
     if (params.renderDelay !== undefined) {
       this.renderDelay = params.renderDelay
@@ -417,7 +422,8 @@ export class BuddhabrotRunner {
         sampleStride: this.workers.length,
         mode: params.mode || DEFAULT_CONFIG.MODE,
         paletteStops: this.palette,
-        iterationFunction: params.iterationFunction || null,
+        iterationFunction: closed?.formula ?? (params.iterationFunction || null),
+        closedCycle: closed?.cycle,
         brightness: params.brightness ?? DEFAULT_CONFIG.BRIGHTNESS,
         gamma: params.gamma ?? DEFAULT_CONFIG.GAMMA,
         buddhaBandMode: params.buddhaBandMode || DEFAULT_CONFIG.BAND_MODE,

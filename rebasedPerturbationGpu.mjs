@@ -6,7 +6,7 @@ import { FIRST_LEVEL, GAP_MARK, HOME_GAP, isAnalytic, isLocked, NEVER, prefixPow
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { convergingShader, homePeriodShader, periodShader, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
-import { trapParameters, trapShader } from './rebasedTrap.mjs'
+import { trapLeadShader, trapParameters, trapShader } from './rebasedTrap.mjs'
 import { SERIES_STRIDE, seriesShader } from './rebasedTrapSeries.mjs'
 import { hasHalfPower, historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
 import { emitRepeats, findRepeats } from './repeatedOps.mjs'
@@ -714,6 +714,21 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 }`
 }
 
+// 先頭の反復の軌道配色の集計。始める点の行の次に、中央の値、個数、位置の多項式の係数を並べる。
+function leadShader(degree, mode) {
+  const powers = prefixPowers(degree)
+  return `
+fn trapLead(at:vec2f,rows:u32){
+  let k=u32(params[27])+1u+${prefixStride(degree)}u*(rows+1u);
+  let head=table[k];
+  let count=head.y;
+  if(count==0.0){return;}
+  let t=array(${Array.from({ length: Math.ceil(powers.length / 4) }, (_, i) => `table[k+${i + 1}u]`).join(',')});
+  let value=head.x+(${powers.map(([i, j], k) => `t[${k >> 2}].${'xyzw'[k & 3]}*(${[...Array(i).fill('at.x'), ...Array(j).fill('at.y')].join('*')})`).join('+')});
+  ${trapLeadShader(mode)}
+}`
+}
+
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
 // rim は、脱出円のすぐ近くを通る点の内外を組の精度で決め直すかどうか。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
@@ -896,7 +911,7 @@ fn overflowed(d:vec2f)->bool{
 fn peakExponent(d:vec2f)->i32{
   return i32((bitcast<u32>(max(abs(d.x),abs(d.y)))>>23u)&255u)-127;
 }
-${prefix ? prefixShader(prefix) : ''}
+${prefix ? prefixShader(prefix) + (leap && trap ? leadShader(prefix, trap.mode) : '') : ''}
 const failed=vec4f(-1.0);
 const orbitEnded=vec4f(${ENDED}.0);
 const unfinished=vec4f(-2.0);
@@ -1312,9 +1327,9 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
   uncertain=false;
   ${deferred ? 'escaped=false;' : ''}
   ${trap || period ? '' : 'saved=vec3f(-1e30);visits=0u;'}
-  ${trap ? `trapStart();${closing && tia ? 'leaving=vec4f(0.0);' : ''}` : period ? `periodStart(${leap ? 'orbit[m].xy+d*power(-e)' : 'first'},n);` : ''}
+  ${trap ? `trapStart();${leap && prefix ? 'trapLead(place,u32(ahead.w));' : ''}${closing && tia ? 'leaving=vec4f(0.0);' : ''}` : period ? `periodStart(${leap ? 'orbit[m].xy+d*power(-e)' : 'first'},n);` : ''}
   ${converge && (trap || period) ? `// 初回の式を通した点も、軌道の最初の点として数える。
-  {let point=orbit[m].xy+d*power(-e);${trap ? 'visit(point,parameter,n);' : 'let begun=follow(point,orbit[m].xy,lowDigits(m)+d*power(-e),false,parameter,n,limit);'}}` : ''}
+  {let point=orbit[m].xy+d*power(-e);${trap ? leap && prefix ? '' : 'visit(point,parameter,n);' : leap && prefix && converging ? '' : 'let begun=follow(point,orbit[m].xy,lowDigits(m)+d*power(-e),false,parameter,n,limit);'}}` : ''}
   ${absolute ? `apart=true;\n  z=separate(m,d,e);${closing ? '\n  // 閉じるまでの数回を、参照との差分では進めない。\n  continue;' : ''}` : ''}
   ${resumes ? `if(waking){
     waking=false;

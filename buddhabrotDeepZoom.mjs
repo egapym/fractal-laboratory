@@ -22,7 +22,8 @@ function boundedPixel(value, error, size) {
 
 // 取得領域と投影領域は独立している。固定小数点を基準に、誤差内で変わらない画素だけを倍精度で確定する。
 export function createDeepTrajectory(opts, projection) {
-  const { width, height, maxIter, fixedView, fixedSampling, juliaFixed } = opts
+  // closedCycle は、どの軌道も閉じる式の番号 [始まり, 終わり]。その先は写像を続けず、一周期の点を繰り返す。
+  const { width, height, maxIter, fixedView, fixedSampling, juliaFixed, closedCycle } = opts
   const precision =
     Math.max(128, fixedView?.zoom.scale ?? 0, fixedSampling?.zoom.scale ?? 0, juliaFixed?.[0].scale ?? 0) + 64
   const formula = opts.iterationFunction || 'z^2+c'
@@ -113,6 +114,7 @@ export function createDeepTrajectory(opts, projection) {
       history: [],
     }
     if (outside(frame.z)) return 0
+    const first = frame.z
     let count = 0
     if (isJulia) {
       trajectory[0] = frame.z[0]
@@ -125,6 +127,17 @@ export function createDeepTrajectory(opts, projection) {
       trajectory[2 * count] = z[0]
       trajectory[2 * count + 1] = z[1]
       count++
+      if (closedCycle && frame.n + 1 === closedCycle[1]) {
+        if (opts.mode !== 'antibuddha') return 0
+        // 最後の点には丸めが残るので、周期の始まりの点に戻す。
+        const period = closedCycle[1] - closedCycle[0], from = count - 1 - period
+        if (from >= 0) for (let k = 0; k < 2; k++) trajectory[2 * count - 2 + k] = trajectory[2 * from + k]
+        else [trajectory[2 * count - 2], trajectory[2 * count - 1]] = first
+        renderTrajectory(points, count)
+        for (const end = count + maxIter - closedCycle[1]; count < end; count++)
+          for (let k = 0; k < 2; k++) points[2 * count + k] = points[2 * (count - period) + k]
+        return count
+      }
       if (stationary || (autonomous && z[0] === frame.z[0] && z[1] === frame.z[1])) {
         // 固定点の残りの訪問も同じ回数・順序でヒストグラムへ渡す。
         if (opts.mode !== 'antibuddha') return 0
@@ -256,7 +269,7 @@ export function createDeepTrajectory(opts, projection) {
 
   // 取得範囲の中心からの変位のみを GPU に送り、投影の基準位置を固定小数点で一度だけ求める。
   trace.prepareGpu = async (device, stopped) => {
-    if (opts.directOnly || stopped()) return null
+    if (opts.directOnly || closedCycle || stopped()) return null
     if (quadratic && projection.identity) {
       const [sx, sy] = source.map(v => toNumber(v, precision))
       const dx = toNumber(half, precision), dy = toNumber(vertical, precision)

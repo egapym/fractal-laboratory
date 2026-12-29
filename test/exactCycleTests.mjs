@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
-import { closeCycle, closedFormula, viewCycle } from '../exactCycle.mjs'
+import { createDeepTrajectory } from '../buddhabrotDeepZoom.mjs'
+import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
+import { getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
+import { closeCycle, closedFormula, closeSamples, viewCycle } from '../exactCycle.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
@@ -81,4 +84,45 @@ test('閉じる軌道の TIA と軌道トラップは、同じ点を繰り返し
         assert.ok(Math.abs(value - otData[i]) < 1e-6 * Math.max(1, Math.abs(value)), `${formula} ${zoom} ${trapSpec.mode} ${value} ${otData[i]}`)
       }
     }
+})
+
+const sampled = (iterationFunction, z0Real, options = {}) => ({
+  fractalType: 'custom', iterationFunction, z0Components: 'both', z0Real, z0Imag: 0, width: 60, height: 40, maxIter: 1000, escapeRadius: 4,
+  center: { x: 0, y: 0 }, zoom: 1, ...options,
+})
+
+test('Buddhabrot の標本を取る範囲でも、閉じる軌道だけを置き換える', () => {
+  const fixed = (v) => fxp.fromNumber(v).withScale(140).toJSON(), place = { zoom: fixed(1e13), center: [fixed(-3.1), fixed(0.4)] }
+  for (const [formula, z0, cycle] of closing.slice(0, 3)) {
+    const base = sampled(formula, z0)
+    for (const params of [base, { ...base, ...getInitialBuddhabrotSamplingRange(base) }, { ...base, center: { x: -3.1, y: 0.4 }, zoom: 1e13, fixedView: place },
+      { ...base, zoom: 1, fixedSampling: place }]) {
+      const closed = closeSamples(params)
+      assert.deepEqual(closed.closed, { formula, cycle }, formula)
+      assert.equal(closed.iterationFunction, closedFormula(formula, cycle))
+      // もう一度渡しても変わらない。閉じる前に終わる反復数では置き換えない。
+      assert.equal(closeSamples(closed), closed)
+      const short = { ...params, maxIter: cycle[1] }
+      assert.equal(closeSamples(short), short)
+    }
+  }
+  for (const { expr, z0Real = 0, z0Imag = 0 } of functionPresets) {
+    const params = sampled(expr, z0Real, { z0Imag })
+    assert.equal(closeSamples(params), params, expr)
+  }
+  // 同じ点に留まるだけで丸めが育たない式と、画面への写し方が c の係数で決まる式は、そのまま描く。
+  for (const params of [sampled('z', 0, { fractalType: 'julia-custom' }), sampled('f(x)=c/x; f(z)', 1), sampled('2*c-z', 1), sampled('4*c-3*z', 1)])
+    assert.equal(closeSamples(params), params, params.iterationFunction)
+})
+
+test('深い画角の軌道は、閉じた後も同じ点を通り、脱出しない', () => {
+  const fixed = (v) => fxp.fromNumber(v).withScale(140).toJSON(), fixedView = { zoom: fixed(1e13), center: [fixed(-3.1), fixed(0.4)] }
+  for (const [formula, z0, cycle] of closing) for (const mode of ['buddha', 'antibuddha']) {
+    const options = { ...sampled(formula, z0, { mode, zoom: 1e13, center: { x: -3.1, y: 0.4 }, fixedView }), closedCycle: cycle, directOnly: true }
+    const points = new Float64Array(2 * options.maxIter), period = cycle[1] - cycle[0]
+    const count = createDeepTrajectory(options, getBuddhabrotProjection(formula, 'custom'))(points, 0.3, 0.7, 0, 0)
+    assert.equal(count, mode === 'buddha' ? 0 : options.maxIter, formula)
+    for (let n = cycle[0] + period; n < count; n++)
+      assert.deepEqual([...points.subarray(2 * n, 2 * n + 2)], [...points.subarray(2 * (n - period), 2 * (n - period) + 2)], `${formula} ${n}`)
+  }
 })

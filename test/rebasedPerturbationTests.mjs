@@ -7,7 +7,7 @@ import { canClassifyPeriod } from '../rebasedOrbitGpu.mjs'
 import { FxP, toNumber } from '../fxp.mjs'
 import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
 import { directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareRebase } from '../rebasedPerturbation.mjs'
-import { summarizeTrap, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
+import { summarizeTrap, trapAggregate, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
 import { makeSeries, SERIES_VALUES } from '../rebasedTrapSeries.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -291,6 +291,87 @@ test('履歴式で先頭の反復を飛ばすとき、後で読む過去の点�
       })
     }
   }
+})
+
+test('先頭の反復を飛ばすとき、その間の軌道配色も固定小数点の軌道の集計と一致する', () => {
+  const shape = { shape: 'ring', tx: 0.1, ty: -0.1, size: 0.7 }
+  const views = [
+    ['z*z + c + 0.2*zDelay(5)', 45, ['-19955649293093730434903479', '-13219497228013919709467210'], 1110],
+    ['converge(z+c, (2/3)*z + 1/(3*z^2), z^3-1, 1e-5)', 45, ['-50736020897841520618204599', '1999665640950983038224676'], 1110],
+  ]
+  for (const view of views) for (const trap of [
+    { mode: 'tia' }, { mode: 'distance_average', ...shape, threshold: 10 }, { mode: 'distance_average', ...shape, threshold: 0.5 },
+    { mode: 'distance_closest', ...shape }, { mode: 'distance_farthest', ...shape, threshold: 10 },
+    { mode: 'capture_first', ...shape, threshold: 0.5, startIter: 20 }, { mode: 'capture_step', ...shape, captureStep: 7 },
+  ]) {
+    const deep = new CustomDeepZoom(viewTask(...view), () => false, true, undefined, true), name = `${view[0]} ${JSON.stringify(trap)}`
+    const reference = deep.references[0], data = prepareRebase(deep, reference, trap), { table } = data
+    assert.ok(data.leap && data.prefix, name)
+    const [reachX, reachY, known, past] = table.subarray(4 * data.prefix), powers = prefixPowers(data.degree)
+    assert.ok(known > 5, `${name}: 飛ばす反復 ${known}`)
+    const [base, count, , , ...terms] = table.subarray(4 * (data.prefix + 1 + prefixStride(data.degree) * (past + 1)))
+    for (const [x, y] of [[51, 11], [3, 32]]) {
+      const frame = deep.frame(x, y), points = [frame.z], u = (x - reference.x) / reachX, v = (y - reference.y) / reachY
+      for (; frame.n < known; frame.n++) points.push((frame.z = deep.evaluate({ ...frame, history: points })))
+      const measure = trapMeasure(trap, frame.c.map((part) => deep.number(part))), found = []
+      points.forEach((z, n) => {
+        const value = n < (trap.mode === 'tia' ? 2 : 1) ? null : measure(...z.map((part) => deep.number(part)))
+        if (value !== null) found.push([value, n])
+      })
+      const values = found.map(([value]) => value), sum = values.reduce((a, b) => a + b, 0)
+      const first = found.find(([, n]) => n > trap.startIter)
+      const [expected, size] = {
+        tia: [sum, values.length], distance_average: [sum, values.length],
+        distance_closest: [Math.min(...values)], distance_farthest: [Math.max(...values)],
+        capture_first: first ?? [0, 0], capture_step: [found.find(([, n]) => n === trap.captureStep)?.[0]],
+      }[trap.mode]
+      if (size !== undefined) assert.equal(count, size, name)
+      const fitted = powers.reduce((total, [i, j], k) => total + terms[k] * u ** i * v ** j, base)
+      if (count) assert.ok(Math.abs(fitted - expected) < 1e-6 * Math.max(1, count, expected), `${name}: ${fitted} / ${expected}`)
+    }
+  }
+})
+
+test('しきい値の内外が画素によって分かれ得る反復は、まとめて飛ばさない', () => {
+  const c = [new Float64Array(3), new Float64Array(3)], xs = Float64Array.of(0.29, 0.295, 0.3), ys = new Float64Array(3)
+  const shape = { shape: 'point', tx: 0, ty: 0 }
+  for (const mode of ['distance_average', 'distance_farthest', 'capture_first']) {
+    const add = (threshold, n = 1) => trapAggregate({ mode, ...shape, threshold }, c, 3).add(n, xs, ys)
+    // 調べた点の間、またはそのすぐ外にしきい値がある場合。
+    for (const threshold of [0.292, 0.3, 0.305, 0.285]) assert.equal(add(threshold), false, `${mode} ${threshold}`)
+    for (const threshold of [0.2, 0.4]) assert.equal(add(threshold), true, `${mode} ${threshold}`)
+  }
+  // しきい値を使わない集計と、判定の対象外の反復は飛ばせる。
+  assert.equal(trapAggregate({ mode: 'distance_closest', ...shape, threshold: 0.295 }, c, 3).add(1, xs, ys), true)
+  assert.equal(trapAggregate({ mode: 'capture_first', ...shape, threshold: 0.295, startIter: 5 }, c, 3).add(5, xs, ys), true)
+})
+
+test('全画素が飛ばす反復の区間を省いても、残りの反復で使う区間は変わらない', () => {
+  const task = viewTask('z*z + c', 45, ['-28714590491687565121889427', '-4055729896539312840020554'], 1110)
+  const make = (changes) => {
+    const deep = new CustomDeepZoom({ ...task, ...changes }, () => false, true, undefined, true)
+    return prepareRebase(deep, deep.references[0], { mode: 'tia' })
+  }
+  // cycle を渡すと先頭を飛ばさず、すべての区間を作る。
+  const data = make(), whole = make({ cycle: [0, 1] }), known = data.table[4 * data.prefix + 2], left = task.maxIter - known
+  assert.ok(data.leap && left + 100 < known, `飛ばす反復 ${known}`)
+  assert.ok(!whole.leap && data.bases.length > 0)
+  const counts = { kept: 0, dropped: 0 }
+  data.bases.forEach((base, l) => {
+    const length = 1 << (l + FIRST_LEVEL)
+    for (let k = 0; k < Math.floor((data.last - 1) / length); k++) {
+      const start = 1 + k * length, end = start + length
+      const [row, full] = [[data, base], [whole, whole.bases[l]]].map(([{ table, stride }, from]) => table.slice(4 * (from + stride * k), 4 * (from + stride * (k + 1))))
+      if (end <= left || start >= known) {
+        assert.deepEqual(row, full, `${start} から ${length} 反復`)
+        if (full[10] > NEVER) counts.kept++
+      } else if (start > left + 2 && end < known) {
+        assert.ok(row[10] <= NEVER, `${start} から ${length} 反復`)
+        if (full[10] > NEVER) counts.dropped++
+      }
+    }
+  })
+  assert.ok(counts.kept > 4 && counts.dropped > 4, JSON.stringify(counts))
 })
 
 test('どの画素も反発的な周期にちょうど乗る式は、その周期を全画素の周期とする', async () => {

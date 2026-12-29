@@ -208,7 +208,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   let completed = false
   const prepare = async (reference, exact = false) => {
     const data = homing ? prepareRebase(deep, reference, trap, 0, Math.log2(range))
-      : prepareRebase(deep, reference, trap, cycle ? 0 : converging ? task.maxIter + 1 : REPEATS * period)
+      : prepareRebase(deep, reference, trap, cycle ? 0 : converging ? task.maxIter + 1 : REPEATS * period, undefined, converging)
     if (!data || stopped()) return null
     const compile = (fine) => pipelineFor(device, deep, data, trap, cycle ? 0 : period, homing, converging, image, fine, fine && absolute, task.maxIter)
     // 収束の途中から周期を求める画角では、内側の画素の多くを組の精度で求め直す。2 本目のカーネルも並行して作り始める。

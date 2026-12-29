@@ -261,7 +261,7 @@ async function runSampling(opts) {
   const buddhaBandMode = opts.buddhaBandMode || SAMPLING_CONFIG.DEFAULT_BAND_MODE
   // 標準二次式はスカラーで計算し、各点での関数呼び出しと結果配列の読み書きを省く。
   const compiledIter = opts.iterationFunctionCompiled?.isQuadratic ? null : opts.iterationFunctionCompiled
-  const detectCycle = !compiledIter || compiledIter.autonomous
+  const detectCycle = !opts.closedCycle && (!compiledIter || compiledIter.autonomous)
   const convergence = compiledIter && isConvergenceIteration(opts.iterationFunction)
   const escapeRadiusSq = convergence ? Infinity : (opts.escapeRadius ?? 4) ** 2
   const fractalType = opts.fractalType || 'mandelbrot'
@@ -514,6 +514,10 @@ async function runSampling(opts) {
   const rejectMainBulbs = !compiledIter && !sampleZr && !sampleZi && initialRe === 0 && initialIm === 0 &&
     mode === 'buddha' && escapeRadiusSq >= 4
 
+  // 軌道が閉じる式は、閉じる番号 [始まり, 終わり] まで進める。
+  const { closedCycle } = opts
+  const stepLimit = closedCycle ? closedCycle[1] : maxIter
+
   function traceOrbit(zx, zy, cr, ci) {
     if (
       !(zx * zx + zy * zy <= escapeRadiusSq) ||
@@ -532,7 +536,7 @@ async function runSampling(opts) {
     let checkpointIm = zy
     let checkpointLen = trajLen
     // trajBuf を再利用し、長さを trajLen で管理する
-    for (let iter = 0; iter < maxIter; iter++) {
+    for (let iter = 0; iter < stepLimit; iter++) {
       // コンパイル済み反復関数があればそれを使い、なければ z^2 + c を使う
       let x2, y2
       if (compiledIter) {
@@ -593,6 +597,19 @@ async function runSampling(opts) {
     return keep ? trajLen : 0
   }
 
+  // Anti では、閉じた軌道の一周期を残りの反復でも繰り返す。最後の点には丸めが残るので、周期の始まりの点に戻す。
+  function repeatClosed(length, startRe, startIm) {
+    const end = length + maxIter - stepLimit, start = length - 1 - (closedCycle[1] - closedCycle[0])
+    trajBuf[2 * length - 2] = start < 0 ? startRe : trajBuf[2 * start]
+    trajBuf[2 * length - 1] = start < 0 ? startIm : trajBuf[2 * start + 1]
+    while (length < end) {
+      const count = Math.min(length - start - 1, end - length)
+      trajBuf.copyWithin(length * 2, (start + 1) * 2, (start + 1 + count) * 2)
+      length += count
+    }
+    return length
+  }
+
   let gpuDevice, gpu, readOrbit, batchStart = 0, batchEnd = 0, gpuSamples = 0, universalSamples = 0, reportedGpuSamples = 0, reportedUniversalSamples = 0
   let practical=false,practicalStarted=false,practicalCandidate,cpuFallbackMs=0,cpuFallbackCount=0,samplingFinished=false
   function reportGpuSamples(force=false){
@@ -630,7 +647,8 @@ async function runSampling(opts) {
       }catch(error){if(candidate&&candidate!==primary)candidate.discard?.();if(jobCtx.isActive())ErrorHelpers.warn('Buddhabrot practical GPU',error)}
     })()
   }
-  if (deep && opts.deepGpu && renderDelay === 0 && self.navigator?.gpu) {
+  // 軌道が閉じる式は数反復で済むので、GPU を準備しない。
+  if (deep && opts.deepGpu && !opts.closedCycle && renderDelay === 0 && self.navigator?.gpu) {
     try {
       const adapter = await self.navigator.gpu.requestAdapter()
       const device = await adapter?.requestDevice()
@@ -716,6 +734,8 @@ async function runSampling(opts) {
         }
       } else {
         trajLen = traceOrbit(sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm, cr, ci)
+        if (closedCycle && trajLen && mode === 'antibuddha')
+          trajLen = repeatClosed(trajLen, sampleZr ? sampleRe : initialRe, sampleZi ? sampleIm : initialIm)
       }
       if (trajLen === 0) { rememberOrbit(sampleIndex, null); return }
       if (orbitCache && !orbitCache.flags[sampleIndex])

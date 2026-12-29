@@ -48,6 +48,18 @@ const RESIDUAL_REACH = 9
 
 const firstMark = (limit) => Math.max(1, Math.min(FIRST_MARK, Math.floor(limit / 12)))
 
+// 印を付けるたびに、判定はそれまでの状態を忘れる。どの軌道にも候補が現れない間は、次の印の直前から始めても結果が変わらない。
+// last 以下で始められる最後の反復を返す。gap(n, m) は、画面上の軌道で点 n と点 m が最も近づく距離。始められなければ 0。
+export function markedStart(limit, last, gap) {
+  let start = 0
+  for (let mark = firstMark(limit); mark - 1 <= last; mark *= 2) {
+    start = mark - 1
+    if (2 * mark - 1 > last) break
+    for (let n = mark + 1; n <= 2 * mark; n++) if (!(gap(n, mark) > 2 * NEAR)) return start
+  }
+  return start
+}
+
 // 差の列が v[s+2] = t*v[s+1] - d*v[s] に従うとみなし、一周で縮む割合と、次の差を予測したときの誤差の割合を返す。
 function contraction(vx, vy, size) {
   const miss = (x, y, s, scale) => {

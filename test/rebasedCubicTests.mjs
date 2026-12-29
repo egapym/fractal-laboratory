@@ -105,7 +105,8 @@ test('区間の軌道配色は、差分を加えた軌道を一点ずつ集計�
   for (const mode of modes) for (const shape of mode === 'tia' ? ['point'] : ['cross', 'ring', 'point', 'line', 'parabola', 'triangle', 'square']) {
     const trap = { mode, shape, size: 0.6, angle: 0.3, threshold: 0.3, tx: 0.1, ty: 0.15 }
     for (const [formula, x, y] of [views[0], views[3], views[4]]) {
-      const scene = prepare(formula, x, y, { trap }), { table } = scene.data
+      // 先頭をまとめて飛ばす画角では、残りの反復で使わない区間が省かれる。すべての区間を調べるために、飛ばさない条件で作る。
+      const scene = prepare(formula, x, y, { trap, cycle: [0, 1] }), { table } = scene.data
       assert.equal(scene.data.stride, 3 + CUBIC_STRIDE + SERIES_STRIDE)
       const measure = trapMeasure(trap, scene.reference.c)
       const tested = eachBlock(scene, ({ at, d, points, length }) => {

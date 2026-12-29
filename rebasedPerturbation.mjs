@@ -1,6 +1,7 @@
 // 任意の自律式を一本の参照軌道だけで描くための前計算。
 // 画素の軌道が参照の始点に近づいたら参照の先頭へ戻す（再基準化）ため、参照の追加や画素別の補正を減らせる。
 // 式の名前や形には依存せず、検証済みの実数演算列から微分・有効半径・高精度の中間値を求める。
+import { markedStart } from './convergingPeriod.mjs'
 import { fixedMath } from './customFixedMath.mjs'
 import { referenceValues } from './customDeltaShader.mjs'
 import { isAutonomousIteration, isAutonomousStep } from './customFunctionParser.mjs'
@@ -10,7 +11,7 @@ import { toNumber } from './fxp.mjs'
 import { gapAt } from './deepReference.mjs'
 import { historyLength, historyPoints, splitPair } from './pairedFloatWgsl.mjs'
 import { planHistory } from './rebasedHistory.mjs'
-import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE } from './rebasedTrap.mjs'
+import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE, trapAggregate } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
@@ -433,14 +434,15 @@ function mergeLevel(level, length, l, logDc, series, moved, split = -1) {
 // 1 反復目以降を 2 の冪の長さで合成する。
 // steps.cubic があれば同じ区間の三次式も、series があれば区間内の軌道配色の集計も合成する。
 // join は、参照が周期点へ乗り換わる点の番号。そこをまたぐ区間は作らない。
-function buildTable(steps, count, logDc, series, join) {
+// kept は、使える区間がなくても最初の段を残す場合。表の有無が変わると、シェーダーを作り直すことになる。
+function buildTable(steps, count, logDc, series, join, kept = false) {
   const levels = [], moved = new Float64Array(SERIES_VALUES)
   let level = steps, length = count
   for (let l = 1; length >= 2; l++) {
     length >>= 1
     const middle = (join - 1) / 2 ** l
     level = mergeLevel(level, length, l, logDc, series, moved, middle % 1 === 0.5 ? Math.floor(middle) : -1)
-    if (!level.usable) break
+    if (!level.usable && !(kept && l <= FIRST_LEVEL)) break
     if (l >= FIRST_LEVEL) levels.push(level)
   }
   return levels
@@ -922,10 +924,47 @@ function pastPoints(program, plan, known) {
   return [...points].filter((k) => k >= 0 && k < known).sort((a, b) => a - b)
 }
 
-// guide は途中までの計算を共有する多項式。plan は履歴の置き場所。
-function makeLead(deep, reference, range, guide = null, traced = null, plan = null) {
+// 飛ばす反復の軌道配色を、画面上の点ごとに集計する。番号ごとに、その番号までの集計と個数を返す。
+const LEAD_TRAP_TOLERANCE = 2 ** -22
+function traceTrap(deep, { orbit, c }, { path, reach }, first, count, trap) {
+  const { step, mask } = deep, { all } = fitLead(), lanes = all.length
+  // TIA は c からの距離も使うので、c の差も画素ごとに入れる。
+  const own = [0, 1].map((axis) => Float64Array.from(all, (node) => c[axis] + (mask & (1 << axis) ? 0 : node[axis] * reach[axis] * step[axis])))
+  const still = own.every((part, axis) => part.every((v) => Math.abs(v - c[axis]) < 2 ** -44))
+  const state = trapAggregate(trap, own, lanes), xs = new Float64Array(lanes), ys = new Float64Array(lanes), sums = []
+  for (let n = 0; n <= count; n++) {
+    if (n % 256 === 0 && deep.stopped()) return null
+    if (first + n > 0) {
+      const [x, y] = orbit[first + n], [re, im] = path[n]
+      // 集計の許容差に比べて差分がごく小さい反復は、一点だけで求める。
+      let same = still
+      for (let k = 0; k < lanes; k++) {
+        xs[k] = x + re[k]
+        ys[k] = y + im[k]
+        same &&= Math.abs(re[k]) + Math.abs(im[k]) < 2 ** -44
+      }
+      if (!state.add(first + n, xs, ys, same)) break
+    }
+    sums.push([state.values.slice(), state.count])
+  }
+  return { sums, scale: state.sums }
+}
+// 集計を、画面の中央の値と、そこからの差の多項式で表す。
+function fitTrap([values, count], sums) {
+  const { nodes, matrix, checks } = fitLead(), base = values.at(-1), moved = values.map((v) => v - base)
+  const terms = matrix.map((weights) => weighted(weights, moved))
+  return checks.every((weights, k) => Math.abs(weighted(weights, terms) - moved[nodes.length + k]) <= LEAD_TRAP_TOLERANCE * Math.max(1, sums ? count : 1)) &&
+    [base, count, 0, 0, ...terms]
+}
+
+// guide は途中までの計算を共有する多項式。plan は履歴の置き場所。trap は、飛ばした反復の集計も求める軌道配色。
+function makeLead(deep, reference, range, guide = null, traced = null, plan = null, trap = null, marked = false) {
   const { exponent } = range
-  const { fixed } = reference.orbit
+  const { orbit } = reference, { fixed } = orbit
+  // 参照の軌道だけで見ても、飛ばせる反復が全体の 1/8 に届かなければ、画面上の点を進めるまでもない。
+  const worthwhile = deep.task.maxIter / 8
+  const apart = (n, m) => Math.max(Math.abs(orbit[n][0] - orbit[m][0]), Math.abs(orbit[n][1] - orbit[m][1]))
+  if (marked && markedStart(deep.task.maxIter, Math.min(range.allowed.length, orbit.length - 1), apart) < worthwhile) return null
   // 広い画角の多項式から、この画角の点の差分を途中の反復まで一度に求める。
   const first = guide?.n ?? (deep.program.converge ? 1 : 0)
   const trace = traced ?? traceLead(deep, reference, range, first, guide && guidedDeltas(guide, deep, reference))
@@ -945,6 +984,20 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
     ;[known, found] = lastFit(missing[1], (n) => fitDeltas(path[n], tolerance)) ?? []
     if (!found) return null
   }
+  if (marked) {
+    // 収束の途中から周期を求める判定は、印を付ける反復の直前から始める。
+    const points = (n) => path[n - first].map((part, i) => part.map((v) => v + orbit[n][i]))
+    let mark = 0, from
+    const gap = (n, m) => {
+      if (m !== mark) from = points((mark = m))
+      // 調べた点の間を通る軌道のための余裕を差し引く。
+      const here = points(n), size = 0.1 * (leadSize(path[n - first]) + leadSize(path[m - first]))
+      return here[0].reduce((least, v, k) => Math.min(least, Math.max(Math.abs(v - from[0][k]), Math.abs(here[1][k] - from[1][k]))), Infinity) - size
+    }
+    known = markedStart(deep.task.maxIter, first + known, gap) - first
+    found = first + known >= worthwhile && fitDeltas(path[known], tolerance)
+    if (!found) return null
+  }
   // 深い画角で始点の近くへ戻った点から始めると、差分が始点からの距離より大きいまま一反復進み、f32 では二乗の項が消える。
   // その項が δc に比べて無視できなければ、カーネルが参照の先頭へ乗り換えられるように、手前の点から始める。
   // 履歴式と、参照を使わない直接計算は、参照の先頭へ乗り換えない。
@@ -953,7 +1006,24 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
     const size = leadSize(path[n])
     return size < 2 ** -100 && size ** 2 > 2 ** -(exponent + 30) && first + n > trace.home && size > 4 * distance(first + n)
   }
-  if (fixed && !program.history && near(known)) {
+  // 軌道配色では、飛ばす反復の集計も多項式で表せる番号まで戻す。当てはまらないのは、折れ目をまたぐ末尾の数反復がほとんど。
+  let total = null
+  if (trap) {
+    const trapped = traceTrap(deep, reference, trace, first, known, trap)
+    if (!trapped) return null
+    let n = Math.min(known, trapped.sums.length - 1)
+    for (let tries = 0; n >= 0; n -= Math.max(1, (tries++ >> 4) ** 2)) {
+      if (fixed && !program.history && near(n)) continue
+      total = fitTrap(trapped.sums[n], trapped.scale)
+      if (!total) continue
+      found = fitDeltas(path[n], tolerance)
+      past = program.history ? pastPoints(program, plan, first + n).map((k) => [fitDeltas(path[k - first], tolerance), k]) : []
+      if (found && past.every(([fit]) => fit)) break
+    }
+    if (n < 0) return null
+    known = n
+  }
+  if (fixed && !program.history && !trap && near(known)) {
     while (known > 0 && near(known)) known--
     found = !near(known) && fitDeltas(path[known], tolerance)
     if (!found) return restart()
@@ -967,6 +1037,7 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
     values.push(...terms.flat().map((v) => (Math.abs(v) > largest * 2 ** -44 ? v * 2 ** -shift : 0)), -shift, n)
     while (values.length % 4) values.push(0)
   }
+  if (total) values.push(...total)
   return { values, degree: LEAD_DEGREE }
 }
 
@@ -998,13 +1069,14 @@ const prepared = new WeakMap()
 // tail は周期表示が末尾で比べる点の数。その手前までの反復は、通常の配色と同じようにまとめて飛ばせる。
 // 反復の上限を越える値は、すべての点を順に調べることを表し、区間の表を作らない。
 // returns は、始点の近くとみなす範囲（log2）。軌道が始点へ戻る点を一つずつ調べる場合に渡す。
-export function prepareRebase(deep, reference, trap = null, tail = 0, returns = NEVER) {
+// marked は、収束の途中の軌道から周期を求める場合。反復を順に調べるが、印を付ける反復の直前からなら始められる。
+export function prepareRebase(deep, reference, trap = null, tail = 0, returns = NEVER, marked = false) {
   const { task, span, size, mask, bailout } = deep
   const key = JSON.stringify([task.iterationFunction, task.maxIter, ...span.map(String), size, mask, bailout, reference.c, trap,
-    task.supersampling || 0, tail, returns])
+    task.supersampling || 0, tail, returns, marked, task.cycle])
   const last = prepared.get(reference.orbit)
   if (last?.key === key && !deep.stopped()) return last.data
-  const data = buildRebase(deep, reference, trap, tail, returns)
+  const data = buildRebase(deep, reference, trap, tail, returns, null, marked)
   if (data && !trap?.bitmapData) prepared.set(reference.orbit, { key, data })
   return data
 }
@@ -1066,7 +1138,7 @@ function guardValues({ guards, half }) {
 
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
-function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
+function buildRebase(deep, reference, trap, tail, returns, deepest = null, marked = false) {
   const { orbit, c } = reference
   const { fixed, fixedC, junction: join } = orbit
   if (orbit.length < 2 || !(fixed?.length >= orbit.length)) return null
@@ -1111,7 +1183,9 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
   const series = curve && trap ? makeSeries(trap.mode, trapMeasure(trap, c)) : null, traced = []
   const local = new Float64Array(SERIES_VALUES), carried = new Float64Array(SERIES_VALUES)
   // 軌道の途中の点を使わない描画では、先頭の反復をまとめて飛ばせる。画面全体の差分がこの幅に収まる間だけ使う。
-  const lead = !trap && !(program.history && deepest) && exponent < 900 && (tail ? tail < task.maxIter : !task.recordOrbit) ? [] : null
+  // 軌道配色は、飛ばす反復の集計も合わせて求める。軌道が閉じるまでの点を残す描画では使わない。
+  const lead = !(program.history && deepest) && exponent < 900 && !task.cycle &&
+    (trap ? !isBitmapTrap(trap) : tail ? marked || tail < task.maxIter : !task.recordOrbit) ? [] : null
   let last = orbit.length - 1, spread = Infinity, startSlope = 0
   const point = (n) => orbit[n] ?? orbit.tail[n - orbit.length]
   const folds = program.ops.some(({ kind }) => kind === 'abs')
@@ -1205,28 +1279,19 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
           room, large: step.large, exponent, parameterFixed,
         }, steps.e[k * 3], steps.cubic)
       }
-      if (series) {
-        const map = describeMap(steps.cubic, k * CUBIC_VALUES, { m: steps.m, x: k * 8, ka: steps.e[k * 3], kb: steps.e[k * 3 + 1], exponent, still: parameterFixed })
-        carried.fill(0)
-        if (map) {
-          series.expand(...next, local)
-          series.pull(local, 0, map, carried)
-        }
-        for (const value of carried) traced.push(value)
-      }
     }
   }
   const noisy = worst * reach * 2 ** -24 > MAX_NOISE
-  if (tail) lead?.splice(task.maxIter - tail)
+  if (tail && !marked) lead?.splice(task.maxIter - tail)
   // 周期点へ乗り換える前の点までしか、差分をまとめて進められない。
   if (join) lead?.splice(join - 1)
   if (orbit.gaps) lead?.splice(orbit.gaps[0].at)
   const range = lead && { allowed: lead, last, exponent, escape }
   // 共有する表では、最も広い画角の差分を下の guide でも使う。
   const outer = deepest && range && traceLead(deep, reference, range, home)
-  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : range && makeLead(deep, reference, range, null, outer, plan)
+  const prefix = noisy ? makePrefix(deep, reference, last, exponent, escape) : range && makeLead(deep, reference, range, null, outer, plan, trap, marked)
   // 丸めを避ける場合は末尾まで多項式を使うので、周期の判定では一反復ずつ進める。
-  const leap = !!lead && !(noisy && (tail || program.history))
+  const leap = !!lead && !(marked && !prefix) && !(noisy && (tail || trap || program.history))
   // 先頭を飛ばせない通常の配色では、長い履歴を共有バッファに置く従来の経路の方が速い。軌道の配色と周期、対数などを含む式はこの経路だけで描ける。
   if (plan && deep.bufferedHistory && !program.rich && !trap && !task.recordOrbit && !(leap && prefix)) return null
   if (deep.stopped()) return null
@@ -1261,8 +1326,22 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null) {
     if (extra.length > MAX_TABLE_VALUES) return null
     records++
   }
+  // 先頭をまとめて飛ばした画素が、残りの反復で読む参照の点は、飛ばした先と、乗り換えた後の先頭だけになる。
+  // 通常の配色の表は、先頭から進める CPU の計算でも使うので省かない。
+  const idle = series && known && !join && !orbit.gaps ? [task.maxIter - known + 2, known - 1] : [0, 0]
+  for (let k = 0; series && k < steps.e.length / 3; k++) {
+    carried.fill(0)
+    if (k >= idle[0] && k < idle[1]) steps.e[k * 3 + 2] = steps.cubic[k * CUBIC_VALUES + 22] = NEVER
+    const map = describeMap(steps.cubic, k * CUBIC_VALUES, { m: steps.m, x: k * 8, ka: steps.e[k * 3], kb: steps.e[k * 3 + 1], exponent, still: parameterFixed })
+    if (map) {
+      series.expand(...point(k + 2), local)
+      series.pull(local, 0, map, carried)
+    }
+    for (const value of carried) traced.push(value)
+  }
+  if (deep.stopped()) return null
   steps.series = traced
-  const levels = program.history || tail > task.maxIter ? [] : buildTable(steps, last - 1, logDc, series, join)
+  const levels = program.history || tail > task.maxIter ? [] : buildTable(steps, last - 1, logDc, series, join, idle[1] > idle[0])
   const ladder = join ? buildLadder(steps, orbit, logDc, task.maxIter) : null
   const count = levels.length
   if (ladder) levels.push(ladder)

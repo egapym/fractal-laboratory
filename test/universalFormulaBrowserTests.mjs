@@ -140,6 +140,35 @@ async function checkStable(device, view) {
   return { name: view[0], stable }
 }
 
+// 先頭の反復を飛ばした軌道配色を、実際の画面の大きさで固定小数点の軌道の集計と比べる。
+async function checkTraps(device, view) {
+  const size = { w: 640, h: 384, frameWidth: 640, frameHeight: 384 }, shape = { shape: 'ring', tx: 0.1, ty: -0.1, size: 0.7, threshold: 1 }
+  const cpu = new MandelbrotCustom({ shouldStop: stopped }), rows = {}
+  cpu.escapeRadius = view[1].startsWith('converge') ? Infinity : 4
+  for (const trapSpec of [{ mode: 'tia' }, ...['distance_average', 'distance_closest', 'distance_farthest', 'capture_first', 'capture_step'].map((mode) => ({ mode, ...shape, startIter: 40, captureStep: 60 }))]) {
+    const task = frame(view, { ...size, trapSpec }), actual = await renderDeepOrbits(device, task, stopped), name = `${view[0]} ${trapSpec.mode}`
+    assert(actual?.otData && !actual.customCpuFallback, name + ': missing GPU frame')
+    const direct = [0, 1, -1].map((shift) => {
+      const moved = shifted(task, shift), deep = new CustomDeepZoom({ ...moved, trapSpec: null, recordOrbit: true }, stopped, true)
+      return (x, y) => cpu.deepTraps({ ...moved, w: 1, h: 1 }, deep, null, y, x)[0]
+    })
+    let stable = 0
+    const wrong = []
+    for (let k = 0; k < 60; k++) {
+      const x = (k * 97 + 13) % size.w, y = Math.floor((k + 0.5) * size.h / 60), [expected, ...moved] = direct.map((sample) => sample(x, y))
+      const jitter = Math.max(...moved.map((value) => Math.abs(value - expected)))
+      if (!(jitter < 1e-3)) continue
+      stable++
+      const value = actual.otData[y * size.w + x]
+      if (!(Math.abs(value - expected) <= 1e-3 + 4 * jitter)) wrong.push(`(${x},${y}) ${value}, expected ${expected}`)
+    }
+    assert(stable >= 15, `${name}: only ${stable} stable pixels`)
+    assert(wrong.length <= 0.05 * stable, `${name}: ${wrong.length} of ${stable} stable pixels differ: ${wrong.slice(0, 3).join('; ')}`)
+    rows[trapSpec.mode] = `${wrong.length}/${stable}`
+  }
+  return { name: view[0] + ' traps', ...rows }
+}
+
 // 画素ごとに求めると丸めで周期から外れる式でも、全画素が同じ周期になる。
 async function checkCycle(device, [view, period]) {
   const size = { w: 160, h: 96, frameWidth: 160, frameHeight: 96 }
@@ -324,6 +353,7 @@ try {
   // 参照を使わない直接計算は、レーンの数より画素の多い画面で、前の画素の状態を次へ持ち越さないことも確かめる。
   for (const name of ['zAt', 'zDelay']) await check('stable ' + name, () => checkStable(device, find(name)))
   for (const view of histories) await check('stable ' + view[0], () => checkStable(device, view))
+  for (const view of [...histories, find('newton cube'), find('logarithm')]) await check('traps ' + view[0], () => checkTraps(device, view))
   for (const cycle of cycles) await check('period ' + cycle[0][0], () => checkCycle(device, cycle))
   for (const cycle of closed) for (const shallow of [true, false]) await check('closed ' + cycle[0][0], () => checkClosed(device, cycle, shallow))
   for (const view of shallowPowers) await check('stable ' + view[0], () => checkStable(device, view))

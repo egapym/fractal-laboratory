@@ -136,6 +136,58 @@ export function summarizeTrap(trap, count, point, c, levels) {
   return result
 }
 
+// 先頭の反復をまとめて飛ばすとき、画面に散らした点ごとの集計を反復順に進める。
+// add は、しきい値の内外が点によって分かれ得る反復で false を返す。same なら、どの点も最初の点と同じとみなす。count は個数か、選んだ反復の番号。
+export function trapAggregate(trap, c, lanes) {
+  if (isBitmapTrap(trap)) return null
+  const { mode } = trap, tia = mode === TRAP_MODE.TIA, measure = tia ? null : makeDistance(trap), threshold = trap.threshold ?? Infinity
+  const values = new Float64Array(lanes), d = new Float64Array(lanes)
+  const state = { values, count: 0, sums: tia || mode === TRAP_MODE.DISTANCE_AVERAGE, add }
+  function add(n, xs, ys, same = false) {
+    if (tia) {
+      if (n < 2) return true
+      if (same) {
+        const term = tiaTerm(xs[0], ys[0], [c[0][0], c[1][0]])
+        for (let k = 0; k < lanes; k++) values[k] += term
+      } else for (let k = 0; k < lanes; k++) values[k] += tiaTerm(xs[k], ys[k], [c[0][k], c[1][k]])
+      state.count++
+      return true
+    }
+    if (mode === TRAP_MODE.CAPTURE_STEP ? n !== (trap.captureStep ?? 1) : mode === TRAP_MODE.CAPTURE_FIRST && (state.count || n <= (trap.startIter ?? 0))) return true
+    let low = Infinity, high = -Infinity
+    if (same) d.fill((low = high = measure(xs[0], ys[0]).d))
+    else for (let k = 0; k < lanes; k++) {
+      const v = (d[k] = measure(xs[k], ys[k]).d)
+      if (v < low) low = v
+      if (v > high) high = v
+    }
+    if (mode === TRAP_MODE.DISTANCE_CLOSEST) for (let k = 0; k < lanes; k++) values[k] = state.count ? Math.min(values[k], d[k]) : d[k]
+    else if (mode === TRAP_MODE.CAPTURE_STEP) values.set(d)
+    else {
+      // 調べた点の間でも、しきい値をまたがない余裕を見込む。
+      const margin = high - low + 2 ** -22 * (1 + high)
+      if (low - margin <= threshold && threshold <= high + margin) return false
+      if (low > threshold) return true
+      if (mode === TRAP_MODE.CAPTURE_FIRST) for (let k = 0; k < lanes; k++) values[k] = Math.min(1 - d[k] / threshold, 0.9999)
+      else if (state.sums) for (let k = 0; k < lanes; k++) values[k] += d[k]
+      else for (let k = 0; k < lanes; k++) values[k] = state.count ? Math.max(values[k], d[k]) : d[k]
+    }
+    state.count = state.sums ? state.count + 1 : n
+    return true
+  }
+  return state
+}
+
+// 飛ばした反復の集計を、画素ごとの多項式の値から始める。
+export const trapLeadShader = (mode) => ({
+  [TRAP_MODE.TIA]: 'tia.x=value;tia.z=count;',
+  [TRAP_MODE.DISTANCE_CLOSEST]: 'trap.x=max(value,0.0);',
+  [TRAP_MODE.DISTANCE_FARTHEST]: 'trap.x=value;',
+  [TRAP_MODE.DISTANCE_AVERAGE]: 'trap.x=value;trap.y=count;',
+  [TRAP_MODE.CAPTURE_FIRST]: 'trap.x=count+clamp(value,0.0,0.9999);',
+  [TRAP_MODE.CAPTURE_STEP]: 'trap.x=value;',
+})[mode]
+
 // 三角形の距離は中心で不連続になる。中心を通る参照の区間は、画素ごとに左右が分かれるため飛ばさない。
 export function trapMargin(trap, x, y) {
   if (trap.shape !== TRAP_SHAPE.TRIANGLE || trap.mode === TRAP_MODE.TIA) return Infinity

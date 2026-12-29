@@ -1,8 +1,10 @@
 // どの画素の軌道も有限回で同じ周期にちょうど乗る式（z0=1 で 1 → c → 1 を繰り返す c/z^(c/z) など）を、描画の入口で見分ける。
 // 周期が反発的なら、反復のたびに丸め誤差だけが育ち、脱出しないはずの画素が脱出する。軌道が閉じた後は、元の点をそのまま使えば誤差は育たない。
+import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
 import { closedCycle, CustomDeepZoom, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { compileIterationFunction, isAutonomousIteration } from './customFunctionParser.mjs'
 import { parseFormulaDeclarations } from './formulaForms.mjs'
+import { fromJSON, fromNumber } from './fxp.mjs'
 import { REPEATS } from './orbitPeriod.mjs'
 import { TRAP_MODE } from './orbitTrap.mjs'
 import { directView } from './rebasedPerturbation.mjs'
@@ -26,7 +28,7 @@ function findCycle(task, limit) {
   }
   if (!compiled.next) return null
   const { frameWidth: w, frameHeight: h } = task, last = GRID - 1, closed = []
-  let cycle = null, growing = false
+  let cycle = null, growing = false, repelling = false
   for (let k = 0; k < GRID * GRID; k++) {
     if (k === PROBES && !cycle) return null
     // 画面の全体へ散らした順に調べる。c=0 のような孤立した特異点や座標軸には、画素の格子から半端にずらして重ならないようにする。
@@ -47,12 +49,14 @@ function findCycle(task, limit) {
     if (!found) return null
     const [start, end] = found, peak = Math.max(1, ...orbit.slice(0, end + 1).map((v) => Math.hypot(...v)))
     if (!(Math.hypot(orbit[end][0] - orbit[start][0], orbit[end][1] - orbit[start][1]) < TOLERANCE * Math.min(peak * peak, 4096))) return null
-    // 一周期の後のずれが縮まない周期。
-    if (!growing) {
+    // 一周期の後のずれが縮まない周期と、はっきり育つ周期。
+    if (!repelling) {
       const shift = 1e-6 * peak
       let z = [orbit[start][0] + shift, orbit[start][1] + shift]
       for (let n = start; n < end; n++) z = compiled.next(...z, ...c, n, { z: [] })
-      growing = !(Math.hypot(z[0] - orbit[end][0], z[1] - orbit[end][1]) < 0.99 * Math.SQRT2 * shift)
+      const growth = Math.hypot(z[0] - orbit[end][0], z[1] - orbit[end][1]) / (Math.SQRT2 * shift)
+      growing ||= !(growth < 0.99)
+      repelling = !(growth < 1.01)
     }
     cycle = found
     closed.push([x, y])
@@ -61,7 +65,7 @@ function findCycle(task, limit) {
   if (closed.length < 8 || !growing) return null
   const deep = new CustomDeepZoom({ ...task, escapeRadius: limit, xOffset: 0, yOffset: 0, periodRotation: null, trapSpec: null, directOnly: true }, () => false)
   if (!deep.cycleCloses(cycle, closed.filter((_, k) => k % Math.ceil(closed.length / 12) === 0), true)) return null
-  return { cycle, whole: closed.length === GRID * GRID }
+  return { cycle, whole: closed.length === GRID * GRID, repelling }
 }
 
 // 軌道が閉じる番号を cycle: [始まり, 終わり] で、調べた点がすべて閉じたかどうかを whole で返す。タイルに分けた描画では、同じ画面を調べ直さない。
@@ -120,4 +124,36 @@ export function closeCycle(task, gpu = true) {
     return task
   }
   return { ...task, iterationFunction, closed }
+}
+
+// Buddhabrot の標本を取る範囲で同じことを調べる。閉じた軌道が丸めだけで脱出すると、存在しない像が密度に入る。
+// 置き換える前の式と、閉じる番号は closed に残す。
+export function closeSamples(params) {
+  const { iterationFunction, fixedView, fixedSampling, samplingCenter, samplingRadius, width, height, maxIter } = params
+  if (params.closed || !iterationFunction || !(width > 0 && height > 0)) return params
+  const sampling = fixedSampling ?? (samplingCenter ? null : fixedView), read = (v) => (sampling ? fromJSON(v) : fromNumber(v))
+  const { x = 0, y = 0 } = samplingCenter ?? params.center ?? {}
+  const zoom = read(sampling?.zoom ?? params.samplingZoom ?? params.zoom ?? 1), scale = Math.max(128, 2 * zoom.scale) + 64
+  const size = zoom.withScale(scale).bigInt
+  if (size <= 0n) return params
+  const middle = (sampling?.center ?? [x, y]).map((v) => read(v).withScale(scale))
+  const radius = samplingRadius > 0 ? fromNumber(samplingRadius).withScale(scale).bigInt : 0n, half = radius || (2n << BigInt(2 * scale)) / size
+  const tall = radius || (half * BigInt(Math.round((params.samplingAspect ?? height / width) * 2 ** 30))) >> 30n
+  const corner = (sign) => middle.map((v, i) => v.add({ bigInt: sign * (i ? tall : half), scale }))
+  const requiredPrecision = Math.max(0, scale - half.toString(2).length) + 16
+  const { cycle, repelling } = viewCycle({
+    ...params, w: width, h: height, frameWidth: width, frameHeight: height, xOffset: 0, yOffset: 0, smooth: false, supersampling: 0,
+    requiredPrecision, precision: requiredPrecision + 48, frameTopLeft: corner(-1n), frameBottomRight: corner(1n),
+  }) ?? {}
+  // z のように動かないだけの式では、丸めが育たない。
+  if (!repelling || maxIter <= cycle[1]) return params
+  const formula = closedFormula(iterationFunction, cycle), shape = (text) => JSON.stringify(getBuddhabrotProjection(text, params.fractalType))
+  try {
+    compileIterationFunction(formula)
+    // 軌道の座標から画面への写し方が変わる式は、置き換えない。
+    if (shape(formula) !== shape(iterationFunction)) return params
+  } catch {
+    return params
+  }
+  return { ...params, iterationFunction: formula, closed: { formula: iterationFunction, cycle } }
 }

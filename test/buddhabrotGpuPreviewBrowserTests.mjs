@@ -875,18 +875,54 @@ async function checkSteppedPlayback() {
   return `${checked} fixed-seed GPU density and RGBA comparisons for stepped playback and speed changes; Continuous Stop preserves density`
 }
 
+// どの軌道も数反復で閉じる式では、丸めだけで脱出した軌道を密度に入れない。閉じるまでの 2 反復の密度から正解が決まる。
+async function checkClosedOrbits() {
+  const adapter = await navigator.gpu?.requestAdapter(), device = await adapter.requestDevice()
+  const fixed = value => fromNumber(value, 100).withScale(140).toJSON()
+  const wide = { center: { x: 0.013, y: 0.007 }, zoom: 0.5, samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5, samplingRadius: 4, samples: 1000 }
+  // |c| の大きい所では、固定小数点でも約 200 反復で周期から外れる。
+  const deep = { center: { x: -3.1, y: 0.4 }, zoom: 1e13, fixedView: { center: [fixed(-3.1), fixed(0.4)], zoom: fixed(1e13) }, samples: 500 }
+  let checked = 0
+  try {
+    for (const [iterationFunction, z0Real] of [['c/z^(c/z)', 1], ['z*z/c*c', 1], ['z*z+z/c', -1]])
+      for (const [place, view] of Object.entries({ wide, deep })) for (const mode of ['buddha', 'antibuddha']) for (const gpu of [true, false]) {
+        const scene = { ...params, ...view, width: 96, height: 64, iterationFunction, z0Real, z0Imag: 0, z0Components: 'both', fractalType: 'custom', mode, gpu,
+          buddhaBandMode: 'perPoint', palette: { bands: [{ color: [1, 1, 1], ratio: 1 }] } }
+        const render = async (maxIter, gpu) => {
+          const runner = gpu ? new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) }) : new BuddhabrotRunner({ ...scene, workerCount: 2 })
+          try {
+            const done = new Promise(resolve => { runner.onComplete = resolve })
+            await runner.start({ ...scene, gpu, maxIter })
+            assert(!(await done)?.error, 'Closed orbits failed')
+            return runner.densityR.slice()
+          } finally { gpu ? runner.dispose() : runner.terminate() }
+        }
+        const name = `${iterationFunction} ${place} ${mode} ${gpu ? 'GPU' : 'CPU'}`, long = await render(1000, gpu)
+        // 深い画角の閉じる軌道は、GPU を指定しても CPU で求める。GPU の密度は 1/1024 刻みなので、基準も CPU にそろえる。
+        const short = await render(2, gpu && place === 'wide')
+        const factor = mode === 'buddha' ? 1 : 500, total = short.reduce((sum, v) => sum + factor * v, 0)
+        const off = long.reduce((sum, v, i) => sum + Math.abs(v - factor * short[i]), 0)
+        // CPU の密度は、同じ画素へ数十万回足す単精度の丸めで 0.3% ほどずれる。
+        assert(off <= 5e-3 * total, `${name}: density differs by ${off} of ${total}`)
+        if (mode === 'antibuddha' && (place === 'wide' || iterationFunction === 'c/z^(c/z)')) assert(total > 0, name + ': empty density')
+        checked++
+      }
+  } finally { device.destroy() }
+  return `${checked} closed-orbit densities`
+}
+
 // 通常は実UI/停止/表示間隔、代表的な深部GPUと精度境界を検証する。
 // モデルを横断する全オラクルは case=all、個別群は名前で再実行できる。
 const groups = {
   preview: run, app: checkAppDisplay, deep: checkDeepWorker, quadratic: checkFixedQuadraticWorker,
   tiers: checkQuadraticPrecisionTiers, analytic: checkAnalyticDeepTrajectories, long: checkLongVisibleDeepTrajectories,
   polynomial: checkNonfixedPolynomialTrajectories, moving: checkMovingReferenceTrajectories,
-  linear: checkScaledLinearWorker, fused: checkFusedTrajectories, stepped: checkSteppedPlayback,
+  linear: checkScaledLinearWorker, fused: checkFusedTrajectories, stepped: checkSteppedPlayback, closed: checkClosedOrbits,
 }
 const requested = new URLSearchParams(location.search).get('case') || 'smoke'
 try {
   const selected = requested === 'all' ? Object.keys(groups) : requested === 'smoke' ?
-    ['preview', 'app', 'deep', 'quadratic', 'stepped'] : requested.split(',')
+    ['preview', 'app', 'deep', 'quadratic', 'stepped', 'closed'] : requested.split(',')
   if (selected.some(name => !groups[name])) throw Error('Unknown test group: ' + requested)
   const reports = []
   for (const name of selected) reports.push(await groups[name]())
