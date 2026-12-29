@@ -421,6 +421,9 @@ fn raise(v:vec2f)->vec2f{
 export const FREE_EXPONENT = -4
 // 丸めに敏感な式では、差分の桁をより長く保つ。
 const LATE_EXPONENT = -1
+// 絶対座標の画素を、参照の先頭からの差分へ戻す距離。広げると、すぐまた離れる画素が二つの計算を行き来し、同じ組のレーンを待たせる。
+// 収束式は、根に集まる画素の細かな差で収束と周期を決めるので、早めに差分へ戻して桁を保つ。
+const HOME_RETURN = 2 ** -12, CONVERGING_RETURN = 2 ** -6
 // 短いループを抜けて区間の表へ移る、最短の区間の段。これより短い区間は、一反復ずつ進める方が速い。
 const WORTHY_LEVEL = 3
 // 短いループを使う画角の境。16 反復の区間が使える差分の大きさの中央値を、2 の指数で表す。
@@ -1449,7 +1452,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       let arriving=max(abs(entry.x),abs(entry.y))<gapNear;` : ''}
       ${joins ? `let beside=(z-jointPoint.xy)+(zLow-jointPoint.zw);
       let joining=max(abs(beside.x),abs(beside.y))<${JOIN_REACH};` : ''}
-      ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ' & (max(abs(gap.x),abs(gap.y))>=0.015625)'}${gap ? ' & !arriving' : ''}${joins ? ' & !joining' : ''}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
+      ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ` & (max(abs(gap.x),abs(gap.y))>=${HOME_RETURN})`}${gap ? ' & !arriving' : ''}${joins ? ' & !joining' : ''}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
         ${trap ? visited('z') : ''}
         continue;
       }`}
@@ -1483,7 +1486,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
           break;
         }
       }` : ''}
-      ${locked || absolute ? '' : `if(max(abs(gap.x),abs(gap.y))<0.015625){
+      ${locked || absolute ? '' : `if(max(abs(gap.x),abs(gap.y))<${converge ? CONVERGING_RETURN : HOME_RETURN}){
         d=gap;
         apart=false;${gap ? '\n        strayed=true;' : ''}
         m=${home}u;
