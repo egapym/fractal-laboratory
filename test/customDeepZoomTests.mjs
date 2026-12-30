@@ -948,8 +948,9 @@ function referenceOf(iterationFunction, center, half, precision, options = {}) {
 
 test('倍精度で進めた参照の点は、固定小数点の一反復から画素の間隔より十分に小さい差しか離れない', () => {
   const { expr } = functionPresets.find(({ label }) => label === 'Newton · Zeta Zeros')
-  for (const half of [2e-4, 2e-7]) {
-    const { deep, reference: { orbit } } = referenceOf(expr, [-0.721192, -18.163993], half, 112)
+  // 画面の描画では、着いた根で塗り分けるために終点の座標も求める。
+  for (const [half, readEscapeZ] of [[2e-4, false], [2e-7, true]]) {
+    const { deep, reference: { orbit } } = referenceOf(expr, [-0.721192 + half, -18.163993], half, 112, { readEscapeZ })
     assert.ok(orbit.rough && !orbit.rough.wrong && orbit.length > 300)
     let rounded = 0, worst = 0
     for (let n = 1; n < orbit.length - 2; n += 5) {
@@ -961,6 +962,14 @@ test('倍精度で進めた参照の点は、固定小数点の一反復から�
     // 微分が 1 を下回る反復もあるので、画面の画素の間隔より小さい幅を基準にする。
     assert.ok(rounded > 20 && worst < half / 32 / 8, `${half}: ${rounded} rounded, ${worst}`)
   }
+})
+
+test('倍精度で進めた参照は、同じ中心の深い画角では作り直し、浅い画角では使い回す', () => {
+  const { expr } = functionPresets.find(({ label }) => label === 'Newton · Zeta Zeros')
+  const [wide, deep, again] = [2e-4, 2e-6, 2e-5].map((half) => referenceOf(expr, [-0.731192, -18.163993], half, 112).reference.orbit)
+  assert.ok(wide.rough && deep.rough)
+  assert.notEqual(deep, wide)
+  assert.equal(again, deep)
 })
 
 test('周期へ落ち着いた参照は、軌道の点をすべて使う描画に限り、反復の上限まで延ばす', () => {

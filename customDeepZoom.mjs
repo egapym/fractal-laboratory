@@ -295,7 +295,9 @@ export class CustomDeepZoom {
 
   findPreparation(key) {
     // 一周期で閉じた参照は、最大反復までの全点を読む経路では使えない。
-    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key) && (this.findPeriod || !(entry.ref.orbit?.period || entry.ref.orbit?.junction || entry.ref.orbit?.gaps)))
+    // 倍精度で進めた参照は、作った時より深い画角では使えない。
+    const spacing = 1.001 * Math.max(...this.step.map(Math.abs))
+    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key) && !(entry.ref.orbit?.rough?.spacing > spacing) && (this.findPeriod || !(entry.ref.orbit?.period || entry.ref.orbit?.junction || entry.ref.orbit?.gaps)))
     if (i < 0 || this.stopped()) return null
     const entry = this.preparations[i]
     if (i) this.preparations.unshift(this.preparations.splice(i, 1)[0])

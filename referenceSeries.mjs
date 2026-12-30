@@ -297,12 +297,15 @@ const ROUND = 8, ROUND_RADIUS = 2 ** -6
  */
 export function makeRoughStep(deep) {
   const { task, precision } = deep, program = kernelProgram(deep.program)
-  if (!program?.ops || !deep.rebasable || !isAutonomousStep(task.iterationFunction) || task.closed || task.readEscapeZ || !(task.requiredPrecision <= ROUGH_BITS || program.converge) ||
+  // 収束式の終点は根に集まるので、終点の座標も求める描画で使える。
+  if (!program?.ops || !deep.rebasable || !isAutonomousStep(task.iterationFunction) || task.closed || (task.readEscapeZ && !program.converge) || !(task.requiredPrecision <= ROUGH_BITS || program.converge) ||
     program.history || program.comparisons || !hasSeries(program, (deep.mask & 3) === 3)) return null
   const step = compileIterationFunction(task.iterationFunction), history = { z: [] }
   let apart = Math.log2(Math.max(...deep.step.map(Math.abs))), worst = LEAST_ERROR
   const rough = {
     wrong: false,
+    // この幅より細かい画角では、倍精度で進めた反復の誤差が大きすぎることがある。
+    spacing: 2 ** apart,
     // 収束した点には、値の後に印が付く。収束の判定は固定小数点の値に任せる。
     at: (x, y) => {
       const next = step(x, y, rough.c[0], rough.c[1], 1, history)

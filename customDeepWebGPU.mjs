@@ -11,7 +11,7 @@ import { staysPaired } from './pairedFloatWgsl.mjs'
 import { FAILED, FIRST_TURNS, flowPixels, MAX_TURNS, TURN_TIME } from './pixelFlow.mjs'
 import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from './rebasedPerturbation.mjs'
 import { handoffSteps } from './rebasedCpu.mjs'
-import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isResumable, isVast, isWide, mapSampler, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, startsByTile, stepLimit, STRICT_START, tileBytes, tiledGroups, tiledPixel, tileGroups, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, FORMULA_LANES, isResumable, isVast, isWide, mapSampler, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, startsByTile, stepLimit, STRICT_START, tileBytes, tiledGroups, tiledPixel, tileGroups, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -531,7 +531,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   // この画像のカーネルのコンパイルを遅らせないように、できてから始める。
   if (rebased && task.framesFollow) compileAhead(device, deep, rebased)
   let primary = rebased ? null : await selectPrimary()
-  let pipeline = rebasePipeline ?? primary
+  let pipeline = rebasePipeline ?? primary, mixed = null
   const renderer = new MandelbrotCustom({ shouldStop: stopped })
   // 不連続な枝を選んだ後の差分には画素の間隔が残らないので、分岐を含む式は固定小数点で補う。
   const jumps = deep.program?.ops?.some(({ kind }) => kind === 'choose' || kind === 'fract' || kind === 'angle')
@@ -707,7 +707,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       pass.setBindGroup(0, group)
       const parallel = activeFixed && fixed.multiple !== 1 && packed && samples === 2 ? 4 : 1
       const tiled = !indices && parallel === 1 && !deep.bufferedHistory && (packed || samples === 1)
-      if (rebasing || (activeFixed && isPooled())) dispatchPool(device, pass, pool, count)
+      if (rebasing || (activeFixed && isPooled())) dispatchPool(device, pass, pool, count, 0, pipeline === mixed ? FORMULA_LANES : undefined)
       else pass.dispatchWorkgroups(tiled ? tiledGroups(w, count) : Math.ceil(Math.min(count, lanes) * parallel / 64))
       pass.end()
     }
@@ -743,7 +743,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
         if (stage || list.length <= GROWTH_LEAST || !growths || !(await growAtlas(list, y, samples * samples))) {
           if (stopped()) return null
           stage = 2
-          pipeline = await mixedPipeline
+          pipeline = mixed = await mixedPipeline
           if (stopped()) return null
           group = bindRebased(reference, rebased)
         }
@@ -890,6 +890,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
           if (rebasing === 1 && missing * samples * samples * repairCost(deep) > 2) {
             rebasing++
             pipeline = await (mixedPipeline || pipelineFor(device, deep, packed, null, null, false, rebased, true, !!handoff))
+            if (mixedPipeline) mixed = pipeline
             if (stopped()) return null
             group = bindRebased(reference, rebased)
             continue

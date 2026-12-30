@@ -14,7 +14,7 @@ import { staysPaired } from './pairedFloatWgsl.mjs'
 import { hexColorToRgb, ORBIT_PERIOD_COLORS } from './palette.js'
 import { MAX_TAIL_PERIOD, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canShareKernel, prepareRebase, staysInside, staysNear } from './rebasedPerturbation.mjs'
-import { COLOR_PARAMETERS, dispatchPool, dispatchSamples, escapeLog, FREE_EXPONENT, isWide, mapSampler, MAX_DISPATCH_SAMPLES, packing, POOL_BYTES, PROLONGED, rebasedShader, repairCost, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { COLOR_PARAMETERS, dispatchPool, dispatchSamples, escapeLog, FORMULA_LANES, FREE_EXPONENT, isWide, mapSampler, MAX_DISPATCH_SAMPLES, packing, POOL_BYTES, PROLONGED, rebasedShader, repairCost, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import { isBitmapTrap, trapBitmap, trapParameters, trapShaderKey } from './rebasedTrap.mjs'
 
 // 残った標本を CPU の固定小数点で補う上限。反復数との積で決める。
@@ -340,7 +340,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       return kernel
     }
     bind(primary)
-    async function compute({ pipeline, group, settings }, y, size, indices, encodeFrame = null) {
+    async function compute({ pipeline, group, settings, sealed, data }, y, size, indices, encodeFrame = null) {
       device.queue.writeBuffer(settings, 0, new Float32Array([size, samples, w, y]))
       device.queue.writeBuffer(settings, 31 * 4, new Float32Array([indices ? 1 : 0]))
       if (indices) device.queue.writeBuffer(retry, 0, indices)
@@ -348,7 +348,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
-      dispatchPool(device, pass, pool, size)
+      dispatchPool(device, pass, pool, size, 0, indices && data.atlas && !sealed ? FORMULA_LANES : undefined)
       pass.end()
       if (encodeFrame) {
         device.queue.submit([encoder.finish()])
