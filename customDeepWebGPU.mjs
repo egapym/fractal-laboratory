@@ -583,7 +583,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       group = upload(reference, quadraticAxes(deep, format, seed), seed)
       activeFixed = format
     }
-    async function compute(y, count, indices) {
+    // 計算の命令を積んだところで返す。
+    async function start(y, count, indices) {
       device.queue.writeBuffer(settings, 0, new Float32Array([count, samples, w, y]))
       if (indices) {
         device.queue.writeBuffer(retry, 0, indices)
@@ -593,7 +594,14 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       if (stopped()) return null
       const encoder = device.createCommandEncoder()
       if (!(rebasing && resumable)) dispatch(encoder, count, indices)
-      encoder.copyBufferToBuffer(output, 0, read, 0, count * bytes)
+      return encoder
+    }
+    async function compute(y, count, indices) {
+      const encoder = await start(y, count, indices)
+      return encoder && readBack(encoder, output, 0, count)
+    }
+    async function readBack(encoder, source, offset, count) {
+      encoder.copyBufferToBuffer(source, offset * bytes, read, 0, count * bytes)
       device.queue.submit([encoder.finish()])
       await read.mapAsync(GPUMapMode.READ, 0, count * bytes)
       const data = read.getMappedRange(0, count * bytes)
@@ -699,6 +707,23 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       group = bindRebased(reference, rebased)
       return result
     }
+    // 画像まで GPU で作る場合は、画面全体の結果を一つのバッファに集めて渡す。決まらない画素が残れば、同じ結果を読み戻して続ける。
+    let gathered = null
+    if (task.encodeFrame && rebased && packed && !handoff) {
+      gathered = rows < h ? allocate(w * h * bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST) : output
+      for (let y = 0; y < h; y += rows) {
+        const count = Math.min(rows, h - y) * w, encoder = await start(y, count)
+        if (!encoder) return null
+        if (gathered !== output) encoder.copyBufferToBuffer(output, 0, gathered, y * w * bytes, count * bytes)
+        device.queue.submit([encoder.finish()])
+      }
+      const blob = await task.encodeFrame(gathered, { bits, levels })
+      if (stopped()) return null
+      if (blob) {
+        completed = true
+        return { blob }
+      }
+    }
     const total = flow ? flow.failed.length : h
     for (let part = 0; part < total; part += flow ? capacity : rows) {
       if (stopped()) return null
@@ -777,7 +802,9 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
         count = handed.length
       }
       for (let attempt = 0; ; attempt++) {
-        const result = handed ? new Uint32Array(count) : await compute(y, count, indices)
+        const result = handed ? new Uint32Array(count)
+          : gathered && !indices ? await readBack(device.createCommandEncoder(), gathered, y * w, count)
+          : await compute(y, count, indices)
         if (stopped()) return null
         // 一度の投入ですべての画素が決まれば、画素ごとの配列へ分けずに返し、配色と一緒に展開する。
         if (task.keepWords && !handed && !handoff && !indices && count === w * h && !result.includes(0)) {

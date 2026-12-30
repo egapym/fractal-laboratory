@@ -7,6 +7,8 @@ import { fixedQuadratic, quadraticAxes, quadraticShader } from './customQuadrati
 import { viewCycle } from './exactCycle.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { renderRebasedOrbits } from './rebasedOrbitGpu.mjs'
+import { canCarryRebase, prepareCarriedRebase, RebaseCarry } from './rebasedPerturbation.mjs'
+import { isBitmapTrap } from './rebasedTrap.mjs'
 import { bitmapTrapVisit, calculatePixelOrbitTrap, trapSharingRange, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { periodSharingRadius, renderOrbitPeriod } from './orbitPeriod.mjs'
 import { createOrbitTrapSupersampler } from './palette.js'
@@ -296,18 +298,34 @@ export async function createOrbitBatch(
   }
 }
 
+// アニメーションの連続するフレームでは、軌道配色の表を、前のフレームの計算を持ち越して作る。
+let carried = null
+function carriedOrbit(deep, group, trap, stopped) {
+  if (!deep.rebasable || !deep.references[0] || !canCarryRebase(deep)) return null
+  carried ??= new RebaseCarry()
+  carried.enter(group.id, (sharedReference) => [group.widest, group.deepest].map((view) => new CustomDeepZoom({ ...deep.task, ...view, sharedReference }, stopped, true)))
+  const data = prepareCarriedRebase(deep, deep.references[0], trap, carried)
+  // 途中で止まった計算は、続きに使えない。
+  if (!data || stopped()) carried = null
+  return data
+}
+
 export async function renderDeepOrbits(device, task, stopped, allowCompact = true, onProgress) {
   const options = { ...task, periodRotation: null, trapSpec: null, recordOrbit: true }
   // 一周期で閉じた参照は、GPU だけで集計する場合に使える。
   // どの画素も同じ周期に乗る画面では、軌道が閉じるまでの点だけを求めて繰り返す。
   const { cycle } = viewCycle(task) ?? {}
   if (cycle && !allowCompact) return { customCpuFallback: true }
+  const { group, trapSpec: trap } = task
   let deep = new CustomDeepZoom(cycle ? { ...options, maxIter: cycle[1], cycle } : { ...options, closeOrbit: allowCompact }, stopped, true)
   let ref = deep.references[0]
   const period = task.periodRotation != null
   // 一本の参照で描ける式は、点を読み戻さずに GPU で集計する。
   if (allowCompact && ref && task.requiredPrecision <= MAX_DELTA_BITS && !stopped()) {
-    const result = await renderRebasedOrbits(device, deep, task, stopped, onProgress)
+    // 画像のトラップは、画素の境目で値が跳ぶので画角ごとに調べる。
+    const data = group && trap && !cycle && !isBitmapTrap(trap) ? carriedOrbit(deep, group, trap, stopped) : null
+    if (stopped()) return null
+    const result = await renderRebasedOrbits(device, deep, task, stopped, onProgress, undefined, data)
     if (result || stopped()) return result
   }
   if (cycle) return { customCpuFallback: true }

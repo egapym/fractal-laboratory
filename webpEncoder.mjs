@@ -6,10 +6,11 @@
 
 const MAX_WEBP_SIZE = 16384
 // 予測方式と色の係数を決める区画の幅（2 の冪）と、方式と出現回数を調べる行の間隔。
-const TILE_BITS = 5, SAMPLE_ROWS = 8
+export const TILE_BITS = 5
+const SAMPLE_ROWS = 8
 const CACHE_BITS = 10, CACHE_SIZE = 1 << CACHE_BITS
-const HASH = 0x1e35a7bd
-const LITERALS = 256, FIRST_CACHED = LITERALS + 24
+export const HASH = 0x1e35a7bd
+export const LITERALS = 256, FIRST_CACHED = LITERALS + 24
 const MAX_RUN = 4096
 const MAX_CODE_LENGTH = 15
 const LENGTH_ORDER = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
@@ -282,6 +283,42 @@ function pack({ codes, lengths }) {
   return packed
 }
 
+// 画像の大きさから、画素の予測と色の差し引きの区画までを書く。
+function writeTransforms(out, width, height, modes, toRed, toBlue) {
+  out.put(0x2f, 8)
+  out.put(width - 1, 14)
+  out.put(height - 1, 14)
+  out.put(0, 4)
+  // 画素の予測、色の差し引きの順に掛ける。
+  const none = new Uint8Array(modes.length)
+  out.put(1, 1)
+  out.put(0, 2)
+  out.put(TILE_BITS - 2, 3)
+  writeTiles(out, [none, modes, none])
+  out.put(1, 1)
+  out.put(1, 2)
+  out.put(TILE_BITS - 2, 3)
+  writeTiles(out, [none, toBlue, toRed])
+}
+
+// 色のキャッシュの大きさと、緑、赤、青の符号の表を書く。
+function writeCodes(out, cacheBits, codes) {
+  out.put(0, 1)
+  out.put(1, 1)
+  out.put(cacheBits, 4)
+  out.put(0, 1)
+  // 連続はすべて左の画素の繰り返しなので、距離の記号は 1 種類になる。
+  for (const code of [...codes, { used: [0] }, { used: [1] }]) writeCode(out, code)
+}
+
+function wrapWebp(body) {
+  const head = new DataView(new ArrayBuffer(20))
+  ;[0x52494646, 0, 0x57454250, 0x5650384c].forEach((value, i) => head.setUint32(4 * i, value))
+  head.setUint32(4, 12 + body.length, true)
+  head.setUint32(16, body.length, true)
+  return new Blob([head, body], { type: 'image/webp' })
+}
+
 // 使い回す作業領域。アニメーションの全フレームは同じ大きさになる。
 let scratch = null
 
@@ -335,26 +372,8 @@ export function encodeWebp(rgba, width, height) {
   })
 
   const out = new BitWriter(words)
-  out.put(0x2f, 8)
-  out.put(width - 1, 14)
-  out.put(height - 1, 14)
-  out.put(0, 4)
-  // 画素の予測、色の差し引きの順に掛ける。
-  const none = new Uint8Array(modes.length), bytes = (values) => new Uint8Array(values.buffer)
-  out.put(1, 1)
-  out.put(0, 2)
-  out.put(TILE_BITS - 2, 3)
-  writeTiles(out, [none, modes, none])
-  out.put(1, 1)
-  out.put(1, 2)
-  out.put(TILE_BITS - 2, 3)
-  writeTiles(out, [none, bytes(toBlue), bytes(toRed)])
-  out.put(0, 1)
-  out.put(1, 1)
-  out.put(CACHE_BITS, 4)
-  out.put(0, 1)
-  // 連続はすべて左の画素の繰り返しなので、距離の記号は 1 種類になる。
-  for (const code of [green, red, blue, { used: [0] }, { used: [1] }]) writeCode(out, code)
+  writeTransforms(out, width, height, modes, new Uint8Array(toRed.buffer), new Uint8Array(toBlue.buffer))
+  writeCodes(out, CACHE_BITS, [green, red, blue])
   const codes = { greens: pack(green), reds: pack(red), blues: pack(blue) }
   let run = 0
   const endRun = () => {
@@ -370,9 +389,43 @@ export function encodeWebp(rgba, width, height) {
   endRun()
   if (out.opaque >>> 24 !== 255) return null
 
-  const body = out.finish(), head = new DataView(new ArrayBuffer(20))
-  ;[0x52494646, 0, 0x57454250, 0x5650384c].forEach((value, i) => head.setUint32(4 * i, value))
-  head.setUint32(4, 12 + body.length, true)
-  head.setUint32(16, body.length, true)
-  return new Blob([head, body], { type: 'image/webp' })
+  return wrapWebp(out.finish())
+}
+
+/**
+ * GPU で符号化するための符号の表。
+ * @param {Uint32Array | null} counts 緑・連続・キャッシュ、赤、青の順に並べた、一部の画素の出現回数。省くと、0 に近い残差ほど多いとみなす
+ * @returns packed は GPU が読む符号（下位 4 ビットが長さ）、header は画像に書く表
+ */
+export function prefixTables(counts, cacheBits) {
+  const greens = FIRST_CACHED + (1 << cacheBits), starts = [0, greens, greens + LITERALS]
+  const usual = (v) => 1 + Math.round(4096 / (1 + Math.min(v, LITERALS - v)) ** 2)
+  // 数えなかった画素だけに出る記号も書けるように、すべてに符号を割り当てる。
+  const all = Uint32Array.from({ length: greens + 2 * LITERALS }, (_, i) =>
+    counts ? counts[i] * SAMPLE_ROWS + 1 : i < LITERALS || i >= greens ? usual((i < greens ? i : i - greens) % LITERALS) : 16)
+  const codes = starts.map((start, k) => prefixCode(all.subarray(start, starts[k + 1]), MAX_CODE_LENGTH)), packed = new Uint32Array(all.length)
+  codes.forEach((code, k) => packed.set(pack(code), starts[k]))
+  const header = new BitWriter(new Uint16Array(8192))
+  writeCodes(header, cacheBits, codes)
+  return { packed, header }
+}
+
+/** GPU が書いた bits ビットの列 body に見出しを付ける。tiles は区画ごとの予測方式と、赤と青の係数を 8 ビットずつ詰めた値。 */
+export function frameWebp(width, height, tiles, { header }, body, bits) {
+  const words = new Uint16Array(2 * (body.length + 2 * tiles.length + header.length + 2048)), out = new BitWriter(words)
+  writeTransforms(out, width, height, ...[0, 8, 16].map((shift) => Uint8Array.from(tiles, (v) => v >>> shift)))
+  for (let i = 0; i < header.length; i++) out.put(header.words[i], 16)
+  out.put(header.bits, header.count)
+  // 見出しの端数だけずらして、32 ビットずつ続ける。
+  const target = new Uint32Array(words.buffer), half = out.length & 1, at = out.length >> 1, shift = 16 * half + out.count
+  if (shift) {
+    let carry = half ? words[out.length - 1] | (out.bits << 16) : out.bits
+    for (let i = 0; i < body.length; i++) {
+      const value = body[i]
+      target[at + i] = carry | (value << shift)
+      carry = value >>> (32 - shift)
+    }
+    target[at + body.length] = carry
+  } else target.set(body, at)
+  return wrapWebp(new Uint8Array(words.buffer, 0, 2 * Math.ceil((32 * at + shift + bits) / 16)))
 }

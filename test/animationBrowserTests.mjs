@@ -2,8 +2,9 @@ import { AnimationStore, analyzeAnimationIterations, analyzeAnimationPath, creat
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
-import { getPalette, initPallet } from '../palette.js'
+import { colorRange, getPalette, initPallet, paintColors } from '../palette.js'
 import { encodeWebp } from '../webpEncoder.mjs'
+import { WebpGpuEncoder } from '../webpGpuEncoder.mjs'
 
 const assert = (condition, message) => {
   if (!condition) throw new Error(message)
@@ -37,10 +38,10 @@ async function storageChecks() {
   await rejects(() => store.root.getDirectoryHandle(store.name), 'Disposed session was not deleted')
 }
 
-function fixture(device, kind, { maxIter = 64, z0Components, workerCount = 0 } = {}) {
-  const palette = kind === 'orbit' ? Object.assign(Object.create(getPalette('blue_gold')), {
+function fixture(device, kind, { maxIter = 64, z0Components, workerCount = 0, palette: chosen } = {}) {
+  const palette = chosen ?? (kind === 'orbit' ? Object.assign(Object.create(getPalette('blue_gold')), {
     trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 },
-  }) : getPalette('blue_gold')
+  }) : getPalette('blue_gold'))
   const view = {
     width: 63,
     height: 35,
@@ -75,7 +76,7 @@ function fixture(device, kind, { maxIter = 64, z0Components, workerCount = 0 } =
     select: (_view, { analysis = false } = {}) => analysis && kind === 'orbit' ? 'direct' : kind,
     z0: [0, 0],
     z0Components,
-    colorPatternId: 'cosine_rgb',
+    colorPatternId: chosen?._colorPatternId ?? 'cosine_rgb',
     workerCount,
     createScreen() {
       created = true
@@ -162,6 +163,57 @@ async function encoderChecks() {
   }
 }
 
+const readPixels = async (blob) => {
+  const bitmap = await createImageBitmap(blob), { width, height } = bitmap
+  const context = new OffscreenCanvas(width, height).getContext('2d')
+  context.drawImage(bitmap, 0, 0)
+  bitmap.close()
+  return context.getImageData(0, 0, width, height).data
+}
+
+// GPU が配色して符号化した画像は、CPU で同じ結果を配色した画素と一致する。
+async function gpuEncoderChecks(device) {
+  let seed = 7
+  const random = (range) => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) % range
+  const near = (x, y) => Math.floor(40 + 30 * Math.sin(Math.hypot(x - 90, y - 50) / 9))
+  const images = {
+    inside: () => 2,
+    smooth: near,
+    // 色の範囲も出現回数も、直前の画像と大きく変わる。
+    far: (x, y) => 9000 + near(x, y),
+    noise: () => 4 + random(3000),
+    mixed: (x, y) => (y % 40 < 6 ? 4 + random(900) : x < 60 ? 3 : 77),
+  }
+  for (const [width, height] of [[1, 1], [1, 70], [70, 1], [31, 33], [215, 175], [900, 130]]) for (const [bits, levels] of [[22, 255], [24, 63]]) {
+    const encoder = new WebpGpuEncoder(device, width, height)
+    const source = device.createBuffer({ size: 4 * width * height, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST })
+    try {
+      for (const smooth of [true, false]) for (const [name, value] of Object.entries(images)) {
+        const words = Uint32Array.from({ length: width * height }, (_, i) => {
+          const v = value(i % width, Math.floor(i / width))
+          return (v | i % 4 << bits | (v < 4 ? 0 : random(levels + 1)) << (bits + 2)) >>> 0
+        })
+        const color = { palette: 'mandelbrot', density: 5, rotate: 30, maxIter: 10000, smooth }, expected = new Int32Array(words.length)
+        paintColors(expected, { words, bits, levels }, color)
+        device.queue.writeBuffer(source, 0, words)
+        const label = `GPU encoder ${name} ${width}x${height} ${bits} ${smooth}`
+        const colors = (first, last) => colorRange(color, first, last), format = { bits, levels, smooth }
+        const blob = await encoder.encode(source, format, colors)
+        assert(blob?.type === 'image/webp', `${label}: not encoded`)
+        const decoded = new Int32Array((await readPixels(blob)).buffer)
+        assert(decoded.length === expected.length && decoded.every((v, i) => v === expected[i]), `${label}: pixels changed`)
+      }
+      // 決まっていない画素が残る画像は、呼び出し側の計算に任せる。
+      device.queue.writeBuffer(source, 0, new Uint32Array(1))
+      const color = { palette: 'mandelbrot', density: 5, rotate: 30, maxIter: 10000 }
+      assert(await encoder.encode(source, { bits, levels, smooth: false }, (first, last) => colorRange(color, first, last)) === null, 'GPU encoder kept an undecided pixel')
+    } finally {
+      encoder.dispose()
+      source.destroy()
+    }
+  }
+}
+
 // Worker が配色して圧縮したフレームは、メインスレッドで描いたフレームと同じ画素になる。
 async function workerChecks(device, frame) {
   for (const smooth of [true, false]) {
@@ -175,6 +227,55 @@ async function workerChecks(device, frame) {
     } finally {
       local.session.dispose()
       pooled.session.dispose()
+    }
+  }
+}
+
+// 色の表だけでは決まらない配色も、Worker とメインスレッドで同じ画素になる。
+async function workerPaletteChecks(device, frame) {
+  for (const [kind, id, preset] of [['direct', 'stripe'], ['direct', 'grid'], ['direct', 'convergence', 'Newton · Cube Roots of Unity'], ['orbit', 'orbit_trap_ring'], ['orbit', 'orbit_trap_cross'], ['orbit', 'orbit_trap_tia']]) {
+    const palette = getPalette(id), tests = [0, 1].map((workerCount) => fixture(device, kind, { workerCount, palette }))
+    try {
+      const signal = new AbortController().signal, images = []
+      for (const { session, view } of tests) {
+        view.supersampling = 0
+        if (preset) view.iterationFunction = functionPresets.find(({ label }) => label === preset).expr
+        images.push(await readPixels(await session.render(frame, signal)))
+      }
+      assert(!tests[1].created(), `${id}: the page painted a worker frame`)
+      assert(new Set(new Uint32Array(images[0].buffer)).size > 1, `${id}: blank frame`)
+      assert(images[0].every((v, i) => v === images[1][i]), `${id}: the worker colors differ from the page`)
+    } finally {
+      for (const { session } of tests) session.dispose()
+    }
+  }
+}
+
+// 参照と区間の表を共有する連続フレームは、一枚ずつ計算したフレームと同じ絵になる。
+async function sharedFrameChecks(device) {
+  const scale = 256, center = [fxp.fromNumber(0, scale), fxp.fromNumber(1, scale)]
+  const path = { count: 6, at: (i) => ({ zoom: fxp.fromNumber(2 ** (110 + i)), center }) }
+  for (const id of ['mandelbrot', 'orbit_trap_ring', 'orbit_trap_cross', 'orbit_trap_tia']) {
+    const palette = getPalette(id), tests = [0, 1].map((workerCount) => fixture(device, 'direct', { maxIter: 400, workerCount, palette }))
+    try {
+      for (const { view } of tests) {
+        Object.assign(view, { requiredPrecision: 130, precision: scale, supersampling: 0, iterationFunction: 'z^2 + c' })
+        view.setZoom = (zoom) => { view.zoom = zoom }
+        view.canvas2complex = (x, y) => [[x / view.width - 0.5, 0], [y / view.height - 0.5, 1]].map(([v, k]) =>
+          fxp.fromNumber(v * 3 / view.zoom.toNumber(), scale).add(center[k]))
+      }
+      const signal = new AbortController().signal
+      const frames = await Promise.all(Array.from({ length: path.count }, (_, index) => tests[1].session.prepareFrame(path.at(index), signal, { path, index })))
+      assert(tests[1].session.groups[0].shared?.id, `${id}: the frames did not share a reference`)
+      for (let i = 0; i < path.count; i++) {
+        const [expected, actual] = [await readPixels(await tests[0].session.render(path.at(i), signal)), await readPixels(await frames[i].blob)]
+        assert(new Set(new Uint32Array(expected.buffer)).size > 1, `${id} ${i}: blank frame`)
+        // 通常の配色は参照を、軌道の配色は先頭を飛ばす多項式を群で共有する。単精度の丸めが境目にある画素の、わずかな差だけを認める。
+        const changes = expected.map((v, k) => Math.abs(v - actual[k])), changed = changes.reduce((sum, v) => sum + Number(v > 0), 0)
+        assert(changed <= expected.length / 1000 && Math.max(...changes) <= 8, `${id} ${i}: ${changed} shared components differ`)
+      }
+    } finally {
+      for (const { session } of tests) session.dispose()
     }
   }
 }
@@ -278,7 +379,10 @@ async function gpuChecks() {
         test.session.dispose()
       }
     }
+    await gpuEncoderChecks(device)
     await workerChecks(device, frame)
+    await workerPaletteChecks(device, frame)
+    await sharedFrameChecks(device)
     for (const kind of ['direct', 'orbit']) {
       const hashes = new Set()
       for (const z0Components of ['both', 'real', 'imag', 'none']) {
@@ -368,7 +472,7 @@ try {
   await encoderChecks()
   await gpuChecks()
   document.querySelector('#result').textContent =
-    'PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, lossless WebP roundtrip, worker/page frame parity, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss'
+    'PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, lossless WebP roundtrip, GPU WebP roundtrip, worker/page frame and palette parity, shared deep frames, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss'
   document.documentElement.dataset.result = 'passed'
 } catch (error) {
   document.querySelector('#result').textContent = error.stack

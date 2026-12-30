@@ -248,8 +248,8 @@ function unpackPeriods(data, request, missing, offset, { packed, orbitPeriods, c
   return count
 }
 
-// 対応しない条件と、確定できない画素が多い場合は null を返し、従来の経路に任せる。
-export async function renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker) {
+// 対応しない条件と、確定できない画素が多い場合は null を返し、従来の経路に任せる。ready は、呼び出し側で用意した最初の参照の表。
+export async function renderRebasedOrbits(device, deep, task, stopped, onProgress, borrowWorker, ready = null) {
   const { w, h, trapSpec: trap } = task
   const samples = task.supersampling || 1, count = samples * samples
   let period = task.periodRotation != null ? shortPeriodLimit(task.maxIter) : 0
@@ -294,8 +294,8 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   let completed = false
   deep.mapped = true
   let sampler = null
-  const prepare = async (reference, exact = false, sealed = false, ready = null) => {
-    const base = ready ?? (homing ? prepareRebase(deep, reference, trap, 0, Math.log2(range))
+  const prepare = async (reference, exact = false, sealed = false, made = null) => {
+    const base = made ?? (homing ? prepareRebase(deep, reference, trap, 0, Math.log2(range))
       : prepareRebase(deep, reference, trap, cycle ? 0 : converging ? task.maxIter + 1 : REPEATS * period, undefined, converging))
     if (!base || stopped()) return null
     // 覚えた写像だけで進めるカーネル。表を外れた画素だけを、式も計算するカーネルで求め直す。
@@ -317,7 +317,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
   try {
     const affordable = w * rows * count * task.maxIter * deep.program.ops.length <= EXACT_OPERATIONS
     const straight = !!cycle || (converging && affordable && staysUndecided(deep, deep.references[0]))
-    let primary = await prepare(deep.references[0], straight, true)
+    let primary = await prepare(deep.references[0], straight, true, ready)
     if (!primary) return null
     const input = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
     const output = allocate(w * rows * words * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
@@ -415,7 +415,7 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
         }
         // まず同じ参照のまま、離れた後を組の精度で求め直す。以降の参照もこのカーネルで進める。
         if (used === 1 && !straight && missing * count * repairCost(deep) > 2 && missing * count * task.maxIter * deep.program.ops.length <= EXACT_OPERATIONS) {
-          kernel = await prepare(deep.references[0], true)
+          kernel = await prepare(deep.references[0], true, false, ready)
           if (stopped()) return null
           if (!kernel) break
           bind(kernel)

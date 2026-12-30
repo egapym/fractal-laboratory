@@ -21,7 +21,7 @@ import {
 } from '../animation.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import * as fxp from '../fxp.mjs'
-import { initPallet, isFixedPalette, paintColors, PALETTES, renderColorTable, usesColorTable } from '../palette.js'
+import { colorRange, initPallet, isFixedPalette, paintColors, paletteFrom, PALETTES, pixelSettings, renderColorTable, usesColorTable } from '../palette.js'
 
 const point = (x, y) => [fxp.fromNumber(x), fxp.fromNumber(y)]
 
@@ -704,6 +704,34 @@ test('a worker paints each frame in one pass exactly like the layers on the canv
           assert.deepEqual(bytes(pixels), expected, `${palette.id} ${bits} ${on} ${Object.keys(answer)[0]} ${Object.keys(source)[0]}`)
         }
     }
+  }
+})
+
+test('the GPU color range holds the same colors as the whole table', () => {
+  const maxIter = 900
+  for (const palette of PALETTES.filter((item) => usesColorTable(item) && isFixedPalette(item))) {
+    const table = initPallet(palette, -5, 40, 1, maxIter), all = new Uint32Array(table.buffer)
+    for (const color of [{ table }, { palette: palette.id, density: -5, rotate: 40, maxIter }]) for (const [first, last] of [[4, 40], [300, 1200]]) {
+      const expected = [all[2], all[3], ...Array.from({ length: last - first + 1 }, (_, i) => all[first + i] ?? 0)]
+      assert.deepEqual([...colorRange(color, first, last)], expected, `${palette.id} ${Object.keys(color)[0]} ${first}`)
+    }
+  }
+})
+
+test('a worker rebuilds every palette that colors pixels one by one', () => {
+  const count = 400, random = (scale) => Float32Array.from({ length: count }, (_, i) => ((i * 0.618034) % 1) * scale)
+  const values = Int32Array.from({ length: count }, (_, i) => i % 97 + 2), signs = Int8Array.from({ length: count }, (_, i) => i % 7)
+  const palettes = PALETTES.filter((item) => !usesColorTable(item))
+  assert.ok(palettes.length > 6)
+  for (const palette of palettes) {
+    const table = initPallet(palette, 3, 25, 1, 200), settings = structuredClone(pixelSettings(palette))
+    const [expected, actual] = [palette, paletteFrom(settings, palette.trapSpec)].map((item) => {
+      const pixels = new Uint8ClampedArray(4 * count)
+      item.renderPixels(pixels, null, values, null, signs, table, false, random(2), random(3), random(9), 25)
+      return pixels
+    })
+    assert.ok(new Set(new Uint32Array(expected.buffer)).size > 1, palette.id)
+    assert.deepEqual(actual, expected, palette.id)
   }
 })
 

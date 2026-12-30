@@ -560,6 +560,19 @@ test('custom Cosine RGB interpolates between its selected colors', () => {
   assert.deepEqual(makeOrbitTrapColorFn(pattern)(0), [0, 37, 128])
 })
 
+test('the default Cosine RGB colors are rounded from the exact cosines', () => {
+  const phases = [1, 0.75, 0.5].map((k) => k * Math.PI)
+  for (const cycles of [0, 0.5, 1, 3, 64]) {
+    const color = makeOrbitTrapColorFn(COLOR_PATTERN.COSINE_RGB, undefined, cycles)
+    const special = [0, 2 ** -40, 1 / 36, 1 / 16, 0.25, 1, 4, 7.5625, 1e20, 3e38, Infinity, NaN]
+    for (const distance of [...special, ...Array.from({ length: 50000 }, (_, i) => Math.fround((i * 0.6180339887) % 3))]) {
+      const alpha = Math.sqrt(Math.max(distance, 0)) * cycles * 2 * Math.PI
+      const expected = phases.map((phase) => Math.round((Math.cos(alpha - phase) + 1) * 127.5)), actual = color(distance)
+      if (actual.some((v, k) => !Object.is(v, expected[k]))) assert.deepEqual(actual, expected, `${distance} ${cycles}`)
+    }
+  }
+})
+
 test('custom palettes start with the corresponding Mandelbrot and Cross colors', () => {
   assert.deepEqual(initPallet(getPalette('mandelbrot_custom'), 1, 0, 1, 100), initPallet(getPalette('mandelbrot'), 1, 0, 1, 100))
 

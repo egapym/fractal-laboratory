@@ -36,11 +36,14 @@ function leastBend(q, at) {
 }
 // 省いた項が、一次の項か二次の項の大きい方に対して許容誤差に収まる差分の範囲を求める。
 // 項が打ち消し合う点では微分が残るので、入力を同じ割合だけ動かした場合の変化に収まる。
-function validRange(radius, line, bend, fourth, mixed, square) {
+// floors には、一次の項と二次の項のそれぞれから決まる下限を入れる。順に δc の二乗と一乗に比例する。
+function validRange(radius, line, bend, fourth, mixed, square, floors) {
   const a = TOLERANCE * line, b = TOLERANCE * bend
   if (fourth > 0) radius = Math.min(radius, Math.max(Math.cbrt(a / fourth), Math.sqrt(b / fourth)))
   if (mixed > b) radius = Math.min(radius, a / mixed)
-  return [radius, square > 0 ? Math.min(square / a, Math.sqrt(square / b)) : 0]
+  floors[0] = square > 0 ? square / a : 0
+  floors[1] = square > 0 ? Math.sqrt(square / b) : 0
+  return [radius, Math.min(...floors)]
 }
 
 // 1 反復を打ち切ったべき級数で評価する。各値の係数は x y | u w | xx xy yy | xxx xxy xyy yyy | xu yu xw yw の順。
@@ -242,7 +245,7 @@ export function makeJets({ ops, output }, parameterOnly) {
     }
   }
   let known = null
-  const out = { q: new Float64Array(6), t: new Float64Array(8), m: new Float64Array(8), fourth: 0, mixed: 0, square: 0 }
+  const out = { q: new Float64Array(6), t: new Float64Array(8), m: new Float64Array(8), fourth: 0, mixed: 0, square: 0, floors: [0, 0] }
   return (zx, zy, cx, cy, n) => {
     v[0] = zx
     v[1] = zy
@@ -271,29 +274,37 @@ export function makeJets({ ops, output }, parameterOnly) {
 // 1 反復ぶんの係数を、一次の係数の指数 2^ka を括り出した形で並べる。
 // 位置は二次 0、三次 6、d と δc の積 14。使える差分の対数の上限と下限を 22・23 に置く。
 export const CUBIC_VALUES = 24
-export function cubicStep(jets, { reach, limit, room, large, exponent, parameterFixed }, ka, target) {
+export function cubicStep(jets, { reach, limit, room, large, exponent, unit, parameterFixed }, ka, target) {
   const scale = 2 ** -ka, dc = parameterFixed ? 0 : 2 ** (1 - exponent)
   const at = target.length
   for (const value of jets.q) target.push(value * scale)
   for (const value of jets.t) target.push(value * scale)
-  for (const value of jets.m) target.push(parameterFixed ? 0 : value * scale * 2 ** -exponent)
-  let [radius, floor] = validRange(Math.min(RADIUS_LIMIT, limit), reach, leastBend(jets.q, 0), jets.fourth, jets.mixed * dc, jets.square * dc * dc)
+  for (const value of jets.m) target.push(parameterFixed ? 0 : value * scale * 2 ** -unit)
+  const bend = leastBend(jets.q, 0)
+  let [radius, floor] = validRange(Math.min(RADIUS_LIMIT, limit), reach, bend, jets.fourth, jets.mixed * dc, jets.square * dc * dc, jets.floors)
   const size = large + norm(jets.q, 0, 6) * radius + norm(jets.t, 0, 8) * radius * radius
   radius = Math.min(radius, room / (size + 1e-300))
   const usable = radius > 0 && Number.isFinite(jets.fourth + jets.mixed + jets.square) && floor < radius && ka > -300 && ka < 300 && target.slice(at).every(Number.isFinite)
   target.push(usable ? Math.log2(radius) : NONE, usable && floor > 0 ? Math.log2(floor) : NONE)
+  // δc を何倍にしても、使える範囲の上限が変わらないか。
+  return Math.min(jets.mixed ? (TOLERANCE * bend) / (jets.mixed * dc) : Infinity, apart(floor, radius))
 }
+
+// 下限が上限に届かずに、δc を何倍まで大きくできるか。
+const apart = (floor, radius) => (floor > 0 ? Math.sqrt(radius / floor / 2) : Infinity)
+// δc の項を足しても倍精度の値が変わらない大きさの比。
+export const SETTLED = 2 ** -56
 
 // 使えない区間の印。rebasedPerturbation.mjs の NEVER と同じ値にする。
 const NONE = -(2 ** 28)
 // 区間の写像を s(A d + Q(d,d) + T(d,d,d)) とみなし、出力の大きさと変化率の上限を求める。
-export function describeMap(cubic, first, { m, x, ka, kb, exponent, still }) {
+export function describeMap(cubic, first, { m, x, ka, kb, exponent, narrow = 1, still }) {
   const radius = cubic[first + 22]
   if (radius <= NONE || Math.abs(ka) > 300) return null
   const scale = 2 ** ka, top = 2 ** radius, beta = still ? 0 : 2 ** (kb - ka - exponent)
-  const a = norm(m, x, 4), q = norm(cubic, first, 6), t = norm(cubic, first + 6, 8), b = 2 * beta * norm(m, x + 4, 4)
+  const a = norm(m, x, 4), q = norm(cubic, first, 6), t = norm(cubic, first + 6, 8), b = 2 * narrow * beta * norm(m, x + 4, 4)
   return {
-    m, x, cubic, first, scale, top, beta, a, b, q, t,
+    m, x, cubic, first, scale, top, beta, a, b, q, t, narrow, room: Infinity, floors: [0, 0],
     inner: scale * (a + q * top + t * top * top),
     steep: scale * (a + 2 * q * top + 3 * t * top * top),
     spent: scale * b,
@@ -304,11 +315,11 @@ const omitted = (floor, line, bend) => TOLERANCE * Math.max(line * floor, bend *
 // 前半の写像 map に後半の区間を続ける。y は後半の一次の係数の位置、shift は合成後の一次の係数から括り出した指数。
 export function mergeCubic(map, second, target, into, { y, reaches, shift }) {
   target[into + 22] = target[into + 23] = NONE
-  const { m, x, cubic, first, scale: s, top, beta, a: a1, b: b1, q: q1, t: t1, inner } = map
+  const { m, x, cubic, first, scale: s, top, beta, a: a1, b: b1, q: q1, t: t1, inner, narrow } = map
   const r2 = cubic[second + 22], k = 2 ** -shift
   if (r2 <= NONE) return false
-  const a2 = norm(m, y, 4), m1 = 2 * norm(cubic, first + 14, 8)
-  const q2 = norm(cubic, second, 6), t2 = norm(cubic, second + 6, 8), m2 = 2 * norm(cubic, second + 14, 8)
+  const a2 = norm(m, y, 4), m1 = 2 * narrow * norm(cubic, first + 14, 8)
+  const q2 = norm(cubic, second, 6), t2 = norm(cubic, second + 6, 8), m2 = 2 * narrow * norm(cubic, second + 14, 8)
   const a = m[x], b = m[x + 1], c = m[x + 2], d = m[x + 3]
   // 前半の出力 X, Y の一次と、一次と二次・δc の積。
   const u = [beta * m[x + 4], beta * m[x + 5]], w = [beta * m[x + 6], beta * m[x + 7]]
@@ -348,13 +359,18 @@ export function mergeCubic(map, second, target, into, { y, reaches, shift }) {
     const curl = q1 + t1 * r, slope = a1 + curl * r
     const fourth = s * q2 * (q1 * q1 + 2 * a1 * t1 + t1 * r * (2 * q1 + t1 * r)) + s * s * t2 * curl * (slope * slope + slope * a1 + a1 * a1)
     const mixed = 2 * s * q2 * (curl * b1 + slope * m1) + 3 * s * s * t2 * slope * slope * (b1 + m1 * r) + m2 * curl
-    if (2 * s * q2 * b1 * m1 + 3 * s * s * t2 * slope * b1 * b1 + m2 * m1 > TOLERANCE * whole) return [0, 0]
-    return validRange(r, whole, bend, fourth, mixed, square)
+    const double = 2 * s * q2 * b1 * m1 + 3 * s * s * t2 * slope * b1 * b1 + m2 * m1
+    // δc を何倍にしても、使える範囲が変わらないか。
+    map.room = Math.min(map.room, (TOLERANCE * bend) / mixed || 0, Math.sqrt((TOLERANCE * whole) / double) || 0)
+    if (double > TOLERANCE * whole) return [0, 0]
+    return validRange(r, whole, bend, fourth, mixed, square, map.floors)
   }
   const most = Math.min(top, (2 ** r2 - s * b1) / inner)
+  if (b1 > 0) map.room = (SETTLED * 2 ** r2) / (s * b1)
   let [radius, floor] = within(most)
   // 高次の項は狭い範囲で急に小さくなるので、少し広い範囲でも試す。
   for (const share of [16, 4]) radius = Math.max(radius, radius > 0 ? within(Math.min(most, share * radius))[0] : 0)
+  map.room = Math.min(map.room, apart(floor, radius))
   if (!(radius > 0) || !(floor < radius)) return false
   target[into + 22] = Math.log2(radius)
   target[into + 23] = floor > 0 ? Math.log2(floor) : NONE
@@ -362,13 +378,14 @@ export function mergeCubic(map, second, target, into, { y, reaches, shift }) {
 }
 
 // 係数は区間によって f32 の範囲を越えるので、使える範囲の上限 2^unit を差分の単位にして書き込む。
-export function writeCubic(cubic, from, radius, table, at) {
-  const floor = cubic[from + 23], unit = Math.ceil(radius), scale = 2 ** unit
+// unit は、d と δc の積の係数に掛ける δc の単位。
+export function writeCubic(cubic, from, radius, table, at, unit = 1) {
+  const floor = cubic[from + 23], order = Math.ceil(radius), scale = 2 ** order
   if (!(radius > NONE)) return NONE
-  for (let k = 0; k < CUBIC_VALUES - 2; k++) table[at + k] = cubic[from + k] * (k < 6 ? scale : k < 14 ? scale * scale : 1)
+  for (let k = 0; k < CUBIC_VALUES - 2; k++) table[at + k] = cubic[from + k] * (k < 6 ? scale : k < 14 ? scale * scale : unit)
   for (let k = 0; k < CUBIC_VALUES - 2; k++) if (!Number.isFinite(table[at + k])) return table.fill(0, at, at + CUBIC_VALUES - 2) && NONE
   table[at + 23] = floor
-  return unit
+  return order
 }
 
 // 差分 d*2^-e に三次式を施す。scale は差分を区間の単位で表す倍率。係数は一次の係数と同じ指数を括り出してある。

@@ -8,7 +8,7 @@ import { FxP, toNumber } from '../fxp.mjs'
 import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
 import { buildSeries, hasSeries } from '../referenceSeries.mjs'
 import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
-import { directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareRebase, UNRECORDED } from '../rebasedPerturbation.mjs'
+import { canCarryRebase, directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareCarriedRebase, prepareRebase, RebaseCarry, UNRECORDED } from '../rebasedPerturbation.mjs'
 import { rebasedShader } from '../rebasedPerturbationGpu.mjs'
 import { summarizeTrap, trapAggregate, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
 import { makeSeries, SERIES_VALUES } from '../rebasedTrapSeries.mjs'
@@ -451,5 +451,47 @@ test('途中の値から差分を求める式は、その記録を持つ表の�
     const code = rebasedShader(kernelProgram(deep.program), { hasTable: data.bases.length > 0, precise: data.precise, valued: !!data.valued })
     assert.equal(code.includes('preciseDelta('), recorded, formula)
     assert.ok(code.includes('expandedDelta('), formula)
+  }
+})
+
+test('前のフレームの計算を持ち越した表は、最初から作った表と同じ値になる', () => {
+  const traps = {
+    distance: { mode: 'distance_closest', shape: 'cross', size: 0.1, threshold: 0.5, position: [0.1, 0] },
+    tia: { mode: 'tia', threshold: 1, position: [0, 0] },
+  }
+  const w = 64, h = 36, bits = (values) => new Uint32Array(values.buffer, values.byteOffset, values.length)
+  for (const name of ['boundary-cubic-15', 'boundary-ship-15', 'boundary-cosine-15', 'boundary-sinh2-15', 'boundary-quartic-50', 'boundary-power-13']) {
+    const { fixedCenter, fixedScale, fixedZoom, ...spec } = renderCases[name]
+    for (const trapSpec of Object.values(traps)) {
+      const carry = new RebaseCarry()
+      let reused = 0, levels = 0
+      // 拡大、縮小、離れた倍率への移動を混ぜる。
+      for (const depth of [0, 1, 2, 9, 30, 31, 90, 91, 32, 3, 0]) {
+const zoom = (BigInt(fixedZoom) * BigInt(Math.round(1024 * 1.7 ** (depth % 3)))) << BigInt(depth + 130)
+        const view = { ...spec, fixedCenter: fixedCenter.map((v) => BigInt(v) << 140n), fixedScale: fixedScale + 140, fixedZoom: zoom }
+        const task = {
+          fractalType: 'custom', iterationFunction: spec.expression ?? 'z^2 + c', w, h, frameWidth: w, frameHeight: h,
+          xOffset: 0, yOffset: 0, smooth: true, supersampling: 0, maxIter: 1500, escapeRadius: 4, z0: [0, 0],
+          ...fixedZoomFrame(view, w, h, FxP), recordOrbit: true, closeOrbit: true,
+        }
+        const deep = new CustomDeepZoom(task, () => false, true), [reference] = deep.references
+        assert.ok(canCarryRebase(deep), name)
+        const before = carry.turn
+        const kept = prepareCarriedRebase(deep, reference, trapSpec, carry), fresh = prepareCarriedRebase(deep, reference, trapSpec, new RebaseCarry())
+        const plain = prepareRebase(deep, reference, trapSpec)
+        for (const data of ['points', 'table']) assert.deepEqual(bits(kept[data]), bits(fresh[data]), `${name} ${trapSpec.mode} ${depth} ${data}`)
+        assert.deepEqual([kept.bases, kept.last, kept.exponent], [fresh.bases, fresh.last, fresh.exponent])
+        // 通常の表は先頭をまとめて飛ばす分の行を省くので、使える行だけを比べる。
+        plain.bases.forEach((base, l) => {
+          for (let i = 0; i < Math.floor((plain.last - 1) / 2 ** (l + FIRST_LEVEL)); i++) {
+            const [a, b] = [[plain, base], [kept, kept.bases[l]]].map(([data, at]) => data.table.subarray(4 * (at + i * data.stride), 4 * (at + (i + 1) * data.stride)))
+            if (a[10] > NEVER) assert.deepEqual(bits(a), bits(b), `${name} ${trapSpec.mode} ${depth} level ${l} ${i}`)
+          }
+        })
+        reused += before ? carry.steps.when.subarray(0, kept.last - 1).filter((turn) => turn && turn <= before).length : 0
+        levels += kept.bases.length
+      }
+      assert.ok(reused > 0 && levels > 0, `${name}: nothing was carried over`)
+    }
   }
 })

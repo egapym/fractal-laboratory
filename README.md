@@ -329,9 +329,10 @@ destination. It shows the saved final frame when available and otherwise redraws
 
 Ordinary fractal frames are computed, colored and encoded to lossless WebP by up to
 six module workers, each with its own WebGPU device; the count follows the CPU cores
-and the canvas size. The WebP encoder (`webpEncoder.mjs`) is plain JavaScript tuned for
-speed: files are roughly half the size of the browser's PNGs. Frames colored on the page
-itself (Buddhabrot, Orbit Trap, no worker GPU) stay PNG, as do canvases above about
+and the canvas size. Colors that depend only on the iteration value are encoded on the GPU
+(`webpGpuEncoder.mjs`); the rest use the JavaScript encoder (`webpEncoder.mjs`).
+Files are roughly half the size of the browser's PNGs. Frames colored on the page
+itself (Buddhabrot, no worker GPU) stay PNG, as do canvases above about
 8.4 million pixels, where four decoded images exceed the budget and PNG decodes faster.
 Deep custom-formula frames that share a center and lie within a
 factor of 256 in zoom also share one reference orbit and skip table. When workers

@@ -1,7 +1,7 @@
 import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET, logZoom } from './animation.mjs'
 import { AnimationFramePool } from './animationFramePool.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
-import { getConvergenceSupersampling, initPallet, isFixedPalette, usesColorTable } from './palette.js'
+import { getConvergenceSupersampling, initPallet, isFixedPalette, pixelSettings, usesColorTable } from './palette.js'
 
 // 参照を共有するフレームの、倍率の幅（2 の冪）と枚数の上限。幅が広いほど、深い側のフレームで飛ばせる反復が減る。
 const GROUP_BITS = 8
@@ -181,13 +181,15 @@ export class AnimationGpuSession {
   // 既定の配色は、フレームで使う色だけを Worker が求める。編集できる配色は、ここで作った表を渡す。
   workerColors(frame) {
     const { palette, rotate } = this.view.paletteComponent
+    const settings = { rotate, density: frame.paletteDensity ?? this.targetDensity, maxIter: frame.maxIter ?? this.targetMaxIter }
+    if (!usesColorTable(palette)) return { ...settings, pixels: pixelSettings(palette) }
     if (!isFixedPalette(palette)) {
       const table = this.colorsFor(frame)
       // Worker へは関数を渡せないので、長い表も全部の色を求めてから渡す。
       table.whole?.()
       return { table }
     }
-    return { palette: palette.id, rotate, density: frame.paletteDensity ?? this.targetDensity, maxIter: frame.maxIter ?? this.targetMaxIter }
+    return { ...settings, palette: palette.id }
   }
 
   async render(frame, signal) {
@@ -197,8 +199,8 @@ export class AnimationGpuSession {
   /** position は準備中の経路とフレーム番号。渡すと、近い倍率のフレームと参照を共有する。 */
   async prepareFrame(frame, signal, position = null) {
     const view = this.view, { palette } = view.paletteComponent
-    // 色の表だけで描ける配色は、画像への変換まで Worker に任せる。
-    const color = this.pool && usesColorTable(palette)
+    // 画像への変換まで Worker に任せる。
+    const color = this.pool
       ? { ...this.workerColors(frame), smooth: view.smooth && palette.supportsSmooth } : null
     const result = await this.compute(frame, signal, { position, color })
     if (result.blob) return result

@@ -196,6 +196,28 @@ export function paintColors(pixels, { values, smooth, words, bits, levels }, col
   }
 }
 
+/** paintColors と同じ色を GPU で引く表。集合の内側の 2 色の後に、番号 first から last までの色を並べる。 */
+export function colorRange({ table, palette, density, rotate, maxIter }, first, last) {
+  const colors = new Uint32Array(3 + last - first)
+  if (table) {
+    const all = uint32View(table)
+    colors.set(all.subarray(2, 4))
+    colors.set(all.subarray(first, last + 1), 2)
+    return colors
+  }
+  const source = getPalette(palette), rgba = new Uint8ClampedArray(colors.buffer), inside = [...(source.inSetColor || [0, 0, 0]), 255]
+  rgba.set([...inside, ...inside])
+  density = 2 ** (density / 10)
+  for (let i = first - 4, at = 8; i <= Math.min(last - 4, maxIter); i++, at += 4) {
+    const [r, g, b] = source.getColor(density * i, rotate)
+    rgba[at] = r
+    rgba[at + 1] = g
+    rgba[at + 2] = b
+    rgba[at + 3] = 255
+  }
+  return colors
+}
+
 // 厳密さは未検証だが、発色は良い変換
 function toSRGB(r, g, b) {
   function toSRGBComponent(c) {
@@ -811,12 +833,35 @@ export const COLOR_PATTERN = {
 
 const CROSS_COSINE_PHASES = [Math.PI, 0.75 * Math.PI, 0.5 * Math.PI]
 
-function crossCosineColor(alpha, out = [0, 0, 0]) {
+function exactCosineColor(alpha, out = [0, 0, 0]) {
   for (let i = 0; i < 3; i++) out[i] = Math.round((Math.cos(alpha - CROSS_COSINE_PHASES[i]) + 1) * 127.5)
   return out
 }
 
-const CROSS_COSINE_SWATCHES = [crossCosineColor(0), crossCosineColor(Math.PI)]
+// 余弦を一周で COSINE_STEPS 個に区切った、255 段階の色の表。0.5 を足してあり、切り捨てると四捨五入になる。
+// どの Worker もこのファイルを読むので、最初に使う時まで作らない。
+const COSINE_STEPS = 65536
+let cosineLevels = null
+
+function crossCosineColor(alpha, out = [0, 0, 0]) {
+  cosineLevels ??= Float64Array.from({ length: COSINE_STEPS + 1 }, (_, k) => (Math.cos((2 * Math.PI * k) / COSINE_STEPS) + 1) * 127.5 + 0.5)
+  const levels = cosineLevels, at = alpha * (COSINE_STEPS / (2 * Math.PI)), step = at | 0, rest = at - step
+  if (rest >= 0 && rest < 1) {
+    // CROSS_COSINE_PHASES だけずらした位置を、直線で補間する。
+    const i = (step + COSINE_STEPS / 2) & (COSINE_STEPS - 1), j = (step + (5 * COSINE_STEPS) / 8) & (COSINE_STEPS - 1), k = (step + (3 * COSINE_STEPS) / 4) & (COSINE_STEPS - 1)
+    const r = levels[i] + rest * (levels[i + 1] - levels[i]), g = levels[j] + rest * (levels[j + 1] - levels[j]), b = levels[k] + rest * (levels[k + 1] - levels[k])
+    // 補間の誤差は 2e-7 に満たない。丸めの境目に近い値だけを、余弦から求める。
+    if (Math.abs(r - (r | 0) - 0.5) < 0.499999 && Math.abs(g - (g | 0) - 0.5) < 0.499999 && Math.abs(b - (b | 0) - 0.5) < 0.499999) {
+      out[0] = r | 0
+      out[1] = g | 0
+      out[2] = b | 0
+      return out
+    }
+  }
+  return exactCosineColor(alpha, out)
+}
+
+const CROSS_COSINE_SWATCHES = [exactCosineColor(0), exactCosineColor(Math.PI)]
 
 export const DEFAULT_ORBIT_TRAP_PATTERN_COLORS = {
   [COLOR_PATTERN.COSINE_RGB]: CROSS_COSINE_SWATCHES,
@@ -1044,6 +1089,21 @@ export class CustomOrbitTrapPalette extends OrbitTrapPalette {
 
 /** UI操作用シングルトン */
 export const CUSTOM_ORBIT_TRAP_PALETTE = new CustomOrbitTrapPalette()
+
+// 画素ごとに色を計算する配色を Worker で作り直すための値。関数は渡せないので、色の計算に使う設定だけを集める。
+export function pixelSettings(palette) {
+  const { inSetColor, trapSpec, convergence, condition } = palette
+  if (trapSpec) return { inSetColor, trap: true, pattern: palette._colorPatternId, colors: palette.patternColors, cycles: palette.patternCycles }
+  if (convergence) return { inSetColor, convergence, saturation: palette.saturation }
+  return condition ? { inSetColor, condition, id: palette.presetId ?? palette.id, color1: palette.color1, color2: palette.color2 } : null
+}
+
+// 画像のトラップは大きいので、trapSpec は設定と分けて受け取る。
+export function paletteFrom(settings, trapSpec) {
+  const { inSetColor, trap, convergence, condition } = settings
+  if (trap) return new OrbitTrapPalette('', '', trapSpec, makeOrbitTrapColorFn(settings.pattern, settings.colors, settings.cycles), { inSetColor })
+  return Object.assign(convergence ? new ConvergencePalette() : new PatternPalette(settings.id, '', condition), settings)
+}
 
 export function getConvergenceSupersampling(component, iterationFunction, supersampling, density = component.density) {
   if (!supersampling || !component.palette.convergence || !isConvergenceIteration(iterationFunction)) return null
