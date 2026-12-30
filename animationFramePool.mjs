@@ -19,6 +19,8 @@ export class AnimationFramePool {
     this.waiting = []
     this.serial = 0
     this.closed = false
+    // 準備するフレームが、最後の一枚まで渡されたか。
+    this.ending = false
     this.members = Array.from({ length: size }, () => ({ jobs: new Map(), ready: false }))
     this.opening = Promise.all(this.members.map((member) => this.open(member, trapSpec, createWorker)))
   }
@@ -90,6 +92,8 @@ export class AnimationFramePool {
     const index = this.waiting.findIndex(({ task }) =>
       !task.group || !this.members.some((other) => other !== member && other.group === task.group.id))
     if (index >= 0) return index
+    // 続きのフレームが来る間は、次の群を待つ。分担すると、参照の表を Worker の数だけ作り直すことになる。
+    if (!this.ending) return -1
     // 残りがほかの Worker の群だけなら、最後の一台を待たずに済むように分担する。
     return this.waiting.findIndex(({ task: { group } }) => this.waiting.filter(({ task }) => task.group.id === group.id).length >= SPLIT_FRAMES)
   }

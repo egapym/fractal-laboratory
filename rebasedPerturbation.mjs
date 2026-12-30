@@ -893,6 +893,31 @@ function fitLead() {
 // 四隅の間で差分が少し大きくなる分の余裕を見込む。
 const leadSize = ([re, im]) => 1.5 * re.reduce((most, v, k) => Math.max(most, Math.hypot(v, im[k])), 0)
 
+// 画面上の点の差分を、反復の順に詰めて並べる。一反復ごとに配列を作らず、読む時にだけ切り出す。
+const PATH_BLOCK = 256
+class DeltaPath {
+  constructor(lanes) {
+    this.lanes = lanes
+    this.length = 0
+    this.blocks = []
+  }
+
+  push([re, im]) {
+    const { lanes } = this, row = this.length++ % PATH_BLOCK
+    if (!row) this.blocks.push(new Float64Array(2 * lanes * PATH_BLOCK))
+    const block = this.blocks[this.blocks.length - 1], at = 2 * lanes * row
+    for (let k = 0; k < lanes; k++) {
+      block[at + k] = re[k]
+      block[at + lanes + k] = im[k]
+    }
+  }
+
+  at(n) {
+    const { lanes } = this, block = this.blocks[Math.floor(n / PATH_BLOCK)], at = 2 * lanes * (n % PATH_BLOCK)
+    return [block.subarray(at, at + lanes), block.subarray(at + lanes, at + 2 * lanes)]
+  }
+}
+
 // 画面上の点の差分を、first 反復後の値 d から進めて並べる。d を省くと軌道の先頭から始める。
 function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d) {
   const { task, step, mask, program } = deep, { converge } = program, home = converge ? 1 : 0, { all } = fitLead()
@@ -918,10 +943,16 @@ function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d
     }
     return 1.5 * 1.4143 * most <= limit || leadSize(d) <= limit
   }
-  const path = [d]
+  const path = new DeltaPath(lanes)
+  path.push(d)
+  // 履歴を読む式は前の差分を後で読み返すので、同じ配列へ上書きしない。
+  let spare = program.history ? null : [new Float64Array(lanes), new Float64Array(lanes)]
   for (let n = first; n < end && within(d, allowed[n]); n++) {
     if (n % 256 === 0 && deep.stopped()) return null
-    d = delta(orbit[n], c, d, dc, n, orbit)
+    const next = delta(orbit[n], c, d, dc, n, orbit, spare)
+    // 最初の d は呼び出し側の配列なので、上書きに使わない。
+    if (spare) spare = n === first ? [new Float64Array(lanes), new Float64Array(lanes)] : d
+    d = next
     const [x, y] = orbit[n + 1], room = escape - Math.hypot(x, y)
     if (!(room > 0 && within(d, room * (1 - 2 ** -40)))) break
     path.push(d)
@@ -1014,7 +1045,7 @@ function traceTrap(deep, { orbit, c }, { path, reach }, first, count, trap) {
   for (let n = 0; n <= count; n++) {
     if (n % 256 === 0 && deep.stopped()) return null
     if (first + n > 0) {
-      const [x, y] = orbit[first + n], [re, im] = path[n]
+      const [x, y] = orbit[first + n], [re, im] = path.at(n)
       // 集計の許容差に比べて差分がごく小さい反復は、一点だけで求める。
       let same = still
       for (let k = 0; k < lanes; k++) {
@@ -1055,27 +1086,28 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   if (!trace) return restart()
   const { path, reach } = trace
   const program = kernelProgram(deep.program), tolerance = range.tolerance ?? (program.history ? LEAD_HISTORY_TOLERANCE : LEAD_TOLERANCE)
-  let [known, found] = lastFit(path.length, (n) => fitDeltas(path[n], tolerance)) ?? []
+  let [known, found] = lastFit(path.length, (n) => fitDeltas(path.at(n), tolerance)) ?? []
   if (!found) return restart()
   // 履歴式では、始める点から読む過去の点の差分も同じ形で表す。表せない点があれば、その手前から始める。
   let past = []
   while (program.history) {
-    past = pastPoints(program, plan, known).map((n) => [fitDeltas(path[n], tolerance), n])
+    past = pastPoints(program, plan, known).map((n) => [fitDeltas(path.at(n), tolerance), n])
     const missing = past.find(([fit]) => !fit)
     if (!missing) break
-    ;[known, found] = lastFit(missing[1], (n) => fitDeltas(path[n], tolerance)) ?? []
+    ;[known, found] = lastFit(missing[1], (n) => fitDeltas(path.at(n), tolerance)) ?? []
     if (!found) return null
   }
   if (marked) {
     // 収束の途中から周期を求める判定は、画面のどこでも同じ状態になる最後の反復から、その状態を添えて始める。
-    const orbits = path[0][0].reduceRight((lanes, _, k) => (lanes.push([0, 1].map((axis) =>
-      Float64Array.from({ length: first + known + 1 }, (_, n) => (n < first ? 0 : orbit[n][axis] + path[n - first][axis][k])))), lanes), [])
+    const steps = Array.from({ length: known + 1 }, (_, n) => path.at(n))
+    const orbits = Array.from({ length: path.lanes }, (_, k) => path.lanes - 1 - k).map((k) => [0, 1].map((axis) =>
+      Float64Array.from({ length: first + known + 1 }, (_, n) => (n < first ? 0 : orbit[n][axis] + steps[n - first][axis][k]))))
     const { start, mark, closest, lag, checked } = sharedStart(deep.task.maxIter, first + known, orbits)
     known = start - first
-    found = known >= 0 && fitDeltas(path[known], tolerance)
+    found = known >= 0 && fitDeltas(path.at(known), tolerance)
     if (!found) return null
     if (mark) {
-      const beside = fitDeltas(path[mark - first], tolerance)
+      const beside = fitDeltas(path.at(mark - first), tolerance)
       if (!beside) return null
       // 印の番号は始める反復から分かるので、番号の欄には最後に調べた候補の間隔を入れる。
       past = [[beside, checked, Math.min(closest, 1e9), lag]]
@@ -1086,7 +1118,7 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   // 履歴式と、参照を使わない直接計算は、参照の先頭へ乗り換えない。
   const distance = (n) => 2 ** Math.max(...gapAt(fixed, n, deep.precision).map(([, k]) => k))
   const near = (n) => {
-    const size = leadSize(path[n])
+    const size = leadSize(path.at(n))
     return size < 2 ** -100 && size ** 2 > 2 ** -(exponent + 30) && first + n > trace.home && size > 4 * distance(first + n)
   }
   // 軌道配色では、飛ばす反復の集計も多項式で表せる番号まで戻す。当てはまらないのは、折れ目をまたぐ末尾の数反復がほとんど。
@@ -1099,8 +1131,8 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
       if (fixed && !program.history && near(n)) continue
       total = fitTrap(trapped.sums[n], trapped.scale)
       if (!total) continue
-      found = fitDeltas(path[n], tolerance)
-      past = program.history ? pastPoints(program, plan, first + n).map((k) => [fitDeltas(path[k - first], tolerance), k]) : []
+      found = fitDeltas(path.at(n), tolerance)
+      past = program.history ? pastPoints(program, plan, first + n).map((k) => [fitDeltas(path.at(k - first), tolerance), k]) : []
       if (found && past.every(([fit]) => fit)) break
     }
     if (n < 0) return null
@@ -1108,7 +1140,7 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   }
   if (fixed && !program.history && !trap && near(known)) {
     while (known > 0 && near(known)) known--
-    found = !near(known) && fitDeltas(path[known], tolerance)
+    found = !near(known) && fitDeltas(path.at(known), tolerance)
     if (!found) return restart()
   }
   // 始める点の行の前に、過去の点の行を古い順に並べる。
@@ -1133,9 +1165,9 @@ function makeGuide(wide, reference, deepest, range, outer) {
   if (!outer || !inner) return null
   const place = leadPlace(wide, reference)
   const [n, found] = lastFit(Math.min(outer.path.length, inner.path.length), (n) => {
-    const { parts } = fitDeltas(outer.path[n], GUIDE_TOLERANCE) || {}
+    const { parts } = fitDeltas(outer.path.at(n), GUIDE_TOLERANCE) || {}
     if (!parts) return null
-    const guess = guidedDeltas({ parts, place }, deepest, deepest.references[0]), actual = inner.path[n], largest = leadSize(actual) / 1.5
+    const guess = guidedDeltas({ parts, place }, deepest, deepest.references[0]), actual = inner.path.at(n), largest = leadSize(actual) / 1.5
     return guess[0].every((v, k) => Math.hypot(v - actual[0][k], guess[1][k] - actual[1][k]) <= GUIDE_TOLERANCE * largest) && { parts, place }
   }) ?? []
   return n ? { n: home + n, ...found } : null

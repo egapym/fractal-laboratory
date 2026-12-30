@@ -46,16 +46,19 @@ test('frames sharing a reference stay on one worker while others take different 
   assert.ok(workers.every(({ terminated }) => terminated))
 })
 
-test('an idle worker takes over part of a long group only when no other group is waiting', async () => {
+test('an idle worker waits for the next group and takes over part of a long group only at the end', async () => {
   const { workers, create, frames, finish } = fakeWorkers()
   const pool = new AnimationFramePool(2, null, create), abort = signal()
   await pool.opening
   await wait()
   const results = ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map((name) => pool.run('direct', { name, group: { id: 'a' } }, abort))
   const names = (worker) => frames(worker).map(({ task }) => task.name)
-  assert.deepEqual(workers.map(names).flat().toSorted(), ['a0', 'a1', 'a2', 'a3'], 'Both workers share the only group')
+  assert.deepEqual(workers.map(names).flat(), ['a0', 'a1'], 'More frames are coming, so the group stays on one worker')
+  pool.ending = true
+  results.push(pool.run('direct', { name: 'a7', group: { id: 'a' } }, abort))
+  assert.deepEqual(workers.map(names).flat().toSorted(), ['a0', 'a1', 'a2', 'a3'], 'Both workers share the last group')
   for (let i = 0; i < 4; i++) for (const worker of workers) if (frames(worker)[i]) finish(worker, frames(worker)[i])
-  assert.deepEqual((await Promise.all(results)).map(({ blob }) => blob), ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'])
+  assert.deepEqual((await Promise.all(results)).map(({ blob }) => blob), ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'])
   pool.dispose()
 })
 

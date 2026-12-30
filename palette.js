@@ -157,18 +157,43 @@ function useColors(values, want) {
   }
 }
 
-// 画面にある反復の色と、滑らかな配色で重ねる隣の色だけを求めた表。反復の上限が大きくても、使わない色を計算しない。
-export function usedColorTable(palette, density, rotate, max_iter, values) {
-  const { rgbaBuffer, fill } = createColorTable(palette, density, rotate, max_iter), colors = uint32View(rgbaBuffer)
-  const want = (i) => { if (i >= 0 && i <= max_iter && !rgbaBuffer[i * 4 + 19]) fill(i) }
-  for (let k = 0; k < values.length; k++) {
-    const value = values[k]
-    // 求め済みの色は不透明で 0 にならない。ほとんどの画素はここで済む。
-    if (colors[value] && colors[value + 1]) continue
-    want(value - 4)
-    want(value - 3)
+// 不透明な色 base に、over を不透明度 alpha（0〜255）で重ねる。赤と青、緑と不透明度の 2 成分ずつ計算し、丸めを Canvas の合成とそろえる。
+function blendColor(base, over, alpha) {
+  const rest = 255 - alpha
+  const a = Math.imul(over & 0xff00ff, alpha) + 0x800080 | 0, b = Math.imul(base & 0xff00ff, rest) + 0x800080 | 0
+  const c = Math.imul(over >>> 8 & 0xff00ff, alpha) + 0x800080 | 0, d = Math.imul(base >>> 8 & 0xff00ff, rest) + 0x800080 | 0
+  return (a + (a >>> 8 & 0xff00ff) >>> 8 & 0xff00ff) + (b + (b >>> 8 & 0xff00ff) >>> 8 & 0xff00ff) +
+    (c + (c >>> 8 & 0xff00ff) & 0xff00ff00) + (d + (d >>> 8 & 0xff00ff) & 0xff00ff00)
+}
+
+/**
+ * renderPixels の二つの層を Canvas で重ねた画像を、一度の走査で pixels（RGBA を 32 bit にまとめた配列）へ書く。
+ * 計算結果は、画素ごとの配列か、反復の番号（bits ビット）、象限（2 ビット）、滑らかさ（0〜levels）を詰めた words で渡す。
+ * color.table を省くと、画面にある反復の色と、滑らかな配色で重ねる隣の色だけを求める。反復の上限が大きくても、使わない色を計算しない。
+ */
+export function paintColors(pixels, { values, smooth, words, bits, levels }, color) {
+  let { table } = color, want = () => {}
+  if (!table) {
+    const { rgbaBuffer, fill } = createColorTable(getPalette(color.palette), color.density, color.rotate, color.maxIter)
+    table = rgbaBuffer
+    want = (i) => { if (i >= 0 && i <= color.maxIter && !rgbaBuffer[i * 4 + 19]) fill(i) }
   }
-  return rgbaBuffer
+  // 符号なしの 32 bit は小数として扱われて遅いので、符号付きで読み書きする。
+  const colors = new Int32Array(table.buffer, table.byteOffset, table.byteLength >> 2), blend = color.smooth && !!(words ?? smooth)
+  const mask = (1 << bits) - 1, shift = bits + 2
+  const alphas = words && Uint8ClampedArray.from({ length: levels + 1 }, (_, level) => level * (255 / levels))
+  for (let i = 0; i < pixels.length; i++) {
+    const value = words ? words[i] & mask : values[i]
+    // 求め済みの色は不透明で 0 にならない。ほとんどの画素はここで済む。
+    let base = colors[value], next = colors[value + 1]
+    if (!base || !next) {
+      want(value - 4)
+      want(value - 3)
+      base = colors[value]
+      next = colors[value + 1]
+    }
+    pixels[i] = blend ? blendColor(base, next, words ? alphas[words[i] >>> shift] : smooth[i]) : base
+  }
 }
 
 // 厳密さは未検証だが、発色は良い変換

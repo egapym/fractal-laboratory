@@ -2,7 +2,7 @@
 import { usesWebpFrames } from './animation.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import * as fxp from './fxp.mjs'
-import { getPalette, renderColorTable, usedColorTable } from './palette.js'
+import { paintColors } from './palette.js'
 import { encodeWebp } from './webpEncoder.mjs'
 
 const channels = ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba']
@@ -31,36 +31,18 @@ function reviveView(view) {
   view.frameBottomRight = view.frameBottomRight.map(fxp.fromJSON)
 }
 
-function createScreen(width, height) {
-  const layer = () => {
-    const canvas = new OffscreenCanvas(width, height)
-    // GPU に置くと、書き込みと読み出しのたびに転送が要る。
-    const context = canvas.getContext('2d', { willReadFrequently: true })
-    return { canvas, context, image: context.createImageData(width, height) }
-  }
-  return { width, height, output: layer(), overlay: layer() }
-}
-
-// 画面の Offscreen と同じ順に重ね、可逆圧縮の画像にする。GPU で配色まで済んだ結果はそのまま使う。
-async function encode({ w, h }, { values, smooth, rgba }, color) {
-  if (screen?.width !== w || screen.height !== h) screen = createScreen(w, h)
-  const { output, overlay } = screen, blend = !rgba && color.smooth
-  if (rgba) output.image.data.set(rgba)
-  else {
-    const table = color.table ?? usedColorTable(getPalette(color.palette), color.density, color.rotate, color.maxIter, values)
-    renderColorTable(output.image.data, overlay.image.data, values, smooth ?? new Uint8Array(w * h), null, table, blend)
-  }
-  let pixels = output.image.data
-  if (blend) {
-    output.context.putImageData(output.image, 0, 0)
-    overlay.context.putImageData(overlay.image, 0, 0)
-    output.context.drawImage(overlay.canvas, 0, 0)
-    pixels = output.context.getImageData(0, 0, w, h).data
-  }
-  const image = usesWebpFrames(w, h) ? encodeWebp(pixels, w, h) : null
-  if (image) return image
-  if (!blend) output.context.putImageData(output.image, 0, 0)
-  return output.canvas.convertToBlob({ type: 'image/png' })
+// 配色した画素を可逆圧縮の画像にする。GPU で配色まで済んだ結果はそのまま使う。
+async function encode({ w, h }, answer, color) {
+  if (screen?.width !== w || screen.height !== h) screen = { width: w, height: h, image: new ImageData(w, h) }
+  const { image } = screen
+  if (answer.rgba) image.data.set(answer.rgba)
+  else paintColors(new Int32Array(image.data.buffer), answer, color)
+  const webp = usesWebpFrames(w, h) ? encodeWebp(image.data, w, h) : null
+  if (webp) return webp
+  screen.canvas ??= new OffscreenCanvas(w, h)
+  // GPU に置くと、書き込みと読み出しのたびに転送が要る。
+  screen.canvas.getContext('2d', { willReadFrequently: true }).putImageData(image, 0, 0)
+  return screen.canvas.convertToBlob({ type: 'image/png' })
 }
 
 async function report(id, work) {
@@ -86,6 +68,8 @@ async function render({ id, kind, task, color }) {
     await started
     task.trapSpec = task.trapSpec ? trapSpec : null
     for (const view of [task, task.group?.deepest, task.group?.widest, task.group?.path?.deepest]) if (view) reviveView(view)
+    // 色の表で描く場合は、画素ごとの配列へ分ける前の結果を受け取る。
+    task.keepWords = !!color
     const answer = await renderer.run(kind, task, controller.signal)
     if (answer.rgba || color) {
       encoding = encoding.then(afterNextFrame).then(() => report(id, async () => ({ result: { blob: await encode(task, answer, color) } })))

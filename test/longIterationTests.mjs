@@ -6,7 +6,7 @@ import { CustomDeepZoom, prepareSlowReference } from '../customDeepZoom.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { canvasPoint, divideLong, FxP } from '../fxp.mjs'
 import { crossGap } from '../gapPassage.mjs'
-import { getPalette, initPallet, usedColorTable } from '../palette.js'
+import { getPalette, initPallet, paintColors } from '../palette.js'
 import { compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from '../orbitWasm.mjs'
 import { asLongTask, canRenderLong, longSampler } from '../rebasedCpu.mjs'
 import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
@@ -111,11 +111,11 @@ test('24 bit に収まらない反復数は対数の符号で表す', () => {
 
 test('長い反復の色の表は使う色だけを求め、値は全体を求めた表と同じになる', () => {
   const colors = getPalette('mandelbrot'), values = Int32Array.from([2, 4, 700, 9000, 2000003, 2 ** 24 - 8])
-  const lazy = initPallet(colors, '1', '0', null, 1e100), used = usedColorTable(colors, '1', '0', 2 ** 24, values)
+  const lazy = initPallet(colors, '1', '0', null, 1e100)
   assert.ok(lazy.length <= 2 ** 26 + 20)
   const base = new Uint8ClampedArray(4 * values.length), over = base.slice(), other = base.slice()
   colors.renderPixels(base, over, values, new Uint8Array(values.length), null, lazy, true)
-  colors.renderPixels(other, over, values, new Uint8Array(values.length), null, used, true)
+  paintColors(new Int32Array(other.buffer), { values }, { palette: colors.id, density: '1', rotate: '0', maxIter: 1e100, smooth: false })
   assert.deepEqual(base, other)
   assert.ok(base.every((value, i) => i % 4 !== 3 || value === 255))
   const small = initPallet(colors, '1', '0', null, 10000)

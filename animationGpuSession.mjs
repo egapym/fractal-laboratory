@@ -6,6 +6,8 @@ import { getConvergenceSupersampling, initPallet, isFixedPalette, usesColorTable
 // 参照を共有するフレームの、倍率の幅（2 の冪）と枚数の上限。幅が広いほど、深い側のフレームで飛ばせる反復が減る。
 const GROUP_BITS = 8
 const GROUP_FRAMES = 16
+// 一つの Worker につき先に受け付ける群の数。書き込みは順番どおりなので、少ないと手の空いた Worker に渡す群が残らない。
+const GROUPS_PER_WORKER = 3
 // 浅い画角は参照の準備が軽く、共有しても速くならない。
 const GROUP_PRECISION = 100
 
@@ -32,9 +34,9 @@ export class AnimationGpuSession {
   get concurrency() {
     const workers = this.pool?.members.length
     if (!workers) return 1
-    // 参照を共有するフレームが各 Worker に行き渡る枚数を、復号画像の上限の範囲で先に受け付ける。
+    // 参照を共有する群が各 Worker に行き渡る枚数を先に受け付ける。待つ間に持つのは圧縮した画像なので、復号画像の上限より多くしてよい。
     const images = Math.floor(IMAGE_BUDGET / (this.view.width * this.view.height * 4))
-    return Math.max(2 * workers, Math.min(GROUP_FRAMES * (workers + 1), images))
+    return Math.max(2 * workers, Math.min(GROUP_FRAMES * GROUPS_PER_WORKER * workers, 8 * images))
   }
 
   show(frame) {
@@ -144,6 +146,7 @@ export class AnimationGpuSession {
       ),
       group,
     }
+    if (this.pool && position) this.pool.ending = position.index === position.path.count - 1
     const pooled = await this.pool?.run(kind, task, signal, color)
     checkSignal(signal)
     if (pooled) return pooled

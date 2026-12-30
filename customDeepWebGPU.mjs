@@ -779,6 +779,13 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       for (let attempt = 0; ; attempt++) {
         const result = handed ? new Uint32Array(count) : await compute(y, count, indices)
         if (stopped()) return null
+        // 一度の投入ですべての画素が決まれば、画素ごとの配列へ分けずに返し、配色と一緒に展開する。
+        if (task.keepWords && !handed && !handoff && !indices && count === w * h && !result.includes(0)) {
+          const words = result.slice()
+          read.unmap()
+          completed = true
+          return { words, bits, levels }
+        }
         missing = 0
         // 全画面の結果から補正リストを作る場合も、入力の並びを途中で変えない。
         const request = indices

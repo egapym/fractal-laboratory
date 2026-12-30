@@ -79,11 +79,16 @@ test('複数の点をまとめて進めた差分は、一点ずつ進めた差�
     const program = deltaProgram(formula)
     if (!program) continue
     const orbit = [[0.31, 0.22]], single = points.map(() => makeDelta(program)), many = makeDeltas(program, points.length)
+    // 渡した配列へ書いても、同じ値を返す。
+    const reused = makeDeltas(program, points.length), spare = columns(points)
     let each = points, all = columns(points)
     const dc = columns(shift)
     for (let n = 0; n < 8; n++) {
       each = each.map((d, k) => single[k](orbit[n], c, d, shift[k], n, orbit))
+      const before = all
       all = many(orbit[n], c, all, dc, n, orbit)
+      assert.equal(reused(orbit[n], c, before, dc, n, orbit, spare), spare)
+      assert.deepEqual(spare, all, `${formula} ${n}`)
       orbit.push(single[0].value())
       assert.deepEqual(each, points.map((_, k) => all.map((part) => part[k])), `${formula} ${n}`)
     }

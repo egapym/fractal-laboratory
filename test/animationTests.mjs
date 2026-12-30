@@ -21,7 +21,7 @@ import {
 } from '../animation.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import * as fxp from '../fxp.mjs'
-import { initPallet, isFixedPalette, PALETTES, renderColorTable, usedColorTable, usesColorTable } from '../palette.js'
+import { initPallet, isFixedPalette, paintColors, PALETTES, renderColorTable, usesColorTable } from '../palette.js'
 
 const point = (x, y) => [fxp.fromNumber(x), fxp.fromNumber(y)]
 
@@ -209,6 +209,15 @@ test('zooms beyond the double range advance evenly, are analyzed and share refer
   const [wide, deep] = shown
   assert.ok(shared && wide < deep && deep - wide <= 8 * Math.LN2 + 1e-9, `${wide} to ${deep}`)
   assert.ok(Math.abs(shown[2] - logZoom(beyondDouble)) < 1e-9, 'The shared orbit must come from the deepest frame')
+})
+
+test('enough frames are requested ahead to keep whole groups waiting for every worker', () => {
+  const ahead = (width, height, workers) => Object.assign(Object.create(AnimationGpuSession.prototype), {
+    view: { width, height }, pool: workers ? { members: Array(workers).fill({}) } : null,
+  }).concurrency
+  assert.equal(ahead(377, 368, 0), 1)
+  assert.equal(ahead(377, 368, 6), 16 * 3 * 6)
+  assert.equal(ahead(3840, 2160, 1), 32, 'Large frames are limited by memory')
 })
 
 test('preflight rejects unsafe buffers, reference memory, decoded images and dispatch before allocation', () => {
@@ -673,20 +682,35 @@ test('analysis runs its probes together and settles all of them before reporting
   assert.equal(await outcome, 'probe failed')
 })
 
-test('a worker color table matches the full table for every color a frame uses', () => {
+test('a worker paints each frame in one pass exactly like the layers on the canvas', () => {
   const fixed = PALETTES.filter((palette) => usesColorTable(palette) && isFixedPalette(palette))
   assert.ok(fixed.length > 5 && !fixed.some(({ custom }) => custom))
-  const maxIter = 900, values = Int32Array.from([2, 3, 4, 4, 5, 77, 78, 500, maxIter + 3, maxIter + 4, 2])
-  for (const palette of fixed) for (const [density, rotate] of [[1, 0], [-12.5, 35], [40, 300]]) {
-    const used = usedColorTable(palette, density, rotate, maxIter, values), all = initPallet(palette, density, rotate, 1, maxIter)
-    const draw = (table) => {
-      const layers = [0, 1].map(() => new Uint8ClampedArray(values.length * 4))
-      renderColorTable(...layers, values, new Uint8Array(values.length).fill(90), null, table, true)
-      return layers
+  // Canvas は、不透明度を掛けた色と、下の色に残りの割合を掛けた値を別々に丸めて足す。
+  const part = (c, a) => { const t = c * a + 128; return (t + (t >> 8)) >> 8 }
+  const maxIter = 900, iterations = [2, 3, 4, 5, 77, 78, 500, maxIter + 3], bytes = (pixels) => [...new Uint8Array(pixels.buffer)]
+  for (const [bits, levels] of [[22, 255], [24, 63]]) {
+    const cells = iterations.flatMap((value) => Array.from({ length: levels + 1 }, (_, level) => [value, level]))
+    const words = Uint32Array.from(cells, ([value, level], i) => (value | (i % 4) << bits | level << (bits + 2)) >>> 0)
+    const values = Int32Array.from(cells, ([value]) => value), smooth = Uint8ClampedArray.from(cells, ([, level]) => level * (255 / levels))
+    for (const palette of fixed) for (const [density, rotate] of [[1, 0], [-12.5, 35], [40, 300]]) {
+      const table = initPallet(palette, density, rotate, 1, maxIter), layers = [0, 1].map(() => new Uint8ClampedArray(cells.length * 4))
+      renderColorTable(...layers, values, smooth, null, table, true)
+      const [base, over] = layers.map((layer) => [...layer]), flat = base
+      const blended = base.map((v, k) => (k % 4 === 3 ? 255 : part(over[k], over[k | 3]) + part(v, 255 - over[k | 3])))
+      for (const [on, expected] of [[true, blended], [false, flat]]) for (const answer of [{ words, bits, levels }, { values, smooth: on ? smooth : null }])
+        for (const source of [{ table }, { palette: palette.id, density, rotate, maxIter }]) {
+          const pixels = new Int32Array(cells.length)
+          paintColors(pixels, answer, { ...source, smooth: on })
+          assert.deepEqual(bytes(pixels), expected, `${palette.id} ${bits} ${on} ${Object.keys(answer)[0]} ${Object.keys(source)[0]}`)
+        }
     }
-    assert.deepEqual(draw(used), draw(all), palette.id)
-    assert.ok(used.filter(Boolean).length < all.filter(Boolean).length / 4, 'Unused colors are not calculated')
   }
+})
+
+test('a worker only calculates the colors a frame uses', (t) => {
+  const palette = PALETTES.find((item) => usesColorTable(item) && isFixedPalette(item)), getColor = t.mock.method(palette, 'getColor')
+  paintColors(new Int32Array(6), { values: Int32Array.from([2, 3, 4, 4, 500, 90003]), smooth: new Uint8Array(6) }, { palette: palette.id, density: 1, rotate: 0, maxIter: 100000, smooth: true })
+  assert.equal(getColor.mock.callCount(), 6)
 })
 
 test('analysis owns the first 10% of progress and only saved frames complete preparation', async () => {

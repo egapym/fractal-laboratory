@@ -1069,13 +1069,18 @@ export function makeDeltas({ ops, output, history }, lanes) {
       }
     }
   }
-  // dc は、同じ配列を渡す間は変わらないものとする。
-  return (z, c, dz, dc, index, orbit) => {
+  const [re, im] = output.map((part) => part * lanes)
+  // dc は、同じ配列を渡す間は変わらないものとする。into を渡すと、その配列へ書いて返す。
+  return (z, c, dz, dc, index, orbit, into = null) => {
     if (past) past[index] = dz
     v[0] = z[0]
     v[1] = z[1]
-    d.set(dz[0], 0)
-    d.set(dz[1], lanes)
+    // 数十個の要素では、TypedArray の set と slice の呼び出しの方が、演算より時間がかかる。
+    const [x, y] = dz
+    for (let j = 0; j < lanes; j++) {
+      d[j] = x[j]
+      d[lanes + j] = y[j]
+    }
     if (shift !== dc || v[2] !== c[0] || v[3] !== c[1]) {
       shift = dc
       v[2] = c[0]
@@ -1085,7 +1090,12 @@ export function makeDeltas({ ops, output, history }, lanes) {
       run(once, index, orbit)
     }
     run(each, index, orbit)
-    return output.map((part) => d.slice(part * lanes, (part + 1) * lanes))
+    const next = into ?? [new Float64Array(lanes), new Float64Array(lanes)], [u, w] = next
+    for (let j = 0; j < lanes; j++) {
+      u[j] = d[re + j]
+      w[j] = d[im + j]
+    }
+    return next
   }
 }
 
