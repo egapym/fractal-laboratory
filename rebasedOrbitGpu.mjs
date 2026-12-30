@@ -340,16 +340,23 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
       return kernel
     }
     bind(primary)
-    async function compute({ pipeline, group, settings }, y, size, indices) {
+    async function compute({ pipeline, group, settings }, y, size, indices, encodeFrame = null) {
       device.queue.writeBuffer(settings, 0, new Float32Array([size, samples, w, y]))
       device.queue.writeBuffer(settings, 31 * 4, new Float32Array([indices ? 1 : 0]))
       if (indices) device.queue.writeBuffer(retry, 0, indices)
-      const encoder = device.createCommandEncoder()
+      let encoder = device.createCommandEncoder()
       const pass = encoder.beginComputePass()
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, group)
       dispatchPool(device, pass, pool, size)
       pass.end()
+      if (encodeFrame) {
+        device.queue.submit([encoder.finish()])
+        // 全画素が決まっていれば、読み戻さずに配色と圧縮まで済ませる。
+        const blob = await encodeFrame(output, { bits })
+        if (blob || stopped()) return { blob }
+        encoder = device.createCommandEncoder()
+      }
       encoder.copyBufferToBuffer(output, 0, read, 0, size * words * 4)
       device.queue.submit([encoder.finish()])
       await read.mapAsync(GPUMapMode.READ, 0, size * words * 4)
@@ -379,8 +386,12 @@ export async function renderRebasedOrbits(device, deep, task, stopped, onProgres
     for (let y = 0; y < h; y += rows) {
       let kernel = primary, indices = null, size = w * Math.min(rows, h - y), missing = 0
       for (let used = 1; ; used++) {
-        const data = await compute(kernel, y, size, indices)
+        const data = await compute(kernel, y, size, indices, used === 1 && !indices && trap && size === w * h ? task.encodeFrame : null)
         if (stopped()) return null
+        if (data.blob) {
+          completed = true
+          return { blob: data.blob, repaired: 0 }
+        }
         const request = indices
         indices = new Uint32Array(size)
         missing = trap

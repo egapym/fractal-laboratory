@@ -1,5 +1,5 @@
 import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET, logZoom } from './animation.mjs'
-import { AnimationFramePool } from './animationFramePool.mjs'
+import { borrowAnimationWorkers, returnAnimationWorkers } from './animationFramePool.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import { getConvergenceSupersampling, initPallet, isFixedPalette, pixelSettings, usesColorTable } from './palette.js'
 
@@ -22,7 +22,7 @@ export class AnimationGpuSession {
     this.colors = view.palette
     this.local = new AnimationFrameRenderer(sources)
     this.localTurn = Promise.resolve()
-    this.pool = workerCount > 0 ? new AnimationFramePool(workerCount, view.paletteComponent.palette.trapSpec ?? null) : null
+    this.pool = workerCount > 0 ? borrowAnimationWorkers(workerCount, view.paletteComponent.palette.trapSpec ?? null) : null
   }
 
   // メインスレッドの描画器。Worker を使えない環境ではすべてのフレームを計算する。
@@ -225,7 +225,8 @@ export class AnimationGpuSession {
 
   dispose() {
     // prepare の終了後、バッファの処理が完了してから呼ぶ。
-    this.pool?.dispose()
+    if (this.pool) returnAnimationWorkers(this.pool)
+    this.pool = null
     this.local.dispose()
     if (this.screen) {
       for (const canvas of [this.screen.canvas, this.screen.offscreen, this.screen.smoothscreen])

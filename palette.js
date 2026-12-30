@@ -937,6 +937,18 @@ export function makeOrbitTrapColorFn(
   }
 }
 
+// webpGpuEncoder.mjs が GPU で軌道の配色を行うための設定。画像のトラップは対象にしない。
+export function trapColorTable({ inSetColor: [r, g, b], pattern, colors, cycles }) {
+  const table = new Float32Array(15), words = new Uint32Array(table.buffer)
+  const kind = pattern === COLOR_PATTERN.COSINE_RGB ? Number(!!colors) : pattern === COLOR_PATTERN.HSL_CAPTURE ? 2 : 3
+  const chosen = colors ?? DEFAULT_ORBIT_TRAP_PATTERN_COLORS[pattern] ?? DEFAULT_ORBIT_TRAP_PATTERN_COLORS[COLOR_PATTERN.TIA_TRIANGLE]
+  words.set([kind, (0xff000000 | (b << 16) | (g << 8) | r) >>> 0])
+  table[2] = cycles ?? DEFAULT_ORBIT_TRAP_CYCLES[pattern] ?? DEFAULT_ORBIT_TRAP_CYCLES[COLOR_PATTERN.TIA_TRIANGLE]
+  if (kind === 2) table.set(rgbToHsl(chosen[0]), 3)
+  else table.set(chosen.flat(), 6)
+  return words
+}
+
 function normalizeOrbitTrapCycles(patternId, value) {
   return Number.isFinite(value) ? Math.max(0, Math.min(64, value)) : DEFAULT_ORBIT_TRAP_CYCLES[patternId]
 }

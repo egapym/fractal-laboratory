@@ -1,60 +1,47 @@
 // 深いズームの連続描画で大きな storage と読み戻しバッファを再確保しない。
 // 使用中または失敗したバッファは再利用せず、操作が止まればアイドル分も解放する。
-const idleScratch = new WeakMap()
+// 同じデバイスで並行して描くフレームも、空いたバッファを分け合う。
+const pools = new WeakMap()
 const MAX_IDLE_SCRATCH = 96 * 1024 ** 2
 const SCRATCH_IDLE_MS = 1000
 
 export function borrowDeepGpuScratch(device) {
-  const idle = idleScratch.get(device)
-  if (idle) {
-    clearTimeout(idle.timeout)
-    idleScratch.delete(device)
+  if (!pools.has(device)) pools.set(device, { idle: [], bytes: 0, active: 0, turn: 0, timeout: 0 })
+  const pool = pools.get(device), used = []
+  const drop = (index) => {
+    const [{ buffer }] = pool.idle.splice(index, 1)
+    pool.bytes -= buffer.size
+    return buffer
   }
-  const available = idle?.buffers.sort((a, b) => a.size - b.size) ?? []
-  const used = []
-  let reservedBytes = available.reduce((sum, buffer) => sum + buffer.size, 0)
+  // 古いものから解放する。
+  const trim = (limit, oldest = -1) => {
+    while (pool.idle.length && (pool.bytes > limit || pool.idle[0].turn < oldest)) drop(0).destroy()
+  }
+  clearTimeout(pool.timeout)
+  pool.active++
+  pool.turn++
+  let reserved = 0
   return {
     allocate(size, usage) {
-      const index = available.findIndex((buffer) => buffer.size === size && buffer.usage === usage)
-      let buffer
-      if (index >= 0) {
-        buffer = available.splice(index, 1)[0]
-      } else {
-        // リサイズ時は、新旧の大きな未使用バッファを同時に抱えない。
-        while (available.length && reservedBytes + size > MAX_IDLE_SCRATCH) {
-          const stale = available.pop()
-          reservedBytes -= stale.size
-          stale.destroy()
-        }
-        buffer = device.createBuffer({ size, usage })
-        reservedBytes += size
-      }
+      const index = pool.idle.findIndex(({ buffer }) => buffer.size === size && buffer.usage === usage)
+      // リサイズ時は、新旧の大きな未使用バッファを同時に抱えない。
+      if (index < 0) trim(MAX_IDLE_SCRATCH - reserved - size)
+      const buffer = index < 0 ? device.createBuffer({ size, usage }) : drop(index)
+      reserved += size
       used.push(buffer)
       return buffer
     },
     finish(completed) {
-      for (const buffer of available) buffer.destroy()
-      if (!completed || idleScratch.has(device)) {
-        for (const buffer of used) buffer.destroy()
-        return
+      pool.active--
+      for (const buffer of used.splice(0)) {
+        if (completed && buffer.mapState === 'unmapped' && buffer.size <= MAX_IDLE_SCRATCH) {
+          pool.idle.push({ buffer, turn: pool.turn })
+          pool.bytes += buffer.size
+        } else buffer.destroy()
       }
-      let bytes = 0
-      const buffers = []
-      for (const buffer of used) {
-        if (buffer.mapState === 'unmapped' && bytes + buffer.size <= MAX_IDLE_SCRATCH) {
-          buffers.push(buffer)
-          bytes += buffer.size
-        } else {
-          buffer.destroy()
-        }
-      }
-      if (buffers.length === 0) return
-      const entry = { buffers }
-      entry.timeout = setTimeout(() => {
-        for (const buffer of buffers) buffer.destroy()
-        if (idleScratch.get(device) === entry) idleScratch.delete(device)
-      }, SCRATCH_IDLE_MS)
-      idleScratch.set(device, entry)
+      // 並行する描画が一巡する間に使わなかったバッファは、大きさが変わったとみなす。
+      trim(MAX_IDLE_SCRATCH, pool.turn - 2 * pool.active)
+      if (!pool.active) pool.timeout = setTimeout(() => trim(-1), SCRATCH_IDLE_MS)
     },
   }
 }

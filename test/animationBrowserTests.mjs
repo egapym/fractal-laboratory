@@ -2,7 +2,7 @@ import { AnimationStore, analyzeAnimationIterations, analyzeAnimationPath, creat
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
-import { colorRange, getPalette, initPallet, paintColors } from '../palette.js'
+import { COLOR_PATTERN, colorRange, getPalette, initPallet, paintColors, paletteFrom, trapColorTable } from '../palette.js'
 import { encodeWebp } from '../webpEncoder.mjs'
 import { WebpGpuEncoder } from '../webpGpuEncoder.mjs'
 
@@ -214,6 +214,45 @@ async function gpuEncoderChecks(device) {
   }
 }
 
+// 軌道の集計値を GPU で配色した画像は、CPU の配色と 1 段階までしか違わない。
+async function gpuTrapEncoderChecks(device) {
+  const width = 190, height = 140, bits = 22, encoder = new WebpGpuEncoder(device, width, height)
+  const source = device.createBuffer({ size: 8 * width * height, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST })
+  const values = Int32Array.from({ length: width * height }, (_, i) => (i % 97 ? 4 + i % 300 : 2)), signs = new Int8Array(values.length)
+  const measured = {
+    [COLOR_PATTERN.COSINE_RGB]: (i) => (i * 0.00037) ** 2, [COLOR_PATTERN.HSL_CAPTURE]: (i) => (i % 11 ? i % 5000 + (i % 89) / 89 : 0), [COLOR_PATTERN.TIA_TRIANGLE]: (i) => i / values.length,
+  }
+  const chosen = [[250, 10, 60], [20, 130, 40], [0, 90, 255]], failures = []
+  try {
+    for (const [pattern, value] of Object.entries(measured)) for (const colors of [undefined, chosen]) for (const cycles of [undefined, 7.3]) {
+      const settings = { inSetColor: [9, 8, 7], trap: true, pattern, colors, cycles }, label = `GPU trap colors ${pattern} ${!!colors} ${cycles}`
+      const otData = Float32Array.from(values, (_, i) => value(i)), words = new Uint32Array(2 * values.length)
+      values.forEach((v, i) => { words[2 * i] = v | 1 << bits })
+      new Float32Array(words.buffer).forEach((_, i, all) => { if (i % 2) all[i] = otData[i >> 1] })
+      const expected = new Uint8ClampedArray(4 * values.length)
+      paletteFrom(settings, { mode: 'tia' }).renderPixels(expected, null, values, null, signs, null, false, null, null, otData)
+      device.queue.writeBuffer(source, 0, words)
+      const actual = await readPixels(await encoder.encodeTraps(source, { bits }, trapColorTable(settings)))
+      const changes = expected.map((v, i) => Math.abs(v - actual[i])), changed = changes.filter((v) => v).length
+      if (Math.max(...changes.filter((v) => v), 0) > 1 || changed > expected.length / 1000) failures.push(`${label}: ${changed} components changed`)
+    }
+    assert(!failures.length, failures.join('\n'))
+    // 決まっていない画素と、単精度では周回の端数が決まらない値は、CPU の配色に任せる。
+    const table = trapColorTable({ inSetColor: [0, 0, 0], pattern: COLOR_PATTERN.COSINE_RGB })
+    for (const pair of [[0, 0], [9, 1e30]]) {
+      encoder.rest = 0
+      device.queue.writeBuffer(source, 0, new Uint32Array([pair[0], new Uint32Array(new Float32Array([pair[1]]).buffer)[0]]))
+      assert(await encoder.encodeTraps(source, { bits }, table) === null, `GPU trap colors kept an undecided value ${pair}`)
+    }
+    const pixels = Uint32Array.from(values, (v, i) => 0xff000000 | Math.imul(v, 7919) & 0xffffff ^ i)
+    const decoded = new Uint32Array((await readPixels(await encoder.encodePixels(pixels))).buffer)
+    assert(decoded.every((v, i) => v === pixels[i]), 'GPU encoder changed painted pixels')
+  } finally {
+    encoder.dispose()
+    source.destroy()
+  }
+}
+
 // Worker が配色して圧縮したフレームは、メインスレッドで描いたフレームと同じ画素になる。
 async function workerChecks(device, frame) {
   for (const smooth of [true, false]) {
@@ -380,6 +419,7 @@ async function gpuChecks() {
       }
     }
     await gpuEncoderChecks(device)
+    await gpuTrapEncoderChecks(device)
     await workerChecks(device, frame)
     await workerPaletteChecks(device, frame)
     await sharedFrameChecks(device)

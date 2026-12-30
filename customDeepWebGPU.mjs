@@ -9,7 +9,7 @@ import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { staysPaired } from './pairedFloatWgsl.mjs'
 import { FAILED, FIRST_TURNS, flowPixels, MAX_TURNS, TURN_TIME } from './pixelFlow.mjs'
-import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase, staysInside } from './rebasedPerturbation.mjs'
+import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from './rebasedPerturbation.mjs'
 import { handoffSteps } from './rebasedCpu.mjs'
 import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isResumable, isVast, isWide, mapSampler, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, stepLimit, STRICT_START, tiledGroups, tiledPixel, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
@@ -311,7 +311,8 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
 }
 
 // アニメーションの連続するフレームは中心が同じなので、参照軌道と区間の表を一度だけ作って使い回す。
-let sharedGroup = null
+// 群が替わっても、値の変わらない計算は carried に残して持ち越す。
+let sharedGroup = null, carried = null
 function sharedRebase(task, stopped) {
   const { group } = task
   if (sharedGroup?.id !== group.id) {
@@ -356,7 +357,10 @@ function buildShared(task, stopped) {
   if (parameters(deep, reference)[13] === maxIter || fixedQuadratic(deep)?.digits === 9 ||
     (reference.orbit.period && orbitStaysInside(deep, { ...reference, orbit: unrolled(reference.orbit, maxIter) }))) return null
   const wide = new CustomDeepZoom({ ...task, ...widest, maxIter, precision, sharedReference: reference }, stopped, true, undefined, true)
-  const data = prepareSharedRebase(wide, wide.references[0], deep)
+  carried ??= new RebaseCarry()
+  const data = prepareSharedRebase(wide, wide.references[0], deep, carried)
+  // 途中で止まった計算は、続きに使えない。
+  if (!data || stopped()) carried = null
   return data && { data, reference }
 }
 

@@ -2,27 +2,31 @@
 import { usesWebpFrames } from './animation.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import * as fxp from './fxp.mjs'
-import { colorRange, initPallet, paintColors, paletteFrom } from './palette.js'
+import { colorRange, initPallet, paintColors, paletteFrom, trapColorTable } from './palette.js'
+import { isBitmapTrap } from './rebasedTrap.mjs'
 import { encodeWebp } from './webpEncoder.mjs'
 import { WebpGpuEncoder } from './webpGpuEncoder.mjs'
 
 const channels = ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba']
-const controller = new AbortController()
+let controller = new AbortController()
 let trapSpec = null
 let device = null
-let renderer = null
-let gpuEncoder = null
-let screen = null
+// 並行して進めるフレームの描画器。一つが GPU を待つ間に、もう一つが次のフレームを準備する。
+const lanes = []
+// 大きい画像は GPU が律速になるので、バッファーを増やさずに 1 枚ずつ進める。
+const LANES = 2, MAX_PARALLEL_PIXELS = 2 ** 20
+let running = 0
 let painter = null
-let queue = Promise.resolve()
-let encoding = Promise.resolve()
+const jobs = []
 
 async function start() {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
   device = await adapter?.requestDevice()
   if (!device) throw new Error('WebGPU is unavailable in workers')
+  // 次の準備まで Worker を残すので、待つ間にデバイスを失ったことも伝える。
+  device.lost.then(() => self.postMessage({ type: 'unavailable', message: 'WebGPU device lost' }))
   const source = { available: true, devicePromise: Promise.resolve(device) }
-  renderer = new AnimationFrameRenderer({ direct: source, perturbation: source, orbit: source })
+  for (let i = 0; i < LANES; i++) lanes.push({ renderer: new AnimationFrameRenderer({ direct: source, perturbation: source, orbit: source }), encoder: null })
 }
 const started = start().then(
   () => self.postMessage({ type: 'ready' }),
@@ -33,6 +37,14 @@ const started = start().then(
 function reviveView(view) {
   view.frameTopLeft = view.frameTopLeft.map(fxp.fromJSON)
   view.frameBottomRight = view.frameBottomRight.map(fxp.fromJSON)
+}
+
+function encoderFor(lane, w, h) {
+  if (lane.encoder?.width !== w || lane.encoder.height !== h) {
+    lane.encoder?.dispose()
+    lane.encoder = new WebpGpuEncoder(device, w, h)
+  }
+  return lane.encoder
 }
 
 // 色の表だけでは決まらない配色は、画素ごとの値から色を計算する。
@@ -52,13 +64,14 @@ function paintPixels(data, { values, ...answer }, { pixels, density, rotate, max
 }
 
 // 配色した画素を可逆圧縮の画像にする。GPU で配色まで済んだ結果はそのまま使う。
-async function encode({ w, h }, answer, color) {
-  if (screen?.width !== w || screen.height !== h) screen = { width: w, height: h, image: new ImageData(w, h) }
-  const { image } = screen
+async function encode(lane, { w, h }, answer, color) {
+  if (lane.screen?.width !== w || lane.screen.height !== h) lane.screen = { width: w, height: h, image: new ImageData(w, h) }
+  const { screen } = lane, { image } = screen
   if (answer.rgba) image.data.set(answer.rgba)
   else if (color.pixels) paintPixels(image.data, answer, color)
   else paintColors(new Int32Array(image.data.buffer), answer, color)
-  const webp = usesWebpFrames(w, h) ? encodeWebp(image.data, w, h) : null
+  const webp = usesWebpFrames(w, h)
+    ? (isOpaque(image.data) && await encoderFor(lane, w, h).encodePixels(image.data)) || encodeWebp(image.data, w, h) : null
   if (webp) return webp
   screen.canvas ??= new OffscreenCanvas(w, h)
   // GPU に置くと、書き込みと読み出しのたびに転送が要る。
@@ -66,14 +79,22 @@ async function encode({ w, h }, answer, color) {
   return screen.canvas.convertToBlob({ type: 'image/png' })
 }
 
+const isOpaque = ({ buffer }) => {
+  const colors = new Int32Array(buffer)
+  let all = -1
+  for (let i = 0; i < colors.length; i++) all &= colors[i]
+  return all >>> 24 === 255
+}
+
 // 色の表で描く画像は、計算結果を読み戻さずに GPU で圧縮まで済ませる。
-function frameEncoder({ w, h }, color) {
-  if (color.pixels || !usesWebpFrames(w, h)) return null
-  if (gpuEncoder?.width !== w || gpuEncoder.height !== h) {
-    gpuEncoder?.dispose()
-    gpuEncoder = new WebpGpuEncoder(device, w, h)
+function frameEncoder(lane, { w, h }, color) {
+  if (!usesWebpFrames(w, h)) return null
+  if (color.pixels) {
+    if (!color.pixels.trap || isBitmapTrap(trapSpec)) return null
+    const table = trapColorTable(color.pixels)
+    return (source, format) => encoderFor(lane, w, h).encodeTraps(source, format, table)
   }
-  return (source, format) => gpuEncoder.encode(source, { ...format, smooth: color.smooth }, (first, last) => colorRange(color, first, last))
+  return (source, format) => encoderFor(lane, w, h).encode(source, { ...format, smooth: color.smooth }, (first, last) => colorRange(color, first, last))
 }
 
 async function report(id, work) {
@@ -94,19 +115,19 @@ const afterNextFrame = () => new Promise((resolve) => {
   turn.port2.postMessage(null)
 })
 
-async function render({ id, kind, task, color }) {
+async function render(lane, { id, kind, task, color, signal }) {
   try {
-    await started
     task.trapSpec = task.trapSpec ? trapSpec : null
     for (const view of [task, task.group?.deepest, task.group?.widest, task.group?.path?.deepest]) if (view) reviveView(view)
     // 色の表で描く場合は、画素ごとの配列へ分ける前の結果を受け取る。
     task.keepWords = !!color && !color.pixels
-    if (color) task.encodeFrame = frameEncoder(task, color)
-    const answer = await renderer.run(kind, task, controller.signal)
+    if (color) task.encodeFrame = frameEncoder(lane, task, color)
+    const answer = await lane.renderer.run(kind, task, signal)
     if (answer.blob) return void await report(id, async () => ({ result: { blob: answer.blob } }))
     if (answer.rgba || color) {
-      encoding = encoding.then(afterNextFrame).then(() => report(id, async () => ({ result: { blob: await encode(task, answer, color) } })))
-      return
+      // 続くフレームを GPU へ渡してから塗り、その計算を待つ間に進める。
+      await afterNextFrame()
+      return void await report(id, async () => ({ result: { blob: await encode(lane, task, answer, color) } }))
     }
     const result = {}
     for (const name of channels) if (answer[name]) result[name] = answer[name]
@@ -116,9 +137,34 @@ async function render({ id, kind, task, color }) {
   }
 }
 
+// 空いている描画器へ、届いた順にフレームを渡す。
+async function advance() {
+  await started
+  while (jobs.length && running < (jobs[0].task.w * jobs[0].task.h > MAX_PARALLEL_PIXELS ? 1 : LANES)) {
+    const lane = lanes.shift()
+    running++
+    render(lane, jobs.shift()).finally(() => {
+      running--
+      // 大きさの同じバッファーを持つ、使ったばかりの描画器を先に使う。
+      lanes.unshift(lane)
+      advance()
+    })
+    // 次のフレームの準備で Worker を占有する前に、届いた結果を返す。
+    await afterNextFrame()
+  }
+}
+
 self.onmessage = ({ data }) => {
-  if (data.type === 'frame') queue = queue.then(() => render(data))
+  if (data.type === 'frame') {
+    jobs.push({ ...data, signal: controller.signal })
+    advance()
+  }
   // 画像のトラップは大きいので、フレームごとに複製せず一度だけ受け取る。
-  else if (data.type === 'trap') trapSpec = data.trapSpec
-  else if (data.type === 'cancel') controller.abort()
+  else if (data.type === 'trap') {
+    trapSpec = data.trapSpec
+    painter = null
+  } else if (data.type === 'cancel') {
+    controller.abort()
+    controller = new AbortController()
+  }
 }

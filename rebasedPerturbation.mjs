@@ -1343,9 +1343,10 @@ export function prepareRebase(deep, reference, trap = null, tail = 0, returns = 
 // 中心が同じで幅だけが違う画角の間で共有する表を作る。deep は最も広い画角、deepest は最も深い画角の計算条件。
 // 区間の有効半径は広い画角の差分で、桁落ちの記録と参照の長さは深い画角の差分で決めるので、間のどの画角にも使える。
 // 誤差の見積もりが画角ごとに要る式には使えず、null を返す。
-export function prepareSharedRebase(deep, reference, deepest) {
+// carry を渡すと、前の群と同じ値になる計算を持ち越す。
+export function prepareSharedRebase(deep, reference, deepest, carry = null) {
   if (varies(kernelProgram(deep.program))) return null
-  return buildRebase(deep, reference, null, 0, NEVER, deepest)
+  return buildRebase(deep, reference, null, 0, NEVER, deepest, false, carry && canCarryRebase(deep) ? carry : null)
 }
 
 // 軌道配色の表を、前のフレームの計算を持ち越して作る。
@@ -1364,7 +1365,8 @@ export function fitSharedRebase(data, deep, reference) {
   const found = makeLead(deep, reference, { ...lead.range, last: Math.min(data.last, deep.task.maxIter) }, lead.guide)
   if (deep.stopped() || !found) return { ...data, prefix: undefined, degree: undefined, leap: false }
   data.table.set(found.values, 4 * prefix)
-  return data
+  // 並行して描くフレームが表を書き換えても、送る値は変わらない。
+  return { ...data, fitted: found.values }
 }
 
 // 高次の級数を用意し始める差分の大きさ（log2）。
@@ -1768,7 +1770,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     put(steps.series ?? traced, k * SERIES_VALUES, carried)
   }
   if (deep.stopped()) return null
-  steps.series ??= traced
+  if (series) steps.series ??= traced
   const levels = program.history || tail > task.maxIter ? [] : buildTable(steps, last - 1, logDc, series, join, idle[1] > idle[0], carry)
   const ladder = join ? buildLadder(steps, orbit, logDc, task.maxIter) : null
   const used = levels.length

@@ -355,15 +355,26 @@ export class AnimationStore {
   constructor(options) {
     Object.assign(this, options)
     this.bytes = 0
+    this.batch = null
+    this.written = Promise.resolve()
   }
   async put(index, blob) {
     if (this.bytes + blob.size > this.budget) throw new Error('Animation temporary storage limit reached')
     if (this.packedFile) {
       if (!this.writer) throw new Error('Animation storage is already finalized')
-      await this.writer.write(blob)
       this.frames.set(index, { offset: this.bytes, size: blob.size, type: blob.type })
       this.bytes += blob.size
-      return
+      // 前の書き込みを待つ間に届いた画像は、次の一回にまとめる。
+      if (!this.batch) {
+        const blobs = [], { writer } = this
+        this.written = this.written.then(() => {
+          this.batch = null
+          return writer.write(new Blob(blobs))
+        })
+        this.batch = blobs
+      }
+      this.batch.push(blob)
+      return this.written
     }
     const file = await this.directory.getFileHandle(`${index}.png`, { create: true })
     const writer = await file.createWritable()
@@ -470,7 +481,7 @@ export class PreparedAnimation {
       const pending = []
       const rendering = new Set()
       const encoders = new Set()
-      let writes = Promise.resolve()
+      let turn = Promise.resolve()
       try {
         store = await this.createStore()
         checkSignal(controller.signal)
@@ -495,10 +506,15 @@ export class PreparedAnimation {
           const encoded = rendered.then((frame) => frame?.blob ?? frame)
           encoders.add(encoded)
           encoded.then(() => encoders.delete(encoded), () => encoders.delete(encoded))
-          writes = writes.then(async () => {
+          // 書き込みは順番どおりに始め、完了は待たずに次を渡す。
+          const saving = turn.then(async () => {
             const blob = await encoded
             checkSignal(controller.signal)
-            await store.put(i, blob)
+            return { saved: store.put(i, blob) }
+          })
+          turn = saving
+          const written = saving.then(async ({ saved }) => {
+            await saved
             checkSignal(controller.signal)
             this.progress = (analyze ? 10 : 0) + ((i + 1) / path.count) * (analyze ? 90 : 100)
             // finalize() が書き込み先を閉じて初めて、まとめたファイルが確定する。
@@ -506,12 +522,12 @@ export class PreparedAnimation {
             this.notify()
           })
           // GPU の実行中でも直ちにハンドラーを登録する。
-          writes.catch(() => {})
-          pending.push(writes)
+          written.catch(() => {})
+          pending.push(written)
           while (rendering.size >= concurrency()) await Promise.race(rendering)
           while (pending.length > concurrency()) await pending.shift()
         }
-        await writes
+        await Promise.all(pending)
         checkSignal(controller.signal)
         await store.finalize?.()
         checkSignal(controller.signal)
@@ -531,7 +547,6 @@ export class PreparedAnimation {
         await Promise.allSettled(rendering)
         await Promise.allSettled(pending)
         await Promise.allSettled(encoders)
-        await writes.catch(() => {})
         this.phase = ''
         if (store)
           await store.dispose().catch((error) => {

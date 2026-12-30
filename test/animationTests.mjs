@@ -939,6 +939,29 @@ test('packed OPFS stores lossless frame slices with one writer and one immutable
   await assert.rejects(store.put(2, new Blob(['late'])), /finalized/)
 })
 
+test('frames arriving during a write are saved together in order, and a failed write rejects them all', async () => {
+  const gates = [Promise.withResolvers(), Promise.withResolvers()], chunks = []
+  const store = new AnimationStore({
+    budget: 100, frames: new Map(), packedFile: { getFile: async () => new Blob(chunks) },
+    writer: { write: async (blob) => { chunks.push(blob); await gates[chunks.length - 1].promise }, close: async () => {} },
+  })
+  const saved = ['first', 'second', 'third'].map((text, i) => {
+    const saving = store.put(i, new Blob([text]))
+    return i ? saving : saving.then(() => 'saved')
+  })
+  await wait()
+  assert.equal(chunks.length, 1)
+  const late = store.put(3, new Blob(['late'])), later = store.put(4, new Blob(['later']))
+  gates[0].resolve()
+  await Promise.all(saved)
+  await wait()
+  assert.equal(chunks.length, 2, 'The waiting frames are written once')
+  assert.equal(await new Blob(chunks).text(), 'firstsecondthirdlatelater')
+  assert.deepEqual(store.frames.get(4), { offset: 20, size: 5, type: '' })
+  gates[1].reject(new Error('disk full'))
+  for (const failed of [late, later, store.put(5, new Blob(['x']))]) await assert.rejects(failed, /disk full/)
+})
+
 test('a rendering failure cancels queued saves and drains the previous encoder', async (t) => {
   t.mock.method(console, 'error', () => {})
   const encode = deferred()

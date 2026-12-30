@@ -4,7 +4,7 @@
 // 接頭符号は、直前に作った画像の出現回数から CPU で作る。
 import { FIRST_CACHED, frameWebp, HASH, LITERALS, prefixTables, TILE_BITS } from './webpEncoder.mjs'
 
-const CACHE_BITS = 8, BAND = 128, PRIMED = 256
+const CACHE_BITS = 8, BAND = 64, PRIMED = 256
 // 出現回数を数える帯の間隔。
 const COUNTED = 8
 // これより短い連続は、画素ごとに書く。
@@ -14,6 +14,10 @@ const REDS = FIRST_CACHED + (1 << CACHE_BITS), BLUES = REDS + LITERALS, CODES = 
 const HEAD = 4, TILES = HEAD + CODES
 // 1 画素は最長でも 45 ビット。
 const STRIDE = Math.ceil((45 * BAND) / 32) + 1
+// 配色で一つのレーンが受け持つ、続いた画素の数。
+const SPAN = 16
+// 帯の位置の累積和を分担するレーンの数。
+const SUMS = 256
 const LANES = 64, ROW_LANES = 65535 * LANES
 // 作る色の範囲の初めの値と、直前の画像の範囲に足す余裕、一度に作る上限。
 const FIRST_RANGE = 4096, RANGE_MARGIN = 256, MAX_RANGE = 2 ** 16
@@ -39,16 +43,58 @@ fn blendColor(base:u32,over:u32,alpha:u32)->u32{
 
 // colors は、集合の内側の 2 色の後に、番号 first から last までの色を並べた表。
 @compute @workgroup_size(${LANES}) fn paint(@builtin(global_invocation_id) id:vec3u){
-  let i=id.x+id.y*${ROW_LANES}u; if(i>=p.w*p.h){return;}
-  let word=source[i]; let value=word&((1u<<p.bits)-1u);
-  if(word==0u){atomicAdd(&result[1],1u);return;}
-  if(value<4u){work[i]=colors[max(value,2u)-2u];return;}
-  if(atomicLoad(&result[2])<~value){atomicMax(&result[2],~value);}
-  if(atomicLoad(&result[3])<value){atomicMax(&result[3],value);}
-  if(value<p.first||value>=p.last){return;}
-  let base=colors[2u+value-p.first];
-  if(p.blend==0u){work[i]=base;return;}
-  work[i]=blendColor(base,colors[3u+value-p.first],u32(round(f32(word>>(p.bits+2u))*p.scale)));
+  let start=(id.x+id.y*${ROW_LANES}u)*${SPAN}u; let end=min(p.w*p.h,start+${SPAN}u);
+  var missing=0u; var flipped=0u; var highest=0u;
+  for(var i=start;i<end;i++){
+    let word=source[i]; let value=word&((1u<<p.bits)-1u);
+    if(value<4u){missing+=u32(word==0u);work[i]=colors[max(value,2u)-2u];continue;}
+    flipped=max(flipped,~value); highest=max(highest,value);
+    if(value<p.first||value>=p.last){continue;}
+    let base=colors[2u+value-p.first];
+    if(p.blend==0u){work[i]=base;continue;}
+    work[i]=blendColor(base,colors[3u+value-p.first],u32(round(f32(word>>(p.bits+2u))*p.scale)));
+  }
+  if(missing>0u){atomicAdd(&result[1],missing);}
+  if(highest>0u){atomicMax(&result[2],flipped);atomicMax(&result[3],highest);}
+}
+
+// 軌道の集計値から色を求める。colors は palette.js の trapColorTable が作る設定。式は makeOrbitTrapColorFn と同じ。
+fn setting(i:u32)->f32{return bitcast<f32>(colors[i]);}
+fn mixed(at0:u32,amount:f32)->vec3f{
+  let a=vec3f(setting(at0),setting(at0+1u),setting(at0+2u)); let b=vec3f(setting(at0+3u),setting(at0+4u),setting(at0+5u));
+  return a+(b-a)*amount;
+}
+// 積の端数を補って、周回の小数部を求める。
+fn turned(value:f32,rest:f32,cycles:f32)->f32{let t=value*cycles;return fract(fract(t)+(fma(value,cycles,-t)+rest*cycles));}
+fn trapColor(value:f32)->vec3f{
+  let cycles=setting(2u);
+  if(colors[0]<2u){
+    let d=max(value,0.0); let root=sqrt(d);
+    let turn=6.283185307179586*turned(root,select(0.0,fma(-root,root,d)/(2.0*root),root>0.0),cycles);
+    if(colors[0]==1u){return mixed(6u,(1.0-cos(turn))*0.5);}
+    return (vec3f(-cos(turn),cos(turn-2.356194490192345),sin(turn))+1.0)*127.5;
+  }
+  if(colors[0]==2u){
+    let count=floor(value); let hue=fract((count-6.0*floor(count/6.0))/6.0+setting(3u)); let light=(value-count)*setting(5u)*1.5;
+    let wave=clamp(abs((vec3f(0,4,2)+6.0*hue)%vec3f(6)-3.0)-1.0,vec3f(0),vec3f(1));
+    return (light+setting(4u)*(wave-0.5)*(1.0-abs(2.0*light-1.0)))*255.0;
+  }
+  let light=1.0-2.0*abs(turned(value,0.0,cycles)-0.5);
+  if(light<0.5){return mixed(6u,light*2.0);}
+  return mixed(9u,light*2.0-1.0);
+}
+@compute @workgroup_size(${LANES}) fn paintTrap(@builtin(global_invocation_id) id:vec3u){
+  let start=(id.x+id.y*${ROW_LANES}u)*${SPAN}u; let end=min(p.w*p.h,start+${SPAN}u);
+  var missing=0u;
+  for(var i=start;i<end;i++){
+    let word=source[2u*i]; let value=bitcast<f32>(source[2u*i+1u]);
+    if((word&((1u<<p.bits)-1u))<4u||(colors[0]==2u&&value==0.0)){missing+=u32(word==0u);work[i]=colors[1];continue;}
+    // 何周もした値は、単精度では小数部が決まらない。
+    if(!(abs(value)<${2 ** 20}.0)){missing++;continue;}
+    let color=vec3u(clamp(floor(trapColor(value)+0.5),vec3f(0),vec3f(255)));
+    work[i]=0xff000000u|color.r|(color.g<<8u)|(color.b<<16u);
+  }
+  if(missing>0u){atomicAdd(&result[1],missing);}
 }
 
 fn subtract(a:u32,b:u32)->u32{return ((a|0x80808080u)-(b&0x7f7f7f7fu))^((a^~b)&0x80808080u);}
@@ -60,24 +106,39 @@ fn weight(v:u32)->f32{
 }
 fn guess(mode:u32,l:u32,t:u32)->u32{if(mode==1u){return l;}if(mode==2u){return t;}return average(l,t);}
 
-// 区画の一部の行から、予測方式と、緑の残差に比例して赤と青から引く係数を選ぶ。
-@compute @workgroup_size(${LANES}) fn choose(@builtin(global_invocation_id) id:vec3u){
-  let tile=id.x; let left=(tile%p.columns)<<${TILE_BITS}u; let top=(tile/p.columns)<<${TILE_BITS}u;
-  if(top>=p.h){return;}
+// 区画の一部の行から、予測方式と、緑の残差に比例して赤と青から引く係数を選ぶ。一つの区画を一組のレーンで分担する。
+var<workgroup> costs:array<vec3f,${LANES}>;
+var<workgroup> slopes:array<vec3i,${LANES}>;
+var<workgroup> picked:u32;
+@compute @workgroup_size(${LANES}) fn choose(@builtin(workgroup_id) id:vec3u,@builtin(local_invocation_index) lane:u32){
+  let tile=id.x+id.y*65535u; if(tile>=p.residuals-p.tiles){return;}
+  let left=(tile%p.columns)<<${TILE_BITS}u; let top=(tile/p.columns)<<${TILE_BITS}u;
   let right=min(p.w,left+${1 << TILE_BITS}u); let bottom=min(p.h,top+${1 << TILE_BITS}u);
-  var cost=vec3f(0);
-  for(var y=top+4u;y<bottom;y+=8u){for(var x=max(1u,left);x<right;x++){
+  var cost=vec3f(0); var slope=vec3i(0);
+  for(var k=lane;k<${(1 << (2 * TILE_BITS)) / 8}u;k+=${LANES}u){
+    let x=left+(k&${(1 << TILE_BITS) - 1}u); let y=top+4u+(k>>${TILE_BITS}u)*8u;
+    if(x==0u||x>=right||y>=bottom){continue;}
     let i=y*p.w+x; let v=work[i]; let l=work[i-1u]; let t=work[i-p.w];
-    if(v==l&&v==t){continue;}
     cost+=vec3f(weight(subtract(v,l)),weight(subtract(v,t)),weight(subtract(v,average(l,t))));
-  }}
-  let mode=select(select(2u,1u,cost.x<cost.y),7u,cost.z<=cost.x&&cost.z<=cost.y);
-  var gg=0; var rg=0; var bg=0;
-  for(var y=top+4u;y<bottom;y+=8u){for(var x=max(1u,left);x<right;x++){
+  }
+  costs[lane]=cost;
+  workgroupBarrier();
+  if(lane==0u){
+    for(var i=1u;i<${LANES}u;i++){cost+=costs[i];}
+    picked=select(select(2u,1u,cost.x<cost.y),7u,cost.z<=cost.x&&cost.z<=cost.y);
+  }
+  let mode=workgroupUniformLoad(&picked);
+  for(var k=lane;k<${(1 << (2 * TILE_BITS)) / 8}u;k+=${LANES}u){
+    let x=left+(k&${(1 << TILE_BITS) - 1}u); let y=top+4u+(k>>${TILE_BITS}u)*8u;
+    if(x==0u||x>=right||y>=bottom){continue;}
     let i=y*p.w+x; let v=subtract(work[i],guess(mode,work[i-1u],work[i-p.w])); let g=signed(v,8u);
-    gg+=g*g; rg+=signed(v,0u)*g; bg+=signed(v,16u)*g;
-  }}
-  let fit=vec2i(clamp(round(32.0*vec2f(f32(rg),f32(bg))/f32(max(gg,1))),vec2f(-128),vec2f(127)));
+    slope+=g*vec3i(g,signed(v,0u),signed(v,16u));
+  }
+  slopes[lane]=slope;
+  workgroupBarrier();
+  if(lane>0u){return;}
+  for(var i=1u;i<${LANES}u;i++){slope+=slopes[i];}
+  let fit=vec2i(clamp(round(32.0*vec2f(slope.yz)/f32(max(slope.x,1))),vec2f(-128),vec2f(127)));
   let chosen=mode|((u32(fit.x)&255u)<<8u)|((u32(fit.y)&255u)<<16u);
   work[p.tiles+tile]=chosen;
   atomicStore(&result[${TILES}u+tile],chosen);
@@ -93,6 +154,8 @@ fn guess(mode:u32,l:u32,t:u32)->u32{if(mode==1u){return l;}if(mode==2u){return t
   work[p.residuals+i]=(((v-u32((signed(tile,8u)*g)>>5u))&255u)<<16u)|(v&0xff00u)|(((v>>16u)-u32((signed(tile,16u)*g)>>5u))&255u);
 }
 
+// 残差の上位 8 ビットは 0 なので、印を付ければ、初めの 0 とは一致しない。
+const FULL=0x1000000u;
 var<private> cache:array<u32,${1 << CACHE_BITS}>;
 var<private> pending:u32;
 var<private> filled:u32;
@@ -102,24 +165,30 @@ fn put(code:u32,size:u32){
   pending|=code<<filled; filled+=size;
   if(filled>=32u){work[at]=pending;at++;filled-=32u;pending=select(code>>(size-filled),0u,filled==0u);}
 }
-fn slotOf(v:u32)->u32{return (v*${HASH}u)>>${32 - CACHE_BITS}u;}
+fn slotsOf(v:vec4u)->vec4u{return (v*${HASH}u)>>vec4u(${32 - CACHE_BITS}u);}
 @compute @workgroup_size(${LANES / 2}) fn write(@builtin(global_invocation_id) id:vec3u){
   // 出現回数を数える帯は手間が多いので、同じレーン群に集める。
   let groups=(p.bands+${COUNTED - 1}u)/${COUNTED}u; let band=(id.x%groups)*${COUNTED}u+id.x/groups;
   if(id.x>=groups*${COUNTED}u||band>=p.bands){return;}
   let counted=id.x<groups; let start=band*${BAND}u; let end=min(p.w*p.h,start+${BAND}u);
-  // 残差の上位 8 ビットは 0 なので、この値はどの画素とも一致しない。
-  for(var i=0u;i<${1 << CACHE_BITS}u;i++){cache[i]=0xffffffffu;}
   let begin=p.body+band*${STRIDE}u;
   pending=0u; filled=0u; at=begin;
   var last=0xffffffffu;
-  for(var i=start-min(start,${PRIMED}u);i<start;i++){last=work[p.residuals+i];cache[slotOf(last)]=last;}
+  if(start>0u){
+    // 帯の長さは 4 の倍数なので、4 画素ずつ読める。
+    for(var i=start-min(start,${PRIMED}u);i<start;i+=4u){
+      let base=p.residuals+i; let v=vec4u(work[base],work[base+1u],work[base+2u],work[base+3u]); let slot=slotsOf(v); let marked=v|vec4u(FULL);
+      cache[slot.x]=marked.x;cache[slot.y]=marked.y;cache[slot.z]=marked.z;cache[slot.w]=marked.w;
+    }
+    last=work[p.residuals+start-1u];
+  }
   var i=start;
   loop{
     if(i>=end){break;}
-    let v=work[p.residuals+i];
-    if(v==last&&i+${LEAST_RUN}u<=end){
-      var run=1u; while(i+run<end&&work[p.residuals+i+run]==v){run++;}
+    let base=p.residuals+i; let count=min(4u,end-i);
+    let v=vec4u(work[base],work[base+1u],work[base+2u],work[base+3u]);
+    if(v.x==last&&i+${LEAST_RUN}u<=end){
+      var run=1u; while(i+run<end&&work[base+run]==v.x){run++;}
       if(run>=${LEAST_RUN}u){
         i+=run;
         let high=firstLeadingBit(run-1u); let extra=high-1u; let symbol=${LITERALS}u+2u*high+(((run-1u)>>extra)&1u); let code=codes[symbol]; let size=code&15u;
@@ -128,28 +197,45 @@ fn slotOf(v:u32)->u32{return (v*${HASH}u)>>${32 - CACHE_BITS}u;}
         continue;
       }
     }
-    i++; last=v;
-    let slot=slotOf(v); let hit=cache[slot]==v; cache[slot]=v;
-    let symbol=select((v>>8u)&255u,${FIRST_CACHED}u+slot,hit); let green=codes[symbol];
-    if(counted){atomicAdd(&result[${HEAD}u+symbol],1u);}
-    if(hit){put(green>>4u,green&15u);continue;}
-    let red=codes[${REDS}u+(v>>16u)]; let blue=codes[${BLUES}u+(v&255u)];
-    put((green>>4u)|((red>>4u)<<(green&15u)),(green&15u)+(red&15u)); put(blue>>4u,blue&15u);
-    if(counted){atomicAdd(&result[${HEAD + REDS}u+(v>>16u)],1u);atomicAdd(&result[${HEAD + BLUES}u+(v&255u)],1u);}
+    let slot=slotsOf(v); let marked=v|vec4u(FULL);
+    let known=vec4u(cache[slot.x],cache[slot.y],cache[slot.z],cache[slot.w]);
+    // まとめて読んだ 4 画素の間で同じ場所に入る色は、後の画素が前の画素の色を見る。
+    var hit=known==marked;
+    hit.y=select(hit.y,v.y==v.x,slot.y==slot.x);
+    hit.z=select(select(hit.z,v.z==v.x,slot.z==slot.x),v.z==v.y,slot.z==slot.y);
+    hit.w=select(select(select(hit.w,v.w==v.x,slot.w==slot.x),v.w==v.y,slot.w==slot.y),v.w==v.z,slot.w==slot.z);
+    if(count==4u){cache[slot.x]=marked.x;cache[slot.y]=marked.y;cache[slot.z]=marked.z;cache[slot.w]=marked.w;}
+    let symbol=select((v>>vec4u(8u))&vec4u(255u),vec4u(${FIRST_CACHED}u)+slot,hit);
+    let green=vec4u(codes[symbol.x],codes[symbol.y],codes[symbol.z],codes[symbol.w]);
+    var red=vec4u(); var blue=vec4u();
+    let r=v>>vec4u(16u); let b=v&vec4u(255u);
+    if(!all(hit)){
+      red=select(vec4u(codes[${REDS}u+r.x],codes[${REDS}u+r.y],codes[${REDS}u+r.z],codes[${REDS}u+r.w]),vec4u(),hit);
+      blue=select(vec4u(codes[${BLUES}u+b.x],codes[${BLUES}u+b.y],codes[${BLUES}u+b.z],codes[${BLUES}u+b.w]),vec4u(),hit);
+    }
+    let size=green&vec4u(15u); let pair=(green>>vec4u(4u))|((red>>vec4u(4u))<<size); let width=size+(red&vec4u(15u));
+    for(var k=0u;k<count;k++){
+      put(pair[k],width[k]); put(blue[k]>>4u,blue[k]&15u);
+      if(counted){
+        atomicAdd(&result[${HEAD}u+symbol[k]],1u);
+        if(!hit[k]){atomicAdd(&result[${HEAD + REDS}u+r[k]],1u);atomicAdd(&result[${HEAD + BLUES}u+b[k]],1u);}
+      }
+    }
+    i+=count; last=v[count-1u];
   }
   work[p.sizes+band]=(at-begin)*32u+filled;
   if(filled>0u){work[at]=pending;}
 }
 
 // 各帯の書き始めのビットの位置を、長さの累積和で求める。
-var<workgroup> sums:array<u32,${LANES}>;
-@compute @workgroup_size(${LANES}) fn place(@builtin(local_invocation_index) lane:u32){
-  let share=(p.bands+${LANES - 1}u)/${LANES}u; let start=p.sizes+min(p.bands,lane*share); let end=p.sizes+min(p.bands,(lane+1u)*share);
+var<workgroup> sums:array<u32,${SUMS}>;
+@compute @workgroup_size(${SUMS}) fn place(@builtin(local_invocation_index) lane:u32){
+  let share=(p.bands+${SUMS - 1}u)/${SUMS}u; let start=p.sizes+min(p.bands,lane*share); let end=p.sizes+min(p.bands,(lane+1u)*share);
   var total=0u;
   for(var i=start;i<end;i++){total+=work[i];}
   sums[lane]=total;
   workgroupBarrier();
-  if(lane==0u){var before=0u;for(var i=0u;i<${LANES}u;i++){let own=sums[i];sums[i]=before;before+=own;}atomicStore(&result[0],before);}
+  if(lane==0u){var before=0u;for(var i=0u;i<${SUMS}u;i++){let own=sums[i];sums[i]=before;before+=own;}atomicStore(&result[0],before);}
   workgroupBarrier();
   total=sums[lane];
   for(var i=start;i<end;i++){work[p.bands+i]=total;total+=work[i];}
@@ -165,7 +251,9 @@ var<workgroup> sums:array<u32,${LANES}>;
     if(shift>0u){let rest=v>>(32u-shift);if(rest!=0u){atomicOr(&result[to+i+1u],rest);}}
   }
 }`
-const STAGES = ['paint', 'choose', 'predict', 'write', 'place', 'connect']
+const STAGES = ['paint', 'choose', 'predict', 'write', 'place', 'connect', 'paintTrap']
+
+const NO_COLORS = new Uint32Array(4)
 
 const kernels = new WeakMap()
 function kernelFor(device) {
@@ -210,8 +298,10 @@ export class WebpGpuEncoder {
     const { UNIFORM, STORAGE, COPY_DST, COPY_SRC } = GPUBufferUsage, make = (size, usage) => this.device.createBuffer({ size, usage })
     this.params = make(64, UNIFORM | COPY_DST)
     this.codes = make(4 * CODES, STORAGE | COPY_DST)
-    this.work = make(this.lengths.work, STORAGE)
+    this.work = make(this.lengths.work, STORAGE | COPY_DST)
     this.result = make(this.lengths.result, STORAGE | COPY_SRC | COPY_DST)
+    // 配色を省くときに、計算結果の代わりにつなぐ。
+    this.unused = make(16, STORAGE)
     this.setCodes(null)
   }
 
@@ -258,7 +348,36 @@ export class WebpGpuEncoder {
     }
   }
 
-  async run(layout, pipelines, source, { bits, levels, smooth, first, last }, colors) {
+  /** 軌道の集計結果（反復の番号などの語と、集計値の組）の並びを画像にする。colors は配色の設定。 */
+  async encodeTraps(source, { bits }, colors) {
+    if (!this.usable || this.rest-- > 0) return null
+    const { layout, pipelines } = await this.kernel
+    if (!this.result) this.allocate()
+    for (;;) {
+      const { missing, blob } = await this.run(layout, [pipelines[6], ...pipelines.slice(1, 6)], source, { bits, levels: 1, smooth: false, first: 0, last: 0 }, colors)
+      if (missing) {
+        this.rest = this.pause
+        this.pause = Math.min(MAX_REST, 2 * this.pause)
+        return null
+      }
+      this.pause = 1
+      if (blob) return blob
+    }
+  }
+
+  /** 配色の済んだ不透明な RGBA の画素を画像にする。GPU で扱えない場合は null。 */
+  async encodePixels(pixels) {
+    if (!this.usable) return null
+    const { layout, pipelines } = await this.kernel
+    if (!this.result) this.allocate()
+    for (;;) {
+      this.device.queue.writeBuffer(this.work, 0, pixels)
+      const { blob } = await this.run(layout, pipelines, this.unused, { bits: 0, levels: 1, smooth: false, first: 0, last: 0 }, NO_COLORS, 1)
+      if (blob) return blob
+    }
+  }
+
+  async run(layout, pipelines, source, { bits, levels, smooth, first, last }, colors, skipped = 0) {
     const { device, width, height, result } = this, { STORAGE, COPY_DST, MAP_READ } = GPUBufferUsage
     const table = this.grow('table', colors.byteLength, STORAGE | COPY_DST), { tables } = this
     const read = this.grow('read', Math.min(4 * (this.head + this.expected), this.lengths.result), COPY_DST | MAP_READ)
@@ -266,18 +385,24 @@ export class WebpGpuEncoder {
     new Float32Array(params.buffer)[9] = 255 / levels
     device.queue.writeBuffer(this.params, 0, params)
     device.queue.writeBuffer(table, 0, colors)
+    const size = Math.min(read.size, result.size)
     const encoder = device.createCommandEncoder()
-    encoder.clearBuffer(result)
+    // 読み戻す長さを越えたら、長くしてやり直すので、その先は消さなくてよい。
+    encoder.clearBuffer(result, 0, size)
     const pass = encoder.beginComputePass(), entries = [this.params, source, table, this.codes, this.work, result]
     pass.setBindGroup(0, device.createBindGroup({ layout, entries: entries.map((buffer, binding) => ({ binding, resource: { buffer } })) }))
-    const groups = Math.ceil((width * height) / LANES), pixels = [Math.min(65535, groups), Math.ceil(groups / 65535)]
-    const sizes = [pixels, [Math.ceil(this.tiles / LANES)], pixels, [Math.ceil(Math.ceil(this.bands / COUNTED) * COUNTED / (LANES / 2))], [1], [Math.ceil(this.bands / (LANES / 2))]]
-    pipelines.forEach((pipeline, k) => {
+    const spread = (count) => {
+      const groups = Math.ceil(count / LANES)
+      return [Math.min(65535, groups), Math.ceil(groups / 65535)]
+    }
+    const pixels = spread(width * height)
+    const sizes = [spread(Math.ceil((width * height) / SPAN)), [Math.min(65535, this.tiles), Math.ceil(this.tiles / 65535)], pixels, [Math.ceil(Math.ceil(this.bands / COUNTED) * COUNTED / (LANES / 2))], [1], [Math.ceil(this.bands / (LANES / 2))]]
+    pipelines.slice(0, 6).forEach((pipeline, k) => {
+      if (k < skipped) return
       pass.setPipeline(pipeline)
       pass.dispatchWorkgroups(...sizes[k])
     })
     pass.end()
-    const size = Math.min(read.size, result.size)
     encoder.copyBufferToBuffer(result, 0, read, 0, size)
     device.queue.submit([encoder.finish()])
     await read.mapAsync(GPUMapMode.READ, 0, size)
@@ -291,6 +416,6 @@ export class WebpGpuEncoder {
   }
 
   dispose() {
-    for (const name of ['params', 'codes', 'work', 'result', 'table', 'read']) this[name]?.destroy()
+    for (const name of ['params', 'codes', 'work', 'result', 'table', 'read', 'unused']) this[name]?.destroy()
   }
 }

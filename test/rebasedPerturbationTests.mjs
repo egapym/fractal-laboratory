@@ -8,7 +8,7 @@ import { FxP, toNumber } from '../fxp.mjs'
 import { calculatePixelOrbitTrap } from '../orbitTrap.mjs'
 import { buildSeries, hasSeries } from '../referenceSeries.mjs'
 import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
-import { canCarryRebase, directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareCarriedRebase, prepareRebase, RebaseCarry, UNRECORDED } from '../rebasedPerturbation.mjs'
+import { canCarryRebase, directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareCarriedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, UNRECORDED } from '../rebasedPerturbation.mjs'
 import { rebasedShader } from '../rebasedPerturbationGpu.mjs'
 import { summarizeTrap, trapAggregate, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
 import { makeSeries, SERIES_VALUES } from '../rebasedTrapSeries.mjs'
@@ -451,6 +451,30 @@ test('途中の値から差分を求める式は、その記録を持つ表の�
     const code = rebasedShader(kernelProgram(deep.program), { hasTable: data.bases.length > 0, precise: data.precise, valued: !!data.valued })
     assert.equal(code.includes('preciseDelta('), recorded, formula)
     assert.ok(code.includes('expandedDelta('), formula)
+  }
+})
+
+test('前の群の計算を持ち越した共有の表は、最初から作った表と同じ値になる', () => {
+  const w = 64, h = 36, bits = (values) => new Uint32Array(values.buffer, values.byteOffset, values.length)
+  for (const name of ['boundary-cubic-15', 'boundary-ship-15', 'boundary-sinh2-15', 'boundary-quartic-50']) {
+    const { fixedCenter, fixedScale, fixedZoom, ...spec } = renderCases[name], carry = new RebaseCarry()
+    const at = (depth, sharedReference) => {
+      const view = { ...spec, fixedCenter: fixedCenter.map((v) => BigInt(v) << 140n), fixedScale: fixedScale + 140, fixedZoom: BigInt(fixedZoom) << BigInt(depth + 130) }
+      return new CustomDeepZoom({
+        fractalType: 'custom', iterationFunction: spec.expression ?? 'z^2 + c', w, h, frameWidth: w, frameHeight: h,
+        xOffset: 0, yOffset: 0, smooth: true, supersampling: 0, maxIter: 1500, escapeRadius: 4, z0: [0, 0], ...fixedZoomFrame(view, w, h, FxP), sharedReference,
+      }, () => false, true, undefined, true)
+    }
+    let tables = 0, reused = 0
+    for (const depth of [0, 8, 16, 60, 24, 0]) {
+      const deepest = at(depth + 8), [reference] = deepest.references, wide = at(depth, reference), before = carry.turn
+      const kept = prepareSharedRebase(wide, reference, deepest, carry), fresh = prepareSharedRebase(wide, reference, deepest, new RebaseCarry())
+      for (const data of ['points', 'table']) assert.deepEqual(bits(kept[data]), bits(fresh[data]), `${name} ${depth} ${data}`)
+      assert.deepEqual([kept.bases, kept.last, kept.exponent, kept.prefix], [fresh.bases, fresh.last, fresh.exponent, fresh.prefix])
+      tables += kept.bases.length
+      reused += before ? carry.steps.when.subarray(0, kept.last - 1).filter((turn) => turn && turn <= before).length : 0
+    }
+    assert.ok(tables > 0 && reused > 0, `${name}: nothing was carried over`)
   }
 })
 

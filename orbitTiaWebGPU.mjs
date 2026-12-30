@@ -527,7 +527,7 @@ async function corrections(task,missing,rgba,fn,background,stopped,onCompleted) 
   const workers=[];let next=0,cancel,aborted=false
   const cancelled=new Promise(resolve=>{cancel=resolve})
   const interval=setInterval(()=>{if(stopped())cancel()},25)
-  const {onUpdate,onProgress,borrowTiaWorker,...plain}=task
+  const {onUpdate,onProgress,borrowTiaWorker,encodeFrame,...plain}=task
   const frameTopLeft=task.frameTopLeft.map(v=>v.toJSON()),frameBottomRight=task.frameBottomRight.map(v=>v.toJSON())
   try{
     const jobs=Array.from({length:Math.min(10,tiles.length,Math.max(1,navigator.hardwareConcurrency||4))},async()=>{

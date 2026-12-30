@@ -1,23 +1,48 @@
 import { IMAGE_BUDGET } from './animation.mjs'
 import { animationFrameWorkerScript, createWorkerFrom } from './workerLoader.mjs'
 
-// 計算中のフレームのほかに一つ先まで渡し、結果の受け渡しを待つ間も Worker を止めない。
-const FRAMES_PER_WORKER = 2
+// 並行して計算する 2 枚のほかに一つ先まで渡し、結果の受け渡しを待つ間も Worker を止めない。
+const FRAMES_PER_WORKER = 3
 // 参照軌道の計算、配色、圧縮を分担する。GPU は共有なので、これより増やしても速くならない。
 const MAX_WORKERS = 6
 // 手の空いた Worker が、ほかの Worker の群を引き継ぐ枚数。これより少なければ、参照の表を作り直すより待つ方が速い。
 const SPLIT_FRAMES = 4
+// 準備を終えた Worker を、次の準備のために残す時間。
+const KEEP_MS = 60_000
 
 /** 画面が大きいほど、一つの Worker が持つ計算結果・配色・符号化のバッファが増えるので台数を減らす。 */
 export function animationWorkerCount({ width, height }, cores = globalThis.navigator?.hardwareConcurrency || 4) {
   return Math.max(1, Math.min(MAX_WORKERS, Math.ceil(cores * 0.6), Math.floor(IMAGE_BUDGET / (width * height * 16))))
 }
 
+// 起動とカーネルの作成、JavaScript の最適化をやり直さずに済むよう、前の準備で使った Worker を残しておく。
+let kept = null
+export function borrowAnimationWorkers(size, trapSpec, createWorker) {
+  const pool = kept
+  clearTimeout(pool?.timeout)
+  kept = null
+  if (pool?.intact && pool.size === size) return pool.reuse(trapSpec)
+  pool?.dispose()
+  return new AnimationFramePool(size, trapSpec, createWorker)
+}
+
+export function returnAnimationWorkers(pool) {
+  if (!pool.intact) return pool.dispose()
+  kept?.dispose()
+  kept = pool
+  pool.timeout = setTimeout(() => {
+    if (kept === pool) kept = null
+    pool.dispose()
+  }, KEEP_MS)
+}
+
 /** GPU を持つ Worker 群へフレームを配る。どの Worker も使えないときは run が null を返す。 */
 export class AnimationFramePool {
   constructor(size, trapSpec = null, createWorker = () => createWorkerFrom(animationFrameWorkerScript)) {
+    this.size = size
     this.waiting = []
     this.serial = 0
+    this.failed = false
     this.closed = false
     // 準備するフレームが、最後の一枚まで渡されたか。
     this.ending = false
@@ -48,9 +73,27 @@ export class AnimationFramePool {
       const job = member.jobs.get(id)
       member.jobs.delete(id)
       if (type === 'result') job?.resolve(result)
-      else job?.reject(name === 'AbortError' ? new DOMException(message, name) : new Error(message))
+      else {
+        if (name !== 'AbortError') this.failed = true
+        job?.reject(name === 'AbortError' ? new DOMException(message, name) : new Error(message))
+      }
     }
     this.dispatch()
+  }
+
+  // どの Worker も失敗せず、計算中のフレームもない。
+  get intact() {
+    return !this.closed && !this.failed && !this.waiting.length && this.members.length === this.size &&
+      this.members.every(({ ready, jobs }) => ready && !jobs.size)
+  }
+
+  reuse(trapSpec) {
+    this.ending = false
+    for (const member of this.members) {
+      member.group = undefined
+      member.worker.postMessage({ type: 'trap', trapSpec })
+    }
+    return this
   }
 
   remove(member, error) {
@@ -102,7 +145,8 @@ export class AnimationFramePool {
   run(kind, task, signal, color = null) {
     if (this.signal !== signal) {
       this.signal = signal
-      signal.addEventListener('abort', () => this.cancel(signal.reason), { once: true })
+      // 準備を終えた後に届く停止は、次の準備に影響させない。
+      signal.addEventListener('abort', () => { if (this.signal === signal) this.cancel(signal.reason) }, { once: true })
     }
     return new Promise((resolve, reject) => {
       // trapSpec は先に渡してあるので、使うかどうかだけを伝える。

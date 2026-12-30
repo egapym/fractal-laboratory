@@ -67,7 +67,7 @@ export function borrowIdleWorker(owner) {
 // points は、画面の参照の点の数。pixels が数なら、画素は後から届く。その場合は open に渡す列へ push で足し、
 // すべて足し終えたら close を呼ぶ。数は、足せる画素の上限。
 export async function finishOnWorkers(task, pixels, target, stopped, borrowWorker, onProgress, points = 1, open = null) {
-  const { group, sharedReference, trapSpec, ...plain } = task
+  const { group, sharedReference, trapSpec, onUpdate, encodeFrame, ...plain } = task
   // 計算中の Worker は、この URL が取り消されたことで中断に気付く。
   const jobToken = typeof Worker === 'undefined' ? null : URL.createObjectURL(new Blob(['']))
   const message = { ...plain, jobToken, frameTopLeft: task.frameTopLeft.map((v) => v.toJSON()), frameBottomRight: task.frameBottomRight.map((v) => v.toJSON()) }

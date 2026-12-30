@@ -1999,5 +1999,6 @@ export function uploadRebased(device, allocate, deep, reference, data, colors = 
     device.queue.writeBuffer(buffer, 0, values)
     return buffer
   })
+  if (data.fitted) device.queue.writeBuffer(table, 16 * data.prefix, Float32Array.from(data.fitted))
   return { settings, entries: [[0, points], [2, settings], [4, table]].map(([binding, buffer]) => ({ binding, resource: { buffer } })) }
 }
