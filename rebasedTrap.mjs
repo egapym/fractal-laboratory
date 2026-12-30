@@ -6,6 +6,9 @@ import { encodeTrapUV, prepareTrap, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mj
 export const TRAP_TOLERANCE = 2 ** -23
 // 距離を f32 で比べるときの無限大。
 const FAR = 3e38
+// 画像の不透明度一段分の距離。GPU の割り算は丸めが決まっておらず、不透明な点の距離が 0 からずれる。
+// 飛ばした区間と一反復ずつの点で同じ距離になるよう、どちらも丸めの決まった f32 の掛け算で求める。
+const ALPHA_STEP = Math.fround(1 / 255)
 
 export const isBitmapTrap = (trap) => trap.shape === TRAP_SHAPE.BITMAP && trap.mode !== TRAP_MODE.TIA
 
@@ -27,7 +30,7 @@ function makeDistance(trap) {
       if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return { d: 1 }
       const column = Math.min(Math.floor(u * width), width - 1), row = Math.min(Math.floor(v * height), height - 1)
       const alpha = trap.bitmapData[(row * width + column) * 4 + 3]
-      return { d: 1 - alpha / 255, u, v, visible: alpha >= 10 }
+      return { d: Math.fround((255 - alpha) * ALPHA_STEP), u, v, visible: alpha >= 10 }
     }
     switch (trap.shape) {
       case TRAP_SHAPE.CROSS:
@@ -83,7 +86,8 @@ export function trapMeasure(trap, c) {
 //   first: [区間内の順番, 強さ, UV]  tia: [和, 最後の項]
 export function summarizeTrap(trap, count, point, c, levels) {
   const { mode } = trap
-  const threshold = trap.threshold ?? Infinity
+  // 画像の距離は f32 なので、しきい値も GPU と同じ f32 で比べる。
+  const threshold = hasBitmap(trap) ? Math.fround(trap.threshold ?? Infinity) : trap.threshold ?? Infinity
   const measure = mode === TRAP_MODE.TIA ? null : makeDistance(trap)
   let level = new Float64Array(count * 5)
   for (let k = 0; k < count; k++) {
@@ -358,7 +362,7 @@ fn trapEscape(start:vec2f,c:vec2f,first:u32,limit:u32){
     let cell=min(vec2u(uv*vec2f(size)),size-1u);
     alpha=bitmap[cell.y*size.x+cell.x]>>24u;
   }
-  let d=1.0-f32(alpha)/255.0;
+  let d=f32(255u-alpha)*${ALPHA_STEP};
   let mark=select(0.0,encodeUv(uv),inside);
   let visible=alpha>=10u;` : `
   let d=${DISTANCE_WGSL[trap.shape] ?? 'reach(p)'};

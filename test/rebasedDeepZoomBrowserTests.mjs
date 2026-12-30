@@ -408,6 +408,11 @@ try {
     ['cubic-15', { mode: 'capture_first', shape: 'point', threshold: 0.2, startIter: 500 }],
     ['mandel-15', { mode: 'distance_farthest', shape: 'bitmap', size: 1.5, threshold: 0.9, bitmapData, bitmapWidth: 8, bitmapHeight: 8 }],
   ]) await check(`long trap ${name} ${trapSpec.mode}`, () => checkOrbits(device, find(name), { maxIter: 8800, trapSpec }))
+  // 不透明な画像はどの点も同じ距離になる。飛ばした区間と一反復ずつの点で距離がわずかでも違うと、選ぶ点が入れ替わる。
+  const opaque = { shape: 'bitmap', size: 1, tx: 1, ty: 0, angle: Math.PI / 12, threshold: 0.5, bitmapWidth: 8, bitmapHeight: 8, bitmapData: bitmapData.map((value, i) => (i % 4 === 3 ? 255 : value)) }
+  const opaqueView = ['opaque-9', 'z^2 + c', 0, 94, '-24769047513108771889527069568', '-1042842081431596483205466286', 9.064, 50]
+  for (const mode of ['distance_farthest', 'distance_closest'])
+    await check('trap opaque ' + mode, () => checkOrbits(device, opaqueView, { trapSpec: { ...opaque, mode } }))
   // 10 万回を越える反復でも、反復数・象限・補間色は通常配色と同じ値になる。
   await check('long trap channels', async () => {
     for (const maxIter of [1e6, 5e6]) {

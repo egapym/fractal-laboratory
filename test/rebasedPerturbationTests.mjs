@@ -10,7 +10,7 @@ import { buildSeries, hasSeries } from '../referenceSeries.mjs'
 import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
 import { canCarryRebase, directLead, extended, FIRST_LEVEL, NEVER, prefixPowers, prefixStride, prepareCarriedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, UNRECORDED } from '../rebasedPerturbation.mjs'
 import { rebasedShader } from '../rebasedPerturbationGpu.mjs'
-import { summarizeTrap, trapAggregate, trapMargin, trapMeasure } from '../rebasedTrap.mjs'
+import { summarizeTrap, trapAggregate, trapMargin, trapMeasure, trapShader } from '../rebasedTrap.mjs'
 import { makeSeries, SERIES_VALUES } from '../rebasedTrapSeries.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -120,6 +120,19 @@ test('飛ばした区間の Orbit Trap は、参照軌道を一反復ずつ集�
       const expected = calculatePixelOrbitTrap(...c, ...orbit[first], () => orbit[++i], count + 1 - first, trap, 4, -1)
       const actual = { distance_average: s[1] && s[0] / s[1], capture_first: s[0] && s[0] + s[1], tia: s[0] / count }[mode] ?? Math.max(0, s[0])
       assert.ok(Math.abs(actual - expected) < 1e-9, `${shape} ${mode}: ${actual} ${expected}`)
+    }
+  }
+})
+
+test('画像の Orbit Trap は、飛ばした区間も GPU の一反復ごとの計算と同じ f32 の距離で比べる', () => {
+  const step = Math.fround(1 / 255), trap = { mode: 'distance_farthest', shape: 'bitmap', size: 2, angle: 0, tx: 0, ty: 0, bitmapWidth: 1, bitmapHeight: 1 }
+  assert.ok(trapShader({ ...trap, bitmapData: Uint8ClampedArray.of(0, 0, 0, 255) }, 0).includes(`let d=f32(255u-alpha)*${step};`))
+  for (let alpha = 10; alpha < 256; alpha++) {
+    const distance = Math.fround((255 - alpha) * step), bitmapData = Uint8ClampedArray.of(0, 0, 0, alpha)
+    // 閾値がちょうど画像の距離に当たる場合も、内外の判定は f32 で決まる。
+    for (const threshold of [0.2, 0.4, 0.6, 0.8, 1]) {
+      const [, visible] = summarizeTrap({ ...trap, threshold, bitmapData }, 4, () => [0, 0], [0, 0], 1).at(-1)
+      assert.equal(visible, distance < Math.fround(threshold) ? distance : -1, `alpha ${alpha}, threshold ${threshold}`)
     }
   }
 })
