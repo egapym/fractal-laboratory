@@ -733,6 +733,256 @@ fn prefixDelta(n:u32,at:vec2f)->vec3f{
 }`
 }
 
+// 画面全体の多項式より先の反復を、8×8 画素の区画ごとの三次式で飛ばす。区画に並べた 10 点の差分を同じ手順で進め、
+// 補間で表せる最後の点を残す。式の微分は使わず、折り返しや分岐で曲がった区画は、検算の点との差が開いた時点で止まる。
+const TILE = 8
+// 区画の並べ方。点の間隔は、標本をずらした画素も点の内側に収まるようにする。最後の一点は、最も遠い角での検算に使う。
+const TILE_NODES = [[0, 0], [1, 0], [2, 0], [3, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [0, 3], [3, 3]]
+// 検算の点での、点の間隔に対する誤差。画素の位置に直すと、角でも 1/180 画素に収まる。
+const TILE_TOLERANCE = 2e-3
+// 区画ごとの行数。先頭は m、n、指数、状態で、残りは差分を並べた多項式の係数。
+const TILE_ROWS = 6
+// 円の近くでは、点の間にある画素が先に脱出することがある。
+const TILE_BAILOUT = 0.9
+const TILE_STEPS = 4096
+// 区画の状態。離れた点は絶対座標で、使えない区画は画面全体の多項式から始める。
+const TILE_APART = 1, TILE_UNUSED = 2
+const tileCount = (w, h) => Math.ceil(w / TILE) * Math.ceil(h / TILE)
+export const tileBytes = (w, h) => 16 * TILE_ROWS * tileCount(w, h)
+export const tileGroups = (w, h) => Math.ceil(tileCount(w, h) / CREW)
+
+// これより標本の少ない画像は計算が短く、CPU での準備を待つ時間の方が長い。カーネルを増やす分だけ、初回が遅くなる。
+const TILED_SAMPLES = 2 ** 19
+/**
+ * 区画ごとに進めた点から始める利点があり、画素が一点ずつの差分だけで進む式かどうか。
+ * 過去の点や残差、画素ごとに覚える値を使う式は、点をまとめて進められない。
+ */
+export function startsByTile(source, { w, h, supersampling }, { distant, atlas, loop, gap, degree, leap }) {
+  const program = kernelProgram(source)
+  return w * h * (supersampling || 1) ** 2 >= TILED_SAMPLES && !!degree && leap && !distant && !atlas && !loop && !gap && !program.converge && !program.history && !parameterOnly(program)
+}
+
+function tileShader({ hasTable, cubic, lean, precise, direct, locked, late, stride, levels }) {
+  // 点の値は配列に置かず、点ごとの変数に展開する。添字で読む配列は GPU のメモリーに置かれ、まれに組全体の値が壊れた。
+  const each = (body) => TILE_NODES.map((_, i) => `{${body.replaceAll('[i]', i)}}`).join('\n    ')
+  const list = (name) => TILE_NODES.map((_, i) => name + i).join(',')
+  const declare = (name) => TILE_NODES.map((_, i) => `var ${name}${i}:vec2f;`).join('')
+  return `
+@group(0) @binding(9) var<storage,read_write> tiles:array<vec4f>;
+// 点の値を格子の差分に直し、三次式で検算の点を表せるかどうかを返す。
+fn formed(${TILE_NODES.map((_, i) => `a${i}:vec2f`).join(',')})->bool{
+  let x1=a1-a0;let x2=a2-a1;let y1=a4-a0;let y2=a7-a4;
+  let u1=a5-a4;
+  let xx=x2-x1;let yy=y2-y1;let xy=u1-x1;
+  let xxx=(a3-a2)-x2-xx;let yyy=(a9-a7)-y2-yy;
+  let xxy=(a6-a5)-u1-xx;let xyy=(a8-a7)-u1-xy;
+  let corner=3.0*(x1+xx+y1+yy)+9.0*(xy+xxy+xyy)+xxx+yyy;
+  let miss=abs(corner-(a10-a0));
+  let unit=max(abs(x1),abs(y1));
+  return max(miss.x,miss.y)<=${TILE_TOLERANCE}*max(unit.x,unit.y);
+}
+@compute @workgroup_size(${CREW})
+fn main(@builtin(global_invocation_id) lane:vec3u){
+  let row=${TILE_ROWS}u*lane.x;
+  if(row>=arrayLength(&tiles)){return;}
+  let columns=(u32(params[2])+${TILE - 1}u)/${TILE}u;
+  let origin=${TILE}.0*vec2f(f32(lane.x%columns),f32(lane.x/columns))-0.5;
+  let ec=i32(params[8]);
+  let c=vec2f(params[9],params[10]);
+  let bailout=${TILE_BAILOUT}*params[11];
+  let limit=u32(params[12]);
+  let last=u32(params[13]);
+  let start=orbit[0].xy;
+  let ahead=table[u32(params[27])];
+  ${declare('d')}
+  ${declare('kept')}
+  ${declare('dc')}
+  var n=u32(ahead.z);
+  var m=n;
+  var e=ec;
+  var still=true;
+  var apart=false;
+  ${TILE_NODES.map(([x, y], i) => `{
+    let place=origin+vec2f(${(x * TILE / 3).toFixed(8)},${(y * TILE / 3).toFixed(8)})-vec2f(params[4],params[5]);
+    dc${i}=place*vec2f(params[6],params[7])*vec2f(params[24],params[25]);
+    still=still && all(dc${i}==vec2f(0.0));
+    let begin=prefixDelta(u32(ahead.w),place/ahead.xy);
+    d${i}=begin.xy;
+    e=i32(begin.z);
+  }`).join('\n  ')}
+  uncertain=false;
+  if(!formed(${list('d')})){
+    tiles[row]=bitcast<vec4f>(vec4u(0u,0u,0u,${TILE_UNUSED}u));
+    return;
+  }
+  ${each('kept[i]=d[i];')}
+  var state=vec4u(m,n,bitcast<u32>(e),0u);
+  for(var step=0u;step<${TILE_STEPS}u;step++){
+    var fine=n+1u<limit;
+    ${direct ? '' : `if(apart){
+      ${each(`
+        let z=advance(d[i],c+dc[i]*power(-ec));
+        let gap=abs(z-start);
+        fine=fine && dot(z,z)<=bailout && max(gap.x,gap.y)>=0.001;
+        d[i]=z;
+      `)}
+      if(!fine || !formed(${list('d')})){break;}
+      n++;
+      ${each('kept[i]=d[i];')}
+      state=vec4u(m,n,bitcast<u32>(e),${TILE_APART}u);
+      continue;
+    }`}
+    var top=vec2f(0.0);
+    ${each('top=max(top,abs(d[i]));')}
+    let shift=peakExponent(top);
+    if(shift== -127){break;}
+    let next=select(min(e-shift,ec+60),e-shift,still);
+    let lift=power(next-e);
+    ${each('d[i]*=lift;')}
+    e=next;
+    var skipped=false;
+    ${hasTable ? `if(m>0u && ((m-1u)&${(1 << FIRST_LEVEL) - 1}u)==0u){
+      let size=log2(max(top.x,top.y)*lift)+0.5-f32(e);
+      var length=0u;
+      var at=0u;
+      var scales=vec4f(0.0);
+      var curved=false;
+      for(var l=0u;l<u32(params[16]);l++){
+        let bits=l+${FIRST_LEVEL}u;
+        let k=(m-1u)>>bits;
+        let step=1u<<bits;
+        if((k<<bits)!=m-1u || m+step>last || n+step>=limit){break;}
+        let base=u32(params[${levels}u+l])+${stride}u*k;
+        let info=table[base+2u];
+        let within=info.z>size;
+        ${cubic ? `if(!within){
+          let range=table[base+8u];
+          if(!(range.z>size && range.w<size)){break;}
+        }` : 'if(!within){break;}'}
+        curved=!within;
+        length=step;
+        at=base;
+        scales=info;
+      }
+      if(length>0u){
+        let a=table[at];let b=table[at+1u];
+        let ka=scales.x-f32(e);
+        let kb=select(scales.y-f32(ec),NEVER,still);
+        let high=max(ka,kb);
+        ${each(`
+          var moved=vec2f(dot(a.xy,d[i]),dot(a.zw,d[i]));
+          ${cubic ? 'if(curved){moved=cubicMap(a,at+3u,d[i],dc[i],power(-e-i32(scales.w)));}' : ''}
+          d[i]=weigh(moved,ka,high)+weigh(vec2f(dot(b.xy,dc[i]),dot(b.zw,dc[i])),kb,high);
+        `)}
+        e=-i32(high);
+        m+=length;
+        n+=length;
+        skipped=true;
+      }
+    }` : ''}
+    if(!skipped){
+      let here=orbit[m];
+      if(here.w==${UNRECORDED.toExponential()} || !fine || m+1u>last){break;}
+      let at=u32(abs(here.w));
+      if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
+        ${lean ? 'break;' : `let real=select(power(-e),0.0,e>126);
+        ${each('d[i]=delta(here.xy,c,d[i],dc[i]*power(e-ec),power(min(e,100)),real,m,f32(e));')}`}
+      }else{
+        ${TILE_NODES.map((_, i) => `var pairs${i}:vec4f;`).join('')}
+        var high=NEVER;
+        ${each(`
+          ${lean || !precise ? 'pairs[i]=expandedDelta(at,d[i],dc[i],e,ec);' : `if(here.w>0.0){pairs[i]=preciseDelta(at,d[i],dc[i],e,ec,m);}
+          else{pairs[i]=expandedDelta(at,d[i],dc[i],e,ec);}`}
+          high=max(high,max(pairs[i].y,pairs[i].w));
+        `)}
+        if(high<=NEVER){break;}
+        ${each('let v=pairs[i];d[i]=vec2f(v.x*power(i32(max(v.y-high,-127.0))),v.z*power(i32(max(v.w-high,-127.0))));')}
+        e=-i32(high);
+      }
+      m++;
+      n++;
+    }
+    let reach=orbit[m];
+    let real=power(-e);
+    top=vec2f(0.0);
+    ${each(`
+      let point=reach.xy+d[i]*real;
+      fine=fine && dot(point,point)<=bailout;
+      top=max(top,abs(d[i]));
+    `)}
+    let peak=peakExponent(top);
+    if(!fine || uncertain || peak==128){break;}
+    if(!skipped && peak-e>=${late ? LATE_EXPONENT : FREE_EXPONENT}){
+      // 組の精度で進める式は、離れた後を画素ごとの計算に任せる。
+      ${direct ? 'break;' : `apart=true;
+      ${each('d[i]=reach.xy+d[i]*real;')}`}
+    }${locked ? '' : `else{
+      // 画素ごとの計算と同じ条件で、区画全体を参照の先頭からの差分に置き換える。
+      let gap=i32(reach.z)+e;
+      let ended=m>=last;
+      if(gap<3+peak || ended){
+        if(gap>100){
+          if(ended){break;}
+        }else{
+          let pair=table[m>>1u];
+          let near=select(pair.xy,pair.zw,(m&1u)==1u)*power(gap);
+          var before=0.0;
+          var after=0.0;
+          var same=true;
+          ${each(`
+            let moved=d[i]+near;
+            before+=dot(d[i],d[i]);
+            after+=dot(moved,moved);
+            same=same && all(moved==d[i]);
+          `)}
+          if(ended || after<before || (same && e>100 && 2*e<ec+30)){
+            if(gap>8+peak){break;}
+            ${each('d[i]+=near;')}
+            m=0u;
+          }
+        }
+      }
+    }`}
+    if(!formed(${list('d')})){break;}
+    ${each('kept[i]=d[i];')}
+    state=vec4u(m,n,bitcast<u32>(e),select(0u,${TILE_APART}u,apart));
+  }
+  tiles[row]=bitcast<vec4f>(state);
+  // 格子の差分を、多項式の係数として並べる。
+  let x1=kept1-kept0;let x2=kept2-kept1;let y1=kept4-kept0;let y2=kept7-kept4;
+  let u1=kept5-kept4;
+  let xx=x2-x1;let yy=y2-y1;let xy=u1-x1;
+  tiles[row+1u]=vec4f(kept0,x1);
+  tiles[row+2u]=vec4f(y1,xx);
+  tiles[row+3u]=vec4f(xy,yy);
+  tiles[row+4u]=vec4f((kept3-kept2)-x2-xx,(kept6-kept5)-u1-xx);
+  tiles[row+5u]=vec4f((kept8-kept7)-u1-xy,(kept9-kept7)-y2-yy);
+}
+`
+}
+
+// 画素の開始点を、区画の三次式から求める。
+const tiledStart = `
+  let tile=vec2u(xy)/${TILE}u;
+  let tileRow=${TILE_ROWS}u*(tile.y*((width+${TILE - 1}u)/${TILE}u)+tile.x);
+  let begun=bitcast<vec4u>(tiles[tileRow]);
+  if(begun.w==${TILE_UNUSED}u){
+    let begin=prefixDelta(u32(ahead.w),place);
+    d=begin.xy;
+    e=i32(begin.z);
+    m=known;
+    n=known;
+  }else{
+    let t=(xy+offset-${TILE}.0*vec2f(tile)+0.5)*${(3 / TILE).toFixed(8)};
+    let t2=0.5*t*(t-1.0);
+    let t3=t2*(t-2.0)*${(1 / 3).toFixed(8)};
+    let f0=tiles[tileRow+1u];let f1=tiles[tileRow+2u];let f2=tiles[tileRow+3u];let f3=tiles[tileRow+4u];let f4=tiles[tileRow+5u];
+    d=f0.xy+(f0.zw*t.x+f1.xy*t.y+(f1.zw*t2.x+f2.xy*(t.x*t.y)+f2.zw*t2.y+(f3.xy*t3.x+f3.zw*(t2.x*t.y)+f4.xy*(t.x*t2.y)+f4.zw*t3.y)));
+    m=begun.x;
+    n=begun.y;
+    e=bitcast<i32>(begun.z);
+  }`
+
 // 先頭の反復の軌道配色の集計。始める点の行の次に、中央の値、個数、位置の多項式の係数を並べる。
 function leadShader(degree, mode) {
   const powers = prefixPowers(degree)
@@ -756,7 +1006,8 @@ fn trapLead(at:vec2f,rows:u32){
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
 // late は、参照から大きく離れるまで差分のまま進めるカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, cycle: closing = null }) {
+// tiled は、区画ごとに進めた点から始めるカーネル。nodes は、その点を求めるカーネル。
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   // 途中の点を集計しない描画だけが、点を飛ばして進める。
@@ -879,7 +1130,7 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
           }
           hit=${tia ? 'select(vec4f(2.0,0.0,0.0,0.0),leaving,leaving.x>0.0)' : 'vec4f(2.0,0.0,0.0,0.0)'};
         }` : `hit=vec4f(2.0,${closing.end - closing.start + 1}.0,0.0,0.0);`
-  return `
+  const functions = `
 ${lean ? `fn advance(z:vec2f,c:vec2f)->vec2f{return pairAdvanceWide(vec4f(z.x,0.0,z.y,0.0),vec4f(c.x,0.0,c.y,0.0),0.0).xz;}` : deltaShader(program, 0, false, false, 0, true, '', valued ? referenceValues(program) : null)}
 ${rich && (lean || !program.ops.some(({ kind }) => isRichKind(kind))) ? richFunctions : ''}
 ${converge && !lean ? deltaShader(converge.residual, 0, false, false, 0, true, 'Residual') : ''}
@@ -1148,7 +1399,9 @@ ${guarded || repeats ? 'var<private> turns:u32;\nvar<private> resting:vec4f;' : 
 ${resumes ? `// 途中の画素の状態。前の投入が残した側を先頭のレーンから順に引き継ぎ、残すときはもう一方の側へ詰めて置く。
 // GPU が同時に動かせるレーンには限りがあるので、少数の画素が多くのレーンに散らばると、順番待ちが増える。
 @group(0) @binding(8) var<storage,read_write> parked:array<array<vec4u,${PARKED_ROWS}>>;` : ''}
-${tiledPixel}
+`
+  if (nodes) return functions + tileShader({ hasTable, cubic, lean, precise, direct, locked, late, stride, levels })
+  return `${functions}${tiled ? '@group(0) @binding(9) var<storage,read> tiles:array<vec4f>;' : ''}${tiledPixel}
 // 終わったレーンで待っている画素をすぐに始め、反復数の違う画素が並んでも計算の空きを作らない。
 // 描画側は、画素の始め（pixelStart）、標本の追加（pixelAdd）、画素の終わり（pixelEnd）だけを用意する。
 // packed でない描画は標本ごとに結果を分けるので、画素の代わりに標本を一つずつ引き受ける。
@@ -1357,7 +1610,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
   }` : ''}
   ${prefix ? `let ahead=table[u32(params[27])];
   place=(xy-vec2f(params[4],params[5])+offset)/ahead.xy;
-  known=u32(ahead.z);${leap ? `
+  known=u32(ahead.z);${tiled ? tiledStart : leap ? `
   let begin=prefixDelta(u32(ahead.w),place);
   d=begin.xy;
   e=i32(begin.z);
@@ -1415,6 +1668,12 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       firstSlope=bitcast<vec4f>(parked[at][18]);
       ${converge ? 'trialRest=bitcast<f32>(parked[at][19].x);' : ''}
     }` : ''}
+    continue;
+  }` : ''}${tiled ? `
+  if(begun.w==${TILE_APART}u){
+    apart=true;
+    z=d;
+    // 次の多数決から、離れた後の反復として進める。
     continue;
   }` : ''}
     }

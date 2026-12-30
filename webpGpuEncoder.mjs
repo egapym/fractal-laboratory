@@ -269,6 +269,9 @@ function kernelFor(device) {
   return kernels.get(device)
 }
 
+/** 最初の画像を待たせないように、コンパイルを先に始める。 */
+export const warmWebpEncoder = (device) => void kernelFor(device).catch(() => {})
+
 /** 同じ大きさの画像を続けて符号化する。 */
 export class WebpGpuEncoder {
   constructor(device, width, height) {

@@ -140,6 +140,9 @@ export class AnimationGpuSession {
       inSetColor: view.paletteComponent.palette.inSetColor,
       animationQuick: false,
       finalOnly: true,
+      // 解析の間に、続くフレームの大きさに合ったカーネルを作っておく。
+      framesFollow: analysis && this.pool && !view.paletteComponent.palette.trapSpec && usesColorTable(view.paletteComponent.palette)
+        ? { w: view.width, h: view.height, supersampling: view.supersampling } : null,
       readEscapeZ: !analysis && !!view.paletteComponent.palette.convergence,
       convergenceSupersampling: analysis ? null : getConvergenceSupersampling(
         view.paletteComponent, view.iterationFunction, view.supersampling, frame.paletteDensity ?? this.targetDensity,

@@ -5,7 +5,7 @@ import * as fxp from './fxp.mjs'
 import { colorRange, initPallet, paintColors, paletteFrom, trapColorTable } from './palette.js'
 import { isBitmapTrap } from './rebasedTrap.mjs'
 import { encodeWebp } from './webpEncoder.mjs'
-import { WebpGpuEncoder } from './webpGpuEncoder.mjs'
+import { warmWebpEncoder, WebpGpuEncoder } from './webpGpuEncoder.mjs'
 
 const channels = ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba']
 let controller = new AbortController()
@@ -25,6 +25,7 @@ async function start() {
   if (!device) throw new Error('WebGPU is unavailable in workers')
   // 次の準備まで Worker を残すので、待つ間にデバイスを失ったことも伝える。
   device.lost.then(() => self.postMessage({ type: 'unavailable', message: 'WebGPU device lost' }))
+  warmWebpEncoder(device)
   const source = { available: true, devicePromise: Promise.resolve(device) }
   for (let i = 0; i < LANES; i++) lanes.push({ renderer: new AnimationFrameRenderer({ direct: source, perturbation: source, orbit: source }), encoder: null })
 }

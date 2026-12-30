@@ -11,7 +11,7 @@ import { staysPaired } from './pairedFloatWgsl.mjs'
 import { FAILED, FIRST_TURNS, flowPixels, MAX_TURNS, TURN_TIME } from './pixelFlow.mjs'
 import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from './rebasedPerturbation.mjs'
 import { handoffSteps } from './rebasedCpu.mjs'
-import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isResumable, isVast, isWide, mapSampler, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, stepLimit, STRICT_START, tiledGroups, tiledPixel, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
+import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, isResumable, isVast, isWide, mapSampler, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, startsByTile, stepLimit, STRICT_START, tileBytes, tiledGroups, tiledPixel, tileGroups, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
   compileIterationToWGSL,
@@ -275,6 +275,9 @@ const MAX_RESUMABLE_SAMPLES = 2 ** 22
 // 丸めの積もり方と、脱出も収束もしない画素を調べる反復数。収束式は一反復ごとの手間が大きいので、上限が長い場合だけ調べる。
 const isStrict = (task, program) => task.maxIter > (program.converge ? MAX_ITERATIONS : STRICT_START)
 
+// 画素の開始点を区画ごとに求めるカーネル。それを使う描画のカーネルから引く。
+const nodePipelines = new WeakMap()
+
 async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = false, rebased = null, exact = false, handoff = false) {
   const { program, historySize, task } = deep
   const extended = task.requiredPrecision > 200
@@ -286,8 +289,10 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   const parallelSamples = !!fixed && fixed.multiple !== 1 && packed && task.supersampling === 2
   const fixedPooled = !!fixed && packed && !parallelSamples
   const bounded = !!rebased && staysPaired(kernelProgram(program), task)
+  // 画像まで GPU で作る描画は、区画ごとに進めた点から始める。
+  const tiled = !!rebased && !!task.encodeFrame && packed && !exact && !handoff && startsByTile(program, task, rebased)
   const key = JSON.stringify(
-    rebased ? [task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, !!rebased.atlas, !!rebased.sealed, rebased.shifted, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
+    rebased ? [tiled, task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, !!rebased.atlas, !!rebased.sealed, rebased.shifted, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -297,17 +302,39 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
     cache.set(key, cached)
     return cached
   }
-  const module = device.createShaderModule({
-    code:
-      (rebased ? rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, atlas: !!rebased.atlas, sealed: !!rebased.sealed, shifted: rebased.shifted, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded }) : fixed
-        ? quadraticShader(fixed, false, fixedPooled)
-        : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
-      (rebased || fixedPooled ? pooledPoint(packed, isWide(task), isVast(task), handoff === FLOWING ? FAILED : 0) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task))),
-  })
-  const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
+  const rebasedCode = (parts) => rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, atlas: !!rebased.atlas, sealed: !!rebased.sealed, shifted: rebased.shifted, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded, ...parts })
+  const compile = (code) => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } })
+  const [pipeline, nodes] = await Promise.all([
+    compile((rebased ? rebasedCode({ tiled }) : fixed
+      ? quadraticShader(fixed, false, fixedPooled)
+      : deltaShader(program, historySize, extended, !!resume, tiledHistory) + shader(program, extended, resume)) +
+      (rebased || fixedPooled ? pooledPoint(packed, isWide(task), isVast(task), handoff === FLOWING ? FAILED : 0) : entryPoint(packed, deep.bufferedHistory, parallelSamples, tiledHistory, isWide(task)))),
+    // 点を進めるカーネルはコンパイルが長いので、表の有無と、桁落ちを補う点の有無では分けない。
+    tiled && compile(`${rebasedCode({ nodes: true, hasTable: !rebased.late, precise: true })}\n@group(0) @binding(2) var<storage,read> params:array<f32>;`),
+  ])
+  if (nodes) nodePipelines.set(pipeline, nodes)
   if (cache.size >= 6 && !cache.has(key)) cache.delete(cache.keys().next().value)
   cache.set(key, pipeline)
   return pipeline
+}
+
+// 続くフレームは、倍率が進むにつれて表の形の違うカーネルを順に使う。解析の間に作り、切り替わるたびに全部の Worker が待つのを避ける。
+// 一つのカーネルは一つの Worker だけが作り、ほかの Worker はブラウザーに残った結果を使う。
+const TABLE_SHAPES = [{ bases: [], cubic: false, precise: false }, { cubic: false, precise: false }, { cubic: true, precise: false }, { cubic: true, precise: true }]
+function compileAhead(device, { program, historySize, task }, rebased) {
+  if (rebased.atlas || rebased.lean || !rebased.bases.length || !globalThis.navigator?.locks) return
+  // フレームの反復の上限は、解析で使う最後の上限より小さい。
+  const deep = { program, historySize, task: { ...task, ...task.framesFollow, maxIter: Math.min(task.maxIter, STRICT_START), encodeFrame: true } }
+  TABLE_SHAPES.forEach((shape, k) => {
+    navigator.locks.request(`fractal-compile:${k}:${task.iterationFunction}`, { ifAvailable: true }, (lock) => {
+      if (!lock) return null
+      // 使われないかもしれないカーネルの失敗は、描画の失敗として扱わない。
+      device.pushErrorScope('validation')
+      const compiling = pipelineFor(device, deep, true, null, null, false, { ...rebased, ...shape })
+      device.popErrorScope().catch(() => {})
+      return compiling
+    }).catch(() => {})
+  })
 }
 
 // アニメーションの連続するフレームは中心が同じなので、参照軌道と区間の表を一度だけ作って使い回す。
@@ -501,6 +528,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   const mixedPipeline = sealed && pipelineFor(device, deep, packed, null, null, false, rebased, true, false)
   mixedPipeline?.catch(() => {})
   const rebasePipeline = rebased && await pipelineFor(device, deep, packed, null, null, false, sealed ?? rebased, false, flowing ? FLOWING : !!handoff)
+  // この画像のカーネルのコンパイルを遅らせないように、できてから始める。
+  if (rebased && task.framesFollow) compileAhead(device, deep, rebased)
   let primary = rebased ? null : await selectPrimary()
   let pipeline = rebasePipeline ?? primary
   const renderer = new MandelbrotCustom({ shouldStop: stopped })
@@ -557,6 +586,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
     }
     // 固定小数点の二次式は、2×2 の標本を並列に計算する場合を除き、空いたレーンが次の画素を引き受ける。
     const isPooled = () => !!fixed && packed && !(fixed.multiple !== 1 && samples === 2)
+    let tiles = null
     function bindRebased(ref, data, own) {
       const upload = uploadRebased(device, allocate, deep, ref, data)
       if (own) own.settings = upload.settings
@@ -565,11 +595,17 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
       entries.push({ binding: 3, resource: { buffer: own?.retry ?? retry } })
       pool ??= allocate(POOL_BYTES, input | GPUBufferUsage.COPY_SRC)
       entries.push({ binding: 7, resource: { buffer: own?.pool ?? pool } })
+      const kernel = own?.pipeline ?? pipeline, nodes = nodePipelines.get(kernel)
+      if (nodes) {
+        const shared = { binding: 9, resource: { buffer: allocate(tileBytes(w, h), GPUBufferUsage.STORAGE) } }
+        entries.push(shared)
+        tiles = { pipeline: nodes, group: device.createBindGroup({ layout: nodes.getBindGroupLayout(0), entries: [...upload.entries, shared] }) }
+      }
       if (resumable) {
         parked ??= allocate(PARKED_BYTES, GPUBufferUsage.STORAGE)
         entries.push({ binding: 8, resource: { buffer: own?.parked ?? parked } })
       }
-      return device.createBindGroup({ layout: (own?.pipeline ?? pipeline).getBindGroupLayout(0), entries })
+      return device.createBindGroup({ layout: kernel.getBindGroupLayout(0), entries })
     }
     async function bindLater(compiling, own, ref, data) {
       own.pipeline = await compiling
@@ -594,9 +630,21 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
         device.queue.writeBuffer(retry, 0, indices)
         device.queue.writeBuffer(settings, 31 * 4, new Float32Array([1]))
       }
-      if (rebasing && resumable) await advance(count)
+      let encoder = device.createCommandEncoder()
+      // 区画の点は、画面全体の分を最初の投入でまとめて進める。
+      if (tiles && !y && !indices) {
+        const pass = encoder.beginComputePass()
+        pass.setPipeline(tiles.pipeline)
+        pass.setBindGroup(0, tiles.group)
+        pass.dispatchWorkgroups(tileGroups(w, h))
+        pass.end()
+      }
+      if (rebasing && resumable) {
+        device.queue.submit([encoder.finish()])
+        await advance(count)
+        encoder = device.createCommandEncoder()
+      }
       if (stopped()) return null
-      const encoder = device.createCommandEncoder()
       if (!(rebasing && resumable)) dispatch(encoder, count, indices)
       return encoder
     }

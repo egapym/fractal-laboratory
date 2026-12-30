@@ -746,6 +746,58 @@ try {
     }
     return row
   })
+  // 大きい画像では、8×8 画素の区画ごとに進めた点から始める。画素ごとの計算と比べ、並行して繰り返しても同じ結果になることを確かめる。
+  for (const name of ['mandel-15', 'mandel-50', 'cubic-15', 'ship-15', 'sinh2-15', 'quartic-50'])
+    await check('shared tiles ' + name, async () => {
+      const [w, h] = [1024, 640], found = find(name), row = { name: 'shared tiles ' + name }
+      // 閉じた参照は区画を使わないので、中心を小さい相似形の外へずらす。
+      const near = frame(found, { w, h, frameWidth: w, frameHeight: h, maxIter: 4000 })
+      const move = ([x, y]) => [x, y].map((v, k) => new FxP(v.bigInt + 3n * (near.frameBottomRight[k].bigInt - near.frameTopLeft[k].bigInt), v.scale))
+      const task = { ...near, frameTopLeft: move(near.frameTopLeft), frameBottomRight: move(near.frameBottomRight) }
+      let tiled = 0
+      const { createBindGroup } = device
+      // 区画の点を置くバッファは 9 番に結び付ける。
+      device.createBindGroup = (options) => {
+        if ([...options.entries].some(({ binding }) => binding === 9)) tiled++
+        return createBindGroup.call(device, options)
+      }
+      const render = async () => {
+        let words
+        const encodeFrame = async (source) => {
+          const read = device.createBuffer({ size: 4 * w * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), encoder = device.createCommandEncoder()
+          encoder.copyBufferToBuffer(source, 0, read, 0, read.size)
+          device.queue.submit([encoder.finish()])
+          await read.mapAsync(GPUMapMode.READ)
+          words = new Uint32Array(read.getMappedRange().slice(0))
+          read.destroy()
+          return {}
+        }
+        await renderCustomDeepGpu(device, { ...task, encodeFrame }, stopped)
+        return words
+      }
+      try {
+        const first = await render(), { values } = await renderCustomDeepGpu(device, task, stopped)
+        assert(tiled, name + ': the frame did not start from tiles')
+        // 境界の画素は、どちらの計算でも単精度の丸めで変わる。固定小数点の計算から外れる画素が増えないことを確かめる。
+        const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped), mask = 2 ** 22 - 1
+        const samples = Array.from({ length: 500 }, (_, k) => (k * 7919 * 83) % (w * h)).map((i) => [i, deep.direct(i % w, Math.floor(i / w))])
+        // 滑らかな配色では、脱出した番号から対数の整数部を引いた値を並べる。
+        const count = ([n, size]) => (n < 4 || !(size > 1) ? n : Math.max(4, n - Math.floor(Math.log2(Math.log2(size)) - 1)))
+        const wrong = (at) => samples.filter(([i, exact]) => at(i) && Math.abs(at(i) - count(exact)) > 1).length
+        row.wrong = wrong((i) => first[i] & mask)
+        row.alone = wrong((i) => values[i])
+        assert(new Set(values).size > 8 && row.wrong <= row.alone + 0.02 * samples.length, `${name}: ${row.wrong} of ${samples.length} pixels are wrong, ${row.alone} when computed one by one`)
+        await Promise.all(Array.from({ length: 2 }, async () => {
+          for (let k = 0; k < 40; k++) {
+            const again = await render(), broken = again.filter((word, i) => word !== first[i]).length
+            assert(!broken, `${name}: ${broken} pixels changed when the frame was repeated`)
+          }
+        }))
+      } finally {
+        device.createBindGroup = createBindGroup
+      }
+      return row
+    })
   // 参照を替えても進まない画角で、再投入を続けない。
   await check('retries', async () => {
     const task = frame(find('cubic-6'), { z0: [4, 0], z0Real: 4 })
