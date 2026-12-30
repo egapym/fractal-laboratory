@@ -292,7 +292,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   // 画像まで GPU で作る描画は、区画ごとに進めた点から始める。
   const tiled = !!rebased && !!task.encodeFrame && packed && !exact && !handoff && startsByTile(program, task, rebased)
   const key = JSON.stringify(
-    rebased ? [tiled, task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, !!rebased.atlas, !!rebased.sealed, rebased.shifted, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
+    rebased ? [tiled, task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, !!rebased.atlas, !!rebased.sealed, rebased.shifted, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, rebased.thrown, !!rebased.loop, !!rebased.gap, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -302,7 +302,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
     cache.set(key, cached)
     return cached
   }
-  const rebasedCode = (parts) => rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, atlas: !!rebased.atlas, sealed: !!rebased.sealed, shifted: rebased.shifted, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded, ...parts })
+  const rebasedCode = (parts) => rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, atlas: !!rebased.atlas, sealed: !!rebased.sealed, shifted: rebased.shifted, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, thrown: rebased.thrown, loop: !!rebased.loop, gap: !!rebased.gap, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded, ...parts })
   const compile = (code) => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } })
   const [pipeline, nodes] = await Promise.all([
     compile((rebased ? rebasedCode({ tiled }) : fixed
@@ -752,7 +752,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
         list.forEach((i, k) => result.set(values.subarray(4 * k, 4 * k + 4), 4 * i))
         read.unmap()
         list = list.filter((i) => result[4 * i] < 0)
-        growths = list.length < GROWTH_WORTH * before ? growths - 1 : 0
+        growths = list.length < GROWTH_WORTH * before ? Math.max(0, growths - 1) : 0
         if (!growths) rebased.settle()
       }
       pipeline = rebasePipeline

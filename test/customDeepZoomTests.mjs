@@ -12,7 +12,7 @@ import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, qu
 import { FixedOrbit } from '../deepReference.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { compileIterationToWGSL } from '../wgslCompiler.mjs'
-import { FxP, toNumber } from '../fxp.mjs'
+import { fromNumber, FxP, toNumber } from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -935,4 +935,41 @@ test('a shortened orbit reuses the known gaps from its start but not beyond its 
   assert.deepEqual(read(short), plain([0, 1, 2, 50].map(point)))
   const moved = orbit.copy(4, (n, axis) => (axis ? [0, 0] : [n, -30]))
   assert.deepEqual(read(moved), plain([0, 1, 2, 3].map((n) => [point(n)[0] + (BigInt(n) << 1170n), point(n)[1]])))
+})
+
+// 中心と半分の幅から、gpu の参照を作る。
+function referenceOf(iterationFunction, center, half, precision, options = {}) {
+  const w = 64, h = 36, corner = (sign) => center.map((value, i) => fromNumber(value, precision).add(fromNumber(sign * half * (i ? h / w : 1), precision)))
+  const deep = new CustomDeepZoom({ fractalType: 'custom', iterationFunction, w, h, frameWidth: w, frameHeight: h, xOffset: 0, yOffset: 0, smooth: true, supersampling: 0,
+    maxIter: 1000, escapeRadius: 4, z0: [0, 0], z0Real: 0, z0Imag: 0, precision, requiredPrecision: Math.ceil(-Math.log2(half)) + 12, frameTopLeft: corner(-1), frameBottomRight: corner(1), ...options },
+  context.shouldStop, true, undefined, true)
+  return { deep, reference: deep.references[0] }
+}
+
+test('倍精度で進めた参照の点は、固定小数点の一反復から画素の間隔より十分に小さい差しか離れない', () => {
+  const { expr } = functionPresets.find(({ label }) => label === 'Newton · Zeta Zeros')
+  for (const half of [2e-4, 2e-7]) {
+    const { deep, reference: { orbit } } = referenceOf(expr, [-0.721192, -18.163993], half, 112)
+    assert.ok(orbit.rough && !orbit.rough.wrong && orbit.length > 300)
+    let rounded = 0, worst = 0
+    for (let n = 1; n < orbit.length - 2; n += 5) {
+      const next = deep.evaluate({ z: orbit.fixed[n], c: orbit.fixedC, n, history: [] })
+      const off = Math.hypot(...next.map((v, k) => toNumber(v - orbit.fixed[n + 1][k], deep.precision)))
+      if (off) rounded++
+      worst = Math.max(worst, off)
+    }
+    // 微分が 1 を下回る反復もあるので、画面の画素の間隔より小さい幅を基準にする。
+    assert.ok(rounded > 20 && worst < half / 32 / 8, `${half}: ${rounded} rounded, ${worst}`)
+  }
+})
+
+test('周期へ落ち着いた参照は、軌道の点をすべて使う描画に限り、反復の上限まで延ばす', () => {
+  const lengthOf = (recordOrbit) => {
+    const { deep, reference: { orbit } } = referenceOf('((1/z)/c)*(z+1/z)', [0.31080498413533214, 0.3916634548137416], 2e-10, 128, { recordOrbit, z0: [1, 0], z0Real: 1 })
+    while (orbit.fixed.length <= 900 && deep.extendReference(orbit));
+    return orbit
+  }
+  const { fixed, turn } = lengthOf(true)
+  assert.ok(fixed.length > 900 && turn > 0, `${fixed.length} points`)
+  assert.deepEqual(fixed.at(-1), fixed.at(-1 - turn))
 })

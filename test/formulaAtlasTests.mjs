@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
+import { functionPresets } from '../functionPresets.mjs'
 import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
 import { hasAtlas, prepareAtlas } from '../formulaAtlas.mjs'
 import { fromNumber, toNumber } from '../fxp.mjs'
@@ -74,6 +75,24 @@ test('式の分岐にある小さな段差を、多項式でならさない', ()
     checked++
   }
   assert.ok(checked > 200, `${checked} points`)
+})
+
+test('まとめた写像は、一反復ずつ進めた点と一致する', () => {
+  const { expr } = functionPresets.find(({ label }) => label === 'Newton · Zeta Zeros'), out = [0, 0]
+  // まとめる途中で円周上の点が上書きされると、別の場所の写像ができる。隣のマスがまだない画面で起きやすい。
+  const atlas = survey(expr, [-0.721192, 18.163993], 0.1, true), joined = atlas.leaves.filter(({ many }) => many)
+  let worst = 0
+  for (const { x, y, h, span, many } of joined) for (const [u, v] of [[0.3, 0.2], [-0.35, 0.1], [0.05, -0.4]]) {
+    const start = [x + u * h, y + v * h]
+    let point = start, re = 0, im = 0
+    for (let n = 0; n < span; n++) {
+      atlas.advance(atlas.find(...point, false), ...point, out)
+      point = [...out]
+    }
+    for (let k = many.length - 2; k >= 0; k -= 2) [re, im] = [re * u - im * v + many[k], re * v + im * u + many[k + 1]]
+    worst = Math.max(worst, Math.hypot(start[0] + re - point[0], start[1] + im - point[1]))
+  }
+  assert.ok(joined.length > 10 && worst < 2 ** -28, `${joined.length} maps, 2^${Math.log2(worst)}`)
 })
 
 test('軌道が数反復で終わる画面と、表を扱えない描画では、表を使わない', () => {

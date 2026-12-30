@@ -14,7 +14,7 @@ import { historyLength, historyPoints, splitPair } from './pairedFloatWgsl.mjs'
 import { planHistory } from './rebasedHistory.mjs'
 import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE, trapAggregate } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
-import { buildSeries, hasSeries, readsParameter } from './referenceSeries.mjs'
+import { buildSeries, hasSeries, readsParameter, ROUND_STEP, roundExpansion, roundStep } from './referenceSeries.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // f32 の仮数より 2 ビット粗い相対誤差まで、二次以上の項を省略する。
@@ -42,6 +42,8 @@ export const FIRST_LEVEL = 2
 const MAX_ROUNDS = 1000
 // 0 の指数。f32 と i32 のどちらでも整数で表せ、2^24 bit の画角の指数を足し引きしても届かない。
 export const NEVER = -(2 ** 28)
+// 次の点の成分がこれを越えたら、単精度の範囲の外へ出たとみなす。
+export const THROWN = 2 ** 67
 // 始点からの距離が、参照との差のこの倍率（log2）より短い点で、始点へ戻ったかどうかを調べる。
 export const HOME_GAP = 20
 // 参照点の脱出円からの距離がこの幅に収まる反復は、|z|²-R² を渡す。参照から離れたとみなす差分（2^-4）より広く取る。
@@ -1012,7 +1014,7 @@ function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d
   let spare = program.history ? null : [new Float64Array(lanes), new Float64Array(lanes)]
   for (let n = first; n < end && within(d, allowed[n]); n++) {
     if (n % 256 === 0 && deep.stopped()) return null
-    const next = delta(orbit[n], c, d, dc, n, orbit, spare)
+    const next = (orbit.rough?.c && n >= home && within(d, ROUND_STEP) && roundStep(orbit.rough, orbit[n], d, spare)) || delta(orbit[n], c, d, dc, n, orbit, spare)
     // 最初の d は呼び出し側の配列なので、上書きに使わない。
     if (spare) spare = n === first ? [new Float64Array(lanes), new Float64Array(lanes)] : d
     d = next
@@ -1410,7 +1412,7 @@ function guardValues({ guards, half }) {
 }
 
 // 写像の表を作るときに軌道を追う、一辺あたりの画素の数と、表を広げるときに追う画素の数。
-const PROBES = 20, GROWTH_PIXELS = 1024, CHASED_PIXELS = 8192
+const PROBES = 20, GROWTH_PIXELS = 1024, CHASED_PIXELS = 2048
 // 平均でこの反復数より短く終わる画面では、表を使わない。
 const SHORT_ORBIT = 8
 // 画面の幅のこの割合までの移動では、前の画角での判断を引き継ぐ。
@@ -1422,10 +1424,10 @@ let brief = null
 function surveyView(deep, reference, program, options) {
   const { orbit, c } = reference, [w, h] = deep.size, { mask } = deep
   const step = deep.span.map((v, i) => toNumber(v, deep.precision) / deep.size[i])
-  const start = (x, y) => {
+  const start = deep.scatter ?? ((x, y) => {
     const at = [(x - reference.x) * step[0], (y - reference.y) * step[1]]
     return [orbit[0].map((v, k) => v + (mask & (4 << k) ? at[k] : 0)), c.map((v, k) => v + (mask & (1 << k) ? 0 : at[k]))]
-  }
+  })
   const prepare = (starts) => prepareAtlas(program, [deep.task.iterationFunction, deep.program.terms], c, starts, { ...options, stopped: () => deep.stopped() })
   const spread = []
   // 縦横に並ばないように少しずつずらした、PROBES 個ずつの画素。
@@ -1447,7 +1449,7 @@ function surveyView(deep, reference, program, options) {
     grow: async (pixels, sampler) => {
       const starts = pixels.map(([x, y]) => start(x, y)), stopped = () => deep.stopped()
       if (!sampler) return prepare(starts)
-      return (await atlas.spreadFar(sampler, stopped)) && (await atlas.chase(atlas.begin(starts), options.limit, sampler, stopped)) && prepare(starts.slice(0, GROWTH_PIXELS))
+      return (await atlas.spreadFar(sampler, stopped)) && (await atlas.chase(atlas.begin(starts), options.limit, sampler, stopped)) && atlas
     },
   } : null
 }
@@ -1500,6 +1502,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   // 画像のトラップは画素の境目で値が跳ぶので、差分がごく小さい範囲だけを飛ばす。
   const curve = tail <= task.maxIter && !(trap && isBitmapTrap(trap)) && (usesCubic(program, orbit.length, exponent) || (join && usesCubic(program, 1, exponent))) ? makeJets(program, parameterOperations(program.ops)) : null
   const rimmed = rimWidth(deep, reference, exponent)
+  // 参照が単精度の範囲の外へ脱出するかどうか。
+  const thrown = !program.converge && !(Math.max(...orbit[orbit.length - 1].map(Math.abs)) < THROWN)
   const rim = []
   let near = [], points = [], total = 0
   let steps = { m: [], e: [], cubic: curve && [], series: null }, count = 0
@@ -1565,7 +1569,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       const room = Math.hypot(re, im) - 1.01 * converge.tolerance
       quiet = n && room > 0 ? Math.min(limit, room / (2 * large + 1e-300), bend > 0 ? Math.sqrt(room / (4 * bend)) : Infinity) : 0
       if (!n) {
-        grow(seed.slice(0, 4), seed.slice(4))
+        const { peak } = grow(seed.slice(0, 4), seed.slice(4))
+        if (spreads) spreads[1] = peak - exponent
         lead?.push(0)
         continue
       }
@@ -1742,8 +1747,9 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     let record
     if (mode === 2) {
       expansion ??= makeExpansion(deep.evaluate, precision, mask, readsParameter(program))
+      const round = orbit.rough?.c && roundExpansion(orbit.rough, point(n), limit)
       try {
-        record = expansion(fixed.at(n), fixedC, limit, n)
+        record = round ? [...round.values, ...round.exponents.map((v) => Math.max(NEVER, v)), clampLog(Math.min(2 ** -9, limit)), 0, 0] : expansion(fixed.at(n), fixedC, limit, n)
       } catch (error) {
         if (!(error instanceof RangeError)) throw error
       }
@@ -1846,5 +1852,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     wider.set(grown, cellsBase * 4)
     return wider
   }
-  return { points: new Float32Array(carry ? points.subarray(0, 4 * total) : points), table, bases: bases.slice(0, used), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[used], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(carry ? points.subarray(0, 4 * total) : points), table, bases: bases.slice(0, used), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, thrown, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[used], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

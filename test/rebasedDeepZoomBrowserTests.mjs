@@ -452,6 +452,20 @@ try {
     }
     return row
   })
+  // 差分が単精度の範囲を越えて脱出する画素も、参照の次の点が範囲の外なら GPU だけで決まる。
+  await check('thrown', async () => {
+    const row = { name: 'thrown' }, size = { w: 160, h: 100, frameWidth: 160, frameHeight: 100 }, [juliaRe, juliaIm] = [-0.0662, 0.0375]
+    for (const digits of [3, 7]) {
+      const task = around('z*z + c + 0.01*sin(n*z)', String(juliaRe), String(-juliaIm), digits, { fractalType: 'julia-custom', juliaRe, juliaIm, maxIter: 1000, ...size })
+      // 倍精度の計算は丸めの差が育って正しくないので、固定小数点と比べる。
+      const actual = await renderCustomDeepGpu(device, task, stopped), deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+      assert(actual?.values && !actual.customCpuFallback, `thrown 1e${digits}: the CPU took over`)
+      row[digits] = 0
+      for (let i = 0; i < actual.values.length; i += 97) if (actual.values[i] !== deep.direct(i % size.w, Math.floor(i / size.w))[0]) row[digits]++
+      assert(row[digits] <= 1, `thrown 1e${digits}: ${row[digits]} wrong pixels`)
+    }
+    return row
+  })
   // 全体が内側の画角は、GPU を使わずに終わる。終点の座標を求める描画では、最後の反復まで飛ばしても脱出と誤らず、一回の投入で終わる。
   await check('inside', async () => {
     const row = { name: 'inside' }

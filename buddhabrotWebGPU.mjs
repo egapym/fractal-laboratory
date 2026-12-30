@@ -297,9 +297,9 @@ export class BuddhabrotWebGPU {
     // 収束式では一時的に遠くへ飛ぶ軌道も集計し、数値として扱えない点だけを打ち切る。
     const convergence = !!customWGSLIteration.seed
     const checkComponentLimit = Math.fround(Math.abs(params.escapeRadius ?? 4.0)) >= Math.fround(1e20)
-    const outsideOrbit = delta ? () => {
+    const outsideOrbit = delta ? (point) => {
       const invalid = '!(max(abs(whereabouts.x), abs(whereabouts.y)) < 1e20)'
-      return convergence ? invalid : `${invalid} || !(dot(whereabouts, whereabouts) <= escapeRadiusSquared)`
+      return convergence ? invalid : `${invalid} || deltaOutside(${point})`
     } : pairedProgram ? (point) => {
       const invalid = `!(max(abs(${point}.x), abs(${point}.z)) < 1e20)`
       return convergence ? invalid : `${invalid} || !(dot(${point}.xz, ${point}.xz) <= escapeRadiusSquared)`

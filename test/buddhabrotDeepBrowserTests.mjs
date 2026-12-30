@@ -74,6 +74,8 @@ try {
     for (const [iterationFunction, steps, depth, extra] of [
       ['sin(z) + c', 4, 14], ['sin(z) + c', 4, 14, { closer: 1.3 }], ['zeta(z) + c', 3, 14, { samples: 150 }], ['zeta(z) + c', 2, 6, { samples: 150, start: [0.2, 3.4] }], ['z*z + c - 0.15*zAt(1)', 4, 14],
       ['z^2 + c + 0.05*zDelay(n/2)', 4, 14], ['z^2 + c + 0.05*zDelay(n/2)', 4, 6], ['z*z + z/c', 3, 14, { z0Real: -1, gpu: false }],
+      // 参照が範囲の外へ出た後に周期へ落ち着く式。標本の軌道は、反復の上限まで参照に沿って進む。
+      ['((1/z)/c)*(z+1/z)', 3, 10, { z0Real: 1, start: [0.31080498413533214, 0.3916634548137416], maxIter: 1000 }],
     ]) {
       const { gpu = true, closer = 0, start = [-0.52, 0.31], ...options } = extra ?? {}, bits = bitsFor(depth), { evaluate, math } = fixedFormula(iterationFunction, bits)
       const c = start.map(math.literal), history = []

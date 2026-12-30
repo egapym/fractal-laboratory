@@ -391,7 +391,7 @@ fn powerDelta(a:vec2f,b:vec2f,da:vec2f,db:vec2f,value:vec2f,change:vec2f,e:vec2f
 }`
 // 脱出円のすぐ近くを通る点。画素の間隔が単精度の |z|² の刻みより狭いと、q>bailout では画素ごとの内外が決まらない。
 // 円の外へ一度出るだけで内外が分かれる式があるので、参照の |z|²-R² に差分による変化を足した符号で決める。
-const rimShader = `
+export const rimShader = `
 fn pairBeyond(v:vec4f)->bool{
   let gap=pSub(pAdd(pMul(v.xy,v.xy),pMul(v.zw,v.zw)),table[u32(params[33])].yz);
   return gap.x>0.0 || (gap.x==0.0 && gap.y>0.0);
@@ -999,7 +999,7 @@ fn trapLead(at:vec2f,rows:u32){
 }
 
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
-// rim は、脱出円のすぐ近くを通る点の内外を組の精度で決め直すかどうか。
+// rim は、脱出円のすぐ近くを通る点の内外を組の精度で決め直すかどうか。thrown は、参照が単精度の範囲の外へ脱出するかどうか。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
 // converging は、許容差まで縮む前の軌道からも周期を求めるカーネル。
 // exact は、単精度で決まらなかった画素を同じ参照で求め直すカーネル。
@@ -1007,13 +1007,13 @@ fn trapLead(at:vec2f,rows:u32){
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
 // late は、参照から大きく離れるまで差分のまま進めるカーネル。
 // tiled は、区画ごとに進めた点から始めるカーネル。nodes は、その点を求めるカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, cycle: closing = null }) {
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, thrown = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
-  // 途中の点を集計しない描画だけが、点を飛ばして進める。
-  const creeps = atlas && !sealed && !trap && !period
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
   const { converge } = program
+  // 表のない場所をゆっくり進む画素を、何反復かまとめて進める。脱出する式の集計は、円を越える番号まで一つずつ調べる。
+  const creeps = atlas && !sealed && ((!trap && !period) || (!!converge && !closing && !homing)), watched = creeps && !!(trap || period)
   // 収束式は初回だけ別の式を使う。参照の先頭は、その式を通した 1 点目になる。
   const home = converge ? 1 : 0
   const tia = trap?.mode === TRAP_MODE.TIA
@@ -1077,8 +1077,8 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
           break;
         }` : '{hit=failed;running=false;break;}'
   // 確定した周期は、脱出や最大反復の結果と区別できる組にして返す。
-  const follow = (z, high, low, plain) => (period ? `
-      let found=follow(${z},${high},${low},${plain},parameter,n,limit);
+  const follow = (z, high, low, plain, at = 'n') => (period ? `
+      let found=follow(${z},${high},${low},${plain},parameter,${at},limit);
       if(found!=0u){hit=vec4f(2.0,f32(found),0.0,0.0);running=false;break;}` : '')
   // 計算の状態が以前と完全に一致した軌道は、同じ値を繰り返すので脱出しない。比べる状態は間隔を倍にしながら選び直す。
   // 深い倍率の周期は、始点からのずれを戻るたびに比べて求める。
@@ -1193,6 +1193,11 @@ ${period || tia || direct || gap ? `fn lowDigits(m:u32)->vec2f{
   let pair=table[u32(params[17])+(m>>1u)];
   return select(pair.xy,pair.zw,(m&1u)==1u);
 }` : ''}
+// 1e20 を越える点。無限大も同じ扱いにするため、指数のビットで比べる。
+fn beyondRange(z:vec2f)->bool{
+  let bits=(bitcast<vec2u>(z)>>vec2u(23u))&vec2u(255u);
+  return max(bits.x,bits.y)>193u;
+}
 fn overflowed(d:vec2f)->bool{
   let bits=bitcast<vec2u>(d)&vec2u(0x7f800000u);
   return bits.x==0x7f800000u || bits.y==0x7f800000u;
@@ -1701,7 +1706,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
       resting=vec4f(-1e30);
       turns=0x80000001u;
       if(n>=limit){hit=orbitEnded;running=false;continue;}
-    }else if((turns&(turns-1u))==0u && n>=2u){resting=state;restedAt=n;trapMark();}}
+    }else if((turns&(turns-1u))==0u && n>=2u${watched ? ' && stride<=1u' : ''}){resting=state;restedAt=n;trapMark();}}
     ` : ''}if(phase==1u){
     ${settling ? `// 周期ごとに参照の先頭へ戻る画素もあるので、参照から離れている間に目印を付け、同じ所へ戻るまでの反復数を測る。
     revisit(z,n);
@@ -1709,7 +1714,10 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     ${loose ? `if(loose>${LOOSE_LIMIT}u){hit=failed;running=false;continue;}` : ''}
     ${loose ? 'loose-=n;' : ''}
     for(var run=0u;run<${run}u;run++){${converge ? '\n      let point=z;' : ''}${converge && !program.bound && !atlas ? settled('pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz') : ''}
-      ${atlas ? 'let leaf=atlasLeaf(z);\n      var span=1u;' : ''}
+      ${atlas ? `let leaf=atlasLeaf(z);
+      ${sealed ? '' : `// 式を計算する画素は、次の多数決までの先頭にそろえる。一画素ずつばらばらに計算すると、組の全体がそのたびに待つ。
+      if((leaf==0u${creeps ? ' || stride>1u' : ''}) && run>0u){break;}`}
+      var span=1u;` : ''}
       ${tia ? 'before=z;' : ''}
       ${program.history ? 'pairKeep(n,vec4f(z.x,zLow.x,z.y,zLow.y));' : ''}
       ${direct ? `let origin=vec4f(z.x,zLow.x,z.y,zLow.y);
@@ -1739,7 +1747,21 @@ ${!creeps ? '' : `
         if(stride>1u && !fine){
           n=strideFrom;
           stride=max(stride/4u,1u);
+          ${tia && watched ? 'before=creepZ[0].xz;' : ''}
         }else{
+          ${watched ? `// 予想が正しかったので、まとめて進んだ途中の点も順に集計する。
+          if(stride>1u){
+            var ahead=creepD[0];
+            for(var k=1u;k<=stride;k++){
+              let there=vec4f(pAdd(creepZ[0].xy,ahead.xy),pAdd(creepZ[0].zw,ahead.zw));
+              ${tia ? 'fromC=there.xz-parameter;' : ''}
+              ${trap ? 'visit(there.xz,parameter,strideFrom+k);' : follow('there.xz', 'there.xz', 'there.yw', 'false', 'strideFrom+k')}
+              ${tia ? 'before=there.xz;' : ''}
+              let next=creepNext(ahead);
+              ahead=vec4f(pAdd(ahead.xy,next.xy),pAdd(ahead.zw,next.zw));
+            }
+            ${period ? 'if(!running){break;}' : ''}
+          }` : ''}
           if(!fine){creepKnown=0u;}
           creepPush(origin,step);
           stride=select(1u,min(2u*stride,512u),fine && stride>0u);
@@ -1755,7 +1777,12 @@ ${!creeps ? '' : `
         }
       }else{stride=0u;creepKnown=0u;}`}
       ${converge ? settled('rest').replace(/let rest=rest;/, '') : ''}
-      ${!creeps ? '' : 'if(stuck>4u){hit=orbitEnded;running=false;break;}'}
+      ${!creeps ? '' : `if(stuck>4u){
+        ${watched ? `// 残りの反復は、同じ点の繰り返しとして集計する。
+        for(var k=n+1u;k<=limit;k++){${trap ? 'visit(z,parameter,k);' : follow('z', 'z', 'zLow', 'false', 'k')}}
+        ` : ''}if(running){hit=orbitEnded;running=false;}
+        break;
+      }`}
       if(span>1u && n+span>limit){hit=orbitEnded;running=false;break;}` : single ? 'let moved=pairAdvanceWide(origin,parameterPair,f32(n));' : bounded ? 'let moved=pairAdvance(origin,parameterPair,f32(n));' : `var moved:vec4f;
       if(!pairWide){
         moved=pairAdvance(origin,parameterPair,f32(n));
@@ -1783,10 +1810,12 @@ ${!creeps ? '' : `
       ${direct ? '' : 'if(overflowed(z)){hit=failed;running=false;break;}'}
       var beyond=!(q<=bailout);
       ${rimmed('pairBeyond(vec4f(z.x,zLow.x,z.y,zLow.y))')}${passing('z')}
+      ${watched && trap ? '// まとめて進んだ点は、予想を確かめてから集計する。\n      if(span==1u){' : ''}
       ${trap ? `if(beyond){${converge ? '' : deferred ? 'escaped=true;tailZ=z;tailN=n;break;' : `trapEscape(z,parameter,n,${full});`}}else{${visited('z')}}` : ''}
+      ${watched && trap ? '}' : ''}
       if(max(abs(z.x),abs(z.y))>=1e20){hit=vec4f(${counted('n+3u')},1e20,0.0,1e30);running=false;break;}
       ${converge ? '' : `${far('z')}
-      if(beyond){hit=vec4f(${counted('n+3u')},z,q);running=false;break;}`}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}
+      if(beyond){hit=vec4f(${counted('n+3u')},z,q);running=false;break;}`}${watched && period ? 'if(span==1u){' : ''}${direct ? follow('z', 'z', 'zLow', 'false') : follow('z', 'z', 'vec2f(0.0)', 'true')}${watched && period ? '}' : ''}
       if(n>=limit){hit=orbitEnded;running=false;break;}
       ${gap ? `// 隙間の入口へ来た画素は、参照との差分へ戻して一度に抜けさせる。
       if(arriving){
@@ -2018,7 +2047,13 @@ ${!creeps ? '' : `
         }
       }
       // 式の並べ替えで途中の積が f32 の範囲を越えることがある。最適化で消えないよう、ビット列で調べる。
-      if(overflowed(d)){uncertain=true;}
+      ${!thrown ? 'if(overflowed(d)){uncertain=true;}' : `if(overflowed(d)){
+        // 参照の次の点も f32 の範囲を越えるなら、差がごく小さい画素は同じ反復で発散している。
+        if(e>${PAIRED_EXPONENT} && beyondRange(orbit[m+1u].xy)){
+          d=vec2f(0.0);
+          e=ec;
+        }else{uncertain=true;}
+      }`}
       // 不連続な枝へ移った差分には、画素の間隔を表す桁が残らない。
       if(uncertain)${direct ? `{
         // その反復を絶対座標で行えば、画素ごとに正しい枝を選べる。
@@ -2095,25 +2130,33 @@ fn creepPush(z:vec4f,d:vec4f){
   creepD[0]=d;
   creepKnown=min(creepKnown+1u,3u);
 }
+var<private> creepA:vec2f;
+var<private> creepB:vec2f;
+var<private> creepNear:vec2f;
+var<private> creepChange:vec2f;
+// 最後に計算した点から w だけ進んだ所での、次の一歩の予想。
+fn creepNext(w:vec4f)->vec4f{
+  let v=w.xz;
+  creepChange=creepMul(v,creepA+creepMul(v+creepNear,creepB));
+  return vec4f(pAdd(creepD[0].xy,vec2f(creepChange.x,0.0)),pAdd(creepD[0].zw,vec2f(creepChange.y,0.0)));
+}
 fn creepAhead(count:u32)->u32{
-  var a=vec2f(0.0);
-  var b=vec2f(0.0);
-  let near=creepGap(creepZ[0],creepZ[1]);
-  if(creepKnown>1u){a=creepDiv(creepGap(creepD[0],creepD[1]),near);}
+  creepA=vec2f(0.0);
+  creepB=vec2f(0.0);
+  creepNear=creepGap(creepZ[0],creepZ[1]);
+  if(creepKnown>1u){creepA=creepDiv(creepGap(creepD[0],creepD[1]),creepNear);}
   if(creepKnown>2u){
     let second=creepDiv(creepGap(creepD[1],creepD[2]),creepGap(creepZ[1],creepZ[2]));
-    b=creepDiv(a-second,creepGap(creepZ[0],creepZ[2]));
+    creepB=creepDiv(creepA-second,creepGap(creepZ[0],creepZ[2]));
   }
   let first=creepD[0];
   var w=first;
   var d=first;
   var done=1u;
   for(;;){
-    let v=w.xz;
-    let change=creepMul(v,a+creepMul(v+near,b));
-    d=vec4f(pAdd(first.xy,vec2f(change.x,0.0)),pAdd(first.zw,vec2f(change.y,0.0)));
+    d=creepNext(w);
     // 進む幅が大きく変わる先は、根に近いか、別の領域に入っている。
-    if(done>=count || !(max(abs(change.x),abs(change.y))<0.25*max(abs(first.x),abs(first.z)))){break;}
+    if(done>=count || !(max(abs(creepChange.x),abs(creepChange.y))<0.25*max(abs(first.x),abs(first.z)))){break;}
     w=vec4f(pAdd(w.xy,d.xy),pAdd(w.zw,d.zw));
     done++;
   }

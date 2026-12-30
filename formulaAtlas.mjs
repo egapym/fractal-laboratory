@@ -688,8 +688,13 @@ export class FormulaAtlas {
       // 円周上の点が、収束しないと分かっているマスだけを通ることを確かめる。
       let fine = true
       for (let q = 0; q < SAMPLES && fine; q++) {
-        const cell = this.find(px[q], py[q], true)
-        fine = !!cell?.clear && !cell.thrown
+        // ここで新しいマスを作ると、円周上の点を置いた配列が上書きされる。足りなければ、マスが増えてからやり直す。
+        const cell = this.find(px[q], py[q], false)
+        if (!cell) {
+          leaf.short = this.leaves.length
+          return
+        }
+        fine = cell.clear && !cell.thrown
         if (!fine) break
         this.advance(cell, px[q], py[q], out)
         px[q] = out[0]
@@ -729,7 +734,7 @@ export class FormulaAtlas {
     }
     // 追った軌道の平均の長さ。
     this.length = total / starts.length
-    if (together && !this.shifted) for (const leaf of [...this.leaves]) if (leaf.many === undefined && leaf.visits >= WORTH) {
+    if (together && !this.shifted) for (const leaf of [...this.leaves]) if (leaf.many === undefined && leaf.visits >= WORTH && leaf.short !== this.leaves.length) {
       if (stopped()) return false
       this.lengthen(leaf)
     }

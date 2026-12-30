@@ -2,7 +2,8 @@
 // ゼータ関数やガンマ関数のように一反復の演算が多い正則な式では、画素が参照から離れても収束半径の内側にいる間、
 // 式を計算し直さずに、複素数の積だけで反復を進められる。
 import { deltaProgram, kernelProgram } from './customPerturbation.mjs'
-import { toNumber } from './fxp.mjs'
+import { compileIterationFunction, isAutonomousStep } from './customFunctionParser.mjs'
+import { fromNumber, toNumber } from './fxp.mjs'
 
 const SERIES_ORDER = 16
 // 一点の行数。先頭の行は使える半径とその逆数、参照点での残差。続いて写像、収束式の残差の順に、係数を二つずつ並べる。
@@ -280,3 +281,99 @@ fn seriesDelta(row:u32,which:u32,d:vec2f)->vec2f{
   }
   return sum.x*u+sum.y*turned;
 }`
+
+// 倍精度の一反復の誤差は、固定小数点の値と比べて見積もる。始めの EXACT 反復は固定小数点で進め、その後は AUDIT 反復ごとに比べて、最大の誤差に余裕を見込む。
+// 始めの反復のずれほど、後の反復で大きく広がる。短い軌道は、すべて固定小数点で求めても時間がかからない。
+const EXACT = 64, AUDIT = 32, LEAST_ERROR = 2 ** -48, MARGIN = 8
+// 画素の間隔を単位とした、一反復の誤差の上限。周期を探す式では、画角の精度も ROUGH_BITS までに限る。
+const ROUGH_SHIFT = 2 ** -10, ROUGH_BITS = 40
+// 係数を求める円周上の点の数と、円の半径。
+const ROUND = 8, ROUND_RADIUS = 2 ** -6
+
+/**
+ * 一反復の演算が多い式の、参照の次の点を倍精度で求める。固定小数点で求めると、参照の計算が描画の時間の大半を占める。
+ * 誤差は参照に近い画素すべてに同じずれとして加わるので、画素の間隔より十分に小さい間だけ使い、足りない反復では undefined を返す。
+ * 固定小数点の値と合わない式では wrong を立てる。
+ */
+export function makeRoughStep(deep) {
+  const { task, precision } = deep, program = kernelProgram(deep.program)
+  if (!program?.ops || !deep.rebasable || !isAutonomousStep(task.iterationFunction) || task.closed || task.readEscapeZ || !(task.requiredPrecision <= ROUGH_BITS || program.converge) ||
+    program.history || program.comparisons || !hasSeries(program, (deep.mask & 3) === 3)) return null
+  const step = compileIterationFunction(task.iterationFunction), history = { z: [] }
+  let apart = Math.log2(Math.max(...deep.step.map(Math.abs))), worst = LEAST_ERROR
+  const rough = {
+    wrong: false,
+    // 収束した点には、値の後に印が付く。収束の判定は固定小数点の値に任せる。
+    at: (x, y) => {
+      const next = step(x, y, rough.c[0], rough.c[1], 1, history)
+      return next?.length === 2 ? next : null
+    },
+    advance(frame, x, y) {
+      if (!rough.c) rough.c = frame.c.map((v) => toNumber(v, precision))
+      const { n } = frame
+      if (!n && program.converge) return undefined
+      // 画素の間隔は、写像の微分を掛けて追う。
+      const h = 2 ** -16 * (1 + Math.abs(x) + Math.abs(y)), right = rough.at(x + h, y), left = rough.at(x - h, y), before = apart
+      apart += right && left ? Math.log2(Math.hypot(right[0] - left[0], right[1] - left[1]) / (2 * h)) : -Infinity
+      const next = rough.at(x, y), scale = next ? 1 + Math.hypot(x, y) + Math.hypot(...next) : Infinity, narrow = 2 ** Math.min(before, apart)
+      if (!(scale * worst * MARGIN < ROUGH_SHIFT * narrow)) return undefined
+      const fixed = next.map((v) => fromNumber(v, precision).bigInt)
+      if (n > EXACT && n % AUDIT) return fixed
+      const exact = deep.evaluate(frame), error = exact ? Math.hypot(...exact.map((v, k) => toNumber(v - fixed[k], precision))) : Infinity
+      worst = Math.max(worst, error / scale)
+      // 始めの反復は固定小数点の値で進めているので、見積もりにだけ使う。
+      if (n > EXACT && !(error < ROUGH_SHIFT * narrow)) rough.wrong = true
+      return exact
+    },
+  }
+  return rough
+}
+
+// 参照点での三次までの係数を、まわりの円周上の倍精度の値から求める。
+function roundTerms(rough, [x, y], limit) {
+  for (let radius = Math.min(ROUND_RADIUS, limit); radius > 2 ** -10; radius /= 4) {
+    const values = Array.from({ length: ROUND }, (_, k) => rough.at(x + radius * Math.cos(2 * Math.PI * k / ROUND), y + radius * Math.sin(2 * Math.PI * k / ROUND)))
+    if (!values.every((v) => v && Math.hypot(...v) < 1e6)) continue
+    const term = (n) => {
+      let re = 0, im = 0
+      values.forEach(([u, v], k) => {
+        const turn = 2 * Math.PI * ((k * n) % ROUND) / ROUND, cos = Math.cos(turn), sin = Math.sin(turn)
+        re += u * cos + v * sin
+        im += v * cos - u * sin
+      })
+      return [re / ROUND, im / ROUND]
+    }
+    const [a, b, c, end, ...noise] = [1, 2, 3, ROUND / 2, ROUND - 2, ROUND - 1].map(term), size = Math.hypot(...a)
+    // 高次の項が十分に小さければ、折り返して一次の係数に混ざる項は f32 の丸めより小さい。
+    // 正則な式では最後の二つの項はほぼ 0 になり、残る大きさは倍精度の評価の誤差を表す。
+    if (!(size > 0 && Math.hypot(...end) < 2 ** -12 * size && noise.every((v) => Math.hypot(...v) < 2 ** -24 * size))) continue
+    return [a, b, c].map((list, k) => list.map((v) => v / radius ** (k + 1)))
+  }
+  return null
+}
+
+/** 三次までの展開係数。並びは makeExpansion と同じ。 */
+export function roundExpansion(rough, point, limit) {
+  const terms = roundTerms(rough, point, limit)
+  if (!terms) return null
+  const [[p, q], [u, v], [r, s]] = terms
+  const groups = [[p, -q, q, p], [0, 0, 0, 0], [2 * u, 2 * v, -4 * v, 4 * u, -2 * u, -2 * v, 0, 0], Array(8).fill(0), [r, s, -3 * s, 3 * r, -3 * r, -3 * s, s, -r]]
+  const exponents = groups.map((list) => Math.max(...list.map(Math.abs))).map((top) => (top > 0 ? Math.floor(Math.log2(top)) : -Infinity))
+  return { values: groups.flatMap((list, k) => list.map((v) => (v ? v * 2 ** -exponents[k] : 0))), exponents: exponents.map((v, k) => (k === 2 ? v - 1 : v)) }
+}
+
+/** 小さい差分の並びを一反復進める。四次の項が無視できる幅 ROUND_STEP まで使える。 */
+export const ROUND_STEP = 2 ** -10
+export function roundStep(rough, point, [re, im], spare) {
+  const terms = roundTerms(rough, point, Infinity)
+  if (!terms) return null
+  const [[p, q], [u, v], [r, s]] = terms, next = spare ?? [new Float64Array(re.length), new Float64Array(re.length)]
+  for (let k = 0; k < re.length; k++) {
+    const x = re[k], y = im[k]
+    let a = u + r * x - s * y, b = v + r * y + s * x
+    ;[a, b] = [p + a * x - b * y, q + a * y + b * x]
+    next[0][k] = a * x - b * y
+    next[1][k] = a * y + b * x
+  }
+  return next
+}

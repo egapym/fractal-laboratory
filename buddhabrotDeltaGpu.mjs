@@ -11,8 +11,9 @@ import { formulaOf, MAX_PAIRED_BITS, pairedBuddhabrotProgram, pairedProjection, 
 import { splitPair } from './pairedFloatWgsl.mjs'
 import { historyShader } from './rebasedHistory.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
-import { canShareKernel, isLocked, NEVER, prepareRebase } from './rebasedPerturbation.mjs'
-import { COLOR_PARAMETERS, extendedDelta, extendedHelpers, fineFunctions, FREE_EXPONENT, pairedAdvance, rebasedParameters, richExtended } from './rebasedPerturbationGpu.mjs'
+import { ATLAS_EXPONENT, canShareKernel, isLocked, NEVER, prepareRebase, UNRECORDED } from './rebasedPerturbation.mjs'
+import { atlasShader } from './formulaAtlas.mjs'
+import { COLOR_PARAMETERS, extendedDelta, extendedHelpers, fineFunctions, FREE_EXPONENT, pairedAdvance, rebasedParameters, richExtended, rimShader } from './rebasedPerturbationGpu.mjs'
 
 // 差分が 2^-28 より小さいうちに参照を離れると、標本どうしの差が組の精度の座標に残らない。
 const PAIRED_EXPONENT = 28
@@ -145,6 +146,13 @@ export function prepareDeltaBuddhabrot(params, size, stopped = () => false) {
   const reference = deep.references[0]
   if (!deep.rebasable || !reference || halted()) return null
   if (reference.result[0] === 2 && !reference.orbit.period && reference.orbit.length <= maxIter) return null
+  // 演算の多い式では、参照から離れた標本を、平面のマスごとに覚えた写像で進める。標本域に散らした点の軌道から、通るマスを作る。
+  deep.mapped = true
+  const [middle, spread] = [source, extent].map((list) => list.map((v) => toNumber(v, precision)))
+  deep.scatter = (x, y) => {
+    const at = [middle[0] + (x - 1) * spread[0], middle[1] + (y - 1) * spread[1]], { orbit, c } = reference
+    return [orbit[0].map((v, k) => (deep.mask & (4 << k) ? at[k] : v)), c.map((v, k) => (deep.mask & (1 << k) ? v : at[k]))]
+  }
   // 途中の点をすべて画素へ加えるので、複数の反復をまとめて進める表は使わない。
   const data = prepareRebase(deep, reference, null, maxIter + 1)
   if (!data || halted() || data.loop || data.gap || staysOnUnstableCycle(deep, reference, data.exponent)) return null
@@ -183,13 +191,14 @@ export function prepareDeltaBuddhabrot(params, size, stopped = () => false) {
     ...(data.seed ?? Array(8).fill(0)),
   ])
   return {
-    program, detached, precise: data.precise, valued: !!data.valued, slots: data.slots, locked: isLocked(program),
+    program, detached, precise: data.precise, valued: !!data.valued, slots: data.slots, locked: isLocked(program), rimmed: data.rimWidth > 0,
+    atlas: !!data.atlas, shifted: data.shifted, lean: data.lean,
     buffers: { orbit: rows, table: data.table, settings },
   }
 }
 
 /** 差分で進める反復・標本座標・投影の WGSL。状態は、差分なら (差分, 指数, 参照の番号)、離れた後は組の精度の座標。 */
-export function deltaBuddhabrotShader({ program, detached, precise, valued, slots, locked }, projection, { samplingRadius }) {
+export function deltaBuddhabrotShader({ program, detached, precise, valued, slots, locked, rimmed, atlas, shifted, lean }, projection, { samplingRadius }) {
   const { converge } = program, home = converge ? 1 : 0
   const parts = [program, converge?.residual], rich = parts.some((part) => part?.ops.some(({ kind }) => isRichKind(kind)))
   const held = parameterOnly(program)
@@ -199,10 +208,11 @@ export function deltaBuddhabrotShader({ program, detached, precise, valued, slot
   const axis = (real, imag, name) => [[real, 'x'], [imag, 'y']].filter(([k]) => k !== 0)
     .map(([k, part]) => `${k === 1 ? '' : `${k.toExponential()}*`}${name}.${part}`).join('+') || '0.0'
   return `
-${deltaShader(program, 0, false, false, 0, true, '', valued ? referenceValues(program) : null)}
-${rich && !program.ops.some(({ kind }) => isRichKind(kind)) ? richFunctions : ''}
-${converge ? deltaShader(converge.residual, 0, false, false, 0, true, 'Residual') : ''}
-${pairedAdvance(program, converge, locked)}
+${lean ? '' : deltaShader(program, 0, false, false, 0, true, '', valued ? referenceValues(program) : null)}
+${rich && (lean || !program.ops.some(({ kind }) => isRichKind(kind))) ? richFunctions : ''}
+${converge && !lean ? deltaShader(converge.residual, 0, false, false, 0, true, 'Residual') : ''}
+${pairedAdvance(program, converge, locked, false, atlas)}
+${atlas ? atlasShader('u32(table[u32(params[33])].w)') : ''}
 @group(0) @binding(2) var<storage,read> orbit:array<vec4f>;
 @group(0) @binding(3) var<storage,read> table:array<vec4f>;
 @group(0) @binding(9) var<storage,read> params:array<f32>;
@@ -212,7 +222,7 @@ ${historyShader(program, slots)}
 ${fineFunctions}
 ${extendedHelpers}
 ${rich ? richExtended : ''}
-${precise ? extendedDelta(program) : ''}
+${precise && !lean ? extendedDelta(program) : ''}
 fn lowDigits(m:u32)->vec2f{
   let pair=table[u32(params[17])+(m>>1u)];
   return select(pair.xy,pair.zw,(m&1u)==1u);
@@ -224,6 +234,7 @@ fn overflowed(d:vec2f)->bool{
 fn peakExponent(d:vec2f)->i32{
   return i32((bitcast<u32>(max(abs(d.x),abs(d.y)))>>23u)&255u)-127;
 }
+${rimmed ? rimShader : ''}
 // apart は参照から離れたかどうか。whereabouts は単精度の現在地で、脱出の判定に使う。
 var<private> apart:bool;
 var<private> whereabouts:vec2f;
@@ -273,6 +284,12 @@ fn deltaPixel(z:vec4f)->vec2f{
   return select(row.xy,row.zw,(m&1u)==1u)+toPixels(z.xy,i32(${at(2)})-i32(z.z));
 }
 
+fn deltaOutside(z:vec4f)->bool{
+  let size=dot(whereabouts,whereabouts);
+  ${rimmed ? `// 脱出円のすぐ近くでは、単精度の大きさから標本ごとの内外が決まらない。
+  if(!apart && abs(size-params[11])<params[30]){let m=u32(z.w);return beyondRim(m,orbit[m].xy,z.xy,i32(z.z));}
+  ` : ''}return !(size<=u.escapeRadius*u.escapeRadius);
+}
 fn deltaStart(sample:vec4f)->vec4f{
   uncertain=false;
   blurred=false;
@@ -339,7 +356,7 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
       d*=power(next-e);
       e=next;
     }
-    ${converge ? `let pair=table[u32(params[23])+(m>>1u)];
+    ${converge && !lean ? `let pair=table[u32(params[23])+(m>>1u)];
     let rest=select(pair.xy,pair.zw,(m&1u)==1u)+
       deltaResidual(orbit[m].xy,c,d,sampleOffset*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,0.0)*power(-e);
     if(dot(rest,rest)<=${(converge.tolerance ** 2).toExponential()}){sampleConverged=true;return z;}` : ''}
@@ -351,12 +368,15 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
       let before=e;
       ${program.history ? 'keepDelta(d,f32(e),m);' : ''}
       let at=u32(abs(here.w));
-      if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
+      // 表へ移る点の記録は省いてある。係数しか使わないカーネルでは、係数のない点からも表へ移る。
+      if(here.w==${UNRECORDED.toExponential()}${lean ? ' || !(here.w<0.0 && f32(1-e)<table[at+9u].y)' : ''}){
+        uncertain=true;
+      }else ${lean ? '{' : `if(here.w==0.0 || (here.w<0.0 && f32(1-e)>=table[at+9u].y)){
         ${held ? 'heldShift=power(e-ec);' : ''}
         d=delta(here.xy,c,d,sampleOffset*power(e-ec),power(min(e,100)),select(power(-e),0.0,e>126),m,f32(e));
-      }else{
+      }else{`}
         var pair:vec4f;
-        ${precise ? `if(here.w>0.0){pair=preciseDelta(at,d,sampleOffset,e,ec,m);}
+        ${precise && !lean ? `if(here.w>0.0){pair=preciseDelta(at,d,sampleOffset,e,ec,m);}
         else{pair=expandedDelta(at,d,sampleOffset,e,ec);}` : 'pair=expandedDelta(at,d,sampleOffset,e,ec);'}
         let top=max(pair.y,pair.w);
         if(top<=NEVER){
@@ -380,7 +400,7 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
       let reach=orbit[m].xy;
       whereabouts=reach+d*power(-e);
       ${locked ? 'leaves=dot(whereabouts,whereabouts)<1e-6*dot(reach,reach);' : ''}
-      leaves=leaves || peakExponent(d)-e>=${FREE_EXPONENT};
+      leaves=leaves || peakExponent(d)-e>=${atlas ? ATLAS_EXPONENT : FREE_EXPONENT};
       ${locked ? '' : `if(!leaves){
         // 始点からの距離が参照との差より短くなったら、参照の先頭からの差分に置き換える。
         let gap=i32(orbit[m].z)+e;
@@ -412,7 +432,18 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
     let high=separate(m,d,e);
     z=vec4f(high.x,zLow.x,high.y,zLow.y);
   }
-  ${converge ? `let left=pairResidual(z,parameterPair,n).xz;
+  ${atlas ? `var moved:vec4f;
+  ${converge ? 'var left=vec2f(1e10);' : ''}
+  let leaf=atlasLeaf(z.xz);
+  if(leaf!=0u){
+    moved=atlasStep(leaf,z);
+    ${shifted ? 'moved=vec4f(pAdd(moved.xy,parameterPair.xy),pAdd(moved.zw,parameterPair.zw));' : ''}
+    ${converge ? '// 収束しないと確かめてあるマスでは、残差を求めない。\n    if(table[leaf].w<0.0){left=atlasLeft;}' : ''}
+  }else{
+    moved=pairAdvanceWide(z,parameterPair,n);
+    ${converge ? `left=${program.bound ? 'pairBound' : 'pairResidual(z,parameterPair,n).xz'};` : ''}
+  }
+  ${converge ? `if(dot(left,left)<=${(converge.tolerance ** 2).toExponential()}){sampleConverged=true;return z;}` : ''}` : `${converge ? `let left=pairResidual(z,parameterPair,n).xz;
   if(dot(left,left)<=${(converge.tolerance ** 2).toExponential()}){sampleConverged=true;return z;}` : ''}
   ${program.history ? 'pairKeep(u32(n),z);' : ''}
   var moved:vec4f;
@@ -420,11 +451,11 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
     moved=pairAdvance(z,parameterPair,n);
     pairWide=pairWide || pOverflowed(moved);
   }
-  if(pairWide){moved=pairAdvanceWide(z,parameterPair,n);}
+  if(pairWide){moved=pairAdvanceWide(z,parameterPair,n);}`}
   if(pOverflowed(moved)){moved=vec4f(1e20,0.0,0.0,0.0);}
   whereabouts=moved.xz;
   ${locked ? '' : `let away=(moved.xz-orbit[${home}].xy)+(moved.yw-lowDigits(${home}u));
-  if(max(abs(away.x),abs(away.y))<${HOME_REACH}){
+  if(max(abs(away.x),abs(away.y))<${atlas ? 2 ** (ATLAS_EXPONENT - 2) : HOME_REACH}){
     apart=false;
     return vec4f(away,0.0,${home}.0);
   }`}

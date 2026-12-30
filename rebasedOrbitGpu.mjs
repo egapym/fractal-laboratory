@@ -121,18 +121,18 @@ const pipelines = new WeakMap()
 // 覚えた写像の表を広げる回数の上限と、広げる手間に見合う標本の数。外れる画素が減らなくなったら打ち切る。
 const GROWTHS = 4, GROWTH_LEAST = 4096, GROWTH_WORTH = 0.7
 
-async function pipelineFor(device, deep, { bases, cubic, distant, atlas, shifted, sealed, lean, precise, valued, slots, degree, leap, rimWidth }, trap, period, homing, converging, image, exact, absolute, limit) {
+async function pipelineFor(device, deep, { bases, cubic, distant, atlas, shifted, sealed, lean, precise, valued, slots, degree, leap, rimWidth, thrown }, trap, period, homing, converging, image, exact, absolute, limit) {
   let cache = pipelines.get(device)
   if (!cache) pipelines.set(device, (cache = new Map()))
   const { cycle } = deep.task
   const prolonged = period > 0 && !homing && !converging && limit > PROLONGED
   const wide = isWide(deep.task), bounded = staysPaired(kernelProgram(deep.program), deep.task)
-  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, distant, !!atlas, shifted, !!sealed, lean, precise, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, prolonged, degree, leap, rimWidth > 0, !!trap && wide, cycle && [...cycle, limit]])
+  const key = JSON.stringify([deep.task.iterationFunction, deep.program.terms, !!bases.length, cubic, distant, !!atlas, shifted, !!sealed, lean, precise, !!valued, slots, trap ? trapShaderKey(trap) : period, homing, converging, image, exact, absolute, bounded, prolonged, degree, leap, rimWidth > 0, thrown, !!trap && wide, cycle && [...cycle, limit]])
   let pipeline = cache.get(key)
   cache.delete(key)
   // 作っている途中でも同じカーネルを二度作らないよう、完成を待つ Promise のまま残す。
   if (!pipeline) {
-    const code = rebasedShader(deep.program, { hasTable: !cycle && bases.length > 0, cycle: cycle && { start: cycle[0], end: cycle[1], limit }, cubic, distant, atlas: !!atlas, shifted, sealed: !!sealed, lean, precise, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, prolonged, bounded }) +
+    const code = rebasedShader(deep.program, { hasTable: !cycle && bases.length > 0, cycle: cycle && { start: cycle[0], end: cycle[1], limit }, cubic, distant, atlas: !!atlas, shifted, sealed: !!sealed, lean, precise, valued: !!valued, trap, period, homing, converging, exact, absolute, slots, prefix: degree, leap, rim: rimWidth > 0, thrown, prolonged, bounded }) +
       (trap ? trapPixel(image, packing(wide)) : periodPixel) + entryPoint
     pipeline = device.createComputePipelineAsync({
       layout: 'auto',

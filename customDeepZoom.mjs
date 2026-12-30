@@ -8,6 +8,7 @@ import { canTaper, finishTrace, makeSpread, traceAhead, traceReference } from '.
 import { FxP, toNumber } from './fxp.mjs'
 import { makePeriodFinder } from './periodicReference.mjs'
 import { canRebase, canShareKernel, makeLinearizer } from './rebasedPerturbation.mjs'
+import { makeRoughStep } from './referenceSeries.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // 差分と画素間隔を CPU の倍精度で表現できる範囲。GPU は指数を別に保持する。
@@ -494,6 +495,8 @@ export class CustomDeepZoom {
       : this.exponent != null && this.task.maxIter > MAX_ORBIT_ITERATIONS ? MAX_REFERENCE_LENGTH : this.task.maxIter
     // 深い画角の参照は、画素の間の差が育った分だけ桁を減らして進める。
     if (precise && !record && canTaper(this)) return this.traceDeep(frame, orbit, last, findPeriod)
+    const rough = precise && !record && !orbit.exact ? makeRoughStep(this) : null
+    if (rough) orbit.rough = rough
     // 周期を探す処理が微分を使うので、長い軌道では一緒に進める。
     const spread = precise && !record && findPeriod && this.findCycle ? makeSpread(this.mask) : null
     const linearize = spread && makeLinearizer(kernelProgram(this.program)), center = spread && frame.c.map((v) => this.number(v))
@@ -504,7 +507,12 @@ export class CustomDeepZoom {
         spread.advance(a, b)
       }
       const previous = frame.z
-      const next = this.evaluate(frame)
+      const next = rough?.advance(frame, real, imag) ?? this.evaluate(frame)
+      if (rough?.wrong) {
+        // 倍精度では桁の足りない式だったので、始めから固定小数点で進める。
+        orbit.length = 0
+        return this.direct(x, y, Object.assign(orbit, { exact: true, rough: null }), record, findPeriod)
+      }
       if (!next) {
         if (unrecorded) {
           real = this.number(previous[0])
@@ -629,13 +637,21 @@ export class CustomDeepZoom {
   extendReference(orbit) {
     const { fixed, fixedC } = orbit
     if (fixed.length > Math.min(this.task.maxIter, this.referenceLimit)) return false
-    const next = this.evaluate({ z: fixed.at(-1), c: fixedC, n: fixed.length - 1, history: fixed })
+    // 落ち着いた周期は、式を計算せずに同じ点を並べる。
+    const next = orbit.turn ? fixed.at(fixed.length - orbit.turn) : this.evaluate({ z: fixed.at(-1), c: fixedC, n: fixed.length - 1, history: fixed })
     const pair = next?.map((v) => this.number(v))
     if (!pair || !(Math.hypot(...pair) < limit)) return false
     // 円の外から戻って周期に落ち着いた軌道は、先へ延ばしても同じ点を繰り返す。
-    if (this.autonomous) {
-      if (orbit.rest?.every((v, i) => v === next[i])) return false
-      if (!(fixed.length & (fixed.length - 1))) orbit.rest = next
+    // 全部の点を画素へ加える描画では、参照に沿ったまま最後まで進めるように、その点も並べる。
+    if (this.autonomous && !orbit.turn) {
+      if (orbit.rest?.every((v, i) => v === next[i])) {
+        if (!this.task.recordOrbit) return false
+        orbit.turn = fixed.length - orbit.restAt
+      }
+      if (!(fixed.length & (fixed.length - 1))) {
+        orbit.rest = next
+        orbit.restAt = fixed.length
+      }
     }
     orbit.tail ??= []
     orbit.tail.push(pair)
