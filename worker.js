@@ -4,8 +4,8 @@
  */
 
 import { functionCache } from './customFunctionParser.mjs'
-import { MAX_ITERATIONS, needsCustomDeepZoom } from './customDeepZoom.mjs'
-import { closeCycle } from './exactCycle.mjs'
+import { probeCycle } from './cycleProbe.mjs'
+import { MAX_ITERATIONS, needsDeepZoom } from './deepZoomRules.mjs'
 import * as fxp from './fxp.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { MandelbrotFloat } from './mandelbrotFloat.mjs'
@@ -37,10 +37,24 @@ const mandelbrotPerturbation = initMandelbrotPerturbation()
 const mandelbrotPerturbationExtFloat = initMandelbrotPerturbationExtFloat()
 const mandelbrotCustom = initMandelbrotCustom()
 
-self.onmessage = handleMessage
+self.onmessage = handleInOrder
 
 let previousFractalType = null
 let trapSpec = null
+
+// 使う画面だけがモジュールを読み込むので、待つ間に届いた描画が追い越さないよう、届いた順に進める。
+let turn = Promise.resolve()
+async function handleInOrder(msg) {
+  const before = turn
+  let finish
+  turn = new Promise((resolve) => { finish = resolve })
+  await before
+  try {
+    await handleMessage(msg)
+  } finally {
+    finish()
+  }
+}
 
 async function handleMessage(msg) {
   if (msg.data.type === 'batch') {
@@ -67,6 +81,9 @@ async function handleMessage(msg) {
 }
 
 async function processTask(message) {
+  // 大半の画面は、軽い下調べだけで当てはまらないと分かる。
+  if (!probeCycle(message)) return processClosed(message)
+  const { closeCycle } = await import('./exactCycle.mjs')
   const closed = closeCycle(message, false)
   if (closed === message) return processClosed(message)
   const result = await processClosed(closed)
@@ -90,7 +107,7 @@ async function processClosed(message) {
   // カスタム系は専用実装を使う
   // 高精度の Julia とトラップも共通の固定小数点評価器を使う。
   const implPromise =
-    message.fractalType === 'custom' || message.fractalType === 'julia-custom' || needsCustomDeepZoom(message)
+    message.fractalType === 'custom' || message.fractalType === 'julia-custom' || needsDeepZoom(message)
       ? mandelbrotCustom
       : message.fractalType === 'julia' || message.periodRotation != null
         ? mandelbrotFloat

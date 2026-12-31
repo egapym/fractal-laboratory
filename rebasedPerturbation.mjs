@@ -8,6 +8,7 @@ import { referenceValues } from './customDeltaShader.mjs'
 import { isAutonomousIteration, isAutonomousStep } from './customFunctionParser.mjs'
 import { kernelProgram, makeDeltas, richLimit } from './customPerturbation.mjs'
 import { CUBIC_STRIDE, CUBIC_VALUES, cubicStep, describeMap, makeJets, mergeCubic, SETTLED, usesCubic, writeCubic } from './rebasedCubic.mjs'
+import { directView } from './cycleProbe.mjs'
 import { toNumber } from './fxp.mjs'
 import { gapAt } from './deepReference.mjs'
 import { historyLength, historyPoints, splitPair } from './pairedFloatWgsl.mjs'
@@ -15,8 +16,7 @@ import { planHistory } from './rebasedHistory.mjs'
 import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE, trapAggregate } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
 import { buildSeries, hasSeries, readsParameter, ROUND_STEP, roundExpansion, roundStep } from './referenceSeries.mjs'
-import { makeLabels } from './repeatedPoints.mjs'
-import { coordinateMask } from './sharedCalculations.mjs'
+import { hasRepeats, makeLabels } from './repeatedPoints.mjs'
 
 // f32 の仮数より 2 ビット粗い相対誤差まで、二次以上の項を省略する。
 const TOLERANCE = 2 ** -22
@@ -840,18 +840,6 @@ export function directLosesPixels(task, program) {
   return false
 }
 
-// 画面の中央の点を通る軌道の、倍精度の始点。虚部は上向きを正とする。
-export function directView(task) {
-  const mask = coordinateMask(task.fractalType === 'julia' || task.fractalType === 'julia-custom', task)
-  const center = task.frameTopLeft.map((v, i) => (i ? -1 : 1) * (v.toNumber() + task.frameBottomRight[i].toNumber()) / 2)
-  const size = [task.frameWidth, -task.frameHeight]
-  return {
-    mask, step: size.map((v, i) => task.frameBottomRight[i].subtract(task.frameTopLeft[i]).toNumber() / v),
-    c: [mask & 1 ? task.juliaRe ?? 0 : center[0], mask & 2 ? task.juliaIm ?? 0 : center[1]],
-    z: [mask & 4 ? center[0] : task.z0Real ?? task.z0?.[0] ?? 0, mask & 8 ? center[1] : task.z0Imag ?? task.z0?.[1] ?? 0],
-  }
-}
-
 // 参照を使わない直接計算でも、画面全体が同じ動きをする先頭の反復は、倍精度の軌道と多項式の差分でまとめて飛ばせる。
 // 始める反復 n と、履歴に残す過去の点を含む行（中心の軌道の点、差分の係数）を返す。飛ばせなければ null。
 export function directLead(task, program, stopped) {
@@ -1573,11 +1561,11 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   }
   const gaps = orbit.gaps && new Map(orbit.gaps.map((gap) => [gap.at, gap]))
   // 倍精度の値が同じ点では、一次近似も、前後の点が同じ区間の係数も同じになる。
-  const label = carry || gaps || isLocked(program) ? null : makeLabels(), kept = [], rowLabel = label && makeLabels(), rows = [], rowIds = []
+  const alike = !carry && !gaps && !isLocked(program), label = alike && hasRepeats(orbit) ? makeLabels() : null, kept = [], rowLabel = label && makeLabels(), rows = [], rowIds = []
   let ahead = -1
   if (label && !series) steps.ids = rowIds
   // 軌道の前の方と同じ点が続く区間は、行を写す。反復ごとに記録や集計が要る描画では使わない。
-  const twins = label && !converge && !noise && !spreads && !series && !trap && fixed.twins?.(TWIN_ROWS) || [], plain = twins.length ? new Uint8Array(orbit.length) : null, echoes = []
+  const twins = alike && !converge && !noise && !spreads && !series && !trap && fixed.twins?.(TWIN_ROWS) || [], plain = twins.length ? new Uint8Array(orbit.length) : null, echoes = []
   let twin = 0
   for (let n = 0; ; n++) {
     if (!(n & 127) && deep.stopped()) return null

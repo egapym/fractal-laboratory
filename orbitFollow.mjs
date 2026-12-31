@@ -4,9 +4,10 @@
 // 差が小さい区間は芯と同じ点を通るので、2^k 反復ぶんの一次の写像で一度に進む。式の形には依存しない。
 import { fixedMath } from './customFixedMath.mjs'
 import { kernelProgram, makeDelta } from './customPerturbation.mjs'
-import { fixedPoint, FollowedOrbit, gapAt, makeSpread, readNumber, rescale } from './deepReference.mjs'
+import { bitUnit, evaluatorFor, fixedPoint, FixedOrbit, FollowedOrbit, gapAt, makeSpread, readNumber, rescale } from './deepReference.mjs'
 import { add, lowPart, makePairedDelta, makePairedSlope, multiply, pairedKind, toPair } from './pairedDelta.mjs'
 import { extended, isAnalytic, makeLinearizer, makeRecorder, NEVER, reachOf } from './rebasedPerturbation.mjs'
+import { makePathSteps, makeWideSteps, PATH_DIGITS, WideMaps } from './wideDelta.mjs'
 
 // 軌道全体で許す誤差の、画素の間隔に対する大きさ（log2）。GPU の丸めは 1/50 画素前後なので、結果には現れない。
 export const BUDGET = -16
@@ -42,8 +43,19 @@ export const pixelLog = ({ span, size, precision }) => Math.min(...span.map((v, 
 
 // 積もる丸めを見込む反復数（log2）。
 const stepsOf = ({ task }) => Math.log2(Math.max(Math.min(task.maxIter, 2 ** 20), 2))
-/** 芯の c までの距離（画素の間隔を単位とした log2）が、差の桁で足りる範囲かどうか。 */
-export const withinReach = (deep, distance) => distance + stepsOf(deep) - TIERS.at(-1).digits < BUDGET
+// 許す誤差より下に残す桁。整数の差で進める間に積もる丸めを、この分だけ小さくする。
+const GUARD = 4
+// 整数の差に使う桁数の、芯の c までの距離の桁数に対する比の上限。測って決めた。
+const WIDE_SHARE = 0.7
+// 整数の差の最も少ない桁。芯と同じ点とみなす区間で、倍精度の値まで同じになるようにする。
+const LEAST_DIGITS = 64
+/** 芯の c までの距離（画素の間隔を単位とした log2）から決まる、差に要る桁数。 */
+const digitsFor = (deep, distance) => Math.max(LEAST_DIGITS, Math.ceil(distance + stepsOf(deep) - BUDGET + GUARD))
+/**
+ * 差で進められる距離かどうか。二つ組を超える桁では、差が芯の点の 2^-digits より小さい区間しか飛ばせない。
+ * 差は c のずれの平方根ほどまで育って戻るので、それより多くの桁が要る芯では、一反復ずつ進める区間が増えて得にならない。
+ */
+export const withinReach = (deep, distance) => digitsFor(deep, distance) <= Math.max(TIERS.at(-1).digits, -(distance + pixelLog(deep)) * WIDE_SHARE)
 
 /** 参照を芯として使える式かどうか。 */
 export function canFollow(deep) {
@@ -51,6 +63,8 @@ export function canFollow(deep) {
   return !!program?.ops && !!deep.rebasable && !!deep.autonomous && !program.history && !program.comparisons && !program.converge && !program.special && !deep.mask
 }
 
+// 芯を求め直すときの、小数部の最も少ない桁。
+const LEAST_BITS = 192
 // 全桁の軌道に積もる丸めの、最後の桁に対する大きさの上限（2 の冪）。
 const ROUNDING = 16
 
@@ -58,7 +72,9 @@ const ROUNDING = 16
  * 全桁の軌道に積もる丸めを、画素の位置のずれに直した大きさ（log2）。
  * 位置による微分が小さい反復ほど、同じ丸めが大きいずれになる。重根の近くでは、点が合っていても位置は定まらない。
  */
-export function roundingOf(orbit, program, precision, count = orbit.length) {
+export const roundingOf = (orbit, program, precision, count = orbit.length) => slopesOf(orbit, program, precision, count).error
+
+function slopesOf(orbit, program, precision, count) {
   const spread = makeSpread(0), linearize = makeLinearizer(program), c = orbit.fixedC.map((v) => readNumber(v, precision))
   let least = 0
   for (let n = 0; n + 1 < count; n++) {
@@ -66,28 +82,32 @@ export function roundingOf(orbit, program, precision, count = orbit.length) {
     spread.advance(a, b)
     if (spread.small < least) least = spread.small
   }
-  return ROUNDING - precision - least
+  return { error: ROUNDING - precision - least, last: spread.small }
 }
 
 const cores = new WeakMap()
 /** 描き終えた参照の芯。先頭との差で進めた参照は、全桁で求めた部分だけを芯にする。 */
 export function coreOf(orbit, program, precision) {
   if (orbit.fixed instanceof FollowedOrbit) return orbit.fixed.core
+  const { source } = orbit
+  if (source instanceof OrbitCore) return source
   let core = cores.get(orbit)
-  if (!core) cores.set(orbit, core = new OrbitCore(program, precision, orbit, orbit.length, orbit.error))
+  if (core) return core
+  if (source) {
+    // 閉じた軌道の点は、核へ動かしたときの丸めを含む。動かす前の軌道なら、位置の誤差は全桁の計算の丸めだけで済む。
+    const end = source.length - 1, { error, last } = slopesOf(source, program, source.precision, source.length)
+    core = new OrbitCore(program, source.precision, source, source.length, error)
+    core.home = core.distance(end) - last
+    core.closed = orbit
+  } else core = new OrbitCore(program, precision, orbit, orbit.length, orbit.error)
+  cores.set(orbit, core)
   return core
 }
 
-/** 同じ軌道を、別の桁数の固定小数点の軌道として読み直す。倍精度の点は共有する。 */
-export function restateOrbit(orbit, program, from, to) {
-  const { fixed, fixedC, period, error } = orbit, points = orbit.slice()
-  let next
-  if (fixed instanceof FollowedOrbit) next = fixed.restate(to, points.length)
-  else {
-    next = new FollowedOrbit(coreOf(orbit, program, from), to, fixed.at(0).map((v) => rescale(v, from, to)))
-    next.pushRun(0, points.length)
-  }
-  return Object.assign(points, { fixed: next, fixedC: fixedC.map((v) => rescale(v, from, to)), error }, period && { period })
+/** 閉じた軌道を、別の桁数の固定小数点の軌道として読み直す。点は共有する。 */
+export function restateOrbit(orbit, to) {
+  const { fixed, fixedC, period, precision, source, nearness } = orbit, raise = (v) => rescale(v, precision, to)
+  return Object.assign(orbit.slice(), { fixed: fixed.restate?.(to) ?? fixed.map((z) => z.map(raise)), fixedC: fixedC.map(raise), period, precision: to, source, nearness })
 }
 
 // 芯の点と、芯の上の一次の写像。写像は桁の組ごとに一度だけ作り、画角をまたいで使う。
@@ -101,8 +121,7 @@ export class OrbitCore {
     this.fixedC = orbit.fixedC
     this.length = length
     this.c = orbit.fixedC.map((v) => readNumber(v, this.precision))
-    // 桁の粗い点からは、二つ組の写像を作れない。
-    this.paired = orbit.coarse ? null : pairedKind(this.program)
+    this.paired = pairedKind(this.program)
     this.start = fixed.at(0)
     // 芯の点の誤差を c のずれに直した大きさ（log2）。
     this.error = error
@@ -111,6 +130,46 @@ export class OrbitCore {
     this.gaps = new Float64Array(4 * length).fill(NaN)
     this.pairs = new Float64Array(4 * length).fill(NaN)
     this.trees = []
+    this.wide = null
+  }
+
+  // bits 桁に直した n 番目の点。
+  near(n, bits) {
+    return this.fixed.near?.(n, bits) ?? this.fixed.at(n).map((v) => rescale(v, this.precision, bits))
+  }
+
+  // n 番目の点の、小数部に残る桁。
+  scale(n) {
+    return this.fixed.scales ? Math.min(this.fixed.scales[2 * n], this.fixed.scales[2 * n + 1]) : this.precision
+  }
+
+  // 同じ c の軌道を、より長い桁で求め直す。倍精度の点と写像は変わらないので、そのまま使う。
+  deepen(precision, formula, stopped) {
+    const { points, c } = this, spread = makeSpread(0), linearize = makeLinearizer(this.program), unit = bitUnit(precision)
+    const raise = (v) => rescale(v, this.precision, precision), start = this.start.map(raise), fixedC = this.fixedC.map(raise), fixed = new FixedOrbit(start, precision), parameters = new Map()
+    let z = start, bits = precision, least = 0
+    for (let n = 0; n + 1 < this.length; n++) {
+      if (!(n & 127) && stopped()) return false
+      const { a, b } = linearize(...points[n], ...c, 0, n)
+      spread.advance(a, b)
+      if (spread.small < least) least = spread.small
+      const need = spread.small > 0 ? Math.min(precision, Math.max(LEAST_BITS, Math.ceil((precision - spread.small) / unit) * unit)) : precision, use = Math.max(bits, need)
+      if (!parameters.has(use)) parameters.set(use, fixedC.map((v) => rescale(v, precision, use)))
+      z = evaluatorFor(formula, use)({ z: use > bits ? z.map((v) => rescale(v, bits, use)) : z, c: parameters.get(use), n, history: [] })
+      if (!z) return false
+      if (use > need) z = z.map((v) => rescale(v, use, need))
+      fixed.push(z, (bits = need))
+    }
+    Object.assign(this, { precision, start, fixedC, fixed, error: ROUNDING - precision - least })
+    return true
+  }
+
+  // digits 桁の整数の写像。芯の点に桁が残っていなければ null を返す。
+  mapsFor(digits, formula, stopped) {
+    if (this.wide?.digits >= digits) return this.wide
+    if (2 * digits > (this.fixed.digits ?? Infinity)) return null
+    const levels = this.tree(0, stopped)
+    return levels && (this.wide = new WideMaps(this, levels, digits, formula, isAnalytic(this.program), BLOCK))
   }
 
   gap(n) {
@@ -240,14 +299,16 @@ function buildTree(core, { bend, paired }, stopped) {
     }
     slope = makePairedSlope(program, record)
   }
-  const level = (length) => ({ length, m: new Float64Array(8 * length), n: new Float64Array(8 * length), e: new Float64Array(2 * length), near: new Float64Array(length).fill(NEVER), wide: new Float64Array(length).fill(NEVER) })
+  const level = (length) => ({ length, m: new Float64Array(8 * length), n: new Float64Array(8 * length), e: new Float64Array(2 * length), near: new Float64Array(length).fill(NEVER), wide: new Float64Array(length).fill(NEVER), low: null })
   let last = level(Math.floor(count / BLOCK))
+  // 区間の途中で最も小さくなった写像の大きさ（log2）。
+  last.low = new Float64Array(last.length)
   const parameter = new Float64Array(4), z = new Float64Array(4), a = new Float64Array(8), b = new Float64Array(8), t = new Float64Array(8)
   core.fixedC.forEach((v, i) => parameter.set(toPair(v, core.precision), 2 * i))
   for (let i = 0; i < last.length; i++) {
     if (!(i & 127) && stopped()) return null
     const o = 8 * i, { m, n } = last
-    let near = Infinity, wide = Infinity, me = 0, ne = NEVER
+    let near = Infinity, wide = Infinity, me = 0, ne = NEVER, low = Infinity
     for (let j = 0; j < BLOCK; j++) {
       const k = i * BLOCK + j, [x, y] = points[k], step = linearize(x, y, c[0], c[1], 0, k)
       let reach = NEVER
@@ -287,9 +348,11 @@ function buildTree(core, { bend, paired }, stopped) {
       }
       me = scale(m, o, me)
       ne = scale(n, o, ne)
+      low = Math.min(low, me)
     }
     last.near[i] = near
     last.wide[i] = wide
+    last.low[i] = low
     last.e[2 * i] = me
     last.e[2 * i + 1] = ne
   }
@@ -315,28 +378,31 @@ function buildTree(core, { bend, paired }, stopped) {
   return levels
 }
 
-/** 二つの c の差を、二つ組の仮数と共通の指数に分ける。 */
-export function splitGap(values, precision) {
+/** 二つの点の差を、二つ組の仮数と共通の指数に分ける。もとの整数も exact に残す。 */
+function splitGap(values, precision) {
   const parts = values.map((v) => extended(v, precision)), top = Math.max(...parts.map(([v, k]) => (v ? k : NEVER)))
-  if (top === NEVER) return { m: new Float64Array(4), e: 0 }
+  const exact = values, scale = precision
+  if (top === NEVER) return { m: new Float64Array(4), e: 0, exact, scale }
   // 上位の桁を 1 の位へそろえてから分ける。
   const shift = precision + top
-  return { m: Float64Array.from(values.flatMap((v) => toPair(v, shift))), e: top }
+  return { m: Float64Array.from(values.flatMap((v) => toPair(v, shift))), e: top, exact, scale }
 }
 
 /**
  * 軌道の続きを芯との差で進める道具を返す。必要な桁が足りなければ null を返す。
  * shift は芯の c から見た今の c の差、gap は n 番目の点と芯の始点との差。spread は画素の位置による微分で、一緒に進める。
  */
-export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) {
-  const { precision, bailout } = deep, pixel = pixelLog(deep), known = 2 ** (core.error - pixel), { program, points } = core, end = core.length - 1
+function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0, path = null) {
+  const { precision } = deep, pixel = pixelLog(deep), known = 2 ** (core.error - pixel), { program, points } = core, end = core.length - 1
   const steps = stepsOf(deep)
-  if (core.length > MAX_CORE) return null
+  if (core.length > MAX_CORE || !(known < 2 ** (BUDGET + 1))) return null
+  // 芯に沿う位置。seen は、これまでに離れた所の最も後の番号。
+  const state = { n, m: 0, seen: 0 }
   const sizeOf = ({ m, e }) => { const top = largest(m, 0, 2); return top ? Math.log2(top) + e : NEVER }
   // 画素の間隔を単位とした、芯の c までの距離。
   const distance = Math.max(sizeOf(shift), core.home) - pixel
   const tier = TIERS.findIndex(({ digits, paired }, i) => i >= least && (!paired || core.paired) && distance + steps - digits < BUDGET)
-  if (tier < 0 || !(known < 2 ** (BUDGET + 1))) return null
+  if (tier < 0) return followWide()
   const tree = core.tree(tier, deep.stopped)
   if (!tree) return null
   const { digits, bend } = TIERS[tier], conformal = isAnalytic(program)
@@ -346,7 +412,7 @@ export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) 
   core.fixedC.forEach((v, i) => parameter.set(toPair(v, core.precision), 2 * i))
   const fixed = orbit.fixed
   const d = gap.m.slice(), a = new Float64Array(4), b = new Float64Array(4)
-  let e = gap.e, m = 0, spent = known, seen = 0, wrong = false, checks = CHECKS
+  let e = gap.e, spent = known, wrong = false, checks = CHECKS
   const settle = () => {
     const top = largest(d, 0, 2)
     if (!top) {
@@ -366,33 +432,33 @@ export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) 
   }
   // 先頭の方が近ければ、先頭との差に直す。芯の終わりでは必ず直す。
   const rebase = () => {
-    const [[x, p], [y, q]] = core.gap(m), near = Math.max(x ? Math.log2(Math.abs(x)) + p : NEVER, y ? Math.log2(Math.abs(y)) + q : NEVER), own = size()
-    if (m < end) {
+    const [[x, p], [y, q]] = core.gap(state.m), near = Math.max(x ? Math.log2(Math.abs(x)) + p : NEVER, y ? Math.log2(Math.abs(y)) + q : NEVER), own = size()
+    if (state.m < end) {
       // 足しても差より小さくならない。
-      if (near > own + 1.5 || near === NEVER && !m) return
+      if (near > own + 1.5 || near === NEVER && !state.m) return
       const top = Math.max(p, q, e), u = x * unit(p - top) + d[0] * unit(e - top), w = y * unit(q - top) + d[2] * unit(e - top)
       if (!(Math.hypot(u, w) < Math.hypot(d[0], d[2]) * unit(e - top))) return
     }
-    const base = splitGap(core.fixed.at(m).map((v, i) => v - core.start[i]), core.precision)
+    const base = splitGap(core.fixed.at(state.m).map((v, i) => v - core.start[i]), core.precision)
     const top = base.m[0] || base.m[2] ? Math.max(base.e, e) : e, s = unit(base.e - top), t = unit(e - top)
     for (let k = 0; k < 4; k += 2) {
       d[k] = add(base.m[k] * s, base.m[k + 1] * s, d[k] * t, d[k + 1] * t)
       d[k + 1] = lowPart()
     }
     e = top
-    seen = Math.max(seen, m)
-    m = 0
+    state.seen = Math.max(state.seen, state.m)
+    state.m = 0
     settle()
   }
   const place = () => {
-    const [x, y] = points[m], u = unit(e)
+    const [x, y] = points[state.m], u = unit(e)
     orbit.push([x + d[0] * u, y + d[2] * u])
-    fixed.pushNear(m, d, e)
+    fixed.pushNear(state.m, d, e)
     rebase()
   }
   // 固定小数点で一反復進める。芯の点に残っている桁によらないように、同じ点から始めた二つの軌道の差を取る。
   const careful = () => {
-    const base = core.fixed.at(m), extra = Math.max(0, precision - core.precision), at = base.map((v) => (extra ? v << BigInt(extra) : v >> BigInt(core.precision - precision)))
+    const base = core.fixed.at(state.m), extra = Math.max(0, precision - core.precision), at = base.map((v) => (extra ? v << BigInt(extra) : v >> BigInt(core.precision - precision)))
     const from = core.fixedC.map((v) => (extra ? v << BigInt(extra) : v >> BigInt(core.precision - precision)))
     const u = deep.evaluate({ z: at, c: from, n: 0, history: [] })
     const w = deep.evaluate({ z: at.map((v, i) => v + fixedPoint(d[2 * i], e, precision) + fixedPoint(d[2 * i + 1], e, precision)), c: orbit.fixedC, n: 0, history: [] })
@@ -410,7 +476,7 @@ export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) 
     return careful()
   }
   function single() {
-    const [x, y] = orbit[orbit.length - 1], step = linearize(x, y, c[0], c[1], 0, n), own = size()
+    const [x, y] = orbit[orbit.length - 1], step = linearize(x, y, c[0], c[1], 0, state.n), own = size()
     spread.advance(step.a, step.b)
     if (step.lost || Number.isNaN(spread.small)) return false
     const flat = step.bend === 0 || lift(step.bend / step.large) + own < -digits - 4, top = own === NEVER ? shift.e : e
@@ -420,7 +486,7 @@ export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) 
       // δc を差と同じ指数にそろえる。
       const s = unit(shift.e - top)
       for (let k = 0; k < 4; k++) dc[k] = shift.m[k] * s
-      if (exact(core.pair(m, z), parameter, d, dc, unit(top), out)) {
+      if (exact(core.pair(state.m, z), parameter, d, dc, unit(top), out)) {
         const large = largest(out, 0, 2)
         done = large > 2 ** -400 || (!large && !(shift.m[0] || shift.m[2]) && flat)
       }
@@ -434,7 +500,7 @@ export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) 
       e = top
       done = true
     } else if (plain && !step.mode && top > -200 && shift.e > -900) {
-      const u = unit(top), next = plain(points[m], core.c, [d[0] * u, d[2] * u], [shift.m[0] * unit(shift.e), shift.m[2] * unit(shift.e)], 0, null)
+      const u = unit(top), next = plain(points[state.m], core.c, [d[0] * u, d[2] * u], [shift.m[0] * unit(shift.e), shift.m[2] * unit(shift.e)], 0, null)
       done = Number.isFinite(next[0] + next[1]) && tier === 0
       if (done) {
         d.set([next[0], 0, next[1], 0])
@@ -449,14 +515,15 @@ export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) 
       if (!(Math.hypot(x * by - d[0], y * by - d[2]) <= MISMATCH * size)) return false
     } else if (!done && !careful()) return false
     settle()
-    m++
-    n++
+    state.m++
+    state.n++
     charge(1)
     place()
     return !wrong
   }
   // 芯に沿う最も長い区間を一度に進める。limit は進めてよい反復数。
   function leap(limit) {
+    const { m } = state
     if (m & (BLOCK - 1)) return 0
     const own = size(), far = shift.m[0] || shift.m[2] ? sizeOf(shift) : NEVER
     let l = 0, found = -1
@@ -491,8 +558,8 @@ export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) 
     spread.compose(a, me, b, ne)
     for (let k = 1; k < length; k++) orbit.push(points[m + k])
     fixed.pushRun(m + 1, length - 1)
-    m += length
-    n += length
+    state.m += length
+    state.n += length
     charge(length)
     // 二次の項を省いた分。
     spent += 2 ** Math.min(100, size() - spread.small - pixel - bend + 3)
@@ -502,29 +569,50 @@ export function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0) 
   return {
     tier,
     get spent() { return Math.log2(spent) + pixel },
-    // stop 番目の点まで進める。start は、途中の点で止めて調べるかどうかを決める関数。戻り値は、終わった番号と理由。
-    run(last, visit) {
-      const { minima } = core
-      let next = 0, look = 0
-      while (next < minima.length && minima[next] <= seen) next++
-      for (; n < last;) {
-        if (!(look++ & 127) && deep.stopped()) return { kind: 'stopped' }
-        // 周期を探す番号と、始点へ近づく点では止まる。
-        const power = 2 ** Math.ceil(Math.log2(n + 0.5)), pause = Math.min(last, power > n ? power : 2 * power)
-        while (next < minima.length && (minima[next] <= seen || minima[next] <= m)) next++
-        const limit = Math.min(pause - n, end - m, next < minima.length && m >= seen ? minima[next] - m : Infinity)
-        if (!leap(limit) && !single()) return { kind: 'wrong' }
-        if (wrong) return { kind: 'wrong' }
-        const [x, y] = orbit[n], q = x * x + y * y
-        if (Math.abs(x) >= 1e20 || Math.abs(y) >= 1e20) return { kind: 'overflow', n: n - 1, x, y }
-        if (Math.abs(q - bailout) < 1e-9 * bailout ? deep.fixedEscapes(...fixed.at(-1)) : q > bailout) return { kind: 'escaped', n: n - 1, x, y, point: fixed.at(-1) }
-        const found = visit?.(orbit, n, spread)
-        if (found?.gap) return { kind: 'gap', n, gap: found.gap }
-        if (found) return { kind: 'closed' }
-      }
-      return { kind: 'finished' }
-    },
+    run: (last, visit) => runFollow({ deep, core, orbit, state, spread }, leap, single, () => wrong, last, visit),
   }
+
+  // 二つ組で足りない距離では、要るだけの桁の整数で進める。
+  function followWide() {
+    if (least > TIERS.length) return null
+    const digits = digitsFor(deep, distance), maps = withinReach(deep, distance) ? core.mapsFor(digits, deep.task.iterationFunction, deep.stopped) : null
+    if (!maps) return null
+    const wide = (from) => makeWideSteps({ deep, core, orbit, state, spread, maps, digits, shift, gap: from, pixel, guard: stepsOf(deep) - BUDGET + GUARD })
+    const steps = path ? makePathSteps({ core, orbit, state, spread, levels: maps.levels, block: BLOCK, path: path.orbit, move: path.move, rest: wide }) : wide(gap)
+    let spent = path ? 2 ** (path.orbit.error - pixel) : known
+    const pay = (count) => {
+      if (count) spent += count * 2 ** Math.min(100, steps.loss() - spread.small - pixel)
+      return count
+    }
+    return {
+      tier: TIERS.length,
+      get spent() { return Math.log2(spent) + pixel },
+      run: (last, visit) => runFollow({ deep, core, orbit, state, spread }, (limit) => pay(steps.leap(limit)), () => pay(Number(steps.single())), () => !(Math.log2(spent) <= BUDGET + 2), last, visit),
+    }
+  }
+}
+
+// last 番目の点まで進める。visit は途中の点を調べ、軌道を閉じられたときに値を返す。戻り値は、終わり方とその番号。
+function runFollow({ deep, core, orbit, state, spread }, leap, single, wrong, last, visit) {
+  const { minima, length } = core, { bailout } = deep, { fixed } = orbit, end = length - 1
+  let next = 0, look = 0
+  while (next < minima.length && minima[next] <= state.seen) next++
+  while (state.n < last) {
+    if (!(look++ & 127) && deep.stopped()) return { kind: 'stopped' }
+    const { m, seen } = state
+    // 周期を探す番号と、始点へ近づく点では止まる。
+    const power = 2 ** Math.ceil(Math.log2(state.n + 0.5)), pause = Math.min(last, power > state.n ? power : 2 * power)
+    while (next < minima.length && (minima[next] <= seen || minima[next] <= m)) next++
+    const limit = Math.min(pause - state.n, end - m, next < minima.length && m >= seen ? minima[next] - m : Infinity)
+    if (!leap(limit) && !single() || wrong()) return { kind: 'wrong' }
+    const { n } = state, [x, y] = orbit[n], q = x * x + y * y
+    if (Math.abs(x) >= 1e20 || Math.abs(y) >= 1e20) return { kind: 'overflow', n: n - 1, x, y }
+    if (Math.abs(q - bailout) < 1e-9 * bailout ? deep.fixedEscapes(...fixed.at(-1)) : q > bailout) return { kind: 'escaped', n: n - 1, x, y, point: fixed.at(-1) }
+    const found = visit?.(orbit, n, spread)
+    if (found?.gap) return { kind: 'gap', n, gap: found.gap }
+    if (found) return { kind: 'closed' }
+  }
+  return { kind: 'finished' }
 }
 
 // 短い軌道は長い桁のまま進めても一瞬なので、この反復までは始めない。
@@ -555,13 +643,14 @@ export function followReturn(deep, spread) {
     // 始点とちょうど重なる軌道は閉じている。
     if (size === NEVER || !(size <= nearest)) return null
     nearest = size - NEARER
-    const start = fixed.at(0), still = { m: new Float64Array(4), e: 0 }, restore = spread.save()
-    const core = new OrbitCore(kernelProgram(deep.program), precision, orbit, n + 1)
+    const start = fixed.at(0), still = { m: new Float64Array(4), e: 0, exact: [0n, 0n], scale: precision }, restore = spread.save()
+    // 軌道を閉じると orbit の中身は入れ替わるので、芯の点は写しておく。
+    const core = new OrbitCore(kernelProgram(deep.program), precision, Object.assign(orbit.slice(0, n + 1), { fixed, fixedC: orbit.fixedC }), n + 1)
     const followed = new FollowedOrbit(core, precision, start), base = splitGap(fixed.at(n).map((v, i) => v - start[i]), precision)
     core.home = size - spread.small
     followed.pushRun(0, n + 1)
     orbit.fixed = followed
-    const follow = makeFollow(deep, core, orbit, n, still, base.m[0] || base.m[2] ? base : split(gap), spread)
+    const follow = makeFollow(deep, core, orbit, n, still, base.m[0] || base.m[2] ? base : { ...base, ...split(gap) }, spread)
     const end = follow?.run(last, visit)
     if (follow && end.kind !== 'wrong') {
       orbit.error = follow.spent
@@ -574,8 +663,17 @@ export function followReturn(deep, spread) {
   }
 }
 
-/** 前に描いた画角の参照を芯にして、今の画角の中心の軌道を始めから求める。できなければ null を返す。 */
-export function followFrom(deep, core, frame, orbit, spread, last, visit) {
+/** 直前の参照 orbit の道筋をたどれるほど c が近ければ、c の差を付けて返す。 */
+export function pathFrom(deep, core, c, orbit, precision) {
+  const { fixed } = orbit, pixel = pixelLog(deep)
+  if (!fixed.wide || fixed.core !== core || orbit.period || fixed.rest?.length || !(orbit.error - pixel < BUDGET)) return null
+  const scale = Math.max(precision, deep.precision), parts = c.map((v, i) => extended(rescale(v, deep.precision, scale) - rescale(orbit.fixedC[i], precision, scale), scale))
+  const e = Math.max(...parts.map(([, k]) => k)), m = parts.map(([v, k]) => (v ? v * unit(k - e) : 0))
+  return e === NEVER || e - pixel + stepsOf(deep) - PATH_DIGITS < BUDGET ? { orbit, move: { m, e } } : null
+}
+
+/** 前に描いた画角の参照を芯にして、今の画角の中心の軌道を始めから求める。できなければ null を返す。path は、同じ芯に沿った、すぐ近くの参照の道筋。 */
+export function followFrom(deep, core, frame, orbit, spread, last, visit, path = null) {
   const { precision } = deep, scale = Math.max(precision, core.precision)
   const raise = (values, bits) => values.map((v) => v << BigInt(scale - bits)), from = raise(core.fixedC, core.precision)
   const shift = splitGap(raise(frame.c, precision).map((v, i) => v - from[i]), scale)
@@ -585,7 +683,7 @@ export function followFrom(deep, core, frame, orbit, spread, last, visit) {
   for (let tier = 0; ; tier++) {
     orbit.fixed = new FollowedOrbit(core, precision, frame.z)
     orbit.fixed.pushRun(0, 1)
-    const follow = makeFollow(deep, core, orbit, 0, shift, { m: new Float64Array(4), e: 0 }, spread, tier)
+    const follow = makeFollow(deep, core, orbit, 0, shift, { m: new Float64Array(4), e: 0, exact: [0n, 0n], scale: precision }, spread, tier, path)
     if (!follow) return null
     const end = follow.run(last, visit())
     if (end.kind !== 'wrong') {
@@ -595,6 +693,8 @@ export function followFrom(deep, core, frame, orbit, spread, last, visit) {
     restore()
     orbit.length = 1
     delete orbit.gaps
-    tier = follow.tier
+    // 道筋をたどって外れたときは、同じ桁で、道筋なしにやり直す。
+    tier = path ? follow.tier - 1 : follow.tier
+    path = null
   }
 }

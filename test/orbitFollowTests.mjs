@@ -7,7 +7,7 @@ import { kernelProgram } from '../customPerturbation.mjs'
 import { parseDecimalString } from '../decimalText.mjs'
 import { FollowedOrbit, gapAt, makeSpread } from '../deepReference.mjs'
 import { FxP } from '../fxp.mjs'
-import { coreOf, followFrom, pixelLog, roundingOf } from '../orbitFollow.mjs'
+import { coreOf, followFrom, pathFrom, pixelLog, roundingOf } from '../orbitFollow.mjs'
 import { add, lowPart, multiply, toPair } from '../pairedDelta.mjs'
 import { extended, makeLinearizer, prepareCarriedRebase, prepareRebase, RebaseCarry } from '../rebasedPerturbation.mjs'
 import { makeLabels, reuseSteps } from '../repeatedPoints.mjs'
@@ -102,10 +102,62 @@ test('動いた画角の参照は、前の参照との差で求めても、単�
     assert.ok(at(0, 0.01, options).references[0].orbit.fixed.core !== first.fixed.core, JSON.stringify(options))
 })
 
-test('差の桁が足りない深さでは、全桁の軌道に戻る', () => {
-  const deep = open(view(1200, fresh(), 90)), [{ orbit, result }] = deep.references
+test('二つ組の桁でも足りない深さでは、必要な桁数の整数の差で進める', () => {
+  for (const closer of [90, 250]) {
+    const deep = open(view(1100 + closer, fresh(), closer)), [{ orbit, result }] = deep.references
+    assert.ok(orbit.fixed instanceof FollowedOrbit && orbit.fixed.core.length === 5006, String(closer))
+    assert.deepEqual([orbit.length, result[0]], [46041, 46043])
+    assert.ok(orbit.fixed.from.length < 5000, String(closer))
+    const worst = offset(deep, orbit)
+    assert.ok(worst < -16 && worst < orbit.error - pixelLog(deep) + 2, `${closer}: ${worst}`)
+  }
+})
+
+test('すぐ近くの参照の道筋をたどっても、単独で求めた参照と同じ軌道になる', () => {
+  // 少しずつ動き続けても、前の参照の誤差が積もって画素に届くことはない。
+  for (const closer of [90, 250]) {
+    const own = fresh(), alone = open(view(1100 + closer, fresh(), closer, 0.006)).references[0].orbit
+    let deep, previous
+    for (const shift of [0, 0.001, 0.002, 0.003, 0.004, 0.005, 0.006]) {
+      deep = open(view(1100 + closer, own, closer, shift))
+      const { orbit } = deep.references[0], { core } = orbit.fixed
+      if (previous) assert.ok(previous.fixed.core === core && pathFrom(deep, core, orbit.fixedC, previous, deep.precision), `${closer} ${shift}`)
+      previous = orbit
+    }
+    assert.equal(previous.length, alone.length)
+    previous.forEach(([x, y], n) => assert.ok(Math.hypot(x - alone[n][0], y - alone[n][1]) < 1e-9, `${closer}: ${n}`))
+    const worst = offset(deep, previous)
+    assert.ok(worst < -16 && worst < previous.error - pixelLog(deep) + 2, `${closer}: ${worst}`)
+    // 道筋をたどれないほど遠い c では使わない。
+    const far = open(view(1100 + closer, { ...own, requiredPrecision: 900 }, closer - 45, 0.5))
+    assert.equal(pathFrom(far, previous.fixed.core, far.frame(16, 16).c, alone, deep.precision), null)
+  }
+})
+
+test('桁の少ない芯は、深い画角で要る桁数まで求め直して使い続ける', () => {
+  const own = fresh(), first = open(view(1000, own)).references[0].orbit.fixed.core, { precision } = first
+  const deep = open(view(1200, own, 120, 0.2)), { orbit } = deep.references[0], { core } = orbit.fixed
+  assert.ok(core === first && core.precision > precision + 100, String(core.precision))
+  assert.ok(offset(deep, orbit) < -16)
+  // さらに深い画角でも、求め直した芯をそのまま使う。
+  const next = open(view(1200, own, 130, 0.1)), again = next.references[0].orbit
+  assert.ok(again.fixed.core === core && offset(next, again) < -16)
+})
+
+test('周期で閉じた参照は、一度に大きく拡大した画角でも芯になる', () => {
+  const own = fresh(), wide = open(view(1100, { ...own, requiredPrecision: 931 }, -5)).references[0].orbit
+  assert.equal(wide.period, 5005)
+  const deep = open(view(1100, own, 40, 0.1)), { orbit } = deep.references[0], alone = open(view(1100, fresh(), 40, 0.1)).references[0].orbit
+  // 閉じる前の軌道を芯にしたので、単独で開いた画角と違って、芯の終わりから先頭へ戻る差を持つ。
+  assert.ok(orbit.fixed.core.home > alone.fixed.core.home && orbit.fixed.core.length === 5006)
+  assert.equal(orbit.length, alone.length)
+  assert.ok(offset(deep, orbit) < -16)
+})
+
+test('差の桁が芯までの距離の桁に近い深さでは、全桁の軌道に戻る', () => {
+  const deep = open(view(1800, fresh(), 700)), [{ orbit, result }] = deep.references
   assert.ok(!(orbit.fixed instanceof FollowedOrbit))
-  const plain = [], direct = new CustomDeepZoom({ ...view(1200, {}, 90), directOnly: true }, running).direct(16, 16, plain)
+  const plain = [], direct = new CustomDeepZoom({ ...view(1800, {}, 700), directOnly: true }, running).direct(16, 16, plain)
   assert.equal(orbit.length, plain.length)
   assert.equal(result[0], direct[0])
   plain.forEach(([x, y], n) => assert.ok(Math.hypot(orbit[n][0] - x, orbit[n][1] - y) < 1e-9, `point ${n}`))
@@ -122,7 +174,7 @@ test('微分の状態は、保存した所へ戻せる', () => {
 })
 
 test('前の参照との差で進める計算は、式の形によらず全桁の計算と合う', () => {
-  const bits = 420, one = 1n << BigInt(bits), place = (v) => (BigInt(Math.round(v * 2 ** 50)) * one) >> 50n
+  const bits = 500, one = 1n << BigInt(bits), place = (v) => (BigInt(Math.round(v * 2 ** 50)) * one) >> 50n
   for (const [formula, x, y] of [
     ['z^2 + c', 0.135004, 0.633829], ['z^3 + c', 0.32, 0.690395], ['(|Re(z)| - i*|Im(z)|)^2 + c', -1.358568, -0.27298], ['conj(z)^2 + c', -1.028501, 0.111168],
     ['sin(z^2) + c', 0.333124, 0.623173], ['z^2*exp(z) + c', -0.210042, 1.043313], ['z^2/(1+0.2*z^2) + c', -1.671536, 0.862634], ['z^2 + (0.25+0.1i)*z^3 + c', -1.031623, -0.317495],
@@ -132,14 +184,16 @@ test('前の参照との差で進める計算は、式の形によらず全桁�
       const corner = (sign) => center.map((v) => new FxP(v + sign * half, bits))
       return open({ ...view(1000), ...own, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), precision: bits, requiredPrecision: depth, maxIter: 1000, iterationFunction: formula })
     }
-    // 240 bit の画角から、画面 2^50 枚ぶん離れた 300 bit の画角へ動く。
-    const wide = at(240, 0), first = wide.references[0].orbit, deep = at(300, 1), frame = deep.frame(16, 16), orbit = [frame.z.map((v) => deep.number(v))]
-    assert.ok(first.length > 100, `${formula}: ${first.length}`)
-    const end = followFrom(deep, coreOf(first, kernelProgram(wide.program), wide.precision), frame, orbit, makeSpread(0), 1000, () => () => null)
-    assert.equal(end?.kind, 'escaped', formula)
-    assert.equal(orbit.length, deep.references[0].orbit.length, formula)
-    const worst = offset(deep, orbit)
-    assert.ok(worst < -13, `${formula}: ${worst}`)
+    // 240 bit の画角から、画面 2^50 枚ぶん離れた 300 bit の画角と、2^110 枚ぶん離れた 360 bit の画角へ動く。
+    for (const depth of [300, 360]) {
+      const wide = at(240, 0), first = wide.references[0].orbit, deep = at(depth, 1), frame = deep.frame(16, 16), orbit = [frame.z.map((v) => deep.number(v))]
+      assert.ok(first.length > 100, `${formula}: ${first.length}`)
+      const end = followFrom(deep, coreOf(first, kernelProgram(wide.program), wide.precision), frame, orbit, makeSpread(0), 1000, () => () => null)
+      assert.equal(end?.kind, 'escaped', formula)
+      assert.equal(orbit.length, deep.references[0].orbit.length, formula)
+      const worst = offset(deep, orbit)
+      assert.ok(worst < -13, `${formula} ${depth}: ${worst}`)
+    }
   }
 })
 

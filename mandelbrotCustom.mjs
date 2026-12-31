@@ -5,7 +5,7 @@
  */
 
 import { compileIterationFunction, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
-import { CustomDeepZoom, needsCustomDeepZoom, repeatOrbit } from './customDeepZoom.mjs'
+import { needsDeepZoom, repeatOrbit } from './deepZoomRules.mjs'
 import { periodSharingRadius, renderOrbitPeriod, uniformPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap, TRAP_MODE } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
@@ -107,6 +107,8 @@ export class MandelbrotCustom {
    */
 
   async process(task) {
+    // 描画の状態を書き換える前に読み込み、待つ間に別のタスクが割り込んでも混ざらないようにする。
+    const { CustomDeepZoom } = !task.longSample && needsDeepZoom(task) ? await import('./customDeepZoom.mjs') : {}
     this.tiaGpuUncertain = task.tiaGpuUncertain ?? null
     this.tiaGpuColorOnly = !!task.tiaGpuColorOnly
     this.max_iter = task.maxIter
@@ -147,7 +149,7 @@ export class MandelbrotCustom {
     // 長い反復は、参照に沿ってまとめて進める。
     if (task.longSample) return this.renderDeepSamples(task, task.longSample)
 
-    const deep = needsCustomDeepZoom(task)
+    const deep = CustomDeepZoom
       ? new CustomDeepZoom({ ...task, iterationFunction: this.deepFormula }, () => this.ctx.shouldStop(task.jobToken))
       : null
     // 反発的な周期にちょうど乗る式は、画素ごとに求めると丸めで周期から外れる。

@@ -12,9 +12,12 @@ import { reuseSteps } from './repeatedPoints.mjs'
 const MIN_PRECISION = 1024
 // 桁数を替える段数。級数の定数を桁ごとに求め直す式では少なくする。
 const STEPS = 24, SPECIAL_STEPS = 6
+const BIT_STEP = 64
 const LEAST_BITS = 192
 // 始点との差に残す桁。臨界点付近の記録は、この差から計算し直す。
 const KEPT_BITS = 192
+// 残した桁の合計がこれに届くまでは、全部の桁を残す。芯にしたとき、どの桁数の差も求められる。
+const FULL_BITS = 2 ** 26
 const GROUP = 2 ** 64
 
 const abs = (v) => (v < 0n ? -v : v)
@@ -43,6 +46,12 @@ export class FixedOrbit {
     // 求めた差を点ごとに 4 個ずつ覚える。写しとは、同じ点が並ぶ範囲だけを共有する。
     this.gaps = []
     this.shared = Infinity
+    this.stored = 0
+  }
+
+  // 点の差に残した桁。
+  get digits() {
+    return this.stored < FULL_BITS ? Infinity : KEPT_BITS
   }
 
   get length() {
@@ -50,11 +59,13 @@ export class FixedOrbit {
   }
 
   push(point, bits = this.precision) {
+    const full = this.stored < FULL_BITS
+    this.stored += 2 * bits
     for (let i = 0; i < 2; i++) {
       const gap = point[i] - rescale(this.start[i], this.precision, bits)
       // 差が 2^-64 より大きい普通の点では、桁数を数えずに済む。
-      const high = bits > 256 ? Number(gap >> BigInt(bits - 64)) : 0
-      const drop = Math.max(0, (high > 1 || high < -2 ? bits : bitLength(gap)) - KEPT_BITS)
+      const high = !full && bits > 256 ? Number(gap >> BigInt(bits - 64)) : 0
+      const drop = full ? 0 : Math.max(0, (high > 1 || high < -2 ? bits : bitLength(gap)) - KEPT_BITS)
       this.parts.push(gap >> BigInt(drop))
       this.scales.push(bits - drop)
     }
@@ -81,6 +92,11 @@ export class FixedOrbit {
     return this.start.map((v, i) => v + rescale(this.parts[2 * n + i], this.scales[2 * n + i], this.precision))
   }
 
+  // bits 桁に直した n 番目の点。
+  near(n, bits) {
+    return this.start.map((v, i) => rescale(v, this.precision, bits) + rescale(this.parts[2 * n + i], this.scales[2 * n + i], bits))
+  }
+
   // 始点との差を、仮数と 2 の指数で返す。倍率によらないので、画角ごとに表を作り直すときも一度だけ求める。
   gap(n) {
     const { gaps } = this, at = 4 * n
@@ -95,11 +111,21 @@ export class FixedOrbit {
     return this.start.map((v, i) => readNumber(v, this.precision) + readNumber(this.parts[2 * n + i], this.scales[2 * n + i]))
   }
 
+  // 同じ点を、別の桁数の軌道として読む。続きは加えない。
+  restate(precision) {
+    const next = new FixedOrbit(this.start.map((v) => rescale(v, this.precision, precision)), precision)
+    for (const key of ['parts', 'scales', 'gaps', 'shared', 'stored']) next[key] = this[key]
+    next.last = this.last.map((v) => rescale(v, this.scale, precision))
+    next.scale = precision
+    return next
+  }
+
   // 先頭の count 点を写す。move は番号と座標軸から、差に足す値（仮数と 2 の指数）を返す。
   copy(count, move) {
     const next = new FixedOrbit(this.start, this.precision)
     next.parts = this.parts.slice(0, 2 * count)
     next.scales = this.scales.slice(0, 2 * count)
+    next.stored = this.stored
     if (!move) {
       next.gaps = this.gaps
       next.shared = Math.min(this.shared, count, this.length)
@@ -155,6 +181,14 @@ export class FollowedOrbit extends FixedOrbit {
     this.offset.push([d[0], d[1], d[2], d[3], e])
   }
 
+  // 芯の m 番目の点に、bits 桁の整数の差を足した点を加える。
+  pushOffset(m, d, bits) {
+    this.from.push(this.count++)
+    this.base.push(m)
+    this.offset.push([d[0], d[1], bits])
+    this.wide = true
+  }
+
   push(point, bits = this.precision) {
     this.rest.push(point.map((v) => rescale(v, bits, this.precision)))
   }
@@ -177,6 +211,7 @@ export class FollowedOrbit extends FixedOrbit {
     if (!(n >= 0)) return undefined
     const k = this.find(n), { core, precision } = this, offset = this.offset[k]
     const point = core.fixed.at(this.base[k] + n - this.from[k]).map((v) => rescale(v, core.precision, precision))
+    if (offset?.length === 3) return point.map((v, i) => v + rescale(offset[i], offset[2], precision))
     return offset ? point.map((v, i) => v + fixedPoint(offset[2 * i], offset[4], precision) + fixedPoint(offset[2 * i + 1], offset[4], precision)) : point
   }
 
@@ -214,15 +249,6 @@ export class FollowedOrbit extends FixedOrbit {
       }
     }
     return found
-  }
-
-  // 先頭の count 点を、別の桁数の同じ軌道として読み直す。
-  restate(precision, count) {
-    const next = new FollowedOrbit(this.core, precision, this.start.map((v) => rescale(v, this.precision, precision)))
-    for (const key of ['from', 'base', 'offset']) next[key] = this[key].slice()
-    next.count = this.count
-    for (const point of this.rest.slice(0, count - this.count)) next.push(point, this.precision)
-    return next
   }
 
   // 点を別々に動かせるように、始点との差を持つ軌道へ直す。
@@ -295,8 +321,11 @@ export function makeSpread(mask) {
   return spread
 }
 
+/** 桁数を替える刻み。桁数の違う画角でも同じ式を使えるように、一定の倍数へそろえる。 */
+export const bitUnit = (precision, special = false) => Math.ceil(precision / (special ? SPECIAL_STEPS : STEPS) / BIT_STEP) * BIT_STEP
+
 const evaluators = new Map()
-function evaluatorFor(source, bits) {
+export function evaluatorFor(source, bits) {
   const key = bits + ' ' + source
   let found = evaluators.get(key)
   if (found) evaluators.delete(key)
@@ -320,7 +349,7 @@ export function canTaper(deep) {
 export function* traceReference(deep, orbit, frame, last, visit) {
   const { precision, task, mask } = deep, program = kernelProgram(deep.program)
   const linearize = reuseSteps(makeLinearizer(program)), spread = makeSpread(mask)
-  const unit = Math.ceil(precision / (program.special ? SPECIAL_STEPS : STEPS))
+  const unit = bitUnit(precision, program.special)
   const parameters = new Map(), c = frame.c.map((v) => deep.number(v))
   const parameter = (bits) => {
     let found = parameters.get(bits)

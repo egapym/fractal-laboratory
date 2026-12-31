@@ -3,22 +3,24 @@ import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
 import { buildBla, canShareTrajectory, deltaProgram, kernelProgram, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
+import { closedCycle } from './cycleProbe.mjs'
 import { closeRepeated, makeCycleFinder } from './cycleReference.mjs'
-import { canTaper, finishTrace, FollowedOrbit, makeSpread, rescale, traceAhead, traceReference } from './deepReference.mjs'
+import { canTaper, finishTrace, makeSpread, rescale, traceAhead, traceReference } from './deepReference.mjs'
+import { MAX_ITERATIONS, needsDeepZoom } from './deepZoomRules.mjs'
 import { FxP, toNumber } from './fxp.mjs'
-import { BUDGET, canFollow, coreOf, followFrom, followReturn, pixelLog, roundingOf, START, withinReach } from './orbitFollow.mjs'
+import { BUDGET, canFollow, coreOf, followFrom, followReturn, pathFrom, pixelLog, START, withinReach } from './orbitFollow.mjs'
 import { makePeriodFinder } from './periodicReference.mjs'
 import { canRebase, canShareKernel, extended, makeLinearizer } from './rebasedPerturbation.mjs'
 import { makeRoughStep } from './referenceSeries.mjs'
 import { reuseSteps } from './repeatedPoints.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
+export { MAX_ITERATIONS, repeatOrbit } from './deepZoomRules.mjs'
+
 // 差分と画素間隔を CPU の倍精度で表現できる範囲。GPU は指数を別に保持する。
 const CPU_DELTA_BITS = 949
 // GPU は f32 に指数を整数で格納する。実際に使える範囲は参照の計算量とメモリにも依存する。
 export const MAX_DELTA_BITS = 2 ** 24 - 1
-// 参照の計算が重い式の最大反復回数。
-export const MAX_ITERATIONS = 100000
 // 参照の先頭へ戻せる式を、深い画角で描く場合の上限。周期を 2^k 回まとめて進めるので、倍精度で表せる回数まで扱える。
 export const MAX_LONG_ITERATIONS = 1e300
 // 軌道の点を集計する配色で、軽い多項式に使う上限。集計は反復ごとに要るので、シェーダーの f32 で整数を表せる範囲に収める。
@@ -38,17 +40,11 @@ export function iterationLimit(formula, program, orbits = false) {
 }
 
 export function needsCustomDeepZoom(task, gpu = false) {
+  if (!gpu) return needsDeepZoom(task)
   return (
-    (task.fractalType === 'custom' ||
-      task.fractalType === 'julia-custom' ||
-      task.fractalType === 'julia' ||
-      (task.fractalType === 'mandelbrot' && !!task.trapSpec)) &&
-    (!gpu || (!task.trapSpec && task.periodRotation == null)) &&
-    task.requiredPrecision > (gpu ? 27 : 54) &&
+    !task.trapSpec && task.periodRotation == null && needsDeepZoom(task, 27) &&
     // 画素間隔がまだ f32 の分解能を超えるときは、特殊関数も含め直接シェーダーを使う。
-    (!gpu || task.requiredPrecision > 30 || !!deltaProgram(task.iterationFunction)) &&
-    (!task.frameTopLeft ||
-      Math.abs(task.frameBottomRight[0].subtract(task.frameTopLeft[0]).toNumber()) / task.frameWidth <= 2 ** -20)
+    (task.requiredPrecision > 30 || !!deltaProgram(task.iterationFunction))
   )
 }
 
@@ -107,27 +103,10 @@ const keptReferences = []
 const MAX_KEPT = 4
 // 長い参照は、使い回す数よりメモリーの量が問題になる。
 const MAX_KEPT_POINTS = 2 ** 18
+// 芯を求め直すときの桁数の、画角の桁数に対する比。
+const DEEPER = 1.25
 // 画素の間隔（log2）がこれより広い画角では、長い桁の一反復の方が、差で進める一反復より軽い。
 const KEPT_PIXEL = -128
-// 周期で閉じた参照の、核とのずれの上限（2 の冪、periodicReference.mjs の PRECISION）。
-const CLOSED_ERROR = -30
-
-// 軌道の先頭の 16 点のうちに、前の点と同じ点へ戻る区間を [始まり, 終わり] で返す。なければ null。
-export function closedCycle(orbit, tolerance = 2 ** -40) {
-  const gap = (n, k) => Math.hypot(orbit[n][0] - orbit[k][0], orbit[n][1] - orbit[k][1])
-  for (let end = 1; end < Math.min(orbit.length, 16); end++)
-    for (let start = 0; start < end; start++)
-      // 直前の点どうしも近ければ、周期へ引き込まれる途中の軌道であり、ちょうど乗ったとは言えない。
-      if (gap(end, start) < tolerance) return start > 0 && gap(end - 1, start - 1) < 2 ** -20 ? null : [start, end]
-  return null
-}
-
-// 軌道が閉じる番号から先は、写像を計算せずに前の周期の点を返す。点は、軌道ごとに渡される履歴に残す。
-export const repeatOrbit = (next, [start, end]) => (zr, zi, cr, ci, n, history) => {
-  const points = (history.closed ??= [])
-  if (n < end) points[n] = [zr, zi]
-  return n >= end - 1 ? points[start + ((n + 1 - start) % (end - start))] : next(zr, zi, cr, ci, n, history)
-}
 
 const repeatFixedOrbit = (evaluate, [start, end]) => (frame) => {
   const { n, history } = frame
@@ -394,16 +373,8 @@ export class CustomDeepZoom {
     // 短い軌道は、長い桁のまま求めても一瞬で終わる。
     const pixel = pixelLog(this)
     if (this.stopped() || pixel > KEPT_PIXEL || !canFollow(this) || orbit.length < START || orbit.length > MAX_KEPT_POINTS || orbit.gaps || orbit.junction || orbit.rough) return
-    keptReferences.unshift({ key: this.referenceKey(), pixel, precision: this.precision, program: kernelProgram(this.program), orbit, checked: false })
+    keptReferences.unshift({ key: this.referenceKey(), precision: this.precision, program: kernelProgram(this.program), orbit })
     keptReferences.length = Math.min(keptReferences.length, MAX_KEPT)
-  }
-
-  // 参照を芯にする。誤差は、使う画角が現れてから一度だけ調べる。
-  coreFrom(entry) {
-    const { orbit, program, precision, pixel } = entry
-    if (!entry.checked && !(orbit.fixed instanceof FollowedOrbit)) orbit.error = Math.max(roundingOf(orbit, program, precision), orbit.period ? pixel + CLOSED_ERROR : -Infinity)
-    entry.checked = true
-    return coreOf(orbit, program, precision)
   }
 
   // 前の画角の参照のうち、今の中心の軌道を差で求めるための芯に最も向くもの。
@@ -411,20 +382,31 @@ export class CustomDeepZoom {
     if (!keptReferences.length || !canFollow(this) || this.stopped()) return null
     const key = this.referenceKey(), pixel = pixelLog(this)
     if (pixel > KEPT_PIXEL) return null
-    let nearest = Infinity, found = null
-    for (const entry of keptReferences) {
-      const { orbit, precision } = entry
-      if (entry.key !== key) continue
-      const from = orbit.fixed instanceof FollowedOrbit ? orbit.fixed.core : { fixedC: orbit.fixedC, precision }, scale = Math.max(this.precision, from.precision)
+    let nearest = Infinity, found = null, shallow = null
+    for (const { key: other, orbit, precision, program } of keptReferences) {
+      if (other !== key) continue
+      const from = orbit.fixed.core ?? orbit.source ?? { fixedC: orbit.fixedC, precision }, scale = Math.max(this.precision, from.precision)
       const size = Math.max(...c.map((v, i) => extended(rescale(v, this.precision, scale) - rescale(from.fixedC[i], from.precision, scale), scale)[1]))
       if (!(size < nearest) || !withinReach(this, size - pixel)) continue
-      const core = this.coreFrom(entry)
+      const core = coreOf(orbit, program, precision)
       if (core.error < pixel + BUDGET) {
         nearest = size
         found = core
-      }
+      } else shallow ??= core
     }
+    // 桁だけが足りない芯は、点を長い桁で求め直して使う。続けて拡大しても当分は足りるように、余分に取る。
+    if (!found && shallow?.deepen(Math.ceil(this.precision * DEEPER), this.task.iterationFunction, this.stopped)) return shallow
     return found
+  }
+
+  // 同じ芯に沿った参照のうち、道筋をそのままたどれるほど今の中心に近いもの。
+  nearestPath(c, core) {
+    const key = this.referenceKey()
+    for (const { key: other, orbit, precision } of keptReferences) {
+      const path = other === key && orbit.fixed.wide ? pathFrom(this, core, c, orbit, precision) : null
+      if (path) return path
+    }
+    return null
   }
 
   // 同じ精度で求めた別の画角の参照を、この画角の画素の位置に直して使う。
@@ -557,7 +539,7 @@ export class CustomDeepZoom {
     // 前の画角の参照があれば、長い桁を使わずに、それとの差で進める。
     const core = allowNearby && precise && !record && !this.task.traceLater ? this.nearestCore(frame.c) : null
     if (core) {
-      const end = followFrom(this, core, frame, orbit, makeSpread(this.mask), last, () => this.visitor(findPeriod && makePeriodFinder(this), this.findCycle && makeCycleFinder(this)))
+      const end = followFrom(this, core, frame, orbit, makeSpread(this.mask), last, () => this.visitor(findPeriod && makePeriodFinder(this), this.findCycle && makeCycleFinder(this)), this.nearestPath(frame.c, core))
       if (end && end.kind !== 'gap') return this.endOf(end)
       orbit.length = 1
       orbit.fixed = precise
@@ -618,8 +600,8 @@ export class CustomDeepZoom {
       if (closed) {
         orbit.length = 0
         for (const point of closed) orbit.push(point)
-        const { fixed, fixedC, period } = closed
-        Object.assign(orbit, { fixed, fixedC, period })
+        const { fixed, fixedC, period, precision, source, nearness } = closed
+        Object.assign(orbit, { fixed, fixedC, period, precision, source, nearness })
         return inside
       }
       const found = spread && this.findCycle(orbit, frame.n + 1, spread)
@@ -681,10 +663,10 @@ export class CustomDeepZoom {
       if (!findPeriod) return false
       const closed = !points.gaps && findPeriod(points, n, spread)
       if (closed) {
-        const { fixed, fixedC, period } = closed
+        const { fixed, fixedC, period, precision, source, nearness } = closed
         points.length = 0
         for (const point of closed) points.push(point)
-        Object.assign(points, { fixed, fixedC, period })
+        Object.assign(points, { fixed, fixedC, period, precision, source, nearness })
         return true
       }
       return findCycle?.(points, n, spread) ?? false

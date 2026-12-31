@@ -10,7 +10,7 @@ const SHARE = 1 / 4
 /** 二つの倍精度の値の組に、値が同じなら同じになる番号（0 からの連番）を付ける関数を返す。繰り返しが少なければ -1 を返す。 */
 export function makeLabels() {
   const value = new Float64Array(2), bits = new Uint32Array(value.buffer)
-  let size = 1024, table = new Int32Array(size).fill(-1), keys = new Uint32Array(4 * size), count = 0, asked = 0
+  let size = 64, table = new Int32Array(size).fill(-1), keys = new Uint32Array(4 * size), count = 0, asked = 0
   const slot = (a, b, c, d) => {
     let h = Math.imul(a ^ Math.imul(b, 0x9e3779b1), 0x85ebca6b) ^ Math.imul(c ^ Math.imul(d, 0xc2b2ae35), 0x27d4eb2f)
     h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d)
@@ -46,6 +46,14 @@ export function makeLabels() {
     if (2 * count > size) grow()
     return label
   }
+}
+
+/** 軌道の先頭に、同じ値の点が使い回しに見合うほど多いかどうかを返す。短い軌道では、写しを残す手間の方が大きい。 */
+export function hasRepeats(orbit) {
+  const label = makeLabels(), length = Math.min(orbit.length, TRIAL)
+  let count = 0
+  for (let n = 0; n < length; n++) if (label(orbit[n][0], orbit[n][1]) === count) count++
+  return count <= length * (1 - SHARE)
 }
 
 /** makeLinearizer の結果を、同じ値の点で使い回す。c と dc を変えずに呼ぶこと。反復番号や過去の点を読む式には使えない。 */
