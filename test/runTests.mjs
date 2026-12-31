@@ -31,6 +31,7 @@ const suites = [
   'homePeriodTests.mjs',
   'inputLimitsTests.mjs',
   'longIterationTests.mjs',
+  'nucleusSearchTests.mjs',
   'orbitCaptureTests.mjs',
   'orbitFollowTests.mjs',
   'orbitPeriodLabelTests.mjs',

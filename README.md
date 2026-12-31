@@ -567,6 +567,20 @@ seconds, images of a single color, console errors and different pixels. The
 images are saved in the Git-ignored `local/render-performance-view/`, which each
 run replaces. Set the window size with `--viewport 1174x936`.
 
+To get a view with detail at a chosen depth, find the nucleus of a small copy of the
+set. The command prints its coordinates, its period and a link that opens the copy:
+
+```sh
+node test/findNucleus.mjs --zoom 1e3000                                 # z^2 + c
+node test/findNucleus.mjs 'sin(z^2) + c' --zoom 1e600 --count 3 --seed 2
+node test/findNucleus.mjs 'c*z*(1-z)' --z0 0.5,0 --zoom 2^5000 --json
+```
+
+It works for formulas that depend only on `z` and `c` and start at a critical point
+(where the derivative in `z` is zero for every `c`). The time grows with about the
+cube of the depth: `z^2 + c` takes 1 s at 1e3000 and 20 s at 1e10000 on an Apple
+silicon Mac. For copies deeper than about 1e285, open the link with GPU rendering on.
+
 When the pre-change code already has uncommitted edits, save its rendering
 modules before making the change and compare with that snapshot afterward.
 
