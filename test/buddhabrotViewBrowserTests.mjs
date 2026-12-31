@@ -29,6 +29,82 @@ function hasColoredPixels(canvas) {
   }
   return false
 }
+// 連続ズームは、拡大済みの表示を重ねて加工せず、ズーム元の画像を 1 回だけ拡大した表示と一致させる。
+async function checkZoomKeepsSourceImage(doc, canvas, gpu, passed) {
+  const win = doc.defaultView
+  const view = doc.getElementById('buddha-toggle')
+  const read = (source) => source.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+  const difference = (a, b) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length
+  const rect = canvas.getBoundingClientRect()
+  // ホイールイベントの座標は整数に切り捨てられる。
+  const x = Math.floor(rect.x + rect.width * 0.6)
+  const y = Math.floor(rect.y + rect.height * 0.4)
+  const wheel = (deltaY, count) => {
+    for (let i = 0; i < count; i++) {
+      canvas.dispatchEvent(new win.WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY }))
+    }
+  }
+  const complete = () => waitFor(() => view.checked && !view.disabled, 'Buddhabrot did not complete')
+  doc.getElementById('buddha-render').click()
+  await complete()
+  await delay(250)
+
+  // 入力欄の倍率は丸められるため、向きの判定だけに使う。1 刻みは deltaY 40 あたり 1.2、倍率は 1.03 のべき乗。
+  const step = 1.03 ** (60 * 8 / 40 * 1.2)
+  for (const deltaY of [-8, 8]) {
+    const before = Number(doc.getElementById('coordZoom').value)
+    const base = doc.createElement('canvas')
+    base.width = canvas.width
+    base.height = canvas.height
+    base.getContext('2d').drawImage(canvas, 0, 0)
+    wheel(deltaY, 60)
+    const shown = read(canvas)
+    await delay(400)
+    await complete()
+    await delay(250)
+    const after = Number(doc.getElementById('coordZoom').value)
+    if (after === before) throw new Error('Wheel zoom did not change the zoom')
+    const factor = after > before ? step : 1 / step
+    const expected = doc.createElement('canvas')
+    expected.width = canvas.width
+    expected.height = canvas.height
+    const ctx = expected.getContext('2d')
+    ctx.fillStyle = 'black'
+    ctx.fillRect(0, 0, expected.width, expected.height)
+    ctx.setTransform(factor, 0, 0, factor,
+      (1 - factor) * (x - rect.left) * canvas.width / rect.width, (1 - factor) * (y - rect.top) * canvas.height / rect.height)
+    ctx.drawImage(base, 0, 0)
+    const error = difference(shown, read(expected))
+    if (error > 0.5) throw new Error(`Zoom x${factor.toFixed(3)} did not scale the source image: mean difference ${error.toFixed(3)}`)
+    passed.push(`PASS: GPU ${gpu ? 'ON' : 'OFF'}, zoom x${factor.toFixed(3)} scales the source image once (mean difference ${error.toFixed(3)})`)
+  }
+
+  if (!gpu) {
+    // 次の画像が届く前に操作を区切って元の倍率へ戻しても、元の画像を外周まで復元する。
+    doc.getElementById('buddha-render').click()
+    await complete()
+    await delay(250)
+    const original = read(canvas)
+    const postMessage = win.Worker.prototype.postMessage
+    win.Worker.prototype.postMessage = function (data, ...rest) {
+      if (data?.cmd !== 'start') postMessage.call(this, data, ...rest)
+    }
+    try {
+      for (const deltaY of [-8, 8]) {
+        wheel(deltaY, 60)
+        await delay(400)
+      }
+      const error = difference(original, read(canvas))
+      if (error > 0.5) throw new Error(`Zooming in and back did not restore the source image: mean difference ${error.toFixed(3)}`)
+      passed.push(`PASS: GPU OFF, separate zoom gestures reuse the source image (mean difference ${error.toFixed(3)})`)
+    } finally {
+      win.Worker.prototype.postMessage = postMessage
+    }
+    wheel(-8, 1)
+    await delay(400)
+    await complete()
+  }
+}
 // 設定だけでは現在の画像を保ち、明示的な Render で次の描画を開始する。
 async function checkContinuousStart(doc, canvas) {
   const get = (id) => doc.getElementById(id)
@@ -174,6 +250,8 @@ try {
       passed.push(`PASS: GPU ${gpu ? 'ON' : 'OFF'}, Continuous ON preserves the current image; Render starts, Stop and OFF work`)
       result.textContent = passed.join('\n')
     }
+    await checkZoomKeepsSourceImage(doc, canvas, gpu, passed)
+    result.textContent = passed.join('\n')
     let draws = 0
     let cachedDraws = 0
     const prototype = win.CanvasRenderingContext2D.prototype

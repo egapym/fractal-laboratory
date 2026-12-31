@@ -35,7 +35,7 @@ for (const [width, height] of [[1600, 900], [390, 844]]) {
 // 実際の UI ハンドラーで、解放前に始まった描画を同じ位置で再実行しないことを確認する。
 const appSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
 const navigationHandlers = appSource.slice(
-  appSource.indexOf('function cancelRealtimeBuddhaDrag()'),
+  appSource.indexOf('function cancelRealtimeBuddhaDrag('),
   appSource.indexOf('function beginRealtimeBuddhaNavigation('),
 )
 for (const continuous of [false, true]) {
@@ -46,6 +46,7 @@ for (const continuous of [false, true]) {
   }
   const scope = {
     realtimeBuddhaDrag: drag,
+    realtimeBuddhaFrame: 'source',
     DOM: { buddha: { continuous: { checked: continuous } } },
     clearTimeout: id => cleared.push(id),
     updatePermalink() {}, showZoomFactor() {},
@@ -68,6 +69,9 @@ for (const continuous of [false, true]) {
   scope.realtimeBuddhaDrag = { ...drag, renderStarted: false }
   scope.finishRealtimeBuddhaDrag()
   assert.equal(starts.length, 2, 'A short gesture renders once at release')
+  assert.equal(scope.realtimeBuddhaFrame, 'source', 'The source image stays available until the next image arrives')
+  scope.cancelRealtimeBuddhaDrag()
+  assert.equal(scope.realtimeBuddhaFrame, null, 'Leaving navigation discards the source image')
 }
 console.log('PASS: Buddhabrot navigation avoids duplicate sampling and cancels stale timers')
 

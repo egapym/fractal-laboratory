@@ -3604,6 +3604,8 @@ function applyFixedBuddhaSamples(params, kind, baseline = params) {
     ? undefined : fixedBuddhaSamples.createSeed() }
 }
 let realtimeBuddhaDrag = null
+// ズームや移動の元になる画像と、その画像を描いた表示位置。次の画像が表示されるまで使い続ける。
+let realtimeBuddhaFrame = null
 
 function syncBuddhaRenderSlowdownUi() {
   const value = DOM.buddha.renderSpeed.value
@@ -3756,6 +3758,7 @@ function onNormalBuddhabrotSourcePresented(canvas) {
 }
 
 function onBuddhabrotImagePresented(kind) {
+  realtimeBuddhaFrame = null
   const state = buddhaViewDisplay
   if (kind !== state.kind) return
   state.presented = true
@@ -4080,7 +4083,8 @@ function canNavigateBuddhabrot(kind) {
     BuddhabrotState.targetKind === kind && (buddhaActive || BuddhabrotState.isViewEnabled())
 }
 
-function cancelRealtimeBuddhaDrag() {
+function cancelRealtimeBuddhaDrag({ keepFrame = false } = {}) {
+  if (!keepFrame) realtimeBuddhaFrame = null
   const drag = realtimeBuddhaDrag
   if (!drag) return
   realtimeBuddhaDrag = null
@@ -4116,7 +4120,8 @@ function finishRealtimeBuddhaDrag() {
     updatePermalink()
     startRealtimeBuddhaRender(drag)
   }
-  cancelRealtimeBuddhaDrag()
+  // 次の画像が届く前に操作を再開しても、同じ元画像から表示する。
+  cancelRealtimeBuddhaDrag({ keepFrame: true })
 }
 
 function beginRealtimeBuddhaNavigation(canvas, kind) {
@@ -4124,7 +4129,7 @@ function beginRealtimeBuddhaNavigation(canvas, kind) {
   const renderer = kind === 'julia' ? juliaState.renderer : fractal
   const drag = {
     canvas, renderer, kind, changed: false, renderStarted: false, orbitTapCandidate: true,
-    pointers: new Map(), copy: document.createElement('canvas'),
+    pointers: new Map(),
   }
   realtimeBuddhaDrag = drag
   return drag
@@ -4134,8 +4139,38 @@ function getRealtimeBuddhaFrameView(renderer) {
   return {
     center: { x: renderer.center[0].toNumber(), y: renderer.center[1].toNumber() },
     zoom: renderer.zoom.toNumber(),
-    fixedView: fixedBuddhabrotView(renderer),
+    // 元画像から深いズームまで続けて操作できるよう、浅い画角でも固定小数点の座標を残す。
+    fixedView: { zoom: renderer.zoom.toJSON(), center: renderer.center.map(value => value.toJSON()) },
   }
+}
+
+// 表示中の画像を、操作の元画像として一度だけ取り込む。
+function getRealtimeBuddhaFrame(canvas, renderer) {
+  const frame = realtimeBuddhaFrame
+  if (frame?.canvas === canvas && frame.image.width === canvas.width && frame.image.height === canvas.height) return frame
+  const image = document.createElement('canvas')
+  image.width = canvas.width
+  image.height = canvas.height
+  image.getContext('2d').drawImage(canvas, 0, 0)
+  realtimeBuddhaFrame = { canvas, image, view: getRealtimeBuddhaFrameView(renderer) }
+  return realtimeBuddhaFrame
+}
+
+// 拡大済みの表示を重ねて加工すると、入力のたびに一部の行と列だけが複製され、画像がブロック状に崩れる。
+// 毎回元画像から現在の表示位置へ描き、縮小で戻したときも元の範囲を復元する。
+function drawRealtimeBuddhaFrame(frame, renderer) {
+  const { canvas, image, view } = frame
+  const { width, height } = canvas
+  const { scale, x, y } = getBuddhabrotFrameTransform(width, height, view, getRealtimeBuddhaFrameView(renderer))
+  const ctx = canvas.getContext('2d')
+  ctx.save()
+  ctx.fillStyle = 'black'
+  ctx.fillRect(0, 0, width, height)
+  // 通常描画は補間を無効にしたまま残すため、ここで有効にする。
+  ctx.imageSmoothingEnabled = true
+  // 高倍率でも描画先の座標が巨大にならないよう、元画像の表示範囲を切り出す。
+  ctx.drawImage(image, -x / scale, -y / scale, width / scale, height / scale, 0, 0, width, height)
+  ctx.restore()
 }
 
 // 移動を伴わない押下はクリックとして扱い、実際に表示が変わるまで現在の描画と進捗を保つ。
@@ -4184,20 +4219,13 @@ function transformRealtimeBuddhaView(drag, previous, current, factor = 1) {
       .subtract(fxp.fromNumber((axis ? y : x) - half, p).divide(newScale)),
   )
   if (!canRepresentZoom(nextZoom, canvas.width, canvas.height, center)) return
-  const from = getRealtimeBuddhaFrameView(renderer)
+  const frame = getRealtimeBuddhaFrame(canvas, renderer)
   activateRealtimeBuddhaNavigation(drag)
   drag.interactionAt = Date.now()
   renderer.setZoom(nextZoom)
   if (kind === 'main') renderer.setCenter(center)
   else renderer.center = center.map(value => value.withScale(renderer.precision))
-  drag.copy.width = canvas.width
-  drag.copy.height = canvas.height
-  drag.copy.getContext('2d').drawImage(canvas, 0, 0)
-  const ctx = canvas.getContext('2d')
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  const transform = getBuddhabrotFrameTransform(canvas.width, canvas.height, from, getRealtimeBuddhaFrameView(renderer))
-  ctx.drawImage(drag.copy, transform.x, transform.y, canvas.width * transform.scale, canvas.height * transform.scale)
+  drawRealtimeBuddhaFrame(frame, renderer)
   if (kind === 'main') showZoomFactor()
   else refreshCoordinateGrid()
   // 連続入力にはすぐ表示中の画像で追従し、座標が落ち着いてから新しい標本を計算する。
