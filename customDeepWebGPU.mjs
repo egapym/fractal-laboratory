@@ -363,11 +363,12 @@ function pathReference(task, stopped) {
   }
   const { reference } = sharedPath, orbit = reference?.orbit
   if (!orbit || orbit.length <= maxIter + 1) return reference
-  // 反復の上限までの点だけを使う。その先の脱出や周期は、この群の画素には現れない。
+  // 反復の上限までの点だけを使う。その先の脱出や周期は、この群の画素には現れない。上限が同じ間は、次の群でも同じ点を使う。
+  if (sharedPath.start?.orbit.length === maxIter + 1) return sharedPath.start
   const { fixed, fixedC, tests, testParts } = orbit
   const kept = fixed instanceof FixedOrbit ? fixed.copy(maxIter + 1) : fixed.slice(0, maxIter + 1)
   const start = Object.assign(orbit.slice(0, maxIter + 1), { fixed: kept, fixedC, tests, testParts })
-  return { ...reference, orbit: start, result: [2, 0, 0, 0] }
+  return (sharedPath.start = { ...reference, orbit: start, result: [2, 0, 0, 0] })
 }
 // 閉じた軌道を、反復の上限まで繰り返した並びに直す。
 const unrolled = (orbit, maxIter) => Array.from({ length: maxIter + 1 }, (_, n) => orbit[n % orbit.period])
@@ -431,7 +432,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   }
   const { w, h } = task
   // 画面のどの点も参照の近くに留まり、最後まで脱出しない画角では、終点の座標を求める場合を除き、画素ごとの計算が要らない。
-  if (!task.convergenceSupersampling && (deep.staysOnCycle() || (!task.readEscapeZ && staysInside(deep)))) {
+  if (!task.convergenceSupersampling && (deep.staysOnCycle() || (!task.readEscapeZ && staysInside(deep, shared?.data)))) {
     const { values, smooth, signs } = new MandelbrotCustom().insideTile(task)
     return { values, smooth, signs, zreal: null, zimag: null, uniform: true }
   }

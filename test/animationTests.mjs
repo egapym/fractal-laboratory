@@ -196,7 +196,8 @@ test('zooms beyond the double range advance evenly, are analyzed and share refer
     }, undefined, () => {},
   )
   const spacing = (logZoom(targetZoom) - logZoom(startZoom)) / (ANALYSIS_SAMPLES - 1)
-  depths.forEach((depth, i) => assert.ok(Math.abs(depth - logZoom(startZoom) - i * spacing) < 1e-6))
+  // 参照の計算が重い、深い画角から調べる。
+  depths.forEach((depth, i) => assert.ok(Math.abs(depth - logZoom(targetZoom) + i * spacing) < 1e-6))
   assert.ok(adjusted.at(path.count >> 1).maxIter < 100000)
 
   // 参照を共有するフレームの倍率は、2^8 の幅に収める。
@@ -658,6 +659,7 @@ test('path analysis probes 17 equal log-depth samples at the target center, with
     return { values: Int32Array.from({ length: 100 }, (_, i) => i + 4) }
   }, new AbortController().signal, (p) => progress.push(p))
   assert.equal(calls.length, 17)
+  calls.reverse()
   for (let i = 0; i < calls.length; i++) {
     assert.deepEqual(calls[i].center, options.targetCenter)
     assert.ok(Math.abs(Math.log(calls[i].zoom.toNumber()) - Math.log(1000) * i / 16) < 1e-9)
@@ -666,6 +668,21 @@ test('path analysis probes 17 equal log-depth samples at the target center, with
   assert.equal(calls[16].zoom, options.targetZoom)
   assert.equal(progress[16], 1)
   assert.equal(adjusted.at(adjusted.count - 1).maxIter, 1000)
+})
+
+test('the iteration profile follows the depth of each probe, not the order they are taken in', async () => {
+  const { targetZoom, targetCenter } = options, path = createAnimationPath(options), from = logZoom(profileOptions.startZoom), span = logZoom(targetZoom) - from
+  for (const outward of [false, true]) {
+    const ends = outward ? { startZoom: targetZoom, targetZoom: profileOptions.startZoom } : { startZoom: profileOptions.startZoom, targetZoom }, order = []
+    const adjusted = await analyzeAnimationPath({ ...profileOptions, ...ends, targetMaxIter: 1e6, path, targetCenter }, async ({ zoom }) => {
+      const share = (logZoom(zoom) - from) / span
+      order.push(share)
+      return { values: Int32Array.from({ length: 100 }, () => Math.round(100 + 4000 * share)) }
+    }, new AbortController().signal, () => {})
+    assert.deepEqual(order, order.toSorted((a, b) => b - a), 'The deepest view comes first')
+    const first = adjusted.at(0).maxIter, middle = adjusted.at(path.count * 3 >> 2).maxIter
+    if (!outward) assert.ok(first < middle, `${first} ${middle}`)
+  }
 })
 
 test('analysis runs its probes together and settles all of them before reporting a failure', async () => {

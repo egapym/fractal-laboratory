@@ -469,21 +469,30 @@ test('途中の値から差分を求める式は、その記録を持つ表の�
 
 test('前の群の計算を持ち越した共有の表は、最初から作った表と同じ値になる', () => {
   const w = 64, h = 36, bits = (values) => new Uint32Array(values.buffer, values.byteOffset, values.length)
-  for (const name of ['boundary-cubic-15', 'boundary-ship-15', 'boundary-sinh2-15', 'boundary-quartic-50']) {
-    const { fixedCenter, fixedScale, fixedZoom, ...spec } = renderCases[name], carry = new RebaseCarry()
-    const at = (depth, sharedReference) => {
+  // c の二乗を足す式では、一反復の写像にも δc の二乗の項がある。中心は c^2 = -1.5 になる点。
+  const cubic = renderCases['boundary-cubic-15']
+  const square = { ...cubic, expression: 'z*z + c*c', fixedCenter: [0n, BigInt(Math.sqrt(1.5) * 2 ** 52) << BigInt(cubic.fixedScale) >> 52n] }
+  for (const [name, view] of [...['boundary-cubic-15', 'boundary-ship-15', 'boundary-sinh2-15', 'boundary-quartic-50'].map((name) => [name, renderCases[name]]), ['square', square]]) {
+    const { fixedCenter, fixedScale, fixedZoom, ...spec } = view, carry = new RebaseCarry()
+    const at = (depth, maxIter, sharedReference) => {
       const view = { ...spec, fixedCenter: fixedCenter.map((v) => BigInt(v) << 140n), fixedScale: fixedScale + 140, fixedZoom: BigInt(fixedZoom) << BigInt(depth + 130) }
       return new CustomDeepZoom({
         fractalType: 'custom', iterationFunction: spec.expression ?? 'z^2 + c', w, h, frameWidth: w, frameHeight: h,
-        xOffset: 0, yOffset: 0, smooth: true, supersampling: 0, maxIter: 1500, escapeRadius: 4, z0: [0, 0], ...fixedZoomFrame(view, w, h, FxP), sharedReference,
+        xOffset: 0, yOffset: 0, smooth: true, supersampling: 0, maxIter, escapeRadius: 4, z0: [0, 0], ...fixedZoomFrame(view, w, h, FxP), sharedReference,
       }, () => false, true, undefined, true)
     }
     let tables = 0, reused = 0
-    for (const depth of [0, 8, 16, 60, 24, 0]) {
-      const deepest = at(depth + 8), [reference] = deepest.references, wide = at(depth, reference), before = carry.turn
-      const kept = prepareSharedRebase(wide, reference, deepest, carry), fresh = prepareSharedRebase(wide, reference, deepest, new RebaseCarry())
+    // 反復の上限が伸びた群では、残した行と新しい行を一つの区間にまとめる。
+    for (const [depth, maxIter] of [[0, 1500], [8, 1500], [16, 1500], [60, 1500], [24, 1500], [0, 1500], [4, 90], [9, 333], [15, 701], [22, 1500], [5, 1500]]) {
+      const deepest = at(depth + 8, maxIter), [reference] = deepest.references, wide = at(depth, maxIter, reference), before = carry.turn
+      const kept = prepareSharedRebase(wide, reference, deepest, carry), first = new RebaseCarry(), fresh = prepareSharedRebase(wide, reference, deepest, first)
       for (const data of ['points', 'table']) assert.deepEqual(bits(kept[data]), bits(fresh[data]), `${name} ${depth} ${data}`)
       assert.deepEqual([kept.bases, kept.last, kept.exponent, kept.prefix], [fresh.bases, fresh.last, fresh.exponent, fresh.prefix])
+      // 区間にまとめる前の行も、次の群で使うので同じ値にしておく。
+      const rows = [carry, first].map(({ steps }) => steps.cubic?.slice(0, 24 * (kept.last - 2)))
+      // 三次式を使える差分の下限（各行の最後）は、δc の大きさの変化を対数で足すので、末尾の桁だけ違ってよい。
+      rows[0]?.forEach((v, i) => v === rows[1][i] || (i % 24 === 23 && Math.abs(v - rows[1][i]) < 1e-9) || assert.fail(`${name} ${depth} steps ${i}: ${v} ${rows[1][i]}`))
+      assert.ok(first.steps.settled.subarray(0, kept.last - 2).every((limit) => limit !== 0), `${name} ${depth} settled`)
       tables += kept.bases.length
       reused += before ? carry.steps.when.subarray(0, kept.last - 1).filter((turn) => turn && turn <= before).length : 0
     }

@@ -7,7 +7,7 @@ import { fixedMath } from './customFixedMath.mjs'
 import { referenceValues } from './customDeltaShader.mjs'
 import { isAutonomousIteration, isAutonomousStep } from './customFunctionParser.mjs'
 import { kernelProgram, makeDeltas, richLimit } from './customPerturbation.mjs'
-import { CUBIC_STRIDE, CUBIC_VALUES, cubicStep, describeMap, makeJets, mergeCubic, SETTLED, usesCubic, writeCubic } from './rebasedCubic.mjs'
+import { CUBIC_LIMIT, CUBIC_STRIDE, CUBIC_VALUES, cubicStep, describeMap, makeJets, mergeCubic, SETTLED, usesCubic, writeCubic } from './rebasedCubic.mjs'
 import { directView } from './cycleProbe.mjs'
 import { toNumber } from './fxp.mjs'
 import { gapAt } from './deepReference.mjs'
@@ -984,14 +984,20 @@ class DeltaPath {
     this.blocks = []
   }
 
+  // 点を加え、差分の長さの大きめの見積もりを返す。NaN は無限大とみなす。
   push([re, im]) {
     const { lanes } = this, row = this.length++ % PATH_BLOCK
     if (!row) this.blocks.push(new Float64Array(2 * lanes * PATH_BLOCK))
     const block = this.blocks[this.blocks.length - 1], at = 2 * lanes * row
+    let most = 0
     for (let k = 0; k < lanes; k++) {
-      block[at + k] = re[k]
-      block[at + lanes + k] = im[k]
+      const x = re[k], y = im[k], u = Math.abs(x), v = Math.abs(y)
+      block[at + k] = x
+      block[at + lanes + k] = y
+      if (!(u <= most)) most = u
+      if (!(v <= most)) most = v
     }
+    return 1.5 * 1.4143 * most
   }
 
   at(n) {
@@ -1000,6 +1006,8 @@ class DeltaPath {
   }
 }
 
+// 差分がまだ多項式で表せるかどうかを調べる間隔と、続けて表せなければやめる回数。
+const FIT_STEPS = 64, FIT_MISSES = 4
 // 画面上の点の差分を、first 反復後の値 d から進めて並べる。d を省くと軌道の先頭から始める。
 function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d) {
   const { task, step, mask, program } = deep, { converge } = program, home = converge ? 1 : 0, { all } = fitLead()
@@ -1017,27 +1025,29 @@ function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d
     if (converge) d = makeDeltas(converge.seed, lanes)(orbit[0], c, d, dc, 0, orbit)
   }
   // 毎回の判定は、成分の最大から求めた大きめの値で足りることがほとんどで、足りないときだけ正確に求める。
-  const within = (d, limit) => {
-    let most = 0
-    for (const part of d) for (let k = 0; k < lanes; k++) {
-      const v = Math.abs(part[k])
-      if (!(v <= most)) most = v
-    }
-    return 1.5 * 1.4143 * most <= limit || leadSize(d) <= limit
-  }
+  const within = (d, size, limit) => size <= limit || leadSize(d) <= limit
   const path = new DeltaPath(lanes)
-  path.push(d)
+  let size = path.push(d), lost = 0
   // 履歴を読む式は前の差分を後で読み返すので、同じ配列へ上書きしない。
   let spare = program.history ? null : [new Float64Array(lanes), new Float64Array(lanes)]
-  for (let n = first; n < end && within(d, allowed[n]); n++) {
+  for (let n = first; n < end && within(d, size, allowed[n]); n++) {
     if (n % 256 === 0 && deep.stopped()) return null
-    const next = (orbit.rough?.c && n >= home && within(d, ROUND_STEP) && roundStep(orbit.rough, orbit[n], d, spare)) || delta(orbit[n], c, d, dc, n, orbit, spare)
+    const next = (orbit.rough?.c && n >= home && within(d, size, ROUND_STEP) && roundStep(orbit.rough, orbit[n], d, spare)) || delta(orbit[n], c, d, dc, n, orbit, spare)
     // 最初の d は呼び出し側の配列なので、上書きに使わない。
     if (spare) spare = n === first ? [new Float64Array(lanes), new Float64Array(lanes)] : d
     d = next
     const [x, y] = orbit[n + 1], room = escape - Math.hypot(x, y)
-    if (!(room > 0 && within(d, room * (1 - 2 ** -40)))) break
-    path.push(d)
+    size = path.push(d)
+    if (!(room > 0 && within(d, size, room * (1 - 2 ** -40)))) {
+      // 円の外へ出うる点は使わない。
+      path.length--
+      break
+    }
+    // 多項式で表せない点が続けば、その先も使えない。
+    if (!program.history && !(path.length % FIT_STEPS)) {
+      if (fitDeltas(d, LEAD_TOLERANCE)) lost = 0
+      else if (++lost > FIT_MISSES) break
+    }
   }
   return { path, reach, home }
 }
@@ -1046,13 +1056,13 @@ function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d
 // 差分がごく小さい範囲では一次の項が大半を占め、四隅のどれかで最大になる。間の点には余裕を見込む。
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
 const nearViews = new WeakMap()
-export function staysNear(deep, reference, reach) {
+export function staysNear(deep, reference, reach, guide = null) {
   // 参照の軌道は、式・精度・初期値・反復数が変われば別のオブジェクトになる。同じ画角の再描画では、前の結果を使う。
   const { task, step, mask } = deep, { x, y, orbit } = reference
   const key = [x, y, task.w, task.h, ...step, mask, task.maxIter, task.escapeRadius ?? 4, reach].join()
   const known = nearViews.get(orbit)
   if (known?.key === key) return known.near
-  const near = followCorners(deep, reference, reach)
+  const near = followCorners(deep, reference, reach, guide)
   if (!deep.stopped()) nearViews.set(orbit, { key, near })
   return near
 }
@@ -1060,13 +1070,14 @@ export function staysNear(deep, reference, reach) {
 // 全画素を内側とみなすときに、参照からの距離に認める上限。差分の一次の項が大半を占める範囲に抑える。
 const INSIDE_REACH = 2 ** -10
 
-// 画面のどの点も参照の近くに留まり、最後まで脱出しない画角かどうか。
-export function staysInside(deep) {
+// 画面のどの点も参照の近くに留まり、最後まで脱出しない画角かどうか。shared は、倍率の近い画角と共有する表。
+export function staysInside(deep, shared = null) {
   const [reference] = deep.references
-  return !!deep.insideReference || (reference?.result[0] === 2 && staysNear(deep, reference, INSIDE_REACH))
+  return !!deep.insideReference || (reference?.result[0] === 2 && staysNear(deep, reference, INSIDE_REACH, shared?.lead?.guide))
 }
 
-function followCorners(deep, { x, y, orbit, c }, reach) {
+function followCorners(deep, reference, reach, guide) {
+  const { x, y, orbit, c } = reference
   const { task, step, mask, program } = deep, lanes = CORNERS.length, last = task.maxIter
   if (!program?.ops || program.converge || program.comparisons || orbit.length <= last || last * lanes * program.ops.length > LEAD_WORK) return false
   // 画素の間隔が倍精度で 0 に近づく倍率では、画面の端も参照と同じ点になってしまう。
@@ -1074,8 +1085,10 @@ function followCorners(deep, { x, y, orbit, c }, reach) {
   const half = [Math.max(x, task.w - x), Math.max(y, task.h - y)], zero = new Float64Array(lanes)
   const place = (axis) => Float64Array.from(CORNERS, (edge) => edge[axis] * half[axis] * step[axis])
   const dc = [0, 1].map((axis) => (mask & (1 << axis) ? zero : place(axis))), delta = makeDeltas(program, lanes)
-  let d = [0, 1].map((axis) => (mask & (4 << axis) ? place(axis) : zero))
-  for (let n = 0; ; n++) {
+  // 最も広い画角の全体が reach の中に留まる反復までは、調べるまでもない。
+  const known = guide?.n <= last && guide.widest <= reach
+  let d = known ? guidedDeltas(guide, deep, reference, CORNERS) : [0, 1].map((axis) => (mask & (4 << axis) ? place(axis) : zero))
+  for (let n = known ? guide.n : 0; ; n++) {
     const size = leadSize(d)
     if (!(size <= reach && Math.hypot(orbit[n][0], orbit[n][1]) + size < (task.escapeRadius ?? 4))) return false
     if (n === last) return true
@@ -1154,6 +1167,13 @@ function fitTrap([values, count], sums) {
     [base, count, 0, 0, ...terms]
 }
 
+// 反復 first + n の差分が、始点からの距離より大きいまま始点の近くへ戻っているかどうか。
+function returnsHome(deep, { fixed }, { path, home }, exponent, n, first) {
+  const size = leadSize(path.at(n))
+  return size < 2 ** -100 && size ** 2 > 2 ** -(exponent + 30) && first + n > home &&
+    size > 4 * 2 ** Math.max(...gapAt(fixed, first + n, deep.precision).map(([, k]) => k))
+}
+
 // guide は途中までの計算を共有する多項式。plan は履歴の置き場所。trap は、飛ばした反復の集計も求める軌道配色。
 function makeLead(deep, reference, range, guide = null, traced = null, plan = null, trap = null, marked = false) {
   const { exponent } = range
@@ -1203,11 +1223,7 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   // 深い画角で始点の近くへ戻った点から始めると、差分が始点からの距離より大きいまま一反復進み、f32 では二乗の項が消える。
   // その項が δc に比べて無視できなければ、カーネルが参照の先頭へ乗り換えられるように、手前の点から始める。
   // 履歴式と、参照を使わない直接計算は、参照の先頭へ乗り換えない。
-  const distance = (n) => 2 ** Math.max(...gapAt(fixed, n, deep.precision).map(([, k]) => k))
-  const near = (n) => {
-    const size = leadSize(path.at(n))
-    return size < 2 ** -100 && size ** 2 > 2 ** -(exponent + 30) && first + n > trace.home && size > 4 * distance(first + n)
-  }
+  const near = (n) => returnsHome(deep, orbit, trace, exponent, n, first)
   // 軌道配色では、飛ばす反復の集計も多項式で表せる番号まで戻す。当てはまらないのは、折れ目をまたぐ末尾の数反復がほとんど。
   let total = null
   if (trap) {
@@ -1228,7 +1244,8 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   if (fixed && !program.history && !trap && near(known)) {
     while (known > 0 && near(known)) known--
     found = !near(known) && fitDeltas(path.at(known), tolerance)
-    if (!found) return restart()
+    // guide の番号とそれより後がすべて始点の近くなら、その手前だけを調べ直す。
+    if (!found) return guide && !deep.stopped() ? makeLead(deep, reference, { ...range, last: first + 1 }, guide.before ?? null, null, plan) : null
   }
   // 始める点の行の前に、過去の点の行を古い順に並べる。
   const rows = [...past, [found, first + known]]
@@ -1257,7 +1274,7 @@ export class RebaseCarry {
     if (this.key !== key) {
       this.key = key
       this.seen = []
-      this.steps = this.near = this.points = null
+      this.steps = this.near = this.points = this.alikes = null
       this.levels = []
       this.guide = undefined
       this.shape = { cubic, series }
@@ -1275,8 +1292,8 @@ export class RebaseCarry {
   reserve(count) {
     if (this.steps && this.steps.when.length >= count) return
     const size = Math.ceil(1.25 * count) + 64
-    this.steps = this.grown(this.steps, size)
-    this.steps.next = copyInto(new Float64Array(3 * size).fill(NaN), this.steps.next)
+    const next = copyInto(new Float64Array(3 * size).fill(NaN), this.steps?.next)
+    this.steps = Object.assign(this.grown(this.steps, size), { next })
     this.near = copyInto(new Float64Array(2 * size), this.near)
     this.points = copyInto(new Float64Array(4 * size), this.points)
   }
@@ -1289,6 +1306,14 @@ export class RebaseCarry {
     level.floors = new Float64Array(2 * size)
     if (old) for (const name of ['m', 'e', 'cubic', 'series', 'when', 'settled', 'floors']) copyInto(level[name], old[name])
     return level
+  }
+
+  copyRow(from, to) {
+    const { settled, floors } = this.steps
+    copyRow(this.steps, from, to)
+    settled[to] = settled[from]
+    floors[2 * to] = floors[2 * from]
+    floors[2 * to + 1] = floors[2 * from + 1]
   }
 
   level(l) {
@@ -1325,20 +1350,41 @@ function makeGuide(wide, reference, deepest, range, outer, trap = null) {
     if (!sums) return null
     common = Math.min(same, sums.length)
   }
-  const [n, found] = lastFit(common, (n) => {
-    const { parts } = fitDeltas(outer.path.at(n), tolerance) || {}
-    if (!parts) return null
-    const guess = guidedDeltas({ parts, place }, deepest, deepest.references[0]), actual = inner.path.at(n), largest = leadSize(actual) / 1.5
-    return guess[0].every((v, k) => Math.hypot(v - actual[0][k], guess[1][k] - actual[1][k]) <= tolerance * largest) && { parts, place }
-  }) ?? []
-  return n ? { n: home + n, ...found, locate, begun: sums && { value: sums[n][0][0], count: sums[n][1] } } : null
+  const [n, found] = lastFit(common, (n) => guideAt(n, tolerance, place, deepest, outer, inner)) ?? []
+  if (!n) return null
+  let widest = 0
+  for (let k = 0; k <= n; k++) widest = Math.max(widest, leadSize(outer.path.at(k)))
+  const guide = { n: home + n, ...found, locate, widest, begun: sums && { value: sums[n][0][0], count: sums[n][1] } }
+  return { ...guide, before: trap || !reference.orbit.fixed || wide.program.history ? null : beforeReturn(guide, wide, reference, deepest, range, outer, inner) }
+}
+// 反復 n の差分を、最も広い画角の多項式で表す。最も深い画角でも tolerance に収まらなければ使えない。
+function guideAt(n, tolerance, place, deepest, outer, inner) {
+  const { parts } = fitDeltas(outer.path.at(n), tolerance) || {}
+  if (!parts) return null
+  const guess = guidedDeltas({ parts, place }, deepest, deepest.references[0]), actual = inner.path.at(n), largest = leadSize(actual) / 1.5
+  return guess[0].every((v, k) => Math.hypot(v - actual[0][k], guess[1][k] - actual[1][k]) <= tolerance * largest) && { parts, place }
+}
+
+// guide の番号が始点の近くへ戻っていれば、フレームはそれより手前の番号から始める。先頭から進め直さずに済むように、
+// 始点から離れている手前の番号の多項式も求めておく。係数を f32 へ丸めた値が先頭から進めた場合と変わらない桁まで求める。
+const RETURN_STEPS = 256, RETURN_TOLERANCE = 2 ** -38
+function beforeReturn({ n: from, place, locate }, wide, reference, deepest, range, outer, inner) {
+  const { home } = outer, inside = deepest.references[0].orbit
+  const near = (n) => returnsHome(wide, reference.orbit, outer, range.exponent, n, home) || returnsHome(deepest, inside, inner, range.exponent, n, home)
+  if (!near(from - home)) return null
+  const fit = (n) => guideAt(n, RETURN_TOLERANCE, place, deepest, outer, inner), [last] = lastFit(from - home, fit) ?? [0]
+  for (let n = last, tries = 0; n > 0 && tries < RETURN_STEPS; n--, tries++) {
+    const found = !near(n) && fit(n)
+    if (found) return { n: home + n, ...found, locate }
+  }
+  return null
 }
 const leadPlace = ({ task, step }, { x, y }) => [Math.max(x, task.w - x) * step[0], Math.max(y, task.h - y) * step[1]]
-function guidedDeltas({ parts, place, locate }, deep, reference) {
+function guidedDeltas({ parts, place, locate }, deep, reference, nodes = fitLead().all) {
   const scale = leadPlace(deep, reference).map((v, i) => v / place[i])
   // 参照が多項式の中心からずれていれば、その分をずらして求め、参照自身の差分を引く。
   const [x, y] = locate?.(reference, deep.precision) ?? [0, 0], moved = x || y ? parts.map((part) => weighted(leadTerms([x, y]), part)) : [0, 0]
-  const terms = fitLead().all.map(([u, v]) => leadTerms([x + u * scale[0], y + v * scale[1]]))
+  const terms = nodes.map(([u, v]) => leadTerms([x + u * scale[0], y + v * scale[1]]))
   return parts.map((part, axis) => Float64Array.from(terms, (weights) => weighted(weights, part) - moved[axis]))
 }
 
@@ -1475,6 +1521,30 @@ const put = (target, at, list) => {
   for (let k = 0; k < list.length; k++) target[at + k] = list[k]
 }
 
+// 反復 n から stop の手前まで、前の群で求めた行がそのまま使える間だけ進め、止まった番号を返す。
+// buildRebase の反復と同じ条件を調べる。長い関数の中に置くと最適化されにくいので、独立した関数にする。
+function skipSteady(steady, n, stop, startSlope) {
+  const { carry, orbit, values, dc, logDc, folds, lead, grow, exponent, rimmed, radius, tiny, lag } = steady
+  const { steps, points, seen } = carry, { next: from, settled } = steps
+  for (; n < stop; n++) {
+    const [x, y] = orbit[n], old = seen[n], at = 3 * n - 3
+    if (!old || old.x !== x || old.y !== y || !(dc <= old.settled) || !(logDc <= settled[n - 1])) break
+    const { step } = old, next = orbit[n + 1]
+    if (step.mode || step.large < tiny || (folds && (!x || !y)) || (rimmed > 0 && Math.abs(Math.hypot(x, y) - radius) < RIM)) break
+    const turn = steps.cubic ? turnLimit(old, logDc - lag, startSlope, step.limit) : from[at + 2]
+    if (from[at] !== next[0] || from[at + 1] !== next[1] || from[at + 2] !== turn) break
+    points[4 * n + 3] = 0
+    renewFloor(steps, n - 1, logDc)
+    if (values) for (let k = 0; k < old.values.length; k++) values.push(old.values[k])
+    lead?.push(step.lost ? 0 : step.limit)
+    steady.spread = grow(step.a, step.b).peak - exponent
+  }
+  return n
+}
+// 参照の先頭からの差分に直させるために、三次の写像を使わせる差分の幅を抑える。
+const turnLimit = ({ moved, shift, away }, logDc, startSlope, limit) =>
+  Math.min(limit, CUBIC_LIMIT, moved > Math.max(shift + logDc + 4, startSlope + away + 2) ? 2 ** (away - 1) : Infinity)
+
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
 // carry を渡すと、前のフレームと同じ値になる計算を省く。
@@ -1564,11 +1634,29 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   const alike = !carry && !gaps && !isLocked(program), label = alike && hasRepeats(orbit) ? makeLabels() : null, kept = [], rowLabel = label && makeLabels(), rows = [], rowIds = []
   let ahead = -1
   if (label && !series) steps.ids = rowIds
+  // 前の群までに求めた、同じ値の点と区間。表の三次の係数はまとめて後で求めるので、写すのもその後にする。
+  const alikes = carry && !series && !isLocked(program) && hasRepeats(orbit) ? (carry.alikes ??= { label: makeLabels(), rowLabel: makeLabels(), points: [], rows: [] }) : null, copies = []
   // 軌道の前の方と同じ点が続く区間は、行を写す。反復ごとに記録や集計が要る描画では使わない。
   const twins = alike && !converge && !noise && !spreads && !series && !trap && fixed.twins?.(TWIN_ROWS) || [], plain = twins.length ? new Uint8Array(orbit.length) : null, echoes = []
   let twin = 0
+  // 前の群と値の変わらない反復は、行を確かめるだけで進める。反復ごとの記録や集計が要る式では使わない。
+  const steady = carry && !noise && !spreads && !series && !converge && !gaps && !program.special && !program.history && returns === NEVER
+    ? { carry, orbit, values: stored && values, dc, logDc, folds, lead, grow, exponent, rimmed, radius: Math.sqrt(bailout), tiny: finest > PLAIN_EXPONENT ? TINY_DERIVATIVE : 0, lag: finest - exponent } : null
   for (let n = 0; ; n++) {
     if (!(n & 127) && deep.stopped()) return null
+    if (steady && n > home) {
+      const from = n
+      n = skipSteady(steady, n, Math.min(last - 1, (n | 127) + 1), startSlope)
+      if (n > from) {
+        count += n - from
+        total = n
+        spread = steady.spread
+        if (!(n & 127)) {
+          n--
+          continue
+        }
+      }
+    }
     const [x, y] = point(n), old = carry?.seen[n], same = !!old && old.x === x && old.y === y
     let seen = old
     while (twin < twins.length && n >= twins[twin].at + twins[twin].count - 1) twin++
@@ -1601,6 +1689,11 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       const [u, w] = home ? fixed[n].map((v, i) => extended(v - start[i], precision)) : gapAt(fixed, n, precision)
       const top = Math.max(u[1], w[1])
       seen = { x, y, top, u: u[0] * 2 ** Math.max(-200, u[1] - top), w: w[0] * 2 ** Math.max(-200, w[1] - top), step: null }
+      if (alikes) {
+        const id = seen.id = alikes.label(x, y), known = alikes.points[id]
+        if (known) Object.assign(seen, { step: known.step, settled: known.settled, values: known.values })
+        else if (id >= 0) alikes.points[id] = seen
+      }
       if (carry) {
         carry.seen[n] = seen
         if (n) steps.next[3 * n - 3] = NaN
@@ -1725,6 +1818,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       if (carry) {
         // この反復の写像は、前後の点と、参照の先頭へ乗り換えさせる距離だけで決まる。
         const { next: from, when } = steps, at = 3 * k
+        // 三次式を使う差分の上限より遠ければ、距離が変わっても写像は変わらない。
+        turn = Math.min(turn, step.limit, CUBIC_LIMIT)
         if (known && logDc <= steps.settled[k] && from[at] === next[0] && from[at + 1] === next[1] && from[at + 2] === turn) {
           renewFloor(steps, k, logDc)
           continue
@@ -1733,6 +1828,14 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
         from[at + 1] = next[1]
         from[at + 2] = turn
         when[k] = carry.turn
+        const ahead = alikes && seen.id >= 0 ? alikes.label(next[0], next[1]) : -1
+        const row = ahead >= 0 ? alikes.rowLabel(seen.id * 2 ** 24 + ahead, turn) : -1, model = alikes?.rows[row]
+        // 写す元の行は、この群でも同じ点から同じ点へ進み、値が変わっていないものに限る。
+        if (model < k && carry.seen[model + 1].id === seen.id && logDc <= steps.settled[model] && [...next, turn].every((v, i) => v === from[3 * model + i])) {
+          copies.push(model, k)
+          continue
+        }
+        if (row >= 0) alikes.rows[row] = k
         clearNode(steps, k)
       }
       if (id >= 0) {
@@ -1809,6 +1912,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     }
     put(steps.cubic, k * CUBIC_VALUES, bent)
   }
+  for (let i = 0; i < copies.length; i += 2) carry.copyRow(copies[i], copies[i + 1])
   // 一反復の演算が多い式では、参照を離れた画素を、平面のマスごとに覚えた写像で進める。この表を読むカーネルだけが deep.mapped を立てる。
   // 途中の点を見ない通常の配色では、複数の反復もまとめる。
   const together = !trap && !tail && !marked && !task.recordOrbit
@@ -1861,7 +1965,11 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     if (!record) {
       mode = 1
       recorder ??= makeRecorder(program, precision, plan)
-      record = recorder(fixed.at(n), fixedC, n, fixed)
+      const point = fixed.at(n), seen = carry?.seen[n]
+      // 全桁が同じ点の記録は、前の群で求めた値を使う。
+      if (seen?.point && seen.precision === precision && [...point, ...fixedC].every((v, i) => v === seen.point[i])) record = seen.record
+      else record = recorder(point, fixedC, n, fixed)
+      if (seen) Object.assign(seen, { precision, point: [...point, ...fixedC], record })
     }
     if (expanded.has(n) && (mode !== 2 || !(record[37] > spreads[n]))) lean = false
     if (mode !== 2) precise = true

@@ -4,6 +4,7 @@
 const TOLERANCE = 2 ** -22
 // 四次以上の項をまとめて押さえられる差分の上限。
 const RADIUS_LIMIT = 2 ** -6
+export { RADIUS_LIMIT as CUBIC_LIMIT }
 // 係数を求める演算の総量。長い参照では一次式の区間が十分長いので、前計算を増やさない。
 const MAX_WORK = 2 ** 18
 // 係数は 6 本の vec4f に入れ、最後の 2 要素で使える差分の範囲を表す。

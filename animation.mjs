@@ -177,7 +177,9 @@ export async function analyzeAnimationPath(
     checkSignal(signal)
     let finished = 0
     // 同時に計算できる環境では並べて進める。一つが失敗しても、残りが終わってから知らせる。
-    const results = await Promise.allSettled(Array.from({ length: ANALYSIS_SAMPLES }, async (_, i) => {
+    // 深い画角ほど参照の計算が重いので先に渡し、浅い画角では、同じ Worker に残った深い参照を使えるようにする。
+    const order = Array.from({ length: ANALYSIS_SAMPLES }, (_, i) => (delta > 0 ? ANALYSIS_SAMPLES - 1 - i : i))
+    const results = await Promise.allSettled(order.map(async (i) => {
       const zoom = i === 0 ? startZoom : i === ANALYSIS_SAMPLES - 1 ? targetZoom : zoomFromLog(
         startLog + delta * i / (ANALYSIS_SAMPLES - 1),
         Math.max(startZoom.scale, targetZoom.scale),
@@ -189,7 +191,7 @@ export async function analyzeAnimationPath(
     }))
     const failed = results.find(({ status }) => status === 'rejected')
     if (failed) throw failed.reason
-    samples = results.map(({ value }) => value)
+    results.forEach(({ value }, k) => { samples[order[k]] = value })
   }
   const profile = createAnimationAdjustmentProfile({ minimum, targetMaxIter, targetDensity, startZoom, targetZoom, samples })
   return withAnimationAdjustment(path, profile)

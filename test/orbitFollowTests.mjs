@@ -9,7 +9,7 @@ import { FollowedOrbit, gapAt, makeSpread } from '../deepReference.mjs'
 import { FxP } from '../fxp.mjs'
 import { coreOf, followFrom, pathFrom, pixelLog, roundingOf, senseOf } from '../orbitFollow.mjs'
 import { add, lowPart, multiply, toPair } from '../pairedDelta.mjs'
-import { extended, makeLinearizer, prepareCarriedRebase, prepareRebase, RebaseCarry } from '../rebasedPerturbation.mjs'
+import { extended, fitSharedRebase, makeLinearizer, NEVER, prepareCarriedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from '../rebasedPerturbation.mjs'
 import { makeLabels, reuseSteps } from '../repeatedPoints.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -336,6 +336,67 @@ test('差で進めた参照の表は、同じ計算を使い回さずに作っ�
     for (let i = 0; i < rows; i++) for (let k = 0; k < size; k++)
       if (reused.table[at + i * size + k] !== plain.table[from + i * size + k]) assert.fail(`level ${l} row ${i} value ${k}`)
   })
+})
+
+// アニメーションと同じように、最も深い画角の参照を反復の上限で切って、倍率の近い画角の群ごとに共有の表を作る。
+function sharedViews(path, options, from, to, maxIter) {
+  const { orbit } = path, count = Math.min(orbit.length, maxIter + 1)
+  const cut = Object.assign(orbit.slice(0, count), { fixed: orbit.fixed.copy(count), fixedC: orbit.fixedC, tests: orbit.tests })
+  const at = (closer, sharedReference) => open(view(1100, { ...options, maxIter, requiredPrecision: 936 + closer, sharedReference }, closer))
+  const deepest = at(to, count < orbit.length ? { ...path, orbit: cut, result: [2, 0, 0, 0] } : path), [reference] = deepest.references
+  return { at: (closer) => at(closer, reference), deepest, reference, wide: at(from, reference) }
+}
+
+test('反復の上限が伸びていく群でも、前の群の行を残し、最初から作った表と同じ値になる', () => {
+  // 参照の最後の点が脱出円のすぐ外に来る半径。続きの点が要るかどうかが、差分の育ち方で決まる。
+  const end = open(view(1100, fresh())).references[0].orbit.at(-1), own = { escapeRadius: Math.hypot(...end) / 1.005 }, carry = new RebaseCarry(), kept = []
+  let shape
+  // 二つの中心は倍精度では同じ値になり、軌道の途中から違う点を通る。
+  const paths = [0, 0.3].map((shift) => open(view(1100, own, 0, shift)).references[0])
+  const apart = paths[0].orbit.findIndex(([x], n) => x !== paths[1].orbit[n][0])
+  assert.ok(apart > 0 && apart < 22000, String(apart))
+  for (const [closer, maxIter, center = 0] of [[-780, 900], [-772, 1500], [-764, 3000], [-756, 7300], [-560, 7300], [-420, 15000], [-300, 15000], [-140, 22000], [-140, 22000, 1], [-560, 7300], [-132, 22000], [-60, 100000], [-52, 100000],
+    [-840, 7300], [-900, 7300], [-908, 7300], [-880, 7300], [-895, 46000], [-885, 100000], [-890, 100000]]) {
+    const path = paths[center], { wide, reference, deepest } = sharedViews(path, own, closer, closer + 8, maxIter), before = kept.at(-1)?.last ?? 1
+    const data = prepareSharedRebase(wide, reference, deepest, carry), alone = prepareSharedRebase(wide, reference, deepest, new RebaseCarry())
+    assert.deepEqual([data.bases, data.last, data.exponent, data.prefix, data.records], [alone.bases, alone.last, alone.exponent, alone.prefix, alone.records])
+    assert.deepEqual(data.points, alone.points)
+    const floor = (i) => i >= 4 * data.bases[0] && (i - 4 * data.bases[0]) % (4 * data.stride) === 35
+    // 三次式を使える差分の下限は、画素の差分よりずっと小さければ、倍精度の下限で桁を失った値と違ってよい。
+    const tiny = (a, b) => Math.max(a, b) < -data.exponent - 64 && (Math.min(a, b) === NEVER || Math.abs(a - b) < 0.01)
+    data.table.forEach((v, i) => v === alone.table[i] || (floor(i) && tiny(v, alone.table[i])) || assert.fail(`${closer}: ${i} ${v} ${alone.table[i]}`))
+    // 前の群にもあった反復は、置き場所を広げても作り直さない。長い参照は三次式の表を持たないので、表の形が替わる群だけは作り直す。
+    const remade = carry.steps.when.subarray(0, Math.min(before, data.last) - 2).filter((turn) => turn === carry.turn).length
+    assert.ok(carry.shape !== shape || center || remade < 200 || closer < -800, `${closer}: ${remade} rows of ${before} were made again`)
+    shape = carry.shape
+    kept.push(data)
+    // 同じ点を通る区間として覚えた行が、別の区間の行に置き換わっていても、値を確かめてから写す。
+    if (kept.length === 3) carry.alikes.rows.fill(70)
+  }
+  assert.ok(new Set(kept.map(({ last }) => last)).size >= 4 && new Set(kept.map(({ stride }) => stride)).size === 2)
+})
+
+test('倍率の近い画角で共有する多項式から始めても、軌道の先頭から始めた場合と同じ番号と係数になる', () => {
+  const own = fresh(), [path] = open(view(1100, own)).references
+  let returned = 0, inside = 0
+  for (const [closer, maxIter] of [[-820, 900], [-560, 9000], [-487, 16000], [-420, 900], [-244, 16000], [-190, 16000], [-60, 16000]]) {
+    const { at, wide, reference, deepest } = sharedViews(path, own, closer, closer + 6, maxIter)
+    const data = prepareSharedRebase(wide, reference, deepest, new RebaseCarry()), { lead } = data
+    for (const more of [0, 1.5, 3, 6]) {
+      const deep = at(closer + Math.floor(more)), ref = deep.references[0], alone = { ...data, table: data.table.slice(), lead: { ...lead, guide: null } }
+      const [a, b] = [data, alone].map((shared) => Float32Array.from(fitSharedRebase(shared, deep, ref).fitted))
+      assert.deepEqual([a.length, a[2], a[3]], [b.length, b[2], b[3]], `${closer} ${more}`)
+      // 始点の近くへ戻った番号の手前から始めたフレーム。
+      returned += Number(!!lead.guide?.before && a[2] < lead.guide.n)
+      const size = Math.max(...b.subarray(4, 44).map(Math.abs))
+      a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= size * 2 ** -28, `${closer} ${more}: ${i} ${v} ${b[i]}`))
+      // 四隅の点を途中から進めても、全画素が内側に留まるかどうかの判断は変わらない。
+      const apart = Object.create(deep, { references: { value: [{ ...ref, orbit: Object.assign([...ref.orbit], { fixed: ref.orbit.fixed, fixedC: ref.orbit.fixedC }) }] } })
+      assert.equal(staysInside(deep, data), staysInside(apart), `${closer} ${more}`)
+      inside += Number(staysInside(deep, data))
+    }
+  }
+  assert.ok(returned >= 2 && inside >= 4 && inside < 28, `${returned} ${inside}`)
 })
 
 test('同じ値の点にだけ同じ番号を付け、繰り返しのない並びでは番号をやめる', () => {
