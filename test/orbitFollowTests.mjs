@@ -1,0 +1,236 @@
+// 参照を芯との差で進める計算と、前の画角の参照を芯にする計算が、全桁の計算と合うことを確かめる。
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { CustomDeepZoom } from '../customDeepZoom.mjs'
+import { fixedFormula } from '../customFixedFormula.mjs'
+import { kernelProgram } from '../customPerturbation.mjs'
+import { parseDecimalString } from '../decimalText.mjs'
+import { FollowedOrbit, gapAt, makeSpread } from '../deepReference.mjs'
+import { FxP } from '../fxp.mjs'
+import { coreOf, followFrom, pixelLog, roundingOf } from '../orbitFollow.mjs'
+import { add, lowPart, multiply, toPair } from '../pairedDelta.mjs'
+import { extended, makeLinearizer, prepareCarriedRebase, prepareRebase, RebaseCarry } from '../rebasedPerturbation.mjs'
+import { makeLabels, reuseSteps } from '../repeatedPoints.mjs'
+import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
+
+// 周期 5,005 の小さい相似形の核から、画面 42 枚ぶん離れた点。参照は一周期で閉じず、46,040 反復で脱出する。
+const RE = [
+  '-1.740062382579339905220844167065825638296641720436171866879862418461182919644153056054840718339483225743450008259172138',
+  '785492983677893366503417299549623738838303346465461290768441055486136870719850559269507357211790243666940134793753068611',
+  '57474594382071288525822262910543364868574687613555666',
+].join('')
+const IM = [
+  '-0.028175339779211048992411521144319509687539076742990608570401309595880174324092018638540081465856055361569508448677407',
+  '700066903771019166533806041899932432086714702876898370483131652787371945926459208460043315033336285931810201703295807479',
+  '99667210303070821501719947984780897986942627053206104',
+].join('')
+const running = () => false
+const log = ([value, exponent]) => (value ? Math.log2(Math.abs(value)) + exponent : -Infinity)
+const largest = (a, b, bits) => Math.max(...a.map((v, i) => log(extended(v - b[i], bits))))
+
+// shift は、画面の幅の半分を単位とした中心の移動量。closer は、さらに拡大する倍率（2 の冪）。
+function view(bits, options = {}, closer = 0, shift = 0) {
+  const center = [RE, IM].map((text) => parseDecimalString(text, bits).bigInt), unit = (1n << BigInt(bits)) / 10n ** 276n, half = closer < 0 ? unit << BigInt(-closer) : unit >> BigInt(closer)
+  const moved = half * BigInt(Math.round(shift * 1000)) / 1000n
+  const corner = (sign) => center.map((v) => new FxP(v + moved + sign * half, bits))
+  return { w: 32, h: 32, frameWidth: 32, frameHeight: 32, xOffset: 0, yOffset: 0, frameTopLeft: corner(-1n), frameBottomRight: corner(1n),
+    precision: bits, requiredPrecision: 936, iterationFunction: 'z^2 + c', fractalType: 'custom', z0: [0, 0], z0Real: 0, z0Imag: 0,
+    juliaRe: 0, juliaIm: 0, maxIter: 100000, escapeRadius: 4, smooth: true, supersampling: 0, skipTopLeft: false, readEscapeZ: false, finalOnly: false, ...options }
+}
+
+let views = 0
+// 前の検査の参照を使わないように、脱出半径を少しずつ変える。
+const fresh = () => ({ escapeRadius: 4 + ++views * 2 ** -20 })
+const open = (task) => new CustomDeepZoom(task, running, true, undefined, true)
+
+// 参照の点の誤差を、全桁より細かい計算と比べて画素の間隔の単位（log2）で返す。
+function offset(deep, orbit) {
+  const extra = 128n, bits = deep.precision + 128, { evaluate } = fixedFormula(deep.task.iterationFunction, bits), { fixed } = orbit
+  const spread = makeSpread(deep.mask), linearize = reuseSteps(makeLinearizer(kernelProgram(deep.program))), pixel = pixelLog(deep)
+  const c = orbit.fixedC.map((v) => v << extra), parameter = orbit.fixedC.map((v) => deep.number(v))
+  let z = orbit.fixed.at(0).map((v) => v << extra), worst = -Infinity, checked = 0
+  for (let n = 0; n + 1 < orbit.length; n++) {
+    const step = linearize(...orbit[n], ...parameter, 0, n)
+    spread.advance(step.a, step.b)
+    // 許す誤差が軌道と同じ大きさに育った後は、全桁の計算とも合わない。
+    if (spread.small + pixel > 6) break
+    z = evaluate({ z, c, n, history: [] })
+    checked++
+    const miss = largest(fixed.at(n + 1).map((v) => v << extra), z, bits), gap = Math.max(...gapAt(fixed, n + 1, deep.precision).map(log))
+    // 芯と同じとみなした点の違いは、点の座標と始点との差のどちらの倍精度にも現れない。
+    if (miss > gap - (fixed.offset?.[fixed.find(n + 1)] ? 150 : 55)) worst = Math.max(worst, miss - spread.small - pixel)
+  }
+  assert.ok(checked > 90)
+  return worst
+}
+
+test('始点の近くへ戻った参照の続きは、差で進めても画素の間隔よりずっと正確になる', () => {
+  // 全桁のまま進める経路、桁を減らしながら進める経路、二つ組の差が要る深い画角。
+  for (const [bits, closer] of [[1000, 0], [1100, 0], [1100, 40]]) {
+    const deep = open(view(bits, fresh(), closer)), [{ orbit, result }] = deep.references
+    assert.ok(orbit.fixed instanceof FollowedOrbit && orbit.fixed.core.length === 5006, String(bits))
+    assert.equal(orbit.length, 46041)
+    assert.equal(result[0], 46043)
+    // 芯に沿う区間は、点の数よりずっと少ない。
+    assert.ok(orbit.fixed.from.length < 1000)
+    const worst = offset(deep, orbit)
+    assert.ok(worst < -16 && worst < orbit.error - pixelLog(deep) + 2, `${bits} ${closer}: ${worst}`)
+  }
+})
+
+test('動いた画角の参照は、前の参照との差で求めても、単独で求めた参照と同じ画像になる', () => {
+  const own = fresh(), at = (closer, shift, options) => open(view(1100, { ...own, ...options }, closer, shift))
+  const first = at(0, 0).references[0].orbit
+  for (const [depth, shift] of [[0, 0.3], [3, 0.5], [12, 0.4], [30, -0.3]]) {
+    const deep = at(depth, shift), { x, orbit, result } = deep.references[0]
+    assert.ok(orbit !== first && orbit.fixed instanceof FollowedOrbit, String(depth))
+    assert.ok(orbit.fixed.core === first.fixed.core)
+    assert.ok(offset(deep, orbit) < -16, String(depth))
+    const alone = open(view(1100, fresh(), depth, shift)).references[0]
+    assert.equal(x, alone.x)
+    assert.deepEqual(orbit.fixedC, alone.orbit.fixedC)
+    assert.equal(orbit.length, alone.orbit.length)
+    assert.equal(result[0], alone.result[0])
+    // 表が読む倍精度の点も、最後の一桁を除いて同じ値になる。
+    orbit.forEach(([u, v], n) => assert.ok(Math.hypot(u - alone.orbit[n][0], v - alone.orbit[n][1]) < 1e-9, `${depth}: ${n}`))
+  }
+  // 広い画角で閉じた参照を芯にしても、核が画面から遠い画角では閉じない。
+  const other = fresh(), wide = open(view(1100, { ...other, requiredPrecision: 931 }, -5)).references[0].orbit, narrow = open(view(1100, other, 0, 0.1)).references[0].orbit
+  assert.deepEqual([wide.period, narrow.period, narrow.length > 40000], [5005, undefined, true])
+  // 参照を決める条件が違えば使わない。
+  for (const options of [{ maxIter: 99999 }, { escapeRadius: 5 }, { iterationFunction: 'z*z + c' }])
+    assert.ok(at(0, 0.01, options).references[0].orbit.fixed.core !== first.fixed.core, JSON.stringify(options))
+})
+
+test('差の桁が足りない深さでは、全桁の軌道に戻る', () => {
+  const deep = open(view(1200, fresh(), 90)), [{ orbit, result }] = deep.references
+  assert.ok(!(orbit.fixed instanceof FollowedOrbit))
+  const plain = [], direct = new CustomDeepZoom({ ...view(1200, {}, 90), directOnly: true }, running).direct(16, 16, plain)
+  assert.equal(orbit.length, plain.length)
+  assert.equal(result[0], direct[0])
+  plain.forEach(([x, y], n) => assert.ok(Math.hypot(orbit[n][0] - x, orbit[n][1] - y) < 1e-9, `point ${n}`))
+})
+
+test('微分の状態は、保存した所へ戻せる', () => {
+  const spread = makeSpread(0), state = () => [...spread.m, spread.exponent, spread.small, spread.large]
+  spread.advance([2, 1, -1, 2], [1, 0, 0, 1])
+  const restore = spread.save(), before = state()
+  for (let n = 0; n < 200; n++) spread.advance([2, 1, -1, 2], [1, 0, 0, 1])
+  assert.notDeepEqual(state(), before)
+  restore()
+  assert.deepEqual(state(), before)
+})
+
+test('前の参照との差で進める計算は、式の形によらず全桁の計算と合う', () => {
+  const bits = 420, one = 1n << BigInt(bits), place = (v) => (BigInt(Math.round(v * 2 ** 50)) * one) >> 50n
+  for (const [formula, x, y] of [
+    ['z^2 + c', 0.135004, 0.633829], ['z^3 + c', 0.32, 0.690395], ['(|Re(z)| - i*|Im(z)|)^2 + c', -1.358568, -0.27298], ['conj(z)^2 + c', -1.028501, 0.111168],
+    ['sin(z^2) + c', 0.333124, 0.623173], ['z^2*exp(z) + c', -0.210042, 1.043313], ['z^2/(1+0.2*z^2) + c', -1.671536, 0.862634], ['z^2 + (0.25+0.1i)*z^3 + c', -1.031623, -0.317495],
+  ]) {
+    const own = fresh(), at = (depth, move) => {
+      const half = one >> BigInt(depth), center = [place(x) + ((one * BigInt(move)) >> 250n), place(y) + ((one * BigInt(3 * move)) >> 251n)]
+      const corner = (sign) => center.map((v) => new FxP(v + sign * half, bits))
+      return open({ ...view(1000), ...own, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), precision: bits, requiredPrecision: depth, maxIter: 1000, iterationFunction: formula })
+    }
+    // 240 bit の画角から、画面 2^50 枚ぶん離れた 300 bit の画角へ動く。
+    const wide = at(240, 0), first = wide.references[0].orbit, deep = at(300, 1), frame = deep.frame(16, 16), orbit = [frame.z.map((v) => deep.number(v))]
+    assert.ok(first.length > 100, `${formula}: ${first.length}`)
+    const end = followFrom(deep, coreOf(first, kernelProgram(wide.program), wide.precision), frame, orbit, makeSpread(0), 1000, () => () => null)
+    assert.equal(end?.kind, 'escaped', formula)
+    assert.equal(orbit.length, deep.references[0].orbit.length, formula)
+    const worst = offset(deep, orbit)
+    assert.ok(worst < -13, `${formula}: ${worst}`)
+  }
+})
+
+test('二つ組の積と和は、倍精度の二倍の桁で合う', () => {
+  const bits = 400, exact = (high, low) => [high, low].reduce((sum, v) => sum + parts(v), 0n)
+  const parts = (v) => {
+    if (!v) return 0n
+    const k = Math.floor(Math.log2(Math.abs(v))), m = BigInt(v * 2 ** (52 - k)), shift = BigInt(bits + k - 52)
+    return shift < 0n ? m >> -shift : m << shift
+  }
+  let seed = 7n
+  const next = () => {
+    seed = (seed * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n)
+    return ((seed * seed * seed * seed) & ((1n << 200n) - 1n)) * (seed & 1n ? 1n : -1n) << 200n
+  }
+  for (let n = 0; n < 500; n++) {
+    const a = next(), b = next(), [p, pl] = toPair(a, bits), [q, ql] = toPair(b, bits)
+    for (const [name, high, low, truth] of [['multiply', multiply(p, pl, q, ql), lowPart(), (a * b) >> 400n], ['add', add(p, pl, q, ql), lowPart(), a + b]]) {
+      const scale = Math.max(log(extended(truth, bits)), name === 'add' ? log(extended(a, bits)) : -Infinity)
+      assert.ok(log(extended(exact(high, low) - truth, bits)) < scale - 98, `${name} ${n}`)
+    }
+  }
+})
+
+test('同じ点が続く区間の行を写した表は、写さずに作った表と同じ値になる', () => {
+  for (const options of [{}, { smooth: false }]) {
+    const deep = open(view(1000, { ...fresh(), ...options })), [reference] = deep.references, { fixed } = reference.orbit
+    deep.mapped = true
+    assert.ok(fixed.twins(16).reduce((sum, { count }) => sum + count, 0) > 30000)
+    const copied = prepareRebase(deep, reference)
+    fixed.twins = null
+    const plain = prepareRebase(deep, { ...reference, orbit: Object.assign(reference.orbit.slice(), reference.orbit) })
+    delete fixed.twins
+    assert.equal(copied.last, plain.last)
+    assert.deepEqual(copied.bases.length, plain.bases.length)
+    const same = (name, a, at, b, from, size) => { for (let i = 0; i < size; i++) if (a[at + i] !== b[from + i]) assert.fail(`${name} ${i}`) }
+    for (let n = 0; n <= copied.last; n++) {
+      same(`point ${n}`, copied.points, 4 * n, plain.points, 4 * n, 3)
+      same(`near ${n}`, copied.table, 2 * n, plain.table, 2 * n, 2)
+      const [a, b] = [copied, plain].map(({ points }) => points[4 * n + 3])
+      assert.equal(Math.sign(a), Math.sign(b))
+      if (a) same(`record ${n}`, copied.table, 4 * Math.abs(a), plain.table, 4 * Math.abs(b), 20)
+    }
+    copied.bases.forEach((base, l) => same(`level ${l}`, copied.table, 4 * base, plain.table, 4 * plain.bases[l], 4 * copied.stride * Math.floor((copied.last - 1) / 2 ** (l + 2))))
+  }
+})
+
+test('浅い画角では前の画角の参照を芯にせず、どの順で描いても同じ軌道になる', () => {
+  const [w, h] = renderCases['boundary-cubic-6'].viewportSize, frame = fixedZoomFrame(renderCases['boundary-cubic-6'], w, h, FxP)
+  const at = (options, shift) => {
+    const moved = ([x, y]) => [new FxP(x.bigInt + (BigInt(shift) << BigInt(frame.precision - 51)), x.scale), y]
+    const size = { w, h, frameWidth: w, frameHeight: h }
+    return open({ ...view(1000), ...options, ...size, ...frame, frameTopLeft: moved(frame.frameTopLeft), frameBottomRight: moved(frame.frameBottomRight), maxIter: 5000, iterationFunction: 'z^3 + c' }).references[0].orbit
+  }
+  const same = fresh()
+  assert.ok(at(same, 0).length > 1024)
+  const next = at(same, 1), alone = at(fresh(), 1)
+  assert.ok(!(next.fixed instanceof FollowedOrbit))
+  assert.deepEqual([...next].flat(), [...alone].flat())
+})
+
+test('微分が小さい重根の近くの参照は、位置の誤差を大きく見積もる', () => {
+  // c = 0 は三重根で、固定小数点では c の三乗が消える。
+  const bits = 200, one = 1n << 200n, half = one >> 85n
+  const corner = (sign) => [new FxP(sign * half + (one >> 90n), bits), new FxP(sign * half, bits)]
+  const deep = open({ ...view(1000), ...fresh(), frameTopLeft: corner(-1n), frameBottomRight: corner(1n), precision: bits, requiredPrecision: 85, maxIter: 20000, iterationFunction: '(2+i)*z+0.5*(z+c)^3' })
+  const { orbit } = deep.references[0], program = kernelProgram(deep.program)
+  assert.ok(roundingOf(orbit, program, deep.precision) > pixelLog(deep))
+})
+
+test('差で進めた参照の表は、同じ計算を使い回さずに作った表と同じ値になる', () => {
+  const deep = new CustomDeepZoom(view(1000, { ...fresh(), recordOrbit: true, closeOrbit: true, maxIter: 60000 }), running, true), [reference] = deep.references
+  const trap = { mode: 'distance_closest', shape: 'cross', size: 0.1, threshold: 0.5, position: [0.1, 0] }
+  const reused = prepareRebase(deep, reference, trap), plain = prepareCarriedRebase(deep, reference, trap, new RebaseCarry())
+  assert.ok(reused.bases.length > 0)
+  assert.deepEqual(reused.bases.length, plain.bases.length)
+  reused.bases.forEach((base, l) => {
+    const rows = Math.floor((reused.last - 1) / 2 ** (l + 2)), at = 4 * base, from = 4 * plain.bases[l], size = 4 * reused.stride
+    for (let i = 0; i < rows; i++) for (let k = 0; k < size; k++)
+      if (reused.table[at + i * size + k] !== plain.table[from + i * size + k]) assert.fail(`level ${l} row ${i} value ${k}`)
+  })
+})
+
+test('同じ値の点にだけ同じ番号を付け、繰り返しのない並びでは番号をやめる', () => {
+  const label = makeLabels(), points = Array.from({ length: 3000 }, (_, i) => [Math.sin(i), Math.cos(i) * 2 ** (i % 900)])
+  const first = points.slice(0, 700).map(([x, y]) => label(x, y))
+  assert.deepEqual(first, points.slice(0, 700).map((_, i) => i))
+  for (let turn = 0; turn < 5; turn++) assert.deepEqual(points.slice(0, 700).map(([x, y]) => label(x, y)), first)
+  assert.notEqual(label(0, 1), label(-0, 1))
+  assert.equal(label(0, 1), label(0, 1))
+  const plain = makeLabels(), labels = points.map(([x, y]) => plain(x, y))
+  assert.equal(labels.at(-1), -1)
+  assert.equal(new Set(labels.filter((id) => id >= 0)).size, labels.filter((id) => id >= 0).length)
+})

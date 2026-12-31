@@ -1,7 +1,8 @@
 // 画面の近くにある小さい相似形の核（始点がちょうど始点へ戻る c）を求め、一周期ぶんの参照軌道を作る。
 // 参照が閉じるので、最大反復回数を増やしても参照の計算と区間の表は一周期の長さで済む。
 // 式の名前や形には依存しない。一周期後に始点へ戻ることを、固定小数点の軌道で確かめてから使う。
-import { FixedOrbit, fixedPoint } from './deepReference.mjs'
+import { FixedOrbit, fixedPoint, FollowedOrbit, rescale } from './deepReference.mjs'
+import { restateOrbit } from './orbitFollow.mjs'
 import { extended, makeLinearizer } from './rebasedPerturbation.mjs'
 
 // 短い反復では、一周期の軌道を求め直す時間に見合わない。
@@ -16,6 +17,8 @@ const REACH = 4n
 const PRECISION = 30n
 // 軌道の差を一次式で動かしてよい大きさ（2 の冪）。二次の項は、この大きさの比でしか残らない。
 const LINEAR_LIMIT = -56
+// 脱出していない点の座標を倍精度へ直すときの丸めより、十分大きい幅。
+const ROUNDING = 2 ** -24
 
 const abs = (v) => (v < 0n ? -v : v)
 const largest = (values) => values.map(abs).reduce((a, b) => (a > b ? a : b))
@@ -49,25 +52,30 @@ export function makePeriodFinder(deep) {
   const reach = REACH * largest(deep.span)
   // 核の近くの軌道は、画面の幅の数乗根まで始点に近づく。それより遠い点では微分を求めない。
   let closest = 1n << BigInt(Math.max(0, precision - Math.max(8, Math.floor(task.requiredPrecision / 5))))
-  let attempts = 0, linearize
-  return (orbit, n) => {
+  let attempts = 0, linearize, nearest = deep.number(closest)
+  return (orbit, n, spread = null) => {
     if (attempts >= MAX_ATTEMPTS || n * MIN_REPEATS > task.maxIter) return null
+    // 倍精度の丸めを見込んでも近づいていない点は、固定小数点の引き算をしない。
+    const [x, y] = orbit[n], [u, v] = orbit[0]
+    if (Math.max(Math.abs(x - u), Math.abs(y - v)) > 2 * nearest + ROUNDING) return null
     const { fixed } = orbit, start = fixed.at(0), distance = largest(fixed.at(n).map((v, i) => v - start[i]))
     if (distance >= closest) return null
     closest = distance
+    nearest = deep.number(closest)
     attempts++
     linearize ??= makeLinearizer(program)
-    return refine(deep, linearize, orbit, n, pixel >> PRECISION, reach)
+    return refine(deep, linearize, orbit, n, pixel >> PRECISION, reach, spread)
   }
 }
 
 function close(points, fixed, c, start, n) {
-  points[n] = points[0]
-  if (fixed instanceof FixedOrbit) {
-    fixed = fixed.copy(n)
-    fixed.push(start)
-  } else fixed[n] = start
-  return Object.assign(points, { fixed, fixedC: c, period: n })
+  // 芯と同じとみなした点には、芯の点の桁までしか残っていない。
+  const coarse = fixed instanceof FollowedOrbit || !!points.coarse
+  points = points.slice(0, n)
+  points.push(points[0])
+  fixed = fixed instanceof FixedOrbit ? fixed.copy(n) : fixed.slice(0, n)
+  fixed.push(start)
+  return Object.assign(points, { fixed, fixedC: c, period: n, coarse })
 }
 
 // c を shift だけ戻した軌道を、もとの軌道からの差で求める。二次の項が画素の間隔に影響する場合は null を返す。
@@ -94,11 +102,12 @@ function shiftOrbit(deep, linearize, points, fixed, c, shift, n) {
 }
 
 // ニュートン法で c を核へ動かす。ずれが画素の間隔より十分小さくなった軌道を、閉じた参照として返す。
-function refine(deep, linearize, orbit, n, tolerance, reach) {
+// spread があれば、初めの軌道の微分はその値を使う。
+function refine(deep, linearize, orbit, n, tolerance, reach, spread) {
   const { precision } = deep, center = orbit.fixedC, start = orbit.fixed.at(0), escape = Math.sqrt(deep.bailout)
-  let c = center, fixed = orbit.fixed instanceof FixedOrbit ? orbit.fixed.copy(n + 1) : orbit.fixed.slice(0, n + 1), points = orbit.slice(0, n + 1)
+  let c = center, { fixed } = orbit, points = orbit
   for (let step = 0; step < MAX_STEPS; step++) {
-    const slope = derivative(linearize, points, c.map((v) => deep.number(v)), n)
+    const slope = !step && spread ? { m: spread.m.slice(), exponent: spread.exponent } : derivative(linearize, points, c.map((v) => deep.number(v)), n)
     if (!slope) return null
     const [p, q, r, s] = slope.m, det = p * s - q * r
     if (!(Math.abs(det) > 1e-9 * (p * p + q * q + r * r + s * s))) return null
@@ -113,9 +122,13 @@ function refine(deep, linearize, orbit, n, tolerance, reach) {
     }
     c = c.map((v, i) => v - shift[i])
     if (size > reach || largest(c.map((v, i) => v - center[i])) > reach) return null
+    // 芯が同じ核の一周期なら、その軌道をそのまま使う。
+    const { core } = fixed
+    if (core?.points.period === n && largest(c.map((v, i) => v - rescale(core.fixedC[i], core.precision, precision))) <= tolerance)
+      return restateOrbit(core.points, core.program, core.precision, precision)
     // 差が十分小さければ、動かした c の軌道は一次式で求まる。長い桁の計算をもう一周しなくてよい。
     const moved = fixed instanceof FixedOrbit && shiftOrbit(deep, linearize, points, fixed, c, shift, n)
-    if (moved) return close(moved.points, moved.fixed, c, start, n)
+    if (moved) return close(Object.assign(moved.points, { coarse: fixed instanceof FollowedOrbit }), moved.fixed, c, start, n)
     const frame = { c, z: start, n: 0, history: [] }
     fixed = [start]
     points = [points[0]]

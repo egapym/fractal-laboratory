@@ -15,6 +15,7 @@ import { planHistory } from './rebasedHistory.mjs'
 import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE, trapAggregate } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
 import { buildSeries, hasSeries, readsParameter, ROUND_STEP, roundExpansion, roundStep } from './referenceSeries.mjs'
+import { makeLabels } from './repeatedPoints.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
 
 // f32 の仮数より 2 ビット粗い相対誤差まで、二次以上の項を省略する。
@@ -48,6 +49,8 @@ export const THROWN = 2 ** 67
 export const HOME_GAP = 20
 // 参照点の脱出円からの距離がこの幅に収まる反復は、|z|²-R² を渡す。参照から離れたとみなす差分（2^-4）より広く取る。
 const RIM = 2 ** -3
+// 画素が読まない区間に付ける番号。軌道の長さを越えるので、同じ値の点の番号とは重ならない。
+const IDLE_ROW = 2 ** 30
 // 高精度の記録が必要だが省いた反復の印。
 export const UNRECORDED = 2 ** 100
 // 差分の式を省いたカーネルで、参照を離れて進めてよい末尾の反復数と、そのときの差分の下限（log2）。
@@ -126,6 +129,8 @@ export function isAnalytic(program) {
   return analytic.get(program)
 }
 
+// 前の行を写す、同じ点が続く区間の最も短い長さ。
+const TWIN_ROWS = 16
 // f32 で桁を保って表せる、最も小さい値の目安。
 const FAINT = 2 ** -100
 
@@ -381,7 +386,7 @@ export function makeLinearizer({ ops, output }, stored = null, plan = null) {
 }
 
 // 一次の係数が最も縮む方向でも、省いた項が許容誤差に収まるように測る。階数の落ちた写像では大きい方向も考慮する。
-function reachOf(m, offset) {
+export function reachOf(m, offset) {
   const [small, large] = singularValues(m, offset)
   return Math.max(small, large / 64)
 }
@@ -417,6 +422,12 @@ function makeLevel(length, cubic, series) {
   }
 }
 
+function copyRow({ m, e, cubic }, from, to) {
+  for (let k = 0; k < 8; k++) m[8 * to + k] = m[8 * from + k]
+  for (let k = 0; k < 3; k++) e[3 * to + k] = e[3 * from + k]
+  if (cubic) for (let k = 0; k < CUBIC_VALUES; k++) cubic[CUBIC_VALUES * to + k] = cubic[CUBIC_VALUES * from + k]
+}
+
 function clearNode({ m, e, cubic, series }, i) {
   m.fill(0, i * 8, i * 8 + 8)
   e.fill(0, i * 3, i * 3 + 3)
@@ -432,6 +443,8 @@ function mergeLevel(level, length, l, logDc, series, moved, split = -1, frames =
     const unit = kept ? 0 : 1 - logDc, narrow = kept ? 2 ** (logDc - 1) : 1
     const s = level.m, t = level.e, o = next.m
     let usable = false
+    // 同じ番号の区間どうしの合成は同じ結果になるので、前に求めた区間を写す。
+    const from = level.ids && !series && !kept ? level.ids : null, label = from && makeLabels(), first = [], ids = from && new Int32Array(length).fill(-1)
     for (let i = 0; i < length; i++) {
       if (kept) {
         const newest = Math.max(level.when[2 * i], level.when[2 * i + 1])
@@ -446,6 +459,16 @@ function mergeLevel(level, length, l, logDc, series, moved, split = -1, frames =
       if (i === split) {
         next.e[i * 3 + 2] = NEVER
         continue
+      }
+      if (from && from[2 * i] >= 0 && from[2 * i + 1] >= 0) {
+        const id = ids[i] = label(from[2 * i], from[2 * i + 1])
+        if (id >= 0) {
+          if (first[id] >= 0) {
+            copyRow(next, first[id], i)
+            continue
+          }
+          first[id] = i
+        }
       }
       const x = i * 16, y = x + 8, z = i * 8, p = i * 6, q = p + 3
       let radius = NEVER, room = Infinity
@@ -486,7 +509,7 @@ function mergeLevel(level, length, l, logDc, series, moved, split = -1, frames =
         o[z + 4 + r + c] = f * (s[y + r] * s[x + 4 + c] + s[y + r + 1] * s[x + 6 + c]) + k * s[y + 4 + r + c]
       next.e[i * 3 + 1] = normalize(o, z + 4, top)
     }
-    return { ...next, length, usable }
+    return { ...next, length, usable, ids }
 }
 
 // 1 反復目以降を 2 の冪の長さで合成する。
@@ -562,14 +585,14 @@ export function extended(value, precision) {
 }
 
 // 臨界点・折り返しの近くだけ、全演算の値を固定小数点で求めて仮数と指数に分ける。
-function makeRecorder({ ops }, precision, plan) {
+export function makeRecorder({ ops }, precision, plan, split = extended) {
   const m = fixedMath(precision), f = m.functions
   const constants = ops.map(({ kind, a }) => (kind === 'const' ? m.literal(a) : 0n))
   const zero = [0, NEVER]
   return (z, c, n, past) => {
     const v = [...z, ...c]
     // 0 に近い入力も f32 で消えないよう、中間値の前に座標と定数の仮数・指数を置く。
-    const record = v.flatMap((value) => extended(value, precision))
+    const record = v.flatMap((value) => split(value, precision))
     for (let j = 0; j < ops.length; j++) {
       const { kind, a, b } = ops[j]
       let value, other
@@ -647,7 +670,7 @@ function makeRecorder({ ops }, precision, plan) {
           other = f[kind === 'sinh' ? 'Math.cosh' : 'Math.sinh'](v[a])
       }
       v.push(value)
-      record.push(...extended(value, precision), ...(other === undefined ? zero : extended(other, precision)))
+      record.push(...split(value, precision), ...(other === undefined ? zero : split(other, precision)))
     }
     return record
   }
@@ -748,7 +771,13 @@ function makeExpansion(evaluate, precision, mask, moving) {
 function makeGrowth(parameterFixed) {
   // 毎反復呼ぶので、配列を作り直さない。
   let g0 = Number(parameterFixed), g1 = 0, g2 = 0, g3 = g0, exponent = 0
-  return (m, n, shift = 0) => {
+  // 係数の指数を分けて持つ写像 m·2^p, n·2^q で、何反復ぶんかをまとめて進める。
+  grow.compose = (m, p, n, q) => {
+    grow(m, n, q - p)
+    exponent += p
+  }
+  return grow
+  function grow(m, n, shift = 0) {
     const lift = Math.max(0, shift - exponent)
     if (lift) {
       const scale = 2 ** -lift
@@ -1505,8 +1534,9 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   // 参照が単精度の範囲の外へ脱出するかどうか。
   const thrown = !program.converge && !(Math.max(...orbit[orbit.length - 1].map(Math.abs)) < THROWN)
   const rim = []
-  let near = [], points = [], total = 0
-  let steps = { m: [], e: [], cubic: curve && [], series: null }, count = 0
+  // 参照を延ばした分だけ、後で広げる。
+  let near = carry ? null : new Float64Array(2 * orbit.length + 64), points = carry ? null : new Float64Array(2 * near.length), total = 0
+  let steps = { m: new Float64Array(8 * orbit.length), e: new Float64Array(3 * orbit.length), cubic: curve && [], series: null }, count = 0
   const series = curve && trap ? makeSeries(trap.mode, trapMeasure(trap, c)) : null, traced = []
   const local = new Float64Array(SERIES_VALUES), carried = new Float64Array(SERIES_VALUES)
   // 軌道の途中の点を使わない描画では、先頭の反復をまとめて飛ばせる。画面全体の差分がこの幅に収まる間だけ使う。
@@ -1522,15 +1552,61 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   const folds = program.ops.some(({ kind }) => kind === 'abs')
   const pending = [], curves = [], fresh = []
   carry?.begin(JSON.stringify([task.iterationFunction, program.terms, orbit[0], bailout, c, trap, join, orbit.period, !!curve, !!series, stored?.stride]), orbit.length + 1, curve, series)
+  // from 番目からの反復の行を、at 番目からへ写す。
+  const copyRows = (from, at, length) => {
+    near.copyWithin(2 * at, 2 * from, 2 * (from + length))
+    points.copyWithin(4 * at, 4 * from, 4 * (from + length))
+    steps.m.copyWithin(8 * (at - 1), 8 * (from - 1), 8 * (from - 1 + length))
+    steps.e.copyWithin(3 * (at - 1), 3 * (from - 1), 3 * (from - 1 + length))
+    for (let k = 0; k < length; k++) {
+      rowIds[at - 1 + k] = rowIds[from - 1 + k]
+      fresh.push(at - 1 + k)
+      if (curve) curves.push(curves[from - 1 + k])
+      lead?.push(lead[from + k])
+    }
+    if (stored) {
+      const move = 4 * stored.stride * (at - from), start = 4 * (stored.head + at * stored.stride)
+      for (let k = start; k < start + 4 * stored.stride * length; k++) values[k] = values[k - move]
+    }
+    count += length
+    echoes.push([at, from, length])
+  }
   const gaps = orbit.gaps && new Map(orbit.gaps.map((gap) => [gap.at, gap]))
+  // 倍精度の値が同じ点では、一次近似も、前後の点が同じ区間の係数も同じになる。
+  const label = carry || gaps || isLocked(program) ? null : makeLabels(), kept = [], rowLabel = label && makeLabels(), rows = [], rowIds = []
+  let ahead = -1
+  if (label && !series) steps.ids = rowIds
+  // 軌道の前の方と同じ点が続く区間は、行を写す。反復ごとに記録や集計が要る描画では使わない。
+  const twins = label && !converge && !noise && !spreads && !series && !trap && fixed.twins?.(TWIN_ROWS) || [], plain = twins.length ? new Uint8Array(orbit.length) : null, echoes = []
+  let twin = 0
   for (let n = 0; ; n++) {
     if (!(n & 127) && deep.stopped()) return null
     const [x, y] = point(n), old = carry?.seen[n], same = !!old && old.x === x && old.y === y
     let seen = old
+    while (twin < twins.length && n >= twins[twin].at + twins[twin].count - 1) twin++
+    if (twin < twins.length && n >= twins[twin].at) {
+      const { at, from, count: length, base } = twins[twin], first = from + n - at
+      let end = plain.indexOf(0, first)
+      // 次の点も同じ反復だけを写す。参照の終わりの反復は、続きが要るかどうかを調べる。
+      end = Math.min(end < 0 ? Infinity : end - first, at + length - 1 - n, last - n)
+      if (end > 0 && n > 1) {
+        copyRows(first, n, end)
+        fixed.core.sweep(base + n - at, end, grow.compose, (m) => {
+          const step = linearize(...fixed.core.points[m], c[0], c[1], dc, n)
+          grow(step.a, step.b)
+        })
+        n += end - 1
+        ahead = -1
+        continue
+      }
+    }
     total = n + 1
     if (carry) {
       carry.reserve(n + 1)
       ;({ steps, near, points } = carry)
+    } else if (2 * n + 2 > near.length) {
+      near = copyInto(new Float64Array(2 * near.length), near)
+      points = copyInto(new Float64Array(2 * points.length), points)
     }
     if (!same) {
       // 始点との差は固定小数点のまま引き、仮数と共通の指数に分ける。
@@ -1552,6 +1628,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       points[4 * n + 2] = top
     }
     points[4 * n + 3] = 0
+    const rimsBefore = rim.length
     // 画面全体の差がごく小さいまま参照が脱出円を越えたら、どの画素もここまでに脱出している。
     const size = Math.hypot(x, y)
     // 円をかすめる画素の内外は、f64 の軌道からも決まらない倍率がある。固定小数点のまま引く。
@@ -1576,13 +1653,19 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       }
       if (n >= last) break
     }
-    const known = dc <= seen.settled ? seen.step : null, step = known ?? linearize(x, y, c[0], c[1], dc, n, point), gap = gaps?.get(n)
+    const id = ahead >= 0 ? ahead : label ? label(x, y) : -1
+    ahead = -1
+    const known = dc <= seen.settled ? seen.step : null, again = kept[id]
+    let step = known ?? again?.step ?? linearize(x, y, c[0], c[1], dc, n, point)
+    const gap = gaps?.get(n)
     if (stored) {
       const at = 4 * (stored.head + n * stored.stride)
       while (values.length < at + 4 * stored.stride) values.push(0)
       if (known) {
         put(values, 0, carry.once)
         put(values, at, seen.values)
+      } else if (again) {
+        for (let k = 0; k < 4 * stored.stride; k++) values[at + k] = values[again.at + k]
       } else {
         linearize.write(stored.once, values, 0)
         linearize.write(stored.row, values, at)
@@ -1595,6 +1678,10 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     if (carry && !known) {
       seen.step = { ...step, a: step.a.slice(), b: step.b.slice() }
       seen.settled = dc <= step.settled ? step.settled : -1
+    }
+    if (id >= 0 && !again) {
+      step = { ...step, a: step.a.slice(), b: step.b.slice() }
+      kept[id] = { step, at: stored && 4 * (stored.head + n * stored.stride) }
     }
     // 展開した特殊関数は項数を固定している。有効範囲の外に出た参照では、差分の係数も使えない。
     if (program.special && n < last && n + 1 !== join && !gap) {
@@ -1624,8 +1711,16 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       if (Math.max(clampLog(step.large) + reach, clampLog(step.bend) + 2 * reach) > logDc - 26 - (finest - exponent)) mode = 1
     }
     if (mode) pending.push([n, mode, step.limit])
+    // 飛ばす反復の記録を省く描画では、記録を持つ点を写さない。
+    if (plain && n > 1 && n < last && rim.length === rimsBefore && !(mode && lead)) plain[n] = 1
     if (n > 0 && !program.history) {
       const k = count++
+      // 参照を延ばした場合だけ、初めの長さでは足りなくなる。
+      if (!carry && 8 * k >= steps.m.length) for (const key of ['m', 'e']) {
+        const wider = new Float64Array(2 * steps[key].length)
+        wider.set(steps[key])
+        steps[key] = wider
+      }
       // 次の点が脱出円に触れない幅も必要。
       const next = point(n + 1), distance = escape - Math.hypot(...next)
       // 始点へ戻る点を飛び越えると、その点での比較が抜ける。画面内の差より始点からずっと遠い点は、比較に使われない。
@@ -1652,6 +1747,21 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
         when[k] = carry.turn
         clearNode(steps, k)
       }
+      if (id >= 0) {
+        ahead = label(next[0], next[1])
+        const row = ahead < 0 ? -1 : rowLabel((2 * id + Number(passes)) * 2 ** 24 + ahead, turn)
+        rowIds[k] = row
+        if (row >= 0) {
+          const twin = rows[row]
+          if (twin >= 0) {
+            copyRow({ m: steps.m, e: steps.e }, twin, k)
+            fresh.push(k)
+            if (curve) curves.push(curves[twin])
+            continue
+          }
+          rows[row] = k
+        }
+      } else rowIds[k] = -1
       const drift = singularValues(step.b)[1] * dc, margin = trap && !series ? Math.min(distance, TRAP_TOLERANCE, trapMargin(trap, ...next)) : distance
       const room = !passes ? -1 : margin - drift
       if (carry) steps.settled[k] = settledLimit(SETTLED * margin / drift, logDc)
@@ -1690,18 +1800,24 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   // 通常の配色の表は、先頭から進める CPU の計算でも使うので省かない。
   const idle = (trap || tail) && known && !join && !orbit.gaps ? [task.maxIter - known + 2, known - 1] : [0, 0]
   // 三次の係数は、飛ばす番号が決まってから、使う反復だけで求める。
+  const bents = []
   for (let i = 0; i < curves.length; i++) {
     if (!(i & 127) && deep.stopped()) return null
-    const k = fresh[i], bent = []
+    const k = fresh[i]
+    let bent = []
     if (k >= idle[0] && k < idle[1]) {
       steps.e[k * 3 + 2] = NEVER
+      rowIds[k] = IDLE_ROW
       for (let i = 0; i < CUBIC_VALUES; i++) bent.push(NEVER)
+    } else if (rowIds[k] >= 0 && bents[rowIds[k]]) {
+      bent = bents[rowIds[k]]
     } else {
       const jets = curve(...point(k + 1), c[0], c[1], k + 1), room = cubicStep(jets, curves[i], steps.e[k * 3], bent)
       if (carry) {
         steps.settled[k] = Math.min(steps.settled[k], settledLimit(room, logDc))
         keepFloor(steps, k, jets.floors, logDc)
       }
+      if (rowIds[k] >= 0) bents[rowIds[k]] = bent
     }
     put(steps.cubic, k * CUBIC_VALUES, bent)
   }
@@ -1766,6 +1882,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     if (extra.length > MAX_TABLE_VALUES) return null
     records++
   }
+  // 同じ点の記録は一つで足りる。
+  for (const [at, from, length] of echoes) for (let k = 0; k < length; k++) points[4 * (at + k) + 3] = points[4 * (from + k) + 3]
   for (const k of series ? fresh : []) {
     carried.fill(0)
     const map = describeMap(steps.cubic, k * CUBIC_VALUES, { m: steps.m, x: k * 8, ka: steps.e[k * 3], kb: steps.e[k * 3 + 1], exponent: unit, narrow: carry ? 2 ** -exponent : 1, still: parameterFixed })
@@ -1809,7 +1927,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   size += (cells?.length ?? 0) / 4
   if (size > MAX_TABLE_VALUES) return null
   const table = new Float32Array(size * 4)
-  table.set(carry ? near.subarray(0, 2 * total) : near)
+  table.set(near.subarray(0, 2 * total))
   table.set(extra, extraBase * 4)
   table.set(residuals, residualBase * 4)
   if (plan) table.set(plan.table, planBase * 4)
@@ -1852,5 +1970,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     wider.set(grown, cellsBase * 4)
     return wider
   }
-  return { points: new Float32Array(carry ? points.subarray(0, 4 * total) : points), table, bases: bases.slice(0, used), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, thrown, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[used], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points.subarray(0, 4 * total)), table, bases: bases.slice(0, used), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, thrown, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[used], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

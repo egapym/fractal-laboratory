@@ -203,7 +203,7 @@ test('先頭の多項式は、画面のどの画素でも固定小数点の軌�
         const actual = [0, 1].map((i) => powers.reduce((sum, [a, b], k) => sum + terms[2 * k + i] * u ** a * v ** b, 0) * 2 ** -exponent)
         const frame = deep.frame(px, py)
         for (; frame.n < known; frame.n++) frame.z = deep.evaluate(frame)
-        const exact = frame.z.map((value, i) => deep.number(value - reference.orbit.fixed[known][i]))
+        const exact = frame.z.map((value, i) => deep.number(value - reference.orbit.fixed.at(known)[i]))
         worst = Math.max(worst, Math.hypot(actual[0] - exact[0], actual[1] - exact[1]))
         largest = Math.max(largest, Math.hypot(...exact))
       }

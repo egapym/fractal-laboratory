@@ -1346,14 +1346,19 @@ export function buildBla(program, orbit, c, bound, bailout) {
   if (program.history || program.comparisons || !(bound > 0 && bound < 1e-16) || orbit.length < 9) return null
   const derive = makeJacobian(program)
   const first = linearBlock(derive, orbit, c, bound, bailout, 0, bound)
-  const blocks = []
-  const radius = Math.max(bound, 1e-24)
-  for (let i = Math.max(8, Math.ceil((first?.length ?? 0) / 8) * 8); i + 8 < orbit.length; ) {
-    const block = linearBlock(derive, orbit, c, bound, bailout, i, radius)
-    if (block) blocks[i / 8] = block
-    i += block ? Math.ceil(block.length / 8) * 8 : 8
+  const follow = () => {
+    const blocks = []
+    const radius = Math.max(bound, 1e-24)
+    for (let i = Math.max(8, Math.ceil((first?.length ?? 0) / 8) * 8); i + 8 < orbit.length; ) {
+      const block = linearBlock(derive, orbit, c, bound, bailout, i, radius)
+      if (block) blocks[i / 8] = block
+      i += block ? Math.ceil(block.length / 8) * 8 : 8
+    }
+    return blocks
   }
-  return first || blocks.length ? { length: 0, ...first, blocks } : null
+  let blocks = first ? null : follow()
+  // 参照の先頭へ戻せる式の描画は、続きの区間を使わない。長い参照では重いので、読まれたときに求める。
+  return first || blocks.length ? { length: 0, ...first, get blocks() { return (blocks ??= follow()) } } : null
 }
 
 // 軌道配色では途中の点も必要。全反復にわたって差分が十分小さい区間だけ共有する。

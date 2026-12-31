@@ -233,7 +233,7 @@ export function buildSeries(deep, { orbit, c }, last, wanted, exact) {
     if (residual && !plain) radius = Math.min(radius, radiusOf(sizes(residual)))
     if (!radius) continue
     // 縁の一点で、級数の値を固定小数点の値と比べる。
-    const d = direction.map((v) => Math.round(v * radius * 2 ** 40) / 2 ** 40), moved = deep.evaluate({ z: move(fixed[n], d), c: fixedC, n, history: [] })
+    const d = direction.map((v) => Math.round(v * radius * 2 ** 40) / 2 ** 40), moved = deep.evaluate({ z: move(fixed.at(n), d), c: fixedC, n, history: [] })
     if (!moved) continue
     let re = 0, im = 0
     for (let k = SERIES_ORDER; k > 0; k--) {
@@ -241,7 +241,7 @@ export function buildSeries(deep, { orbit, c }, last, wanted, exact) {
       im += step[1][k]
       ;[re, im] = [re * d[0] - im * d[1], re * d[1] + im * d[0]]
     }
-    const actual = moved.map((v, k) => toNumber(v - fixed[n + 1][k], precision))
+    const reached = fixed.at(n + 1), actual = moved.map((v, k) => toNumber(v - reached[k], precision))
     if (!(Math.hypot(re - actual[0], im - actual[1]) <= AGREEMENT * Math.hypot(...actual))) continue
     const at = values.length - row.length
     values[at] = radius

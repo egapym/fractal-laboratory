@@ -559,7 +559,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
     const history = deep.bufferedHistory ? allocate(historyBytes * lanes, GPUBufferUsage.STORAGE) : null
     let refs, settings, pool, parked, turns = FIRST_TURNS
     function upload(ref, axes, seed) {
-      const params = ref === reference && !seed ? primaryParameters.slice() : parameters(deep, ref)
+      const params = withBlocks(deep, ref, ref === reference && !seed ? primaryParameters : parameters(deep, ref))
       if (seed) {
         params[13] = seed.first
         params[26] = seed.error
@@ -1056,10 +1056,9 @@ function parameters(deep, reference) {
   // 巨大な先頭 BLA の係数も、入力と出力の指数を分けて有限に保つ。
   const matrix = bla?.matrix ?? []
   const shift = Math.min(exponent, Math.max(0, Math.ceil(Math.log2(Math.max(1, ...matrix.map(Math.abs)))) - 64))
-  const blocks = bla?.blocks
   const comparisons = deep.comparisonData(reference.orbit)
   const params = new Float32Array(
-    34 + (comparisons?.length ?? 0) + (blocks?.length ?? 0) * 10 + (steps?.length ?? 0) * 8,
+    34 + (comparisons?.length ?? 0) + (steps?.length ?? 0) * 8,
   )
   params.set([
     0,
@@ -1106,15 +1105,28 @@ function parameters(deep, reference) {
   steps?.forEach((m, i) => {
     params.set(m, 34 + 8 * i)
   })
-  blocks?.forEach((b, i) => {
+  return checked(params)
+}
+
+// 途中の BLA は、参照の先頭へ戻さずに進めるカーネルだけが読む。
+function withBlocks({ exponent }, { bla }, base) {
+  const blocks = bla?.blocks
+  if (!blocks?.length) return base.slice()
+  const params = new Float32Array(base.length + blocks.length * 10)
+  params.set(base)
+  blocks.forEach((b, i) => {
     let radius
     if (exponent > 100) {
       // 2の冪に切り下げ、f32 の丸めでも実際の許容半径を越えないようさらに1ビット余裕を取る。
       radius = Math.floor(Math.log2(b.radius)) - 1
       if (!(Number.isFinite(radius) && radius < 0) || !b.matrix.every((v) => Number.isFinite(Math.fround(v)))) return
-    } else radius = b.radius * 2 ** (exponent - shift)
+    } else radius = b.radius * 2 ** params[8]
     params.set([b.length, radius, ...b.matrix], 34 + i * 10)
   })
+  return checked(params)
+}
+
+function checked(params) {
   if (!params.every(Number.isFinite) || !params[6] || !params[7]) throw new Error('Custom offsets outside GPU range')
   return params
 }
