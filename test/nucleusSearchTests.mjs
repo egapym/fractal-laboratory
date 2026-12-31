@@ -5,7 +5,15 @@ import { fixedFormula } from '../customFixedFormula.mjs'
 import { fixedPoint } from '../deepReference.mjs'
 import { decodeSettings, readLinkParams } from '../settingsState.mjs'
 import { formatDecimal, formatZoom, nucleusLink, parseZoom } from './findNucleus.mjs'
-import { findNuclei, logOf } from './nucleusSearch.mjs'
+import { iterationsFor, randomDepth } from '../miniCopies.mjs'
+import {
+  findNearestNucleus,
+  findNuclei,
+  findRandomNucleus,
+  logOf,
+  nucleusView,
+  UnsupportedFormula,
+} from '../nucleusSearch.mjs'
 
 const first = (options) => findNuclei(options).next().value
 const sizeOf = (z, bits) => Math.max(...z.map((v) => logOf(v, bits)))
@@ -126,4 +134,150 @@ test('zoom values beyond double precision are read and written', () => {
   for (const text of ['5', 'abc', '1e-9', '']) assert.throws(() => parseZoom(text), /--zoom/)
   assert.equal(formatDecimal(-5n, 2, 3), '-1.250')
   assert.equal(formatDecimal(1n, 2, 3), '0.250')
+})
+
+// 画面の座標（虚部は上が正）と倍率から、近くの核を探す。
+const nearby = (formula, x, y, zoom, options = {}) =>
+  findNearestNucleus({
+    formula,
+    center: [x, y].map((v) => fixedPoint(v, 0, 192)),
+    bits: 192,
+    depth: Math.log2(zoom),
+    aspect: 0.7,
+    ...options,
+  })
+const near = (nucleus) => nucleus.c.map((v) => Number(rescaled(v, nucleus.bits)) / 2 ** 60)
+const rescaled = (v, bits) => (bits > 60 ? v >> BigInt(bits - 60) : v << BigInt(60 - bits))
+
+test('the nearest copy to the tip of the antenna is the well-known largest one', () => {
+  const found = nearby('z^2 + c', -1.75, 0.001, 4),
+    [x, y] = near(found)
+  assert.equal(found.period, 3)
+  assert.ok(Math.abs(x + 1.7548776662466927) < 1e-15 && Math.abs(y) < 1e-15, `${x}, ${y}`)
+})
+
+test('the nearest search picks the closest copy of similar size, not the largest in the view', () => {
+  // 周期 3 と 4 の相似形の間で、中心を少しずつ動かす。
+  const copies = { 3: -1.7548776662466927, 4: -1.9407998065294848 }
+  for (const [period, x] of Object.entries(copies))
+    for (const offset of [-0.004, 0.004]) {
+      const found = nearby('z^2 + c', x + offset, 0, 2)
+      assert.equal(found.period, Number(period), `${x} + ${offset}`)
+    }
+})
+
+test('the nearest search stays at the copy it moved to', () => {
+  for (const [formula, z0 = [0, 0]] of formulas)
+    for (const [x, y, zoom] of [
+      [-0.5, 0, 1],
+      [-0.7436438870371587, 0.1318259042053119, 1000],
+      [-0.1, 0.1, 1e30],
+    ]) {
+      const found = nearby(formula, x, y, zoom, { z0 })
+      assert.ok(!found.centered, formula)
+      // 画面の形が違っても、全体が見える画角からは動かない。
+      for (const aspect of [1, 0.7, 0.3]) {
+        const { center, zoom: fitted } = nucleusView(found, aspect),
+          options = { formula, z0, bits: center[0].scale, depth: logOf(fitted.bigInt, fitted.scale), aspect }
+        const again = findNearestNucleus({ ...options, center: [center[0].bigInt, -center[1].bigInt] })
+        assert.ok(again.centered, `${formula} moved from period ${found.period} to ${again.period}`)
+        assert.equal(again.period, found.period)
+      }
+    }
+})
+
+test('the nearest search widens the view inside and outside the set', () => {
+  for (const [x, y, zoom] of [
+    [-0.1, 0.1, 16],
+    [-0.1, 0.1, 1e30],
+    [1, 1, 4],
+  ])
+    assert.ok(nearby('z^2 + c', x, y, zoom)?.period > 2, `${x}, ${y}`)
+  // 図形から遠く離れていても、図形の中の相似形へ戻れる。
+  for (const [x, y, zoom] of [
+    [100, 100, 1],
+    [1000, -1000, 1e6],
+  ])
+    assert.ok(nearby('z^2 + c', x, y, zoom)?.period > 2, `${x}, ${y}`)
+})
+
+test('the nearest search finds a copy that returns exactly to z0 for other formulas', () => {
+  for (const [formula, z0 = [0, 0]] of formulas) {
+    const found = nearby(formula, -0.5, 0, 1, { z0 })
+    assert.ok(found, formula)
+    const steps = distances(formula, z0, found.c, found.bits, found.period)
+    assert.ok(steps.at(-1) < -64, `${formula}: ${steps.at(-1)}`)
+    assert.ok(Math.min(...steps.slice(0, -1), 0) > -40, `${formula}: returned before the period`)
+    // 中心は脱出せず、相似形の幅の 4 倍離れると脱出する。
+    assert.ok(!escapes(formula, z0, found, [0, 0], 30), formula)
+    assert.ok(
+      [
+        [4, 0],
+        [0, 4],
+        [-4, 0],
+        [0, -4],
+      ].some((offset) => escapes(formula, z0, found, offset, 60)),
+      formula,
+    )
+  }
+})
+
+test('unsupported formulas and starting values are reported', () => {
+  for (const [formula, z0] of [
+    ['z^2 + c + 0.01*sin(n*z)', [0, 0]],
+    ['z^2 + c', [0.3, 0]],
+    ['sin(z) + c', [0, 0]],
+  ])
+    assert.throws(() => nearby(formula, -0.5, 0, 1, { z0 }), UnsupportedFormula, formula)
+})
+
+test('a wide window shows the whole copy', () => {
+  const nucleus = first({ formula: 'z^2 + c', depth: 80 }),
+    zoom = (aspect) => logOf(nucleusView(nucleus, aspect).zoom.bigInt, nucleusView(nucleus, aspect).zoom.scale)
+  assert.ok(Math.abs(zoom(1) - nucleus.depth) < 1e-9)
+  assert.ok(Math.abs(zoom(0.3125) - nucleus.depth + 1) < 1e-9)
+})
+
+test('random moves use the chosen magnification and enough iterations', () => {
+  assert.deepEqual(
+    [0, 1].map((v) => Math.round(randomDepth(() => v) * Math.log10(2))),
+    [5, 100],
+  )
+  assert.equal(iterationsFor(100, 1000), 5000)
+  assert.equal(iterationsFor(3, 1000), 1000)
+  assert.equal(iterationsFor(12_000, 1000), 100_000)
+})
+
+test('random moves can keep the current zoom', () => {
+  const move = (depth, seed, center = [0n, 0n], bits = 64) =>
+    findRandomNucleus({ formula: 'z^2 + c', center, bits, depth, aspect: 0.625, seed, iterations: 5000 })
+  for (const depth of [14, 40.5, 400]) {
+    const places = [1, 2, 3, 4, 5, 6].map((seed) => {
+      const { zoom, center } = move(depth, seed)
+      assert.equal(zoom, null, `zoom changed at 2^${depth}`)
+      return center.map(({ bigInt, scale }) => bigInt >> BigInt(scale - 60)).join()
+    })
+    assert.ok(new Set(places).size >= 3, `${new Set(places).size} places at 2^${depth}`)
+  }
+  // 浅い倍率では、相似形が見える倍率まで拡大する。
+  const { zoom } = move(0, 1)
+  assert.ok(logOf(zoom.bigInt, zoom.scale) > 7)
+  // いま中央にある相似形は選ばない。
+  const shown = move(40, 1)
+  const again = move(40, 1, [shown.center[0].bigInt, -shown.center[1].bigInt], shown.center[0].scale)
+  assert.notDeepEqual(again.center, shown.center)
+})
+
+test('random moves stay within the current iterations', () => {
+  const move = (iterations, options) =>
+    findRandomNucleus({ formula: 'z^2 + c', center: [0n, 0n], bits: 64, depth: 0, aspect: 0.7, iterations, ...options })
+  for (const iterations of [100, 1000, 5000])
+    for (let seed = 0; seed < 8; seed++)
+      for (const options of [{ reach: randomDepth(() => seed / 8) }, { depth: 12 }]) {
+        const found = move(iterations, { seed, ...options })
+        assert.ok(found, `nothing for ${iterations} iterations, seed ${seed}`)
+        assert.ok(found.nucleus.period * 10 <= iterations, `period ${found.nucleus.period} for ${iterations}`)
+      }
+  // この反復回数では描けない倍率。倍率も反復回数も勝手に変えない。
+  assert.equal(move(100, { depth: 300, seed: 1 }), null)
 })

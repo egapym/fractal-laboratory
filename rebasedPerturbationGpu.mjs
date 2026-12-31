@@ -2,7 +2,7 @@ import { deltaShader, isRichKind, parameterOnly, referenceValues, richFunctions,
 import { kernelProgram } from './customPerturbation.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
-import { ATLAS_EXPONENT, FIRST_LEVEL, GAP_MARK, HOME_GAP, isAnalytic, isLocked, LEAD_TOLERANCE, NEVER, powerVanishes, prefixPowers, prefixStride, UNRECORDED, vanishingLimit } from './rebasedPerturbation.mjs'
+import { ATLAS_EXPONENT, FIRST_LEVEL, GAP_MARK, HOME_GAP, homeReach, isAnalytic, isLocked, LEAD_TOLERANCE, NEVER, powerVanishes, prefixPowers, prefixStride, UNRECORDED, vanishingLimit } from './rebasedPerturbation.mjs'
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { convergingShader, homePeriodShader, periodShader, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
@@ -422,20 +422,17 @@ fn raise(v:vec2f)->vec2f{
 export const FREE_EXPONENT = -4
 // 丸めに敏感な式では、差分の桁をより長く保つ。
 const LATE_EXPONENT = -1
-// 絶対座標の画素を、参照の先頭からの差分へ戻す距離。広げると、すぐまた離れる画素が二つの計算を行き来し、同じ組のレーンを待たせる。
-// 収束式は、根に集まる画素の細かな差で収束と周期を決めるので、早めに差分へ戻して桁を保つ。
-const HOME_RETURN = 2 ** -12, CONVERGING_RETURN = 2 ** -6
-// 参照から離れる点が始点からこの距離より近ければ、離れずに参照の先頭へ戻す。単精度の絶対座標に移すと、
-// 0 の近くで縮んだ画素の差が、次の反復で足す c の桁に埋もれて消える。離れる差分（FREE_EXPONENT）より十分小さく取る。
-const LEAVING_RETURN = 2 ** -6
+// 絶対座標の画素は、始点へ homeReach の距離まで近づくと、参照の先頭からの差分へ戻す。広げると、すぐまた離れる画素が二つの計算を行き来し、
+// 同じ組のレーンを待たせる。収束式は、根に集まる画素の細かな差で収束と周期を決めるので、早めに差分へ戻して桁を保つ。
+const CONVERGING_RETURN = 2 ** -6
 // 短いループを抜けて区間の表へ移る、最短の区間の段。これより短い区間は、一反復ずつ進める方が速い。
 const WORTHY_LEVEL = 3
 // 短いループを使う画角の境。16 反復の区間が使える差分の大きさの中央値を、2 の指数で表す。
 const STEADY_EXPONENT = -31
 // 描画条件の後に配色の設定、区間の位置を続ける。
-// その手前に、一回の投入で各レーンが回る回数、CPU へ引き渡すまでに一つの標本が回る回数、参照の先頭へ乗り換える差分の上限を置く。
-export const COLOR_PARAMETERS = 37
-export const HOME_LIMIT = COLOR_PARAMETERS - 1, TURN_BUDGET = COLOR_PARAMETERS - 2, TURN_LIMIT = COLOR_PARAMETERS - 3
+// その手前に、一回の投入で各レーンが回る回数、CPU へ引き渡すまでに一つの標本が回る回数、参照の先頭へ乗り換える差分の上限、homeReach の二つの距離を置く。
+export const COLOR_PARAMETERS = 39
+export const HOME_REACH = COLOR_PARAMETERS - 2, HOME_LIMIT = COLOR_PARAMETERS - 3, TURN_BUDGET = COLOR_PARAMETERS - 4, TURN_LIMIT = COLOR_PARAMETERS - 5
 // 脱出せずに反復を終えたことを表す値。負の値のうち -1 は、確定できなかった標本を表す。
 const ENDED = -4
 // 同時に動かすレーンの数。残りの画素は、先に終わったレーンが順に引き受ける。
@@ -922,7 +919,7 @@ fn main(@builtin(global_invocation_id) lane:vec3u){
     `)}
     let peak=peakExponent(top);
     if(!fine || uncertain || peak==128){break;}
-    if(!skipped && peak-e>=${late ? LATE_EXPONENT : FREE_EXPONENT}${homeFirst ? ` && fromStart>=${LEAVING_RETURN ** 2}` : ''}){
+    if(!skipped && peak-e>=${late ? LATE_EXPONENT : FREE_EXPONENT}${homeFirst ? ` && fromStart>=params[${HOME_REACH + 1}]*params[${HOME_REACH + 1}]` : ''}){
       // 組の精度で進める式は、離れた後を画素ごとの計算に任せる。
       ${direct ? 'break;' : `apart=true;
       ${each('d[i]=reach.xy+d[i]*real;')}`}
@@ -1442,6 +1439,8 @@ fn main(@builtin(global_invocation_id) lane:vec3u${resumes ? ',@builtin(local_in
   var dc:vec2f;
   var ec:i32;
   var homeLimit:i32;
+  var homeNear:f32;
+  var homeFar:f32;
   var still:bool;
   var bailout:f32;
   var limit:u32;
@@ -1591,6 +1590,8 @@ ${packed ? `        index=thread;
   still=all(dc==vec2f(0.0));
   ec=i32(params[8]);
   homeLimit=i32(params[${HOME_LIMIT}]);
+  homeNear=params[${HOME_REACH}];
+  homeFar=params[${HOME_REACH + 1}]*params[${HOME_REACH + 1}];
   c=vec2f(params[9],params[10]);
   bailout=params[11];
   limit=u32(params[12]);
@@ -1827,7 +1828,7 @@ ${!creeps ? '' : `
       let arriving=max(abs(entry.x),abs(entry.y))<gapNear;` : ''}
       ${joins ? `let beside=(z-jointPoint.xy)+(zLow-jointPoint.zw);
       let joining=max(abs(beside.x),abs(beside.y))<${JOIN_REACH};` : ''}
-      ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ` & (max(abs(gap.x),abs(gap.y))>=${HOME_RETURN})`}${gap ? ' & !arriving' : ''}${joins ? ' & !joining' : ''}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
+      ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ` & (max(abs(gap.x),abs(gap.y))>=homeNear)`}${gap ? ' & !arriving' : ''}${joins ? ' & !joining' : ''}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
         ${trap ? visited('z') : ''}
         continue;
       }`}
@@ -1863,7 +1864,7 @@ ${!creeps ? '' : `
           break;
         }
       }` : ''}
-      ${locked || absolute ? '' : `if(max(abs(gap.x),abs(gap.y))<${converge ? CONVERGING_RETURN : HOME_RETURN}){
+      ${locked || absolute ? '' : `if(max(abs(gap.x),abs(gap.y))<${converge ? CONVERGING_RETURN : 'homeNear'}){
         d=gap;
         apart=false;${gap ? '\n        strayed=true;' : ''}
         m=${home}u;
@@ -2106,7 +2107,7 @@ ${!creeps ? '' : `
         {hit=vec4f(${counted('n+3u')},select(point,sign(d)*1e-30,point==vec2f(0.0)),q);running=false;break;}
       }`}${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
       ${homeFirst ? 'let fromStart=point-start.xy;' : ''}
-      if(peakExponent(d)-e>=${late ? LATE_EXPONENT : atlas ? ATLAS_EXPONENT : FREE_EXPONENT}${distant ? ' && seriesRow(m,d,e)==0u' : ''}${homeFirst ? ` && dot(fromStart,fromStart)>=${LEAVING_RETURN ** 2}` : ''}){
+      if(peakExponent(d)-e>=${late ? LATE_EXPONENT : atlas ? ATLAS_EXPONENT : FREE_EXPONENT}${distant ? ' && seriesRow(m,d,e)==0u' : ''}${homeFirst ? ' && dot(fromStart,fromStart)>=homeFar' : ''}){
         apart=true;
         z=${direct ? 'separate(m,d,e)' : 'select(point,sign(d)*1e-30,point==vec2f(0.0))'};
         if(n>=limit){hit=orbitEnded;running=false;break;}
@@ -2238,6 +2239,7 @@ export function rebasedParameters(deep, reference, data, scaledStep, colors = []
   params[33] = data.rim
   params[34] = Number(isSteady(data))
   params[HOME_LIMIT] = vanishingLimit(deep, reference, data.exponent)
+  params.set(homeReach(deep, reference), HOME_REACH)
   return params
 }
 

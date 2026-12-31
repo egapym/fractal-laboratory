@@ -12,7 +12,7 @@ import { finishPixels, longSampler } from '../rebasedCpu.mjs'
 import { renderRebasedPeriod, staysUndecided } from '../rebasedOrbitGpu.mjs'
 import { prepareRebase } from '../rebasedPerturbation.mjs'
 import { WorkerContext } from '../workerContext.mjs'
-import { findNuclei } from './nucleusSearch.mjs'
+import { findNuclei } from '../nucleusSearch.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 // 小さい相似形の中心を写す画角。名前、式、初期値、小数部の桁数、中心の整数、倍率の指数、中心の周期の順。
@@ -789,6 +789,35 @@ try {
         row[label] = wrong
       }
       return row
+    })
+  }
+  // 小さい相似形を囲む模様の中心。軌道が何度も始点へ戻るので、画面全体の多項式で戻りを越えて進めると、中心の近くだけ桁が失われて模様がつぶれる。
+  // back は、相似形が画面に広がる倍率から何段（2 の指数）手前か。模様は画面の中心から離して置く。
+  for (const [formula, digits, seed, back] of [['z^2 + c', 26, 2, 7], ['z^3 + c', 24, 1, 12], ['conj(z)^2 + c', 24, 1, 7], ['cos(z) + c', 24, 1, 7], ['sinh(z*z) + c', 24, 1, 7],
+    // 次数の高い式は、始点から離れた所でも値がほとんど動かない。参照の先頭へ戻す距離が二次式と同じだと、c の桁に埋もれる。
+    ['z^4 + c', 24, 1, 7], ['z^4 + c', 24, 1, 18], ['z^6 + c', 24, 1, 12]]) {
+    const name = `embedded returns ${formula} e${digits} back ${back}`
+    await check(name, async () => {
+      const { c, bits, depth, period } = findNuclei({ formula, depth: digits * Math.log2(10), seed }).next().value
+      const [w, h] = [800, 560], scale = Math.ceil(depth) + 128, at = [w / 2 + 90, h / 2 - 31]
+      const pixel = (4n << BigInt(scale - Math.floor(depth) + back)) / BigInt(w)
+      const center = [c[0], -c[1]].map((v, i) => (v >> BigInt(bits - scale)) - pixel * BigInt(at[i] - [w, h][i] / 2))
+      const corner = (sign) => [w, h].map((size, i) => new FxP(center[i] + sign * pixel * BigInt(size) / 2n, scale))
+      const task = { ...frame(find('mandel-50')), w, h, frameWidth: w, frameHeight: h, iterationFunction: formula, smooth: false, maxIter: Math.min(6000, 30 * period),
+        precision: scale, requiredPrecision: Math.ceil(depth - back) + 14, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+      const { values } = await renderCustomDeepGpu(device, task, stopped)
+      const exact = [0, 5].map((shift) => new CustomDeepZoom(shifted(task, shift), stopped))
+      let stable = 0, wrong = 0
+      // つぶれが数画素だけの画角もあるので、模様の中心の画素も含める。
+      for (let y = at[1] - 20; y <= at[1] + 20; y += 4) for (let x = at[0] - 20; x <= at[0] + 20; x += 4) {
+        const [expected, moved] = exact.map((deep) => deep.direct(x, y)[0])
+        // わずかにずらしても値が変わらない画素だけを比べる。
+        if (expected !== moved) continue
+        stable++
+        if (Math.abs(values[y * w + x] - expected) > 1) wrong++
+      }
+      assert(stable >= 70 && wrong <= 3, name + ': ' + JSON.stringify({ period, stable, wrong }))
+      return { name, stable, wrong }
     })
   }
   // 中央の参照が周期点にちょうど重なり、ずれが 0 になる画角。合流点で差分を失うと、-2 の針が左右逆に描かれる。

@@ -1,13 +1,13 @@
 import { bitLength } from './decimalText.mjs'
 
-// フラクタルとパレットのモデルに含まれない設定。Jump To、ファイル選択、再生などの一時的な操作は含めない。
+// フラクタルとパレットのモデルに含まれない設定。ファイル選択、再生などの一時的な操作は含めない。
 export const SETTING_CONTROL_IDS = [
   'gpu', 'fullres', 'canvas-scale', 'supersampling',
   'orbit-toggle', 'orbit-mode', 'orbit-gradient-toggle', 'coordinate-grid-toggle', 'detail-toggle',
   'z0-components', 'julia-toggle', 'julia-components', 'buddha-gpu', 'buddha-iterations', 'buddha-palette', 'buddhaMode',
   'buddha-bandmode', 'buddha-sampling-range', 'buddha-brightness', 'buddha-gamma',
   'buddha-draw-speed', 'buddha-point-batch-size', 'buddha-continuous', 'buddha-fixed-samples',
-  'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations',
+  'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations', 'mini-copy-zoom',
 ]
 
 const MAX_LINK_LENGTH = 256 * 1024
@@ -148,6 +148,7 @@ export const LINK_FIELDS = [
   ['orbitTrap.trapSpec.captureStep', 1],
   ['orbitTrap.colorPattern', 'cosine_rgb'],
   ['orbitTrap.patternSettings', { cosine_rgb: { cycles: 3 }, tia_triangle: { cycles: 4 } }],
+  ['controls.mini-copy-zoom', 'any'],
 ]
 const LINK_INDEX = new Map(LINK_FIELDS.map(([path], index) => [path, index]))
 

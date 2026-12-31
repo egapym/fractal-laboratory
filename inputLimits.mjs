@@ -112,7 +112,7 @@ export function initInputLimits() {
     if (event.target.closest?.('#reset, .slider-reset')) clearAll()
   }, true)
   document.addEventListener('change', (event) => {
-    if (event.target.matches?.('#fractalType, #jump-to')) clearAll()
+    if (event.target.matches?.('#fractalType')) clearAll()
   }, true)
   listen('focusin', (input) => accepted.set(input, input.value))
   listen('input', (input, limit, event) => {

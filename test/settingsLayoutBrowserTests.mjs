@@ -163,7 +163,7 @@ async function checkSettings(width, height, url) {
         style(section).borderTopColor === style(get('panel-navigate')).borderTopColor),
       'Settings section dividers should match Navigate')
     const subheadings = [...scroll.querySelectorAll(':scope > section > h2:not(:first-of-type), #buddhabrot-controls > h2')]
-    assert(subheadings.length === 3 &&
+    assert(subheadings.length === 4 &&
       subheadings.every((heading) => style(heading).borderTopWidth === '0px'),
       'Settings subheadings should not have dividers')
     const same = (a, b) => Math.abs(a - b) < 0.1

@@ -1089,7 +1089,8 @@ class DeltaPath {
 // 差分がまだ多項式で表せるかどうかを調べる間隔と、続けて表せなければやめる回数。
 const FIT_STEPS = 64, FIT_MISSES = 4
 // 画面上の点の差分を、first 反復後の値 d から進めて並べる。d を省くと軌道の先頭から始める。
-function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d) {
+function traceLead(deep, reference, { allowed, last, escape }, first, d) {
+  const { x, y, orbit, c } = reference
   const { task, step, mask, program } = deep, { converge } = program, home = converge ? 1 : 0, { all } = fitLead()
   const reach = [Math.max(x, task.w - x), Math.max(y, task.h - y)]
   // シェーダーは始めた点から必ず一反復進むので、参照の最後の点からは始めない。
@@ -1110,9 +1111,15 @@ function traceLead(deep, { x, y, orbit, c }, { allowed, last, escape }, first, d
   let size = path.push(d), lost = 0
   // 履歴を読む式は前の差分を後で読み返すので、同じ配列へ上書きしない。
   let spare = program.history ? null : [new Float64Array(lanes), new Float64Array(lanes)]
+  const loses = losesReturn(deep, reference, home)
   for (let n = first; n < end && within(d, size, allowed[n]); n++) {
     if (n % 256 === 0 && deep.stopped()) return null
     const next = (orbit.rough?.c && n >= home && within(d, size, ROUND_STEP) && roundStep(orbit.rough, orbit[n], d, spare)) || delta(orbit[n], c, d, dc, n, orbit, spare)
+    // 始点へ戻る画素の桁を失う反復は越えない。カーネルは一反復進めた後に乗り換えるかどうかを決めるので、戻る点の手前から始める。
+    if (loses(n, size, next)) {
+      if (n > first) path.length--
+      break
+    }
     // 最初の d は呼び出し側の配列なので、上書きに使わない。
     if (spare) spare = n === first ? [new Float64Array(lanes), new Float64Array(lanes)] : d
     d = next
@@ -1268,11 +1275,56 @@ function startsCritical({ program: source }, { orbit, c }) {
 }
 /** powerVanishes に渡す上限。exponent は δc の指数（δc は 2^-exponent ほど）。 */
 export const vanishingLimit = (deep, reference, exponent) => (startsCritical(deep, reference) ? exponent + NEGLIGIBLE : NEVER)
+// 絶対座標で始点のそばを通ると、始点からの距離で決まる項が、足し合わせる c の桁に埋もれる。その項が f32 の桁に届かなくなる距離まで
+// 近づいた画素は参照の先頭からの差分へ戻し、桁の半分しか残らない距離では参照から離れさせない。二次の項が残る式なら 2^-12 と 2^-6、
+// 四次なら 2^-6 と 2^-3 になる。次数を式の形から決めず、始点のまわりで式の値がどれだけ動くかを測る。
+// 順に、値の動きの上限、二次式で使う距離の指数、最も広げたときの指数。
+const HOME_REACHES = [[2 ** -24, 12, 4], [2 ** -12, 6, 2]]
+const HOME_SIDES = [[1, 0], [0, 1], [Math.SQRT1_2, Math.SQRT1_2], [Math.SQRT1_2, -Math.SQRT1_2]]
+const homeDistances = new WeakMap()
+/** 参照の先頭へ戻す距離と、参照から離れさせない距離。始点が臨界点でない式では、二次式と同じ値を使う。 */
+export function homeReach(deep, reference) {
+  const { orbit, c } = reference
+  let found = homeDistances.get(orbit)
+  if (!found) {
+    let moves = () => Infinity
+    if (startsCritical(deep, reference)) {
+      const program = kernelProgram(deep.program), home = program.converge ? 1 : 0, still = new Float64Array(HOME_SIDES.length)
+      const delta = makeDeltas(program, HOME_SIDES.length)
+      moves = (power) => {
+        const [re, im] = delta(orbit[home], c, [0, 1].map((axis) => Float64Array.from(HOME_SIDES, (side) => side[axis] * 2 ** -power)), [still, still], home, orbit)
+        return Math.max(...HOME_SIDES.map((_, k) => Math.hypot(re[k], im[k])))
+      }
+    }
+    found = HOME_REACHES.map(([limit, usual, widest]) => {
+      let power = usual
+      while (power > widest && moves(power - 1) <= limit * 1.01) power--
+      return 2 ** -power
+    })
+    homeDistances.set(orbit, found)
+  }
+  return found
+}
 // 反復 first + n の差分が、始点からの距離より大きいまま始点の近くへ戻っているかどうか。
 function returnsHome(deep, reference, { path, home }, exponent, n, first) {
   const size = leadSize(path.at(n)), e = -Math.log2(size)
   return Math.max(e, VANISHING) + e < vanishingLimit(deep, reference, exponent) && first + n > home &&
     size > 2 ** HOME_RATIO * 2 ** Math.max(...gapAt(reference.orbit.fixed, first + n, deep.precision).map(([, k]) => k))
+}
+
+// 多項式の誤差は、画面内で最も大きい差分に比例する。始点（臨界点）へ戻る画素の値は、次の反復で二乗以上の項と δc だけになるので、
+// その誤差が一画素分の δc より大きいと、中心の模様がつぶれる。戻る点の手前から始めれば、カーネルが戻った時点で参照の先頭へ乗り換えて桁を保つ。
+// 反復 n の差分の長さ size と次の差分 next から、そのような画素が画面内にありうるかを返す関数を作る。
+const RETURN_ERROR = 2 ** -10
+function losesReturn(deep, reference, home) {
+  const { orbit } = reference, { fixed } = orbit
+  if (!fixed || !startsCritical(deep, reference)) return () => false
+  const pixel = (deep.mask & 3) === 3 ? 0 : Math.min(...deep.step.map(Math.abs)), [u, v] = orbit[home]
+  return (n, size, next) => {
+    // 倍精度の点で遠いと分かる反復がほとんど。近い点だけ、固定小数点の差で確かめる。
+    if (n <= home || Math.hypot(orbit[n][0] - u, orbit[n][1] - v) > size + 2 ** -50 * Math.hypot(u, v)) return false
+    return LEAD_TOLERANCE * leadSize(next) > RETURN_ERROR * pixel && size > 2 ** Math.max(...gapAt(fixed, n, deep.precision).map(([, k]) => k))
+  }
 }
 
 // guide は途中までの計算を共有する多項式。plan は履歴の置き場所。trap は、飛ばした反復の集計も求める軌道配色。

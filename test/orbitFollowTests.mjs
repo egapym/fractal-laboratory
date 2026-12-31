@@ -11,7 +11,7 @@ import { coreOf, followFrom, pathFrom, pixelLog, roundingOf, senseOf } from '../
 import { add, lowPart, makePairedDelta, multiply, toPair } from '../pairedDelta.mjs'
 import { extended, fitSharedRebase, makeLinearizer, makeSlopes, NEVER, prepareCarriedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from '../rebasedPerturbation.mjs'
 import { makeLabels, reuseSteps } from '../repeatedPoints.mjs'
-import { findNuclei } from './nucleusSearch.mjs'
+import { findNuclei } from '../nucleusSearch.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 // 周期 5,005 の小さい相似形の核から、画面 42 枚ぶん離れた点。参照は一周期で閉じず、46,040 反復で脱出する。
@@ -526,7 +526,9 @@ test('反復の上限が伸びていく群でも、前の群の行を残し、�
 test('倍率の近い画角で共有する多項式から始めても、軌道の先頭から始めた場合と同じ番号と係数になる', () => {
   const own = fresh(), [path] = open(view(1100, own)).references
   let returned = 0, inside = 0
-  for (const [closer, maxIter] of [[-820, 900], [-560, 9000], [-487, 16000], [-420, 900], [-244, 16000], [-190, 16000], [-60, 16000]]) {
+  for (const [closer, maxIter] of [[-820, 900], [-560, 9000], [-487, 16000], [-420, 900], [-244, 16000], [-190, 16000], [-60, 16000],
+    // 始点へ戻った番号で反復の上限に達する群。
+    [-600, 492], [-300, 5006]]) {
     const { at, wide, reference, deepest } = sharedViews(path, own, closer, closer + 6, maxIter)
     const data = prepareSharedRebase(wide, reference, deepest, new RebaseCarry()), { lead } = data
     for (const more of [0, 1.5, 3, 6]) {
@@ -543,7 +545,7 @@ test('倍率の近い画角で共有する多項式から始めても、軌道�
       inside += Number(staysInside(deep, data))
     }
   }
-  assert.ok(returned >= 2 && inside >= 4 && inside < 28, `${returned} ${inside}`)
+  assert.ok(returned >= 2 && inside >= 4 && inside < 36, `${returned} ${inside}`)
 })
 
 test('同じ値の点にだけ同じ番号を付け、繰り返しのない並びでは番号をやめる', () => {

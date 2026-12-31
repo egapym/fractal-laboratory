@@ -299,8 +299,8 @@ Navigation reuses this project's CPU/WebGPU renderers.
 - Fullscreen toggle
 - Reset All Settings action
 - Save Image action
-- Jump To favorites selector
 - Prepared animation with zoom-speed and frame-rate sliders
+- Moves to small copies of the set, nearby or at random (**Explore** > **Mini Copies**)
 
 Apply coordinates under **Navigate**. Open **Animation**, set the speed and frame rate, then select **Prepare**.
 When Buddhabrot is displayed, preparation renders Buddhabrot frames using the

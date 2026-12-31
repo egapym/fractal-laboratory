@@ -301,6 +301,25 @@
                 </div>
               </div>
             </div>
+            <h2>Mini Copies</h2>
+            <div id="mini-copies" class="settings-field-stack">
+              <div class="form-text">Jump to a small copy of the whole shape hidden inside the fractal.</div>
+              <div>
+                <label for="mini-copy-zoom" class="col-form-label py-0">Zoom for random moves</label>
+                <select id="mini-copy-zoom" class="form-select form-select-sm py-0">
+                  <option value="current">Current Zoom</option>
+                  <option value="any" selected>Any</option>
+                </select>
+              </div>
+              <div class="settings-action-row">
+                <button id="mini-copy-nearby" type="button" class="btn btn-primary btn-sm flex-fill"
+                  title="Move to the mini copy nearest to the center of the view">Go Nearby</button>
+                <button id="mini-copy-random" type="button" class="btn btn-primary btn-sm flex-fill"
+                  title="Move to a mini copy chosen at random from the whole fractal">Go Random</button>
+              </div>
+              <button id="mini-copy-cancel" type="button" class="btn btn-outline-danger btn-sm w-100" hidden>Cancel Search</button>
+              <div id="mini-copy-status" class="small" role="status" aria-live="polite"></div>
+            </div>
             <h2>Display guides</h2>
             <div class="settings-grid">
               <div>

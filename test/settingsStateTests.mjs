@@ -74,7 +74,7 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 const modelControls = new Set(['fractalType', 'iterationFunction', 'max-iterations', 'smooth',
   'z0-real', 'z0-imag', 'escape-radius', 'palette-density',
   'palette-density-input', 'palette-rotate-input', 'trap-enabled', 'trap-preset', 'palette-rotate', 'coordX', 'coordY', 'coordZoom',
-  'buddha-toggle', 'canvas-view-normal', 'canvas-view-buddhabrot', 'jump-to', 'ot-bitmap-file'])
+  'buddha-toggle', 'canvas-view-normal', 'canvas-view-buddhabrot', 'ot-bitmap-file'])
 for (const match of html.matchAll(/<(input|select)\b[^>]*\bid="([^"]+)"[^>]*>/gs)) {
   const id = match[2]
   assert.ok(SETTING_CONTROL_IDS.includes(id) || modelControls.has(id) || id.startsWith('ot-'), `Unaccounted control: ${id}`)

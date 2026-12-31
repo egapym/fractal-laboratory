@@ -28,11 +28,10 @@ import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { checkInputLimit, clearLimitError, initInputLimits } from './inputLimits.mjs'
-import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, checkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
+import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
 import { initPaletteEditor, paletteEdits, waveSettings } from './paletteEditor.mjs'
-import * as favorites from './favorites.js'
 import { functionPresets } from './functionPresets.mjs'
 import * as fxp from './fxp.mjs'
 import * as mcgpu from './mandelbrotCustomWebGPU.mjs'
@@ -46,6 +45,7 @@ import { BAILOUT_SMOOTH, coordinateMask, juliaMask, mandelbrot_high_precision } 
 import { compileIterationToWGSL } from './wgslCompiler.mjs'
 import { WorkerContext } from './workerContext.mjs'
 import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
+import { iterationsFor, MiniCopyFinder } from './miniCopies.mjs'
 
 let preparedAnimation = null
 let preparedBuddhabrotParams = null
@@ -5660,6 +5660,7 @@ function updateAnimationUi() {
   const exceptions = new Set(['anim-play', 'gpu', 'buddha-toggle'])
   if (busy && !animationControlsLocked) {
     animationControlsLocked = true
+    miniCopyFinder.cancel()
     for (const control of document.querySelectorAll(
       '#settings input, #settings select, #settings button, #settings textarea, #fullscreen',
     )) {
@@ -7522,6 +7523,72 @@ async function applyCoordinates() {
     console.error('Error applying coordinates:', error)
     alert(t('Error applying coordinates: {detail}', { detail: error.message }))
   }
+}
+
+// 小さな相似形への移動
+const miniCopyFinder = new MiniCopyFinder()
+
+function showMiniCopyState(message) {
+  const cancel = document.getElementById('mini-copy-cancel'), focused = document.activeElement === cancel
+  cancel.hidden = !miniCopyFinder.busy
+  document.getElementById('mini-copy-status').textContent = message
+  // 押したボタンが消えたら、キーボード操作の位置を隣の操作へ移す。
+  if (focused && cancel.hidden) document.getElementById('mini-copy-nearby').focus({ preventScroll: true })
+}
+
+/** 画面の中心に最も近いか、全体からランダムに選んだ小さな相似形へ移動する。 */
+async function moveToMiniCopy(nearby) {
+  const settings = () => JSON.stringify([
+    fractal.viewRevision, fractal.iterationFunction, fractal.z0Real, fractal.z0Imag, fractal.z0Components, fractal.max_iter,
+  ])
+  const before = settings()
+  const { center, zoom, max_iter: iterations } = fractal
+  const view = { center: center.map(({ bigInt, scale }) => ({ bigInt, scale })), zoom: { bigInt: zoom.bigInt, scale: zoom.scale } }
+  // 画素の座標を初期値に使う設定では、相似形の中心を決められない。
+  const searching = fractal.z0Components === 'both' && miniCopyFinder.find({
+    formula: fractal.iterationFunction,
+    z0: [fractal.z0Real, fractal.z0Imag],
+    radius: fractal.escapeRadius,
+    aspect: fractal.height / fractal.width,
+    nearby,
+    view,
+    iterations,
+    keepsZoom: document.getElementById('mini-copy-zoom').value === 'current',
+  })
+  if (searching) showMiniCopyState(t('Searching…'))
+  const result = searching ? await searching : { unsupported: true }
+  // 取り消したときは、次の探索がすでに始まっていれば、その表示を残す。
+  if (!result) {
+    if (!miniCopyFinder.busy) showMiniCopyState('')
+    return
+  }
+  if (result.error) console.error('Error searching for a mini copy:', result.error)
+  if (!result.answer) {
+    showMiniCopyState(t(result.unsupported
+      ? 'Mini copies cannot be searched with this formula or z0.'
+      : result.error ? 'The search failed. Please try again.'
+        : nearby ? 'No mini copy was found.'
+          : 'No mini copy was found within the current Max iterations. Raise Max iterations or lower the zoom.'))
+    return
+  }
+  // 探している間に別の操作で表示や設定が変わったら、移動しない。
+  if (settings() !== before) {
+    showMiniCopyState('')
+    return
+  }
+  if (nearby && result.answer.nucleus.centered) {
+    showMiniCopyState(t('The nearest mini copy is already shown.'))
+    return
+  }
+  const { answer } = result, fixed = (value) => new fxp.FxP(value.bigInt, value.scale)
+  // ランダムな移動は、いまの反復回数の中で選んでいる。
+  const raised = nearby ? iterationsFor(answer.nucleus.period, iterations) : iterations
+  setIterations(raised)
+  moveMainView(answer.center.map(fixed), fixed(answer.zoom))
+  const values = { zoom: formatZoomValueForInput(fractal.zoom).replace(/(\.\d\d)\d+/, '$1'), iterations: raised }
+  showMiniCopyState(raised > iterations
+    ? t('Moved to a mini copy at zoom {zoom}. Max iterations raised to {iterations}.', values)
+    : t('Moved to a mini copy at zoom {zoom}.', values))
 }
 
 // 軌道の共通処理
@@ -10496,101 +10563,6 @@ function initListeners() {
     console.warn('Error wiring escape-radius input:', e)
   }
 
-  // favorites から Jump To... を組み立て、変更処理を接続する
-  try {
-    const jumpSel = document.getElementById('jump-to')
-    if (jumpSel) {
-      const favs = favorites.getFavorites()
-      // 選択肢を追加する
-      favs.forEach((f, idx) => {
-        const opt = document.createElement('option')
-        opt.value = String(idx)
-        const location = /^location-(\d+)$/.exec(f.label)
-        opt.textContent = location
-          ? t('location-{number}', { number: location[1] })
-          : f.label || t('Favorite {number}', { number: idx + 1 })
-        jumpSel.appendChild(opt)
-      })
-
-      jumpSel.addEventListener('change', (ev) => {
-        try {
-          const val = ev.target.value
-          const i = parseInt(val, 10)
-          const fav = favs[i]
-          if (fav?.settings) {
-            // Buddhabrot が表示中なら停止して消去し、Jump To 後は通常表示へ戻す
-            if (typeof buddhaActive !== 'undefined' && buddhaActive) {
-              stopAndClearBuddha()
-              // Jump To 後に Buddhabrot が復元されないよう、保存データも消す
-              discardSavedBuddhaImageData()
-            } else if (typeof buddhaPreservedDisplay !== 'undefined' && buddhaPreservedDisplay) {
-              // Jump To が選ばれたので保持表示も消す
-              stopAndClearBuddha()
-            } else if (typeof savedBuddhaImageData !== 'undefined' && savedBuddhaImageData) {
-              // 保存済みの Buddhabrot ビットマップがあれば消す
-              stopAndClearBuddha()
-              discardSavedBuddhaImageData()
-            }
-
-            // まず目標の center と zoom を取り出す
-            const p = fav.settings
-            const targetZoom = applyEmbeddedInitialZoomCorrection(fxp.fromJSON(p.zoom))
-            const targetCenter = p.center.map((c) => fxp.fromJSON(c))
-
-            // favorite へ移動するときは Julia モードを解除する
-            if (juliaState?.active) {
-              juliaState.active = false
-              document.getElementById('julia-components-wrap').hidden = true
-              const jtToggle = document.getElementById('julia-toggle')
-              if (jtToggle) jtToggle.checked = false
-              const jtMb = document.getElementById('mandelbrot')
-              jtMb?.classList.remove('julia-mode')
-              const jtSection = document.getElementById('julia-section')
-              if (jtSection) {
-                jtSection.setAttribute('hidden', '')
-                jtSection.classList.remove('visible')
-              }
-              const jtCrosshair = document.getElementById('julia-crosshair')
-              if (jtCrosshair) jtCrosshair.setAttribute('hidden', '')
-              const jtResetBtn = document.getElementById('julia-reset')
-              if (jtResetBtn) jtResetBtn.setAttribute('hidden', '')
-              if (!EMBEDDED_MODE) hideJuliaPreview()
-              const jtMbWrap = document.getElementById('mandelbrot-canvas-wrap')
-              if (jtMbWrap) {
-                jtMbWrap.style.width = ''
-                jtMbWrap.style.height = ''
-                jtMbWrap.style.flex = ''
-              }
-              const jtJuliaWrap = document.querySelector('.julia-canvas-wrap')
-              if (jtJuliaWrap) {
-                jtJuliaWrap.style.width = ''
-                jtJuliaWrap.style.height = ''
-                jtJuliaWrap.style.flex = ''
-              }
-              resizeToCanvasSize()
-            }
-
-            // ほかのパラメータも復元する
-            initFromParams(p)
-            _clearPinnedOrbits()
-
-            fractal.setZoom(targetZoom)
-            fractal.setCenter(targetCenter)
-            fractal.initPallete()
-            redraw()
-            updatePermalink()
-          }
-          // セレクトをプレースホルダーへ戻す
-          jumpSel.selectedIndex = 0
-        } catch (e) {
-          console.warn('Error handling Jump To change:', e)
-        }
-      })
-    }
-  } catch (e) {
-    console.warn('Error wiring Jump To dropdown:', e?.message ? e.message : e)
-  }
-
   // ユーザーが入力したら反復式エラー表示を消す
   if (DOM.iterationFunctionInput) {
     DOM.iterationFunctionInput.addEventListener('input', () => {
@@ -10600,6 +10572,9 @@ function initListeners() {
 
   initInputLimits()
   initAnimationControls()
+  document.getElementById('mini-copy-nearby').addEventListener('click', () => moveToMiniCopy(true))
+  document.getElementById('mini-copy-random').addEventListener('click', () => moveToMiniCopy(false))
+  document.getElementById('mini-copy-cancel').addEventListener('click', () => miniCopyFinder.cancel())
 
   // Orbit 表示の操作
   try {
@@ -10840,8 +10815,6 @@ function reset() {
     preview.classList.add('d-none')
     enforceMainGpuState(fractal.fractalType)
     applySettingsControls(initialSettingsControls)
-    const jumpTo = document.getElementById('jump-to')
-    if (jumpTo) jumpTo.selectedIndex = 0
     if (juliaState.renderer) {
       juliaState.renderer.setZoom(fxp.fromNumber(1, juliaState.renderer.precision))
       juliaState.renderer.center = [fxp.fromNumber(0, juliaState.renderer.precision),
@@ -11423,10 +11396,10 @@ function linkIterationLimit({ zoom, fractalType, iterationFunction, controls, pa
   }
 }
 
-// params は共有リンクの文字列か、favorites の設定。
+// params は共有リンクの文字列。
 function initFromParams(params) {
   try {
-    const p = typeof params === 'string' ? decodePermalinkSettings(params, linkIterationLimit) : checkSettings(params, linkIterationLimit)
+    const p = decodePermalinkSettings(params, linkIterationLimit)
     const normalizedFractalParams = normalizeFractalTypeParams(p)
     compileIterationFunction(normalizedFractalParams.iterationFunction)
     applyingSettings = true

@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util'
 import { functionPresets } from '../functionPresets.mjs'
 import { encodeSettings, MAX_LINK_SCALE, writeLinkParams } from '../settingsState.mjs'
-import { findNuclei } from './nucleusSearch.mjs'
+import { findNuclei, nucleusView } from '../nucleusSearch.mjs'
 
 const usage = `node test/findNucleus.mjs [FORMULA] --zoom ZOOM [options]
 
@@ -51,21 +51,16 @@ export function formatDecimal(value, bits, digits) {
 }
 
 /** 核を中心に、相似形が倍率 1 の図形と同じ大きさに見える画角の共有リンク。桁が多すぎて開けなければ null を返す。 */
-export function nucleusLink({ c, bits, depth }, { formula, z0, radius, iterations, url }) {
-  // 核から画面の大きさまでの桁に、画面の中を拡大できる余裕を足す。
-  const scale = Math.min(bits, Math.ceil(depth) + 128)
-  if (scale > MAX_LINK_SCALE) return null
+export function nucleusLink(nucleus, { formula, z0, radius, iterations, url }) {
+  const view = nucleusView(nucleus)
+  if (view.zoom.scale > MAX_LINK_SCALE) return null
   const index = functionPresets.findIndex(({ expr }) => expr === formula),
     preset = functionPresets[index]
-  const link = new URL(url),
-    whole = Math.floor(depth),
-    rest = BigInt(Math.round(2 ** (depth - whole) * 2 ** 40))
+  const link = new URL(url)
   writeLinkParams(
     link,
     encodeSettings({
-      // 共有リンクの虚部は、画面と同じく下が正になる。
-      center: [c[0], -c[1]].map((v) => ({ bigInt: v >> BigInt(bits - scale), scale })),
-      zoom: { bigInt: rest << BigInt(whole + scale - 40), scale },
+      ...view,
       max_iter: iterations,
       fractalType: preset ? preset.fractalType || 'custom' : 'custom',
       fractalLabel: preset?.label ?? 'Custom',
