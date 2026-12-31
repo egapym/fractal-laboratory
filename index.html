@@ -246,13 +246,24 @@
                   />
                 </div>
                 <div>
-                  <label
-                    class="col-form-label py-0"
-                    data-bs-toggle="tooltip"
-                    data-bs-placement="left"
-                    title="Initial z0 for iteration"
-                    >z0</label
-                  >
+                  <div class="z0-labels">
+                    <label
+                      for="z0-real"
+                      class="col-form-label py-0"
+                      data-bs-toggle="tooltip"
+                      data-bs-placement="left"
+                      title="Initial z0 for iteration"
+                      >z0 Real</label
+                    >
+                    <label
+                      for="z0-imag"
+                      class="col-form-label py-0"
+                      data-bs-toggle="tooltip"
+                      data-bs-placement="left"
+                      title="Initial z0 for iteration"
+                      >z0 Imaginary</label
+                    >
+                  </div>
                   <div class="d-flex gap-1">
                     <input
                       id="z0-real"
@@ -563,17 +574,24 @@
               </div>
             </div>
           </section>
-          <section id="panel-navigate" tabindex="-1">
-            <h2>Navigate</h2>
-          <div class="settings-field-stack">
+          <!-- PC では #mandelbrot へ移し、キャンバスの左下に表示する。 -->
+          <section id="panel-navigate" tabindex="-1" aria-labelledby="navigate-heading">
+            <h2 id="navigate-heading">Navigate</h2>
+            <button id="navigate-toggle" type="button" aria-controls="navigate-fields"
+              aria-label="Hide coordinates" aria-expanded="true" title="Hide coordinates">
+              <svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 2v5m0 10v5M2 12h5m10 0h5M12 12h.1"/></svg>
+            </button>
+          <div id="navigate-fields" class="settings-field-stack">
+            <div class="navigate-target">Fractal View</div>
             <div class="settings-coordinate-row">
               <div>
-                <label for="coordX">X（Real）</label>
+                <label for="coordX">Real</label>
               </div>
               <div>
                 <input
                   type="text"
                   id="coordX"
+                  enterkeyhint="go"
                   class="form-control form-control-sm"
                   placeholder="e.g., -0.716"
                   title="Real part of the center coordinate"
@@ -582,12 +600,13 @@
             </div>
             <div class="settings-coordinate-row">
               <div>
-                <label for="coordY">Y（Imaginary）</label>
+                <label for="coordY">Imaginary</label>
               </div>
               <div>
                 <input
                   type="text"
                   id="coordY"
+                  enterkeyhint="go"
                   class="form-control form-control-sm"
                   placeholder="e.g., -0.000809"
                   title="Imaginary part of the center coordinate"
@@ -602,6 +621,7 @@
                 <input
                   type="text"
                   id="coordZoom"
+                  enterkeyhint="go"
                   class="form-control form-control-sm"
                   placeholder="e.g., 50 or 4.70e3"
                   title="Zoom level. Enter a plain number or scientific notation (e.g., 4.70e3)"
@@ -609,7 +629,7 @@
               </div>
             </div>
             <button id="applyCoords" class="btn btn-sm btn-primary w-100"
-              title="Apply the entered X, Y coordinates and zoom level to navigate to that location">
+              title="Apply the entered real part, imaginary part and zoom level to navigate to that location">
               Apply Coordinates
             </button>
           </div>
@@ -977,17 +997,17 @@
     </div>
   </div>
 
-  <!-- 行3: Center X / Y -->
+  <!-- 行3: 中心の実部・虚部 -->
   <div class="row align-items-end" id="ot-center-group">
     <div class="col-6">
-      <label for="ot-tx" class="col-form-label py-0" style="font-size:0.8em">Center X</label>
+      <label for="ot-tx" class="col-form-label py-0" style="font-size:0.8em">Center Real</label>
       <input id="ot-tx" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
-        title="X coordinate of the trap center" />
+        title="Real part of the trap center" />
     </div>
     <div class="col-6">
-      <label for="ot-ty" class="col-form-label py-0" style="font-size:0.8em">Center Y</label>
+      <label for="ot-ty" class="col-form-label py-0" style="font-size:0.8em">Center Imaginary</label>
       <input id="ot-ty" type="number" class="form-control form-control-sm py-0" value="0" step="0.1"
-        title="Y coordinate of the trap center" />
+        title="Imaginary part of the trap center" />
     </div>
   </div>
 

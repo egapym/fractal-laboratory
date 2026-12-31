@@ -98,7 +98,8 @@ async function checkSettings(width, height, url) {
     const visibleJumps = () => [...navigation.querySelectorAll('button')].filter((button) => button.offsetHeight)
     const jumps = visibleJumps()
     const style = frame.contentWindow.getComputedStyle
-    const actionSpacing = get('applyCoords').getBoundingClientRect().top - get('coordZoom').getBoundingClientRect().bottom
+    const [upper, lower] = mobile ? ['coordZoom', 'applyCoords'] : ['applyIterationFunction', 'resetPosition']
+    const actionSpacing = get(lower).getBoundingClientRect().top - get(upper).getBoundingClientRect().bottom
     const toolbarStyle = style(doc.querySelector('.settings-toolbar'))
     assert(Math.abs(parseFloat(toolbarStyle.paddingTop) - actionSpacing) < 0.1 &&
       Math.abs(parseFloat(toolbarStyle.paddingBottom) - actionSpacing) < 0.1, 'Uneven toolbar spacing')
@@ -117,7 +118,7 @@ async function checkSettings(width, height, url) {
         rows.get(bounds.top).push(bounds)
       }
       const counts = [...rows.values()].map((row) => row.length)
-      const expected = mobile ? (get('julia-toggle').checked ? [4, 4] : [3, 4]) : [6]
+      const expected = mobile ? (get('julia-toggle').checked ? [4, 4] : [3, 4]) : [5]
       assert(counts.join() === expected.join(), 'Unexpected number of shortcuts per row')
       for (const row of rows.values()) {
         const width = navigation.clientWidth / row.length
@@ -152,16 +153,16 @@ async function checkSettings(width, height, url) {
       'Settings separators should not appear in navigation or status')
     const resetPanel = get('reset').parentElement
     const resetBorder = style(resetPanel)
-    const normalBorder = style(get('panel-navigate'))
+    const normalBorder = style(get('animation-panel'))
     assert(resetBorder.borderTopWidth === normalBorder.borderTopWidth &&
       resetBorder.borderTopStyle === normalBorder.borderTopStyle &&
       resetBorder.borderTopColor === normalBorder.borderTopColor,
     'Reset All Settings should share the section divider style')
     const sectionDividers = [...scroll.querySelectorAll(':scope > section + section')]
-    assert(sectionDividers.length === 5 &&
+    assert(sectionDividers.length === (mobile ? 5 : 4) &&
       sectionDividers.every((section) => style(section).borderTopWidth === '1px' &&
-        style(section).borderTopColor === style(get('panel-navigate')).borderTopColor),
-      'Settings section dividers should match Navigate')
+        style(section).borderTopColor === normalBorder.borderTopColor),
+      'Settings section dividers should match')
     const subheadings = [...scroll.querySelectorAll(':scope > section > h2:not(:first-of-type), #buddhabrot-controls > h2')]
     assert(subheadings.length === 4 &&
       subheadings.every((heading) => style(heading).borderTopWidth === '0px'),
@@ -171,9 +172,54 @@ async function checkSettings(width, height, url) {
     for (const id of ['iterationFunction', 'max-iterations', 'canvas-scale', 'anim-speed', 'buddha-render', 'reset']) {
       assert(same(rect(id).left, sectionInset), 'Settings content does not share its left edge: ' + id)
     }
-    for (const [a, b] of [['coordX', 'coordY'], ['coordY', 'coordZoom']]) {
+    if (!mobile) await checkCanvasNavigation()
+    else for (const [a, b] of [['coordX', 'coordY'], ['coordY', 'coordZoom']]) {
       assert(same(rect(a).left, rect(b).left) && same(rect(b).top - rect(a).bottom, actionSpacing),
         'Coordinate field alignment or spacing changed: ' + b)
+    }
+    // Enter で反映する。スマートフォンではキーボードを閉じ、範囲外の値のときと PC では入力欄に留まる。
+    async function checkEnter() {
+      const zoom = get('coordZoom'), initial = zoom.value
+      const enter = (value) => {
+        zoom.focus()
+        zoom.value = value
+        zoom.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      }
+      enter('1e5050444')
+      assert(doc.activeElement === zoom && get('coordZoom-limit-error') && canvas.toDataURL() === image,
+        'An invalid zoom should keep the focus and the image')
+      enter('3')
+      assert((doc.activeElement === zoom) === !mobile, 'Wrong focus after applying with Enter')
+      await waitFor(() => canvas.toDataURL() !== image, 'Enter did not apply the coordinates')
+      await waitFor(() => !get('settings').classList.contains('editing'), 'Keyboard layout remained after applying')
+      get('resetPosition').click()
+      await waitFor(() => zoom.value === initial && canvas.toDataURL() === image, 'Reset did not restore the view')
+    }
+    // PC の座標入力はキャンバス左下に収まり、他の表示や画像の操作を妨げない。
+    async function checkCanvasNavigation() {
+      const panel = get('panel-navigate'), toggle = get('navigate-toggle')
+      const area = rect('mandelbrot')
+      const bounds = rect('panel-navigate')
+      assert(panel.parentElement === get('mandelbrot') && bounds.left >= area.left && bounds.right <= area.right &&
+        same(area.bottom - bounds.bottom, bounds.left - area.left), 'Coordinates are not at the lower left of the canvas')
+      assert(same(rect('coordX').top, rect('coordZoom').top) && same(rect('coordX').top, rect('applyCoords').top) &&
+        rect('coordX').width > 100, 'Coordinate fields should share one row')
+      const place = rect('navigate-toggle')
+      toggle.click()
+      assert(toggle.getAttribute('aria-expanded') === 'false' && !rect('coordX').width &&
+        same(rect('navigate-toggle').left, place.left) && same(rect('navigate-toggle').top, place.top),
+        'Collapsing should hide the fields and keep the toggle in place')
+      toggle.click()
+      assert(toggle.getAttribute('aria-expanded') === 'true' && rect('coordX').width > 0, 'Coordinates did not reopen')
+      get('detail-toggle').click()
+      await waitFor(() => rect('detail-popup').height > 0 && rect('panel-navigate').bottom <= rect('detail-popup').top,
+        'Coordinates overlap the details')
+      get('detail-toggle').click()
+      await waitFor(() => same(rect('panel-navigate').bottom, bounds.bottom), 'Coordinates did not return after hiding details')
+      await checkEnter()
+      canvas.classList.add('canvas-dragging')
+      assert(style(panel).pointerEvents === 'none', 'Coordinates interrupt canvas dragging')
+      canvas.classList.remove('canvas-dragging')
     }
     const assertPair = (a, b) => {
       const first = rect(a)
@@ -239,6 +285,10 @@ async function checkSettings(width, height, url) {
     assert(iterations.right <= real.left && real.right <= imaginary.left &&
       Math.abs(iterations.top - real.top) < 1 && Math.abs(real.top - imaginary.top) < 1,
       'Max iterations and z0 must share a row')
+    for (const id of ['z0-real', 'z0-imag']) {
+      const label = doc.querySelector(`label[for="${id}"]`).getBoundingClientRect()
+      assert(same(label.left, rect(id).left) && label.bottom <= rect(id).top, 'Misaligned z0 label: ' + id)
+    }
     assert(header.contains(get('julia-toggle')) && rect('fractalType').right <= juliaToggle.left &&
       juliaToggle.right <= rect('save-image').left, 'Julia must sit between the preset and Save Image')
     function checkFullscreenPlacement() {
@@ -290,6 +340,7 @@ async function checkSettings(width, height, url) {
       observer.disconnect()
       assert(changes.length === 0, 'Keyboard dismissal resized canvas buffer')
       assert(canvas.toDataURL() === image, 'Keyboard changed canvas pixels')
+      await checkEnter()
       viewport.scrollTop = 0
     }
     const reset = rect('resetPosition')
@@ -334,11 +385,11 @@ async function checkSettings(width, height, url) {
       same(resetPanelRect.right, trapRect.right), 'Reset All Settings divider is not aligned')
     const gaps = [
       doc.querySelector('.settings-common').getBoundingClientRect().bottom - rect('resetPosition').bottom,
-      apply.top - rect('coordZoom').bottom,
+      ...(mobile ? [apply.top - rect('coordZoom').bottom] : []),
     ]
     assert(spacing >= 6 && gaps.every((gap) => Math.abs(gap - spacing) < 0.1), 'Uneven button spacing')
     // 区切り線の上下は、入力欄どうしの間隔より広くそろえる。
-    const sectionSpacing = rect('animation-panel').top - apply.bottom
+    const sectionSpacing = mobile ? rect('animation-panel').top - apply.bottom : parseFloat(style(get('animation-panel')).paddingTop)
     const sectionGaps = [
       resetAll.top - resetPanelRect.top - parseFloat(resetBorder.borderTopWidth),
       resetPanelRect.bottom - resetAll.bottom,

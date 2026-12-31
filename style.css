@@ -45,6 +45,7 @@ html.embedded-mode .site-header,
 html.embedded-mode #settings,
 html.embedded-mode #menu-toggle,
 html.embedded-mode #fullscreen,
+html.embedded-mode #panel-navigate,
 html.embedded-mode .render-indicator {
   display: none !important;
 }
@@ -463,6 +464,14 @@ html.embedded-mode #mandelbrot-canvas {
   grid-template-columns: 1fr 1.65fr;
 }
 
+/* 下に並ぶ2つの入力欄と同じ幅・間隔で項目名を置く。 */
+.z0-labels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .25rem;
+  align-self: end;
+}
+
 .settings-field-stack {
   display: grid;
   gap: var(--settings-gap);
@@ -511,7 +520,7 @@ html.embedded-mode #mandelbrot-canvas {
 
 .settings-jumps {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--bs-tertiary-bg);
 }
 
@@ -1228,7 +1237,7 @@ kbd {
 }
 
 @media (min-width: 960px) {
-  .settings-jumps :is([aria-controls="quick-formula"], [aria-controls="julia-mb-preview-wrap"]) {
+  .settings-jumps :is([aria-controls="quick-formula"], [aria-controls="julia-mb-preview-wrap"], [aria-controls="panel-navigate"]) {
     display: none;
   }
 }
@@ -1889,6 +1898,145 @@ kbd {
   grid-template-columns: calc(7.25rem - var(--settings-gap)) minmax(0, 1fr);
   gap: var(--settings-gap);
   align-items: center;
+}
+
+#navigate-toggle, .navigate-target {
+  display: none;
+}
+
+/* PC ではキャンバスの左下に置き、開閉ボタンの位置を固定したまま右へ広げる。 */
+#mandelbrot > #panel-navigate {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(.5rem + var(--detail-height, 0px));
+  inset-inline: .5rem calc(.5rem + var(--navigate-inset-end, 0px));
+  container: navigate / inline-size;
+  display: flex;
+  align-items: flex-end;
+  max-width: 48rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 7px;
+  outline: none;
+  color: var(--bs-body-color);
+  background: rgba(28, 30, 34, .8);
+  font-size: .8125rem;
+}
+
+/* 全画面では設定欄がキャンバスに重なるため、その幅を避ける。 */
+#main:has(> #settings:not(.hidden)) > #mandelbrot.fullscreen {
+  --navigate-inset-end: var(--settings-width);
+}
+
+/* 画像のドラッグ中は、座標入力の上を通っても操作を途切れさせない。 */
+#mandelbrot:has(canvas.canvas-dragging) > #panel-navigate {
+  pointer-events: none;
+}
+
+#mandelbrot > #panel-navigate.collapsed {
+  max-width: 2.25rem;
+}
+
+#mandelbrot > #panel-navigate.collapsed > #navigate-fields {
+  display: none;
+}
+
+#mandelbrot > #panel-navigate h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#mandelbrot > #panel-navigate > #navigate-toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(2.25rem - 2px);
+  height: calc(2.25rem - 2px);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+}
+
+#mandelbrot > #panel-navigate > #navigate-toggle:is([aria-expanded="true"], :hover, :focus-visible) {
+  color: var(--accent);
+}
+
+#mandelbrot > #panel-navigate > #navigate-toggle:is(:hover, :focus-visible) {
+  background: var(--bs-secondary-bg);
+}
+
+#navigate-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+#navigate-toggle .tool-icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+#mandelbrot > #panel-navigate > #navigate-fields {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.25fr) minmax(0, 1fr) auto;
+  gap: .25rem .625rem;
+  align-items: start;
+  min-width: 0;
+  padding: .1875rem .25rem .1875rem .125rem;
+}
+
+#mandelbrot > #panel-navigate .settings-coordinate-row {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .375rem;
+  align-items: start;
+}
+
+#mandelbrot > #panel-navigate label {
+  color: #c0c5ce;
+  line-height: 1.75rem;
+}
+
+#mandelbrot > #panel-navigate :is(.form-control, .btn) {
+  height: 1.75rem;
+  min-height: 0;
+  padding-block: 0;
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+
+/* 背後の画像が透けるよう、入力欄とボタンの背景も薄くする。 */
+#mandelbrot > #panel-navigate .form-control {
+  background-color: rgba(18, 20, 23, .7);
+}
+
+#mandelbrot > #panel-navigate .btn:not(:hover, :active) {
+  background-color: rgba(41, 44, 49, .7);
+}
+
+/* 明るい画像が透けても読めるよう、エラーの文字を明るくする。 */
+#mandelbrot > #panel-navigate .invalid-feedback {
+  color: #ffa59c;
+}
+
+/* ジュリア集合の表示中も、座標は設定欄のメイン画像に対する値であることを示す。 */
+#mandelbrot.julia-mode > #panel-navigate .navigate-target {
+  display: block;
+  grid-column: 1 / -1;
+  color: var(--bs-secondary-color);
+  font-size: .75rem;
+  line-height: 1.35;
+}
+
+@container navigate (max-width: 620px) {
+  #mandelbrot > #panel-navigate > #navigate-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* ============================================================

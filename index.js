@@ -2853,16 +2853,19 @@ function initSettingsNavigation() {
   const sections = jumps.map((button) => document.getElementById(button.getAttribute('aria-controls')))
   const mobile = matchMedia('(max-width: 959px)')
   const preview = document.getElementById('julia-mb-preview-wrap')
+  const coordinates = document.getElementById('panel-navigate')
   let selected = 0
 
-  // 画面幅に応じてメニューとプレビューの位置を切り替える。
+  // 画面幅に応じてメニュー、プレビュー、座標入力の位置を切り替える。
   function arrangeSettings() {
     if (mobile.matches) {
       body.before(navigation)
       body.prepend(preview)
+      document.getElementById('animation-panel').before(coordinates)
     } else {
       pinned.append(navigation)
       document.getElementById('panel-explore').prepend(preview)
+      document.getElementById('mandelbrot').append(coordinates)
     }
     body.scrollTop = scroll.scrollTop = 0
     updateCurrentSection()
@@ -2934,6 +2937,38 @@ function initMenu() {
 }
 
 initMenu()
+
+/** PC でキャンバス上に表示する座標入力の開閉と位置を管理する。 */
+function initCanvasNavigation() {
+  const panel = document.getElementById('panel-navigate')
+  const toggle = document.getElementById('navigate-toggle')
+  toggle.addEventListener('click', () => {
+    const collapsed = panel.classList.toggle('collapsed')
+    toggle.setAttribute('aria-expanded', String(!collapsed))
+    const description = t(collapsed ? 'Show coordinates' : 'Hide coordinates')
+    toggle.setAttribute('aria-label', description)
+    toggle.setAttribute('title', description)
+  })
+  for (const input of [DOM.coords.x, DOM.coords.y, DOM.coords.zoom]) {
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return
+      event.preventDefault()
+      DOM.coords.apply.click()
+    })
+  }
+
+  // キャンバス下端の詳細表示に重ならないよう、その高さだけ座標入力を上げる。
+  const view = document.getElementById('mandelbrot')
+  const details = [document.getElementById('detail-popup'), document.getElementById('julia-detail-popup')]
+  const observer = new ResizeObserver(() => {
+    const heights = view.classList.contains('canvas-reduced') ? [] :
+      details.filter((detail) => view.contains(detail)).map((detail) => detail.offsetHeight)
+    view.style.setProperty('--detail-height', `${Math.max(0, ...heights)}px`)
+  })
+  for (const detail of details) observer.observe(detail)
+}
+
+initCanvasNavigation()
 
 // functionPresets を fractalType セレクトへ追加する
 try {
@@ -5662,7 +5697,7 @@ function updateAnimationUi() {
     animationControlsLocked = true
     miniCopyFinder.cancel()
     for (const control of document.querySelectorAll(
-      '#settings input, #settings select, #settings button, #settings textarea, #fullscreen',
+      '#settings input, #settings select, #settings button, #settings textarea, #navigate-fields :is(input, button), #fullscreen',
     )) {
       if (exceptions.has(control.id) || control.closest('.settings-jumps, #canvas-view')) continue
       if (!animationLockedControls.has(control)) animationLockedControls.set(control, control.disabled)
@@ -5965,14 +6000,14 @@ function initAnimationControls() {
       type,
       (event) => {
         const target = event.target
-        const allowed = target.closest?.('#anim-play, .settings-jumps button') ||
+        const allowed = target.closest?.('#anim-play, .settings-jumps button, #navigate-toggle') ||
           (!animationLockedControls.has(DOM.gpuToggle) && target.closest?.('#gpu'))
         if (
           (preparedAnimation.busy || animationUiPending) &&
           !allowed &&
           (target.closest?.('canvas, .canvas-wrap') ||
             (!['wheel', 'touchstart', 'touchmove', 'pointermove', 'mousemove'].includes(type) &&
-              target.closest?.('#settings')))
+              target.closest?.('#settings, #panel-navigate')))
         ) {
           event.preventDefault()
           event.stopImmediatePropagation()
@@ -7448,7 +7483,7 @@ async function applyCoordinates() {
     const zoomStr = document.getElementById('coordZoom').value.trim()
 
     if (!xStr || !yStr || !zoomStr) {
-      alert(t('Please fill in all coordinate fields (X, Y, and Zoom)'))
+      alert(t('Please fill in all coordinate fields (Real, Imaginary, and Zoom)'))
       return
     }
 
@@ -10479,7 +10514,11 @@ function initListeners() {
   try {
     const applyBtn = document.getElementById('applyCoords')
     if (applyBtn) {
+      // 画面上のキーボードを使う端末では、反映した画像が見えるように閉じる。範囲外の値があれば、その欄へ戻る。
+      const touch = matchMedia('(max-width: 959px), (pointer: coarse)')
       applyBtn.addEventListener('click', () => {
+        const field = document.activeElement
+        if (touch.matches && [DOM.coords.x, DOM.coords.y, DOM.coords.zoom].includes(field)) field.blur()
         applyCoordinates()
       })
     }

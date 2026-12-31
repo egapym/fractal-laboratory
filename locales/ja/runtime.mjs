@@ -40,6 +40,8 @@ export default {
 
   'Show settings': '設定を表示',
   'Hide settings': '設定を隠す',
+  'Show coordinates': '座標の入力欄を表示',
+  'Hide coordinates': '座標の入力欄を隠す',
   Fullscreen: '全画面',
   'Exit fullscreen': '全画面表示を終了',
   'Initial z0 for iteration': '反復の初期値 z0',
@@ -101,7 +103,7 @@ export default {
     'アニメーションの一時ファイルを削除できませんでした。ページを再読み込みして、もう一度お試しください。',
   'The animation could not be prepared. Please try again. If the problem continues, reload the page.':
     'アニメーションを準備できませんでした。もう一度試しても解決しない場合は、ページを再読み込みしてください。',
-  'Please fill in all coordinate fields (X, Y, and Zoom)': 'X座標、Y座標、拡大率をすべて入力してください。',
+  'Please fill in all coordinate fields (Real, Imaginary, and Zoom)': '実部、虚部、拡大率をすべて入力してください。',
   'Invalid coordinate values. Please enter valid numbers.': '座標と拡大率には、有効な数値を入力してください。',
   'Enter a value no greater than {limit}.': '{limit} 以下の値を入力してください。',
   'Enter a value from -{limit} to {limit}.': '-{limit} から {limit} までの値を入力してください。',

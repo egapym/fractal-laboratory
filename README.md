@@ -302,7 +302,7 @@ Navigation reuses this project's CPU/WebGPU renderers.
 - Prepared animation with zoom-speed and frame-rate sliders
 - Moves to small copies of the set, nearby or at random (**Explore** > **Mini Copies**)
 
-Apply coordinates under **Navigate**. Open **Animation**, set the speed and frame rate, then select **Prepare**.
+Apply coordinates at the lower left of the canvas (under **Navigate** in the settings on mobile). Open **Animation**, set the speed and frame rate, then select **Prepare**.
 When Buddhabrot is displayed, preparation renders Buddhabrot frames using the
 current formula, Max iterations, Samples, Supersampling, palette, mode, band mode,
 sampling range, Fixed Samples, brightness/gamma and Buddhabrot GPU selection.
@@ -411,8 +411,8 @@ in a WebGPU-capable browser for GPU and storage integration tests.
 
 ### Coordinates and Diagnostics
 
-- Manual X (real), Y (imaginary), and Zoom text inputs
-- Apply Coordinates below the coordinate inputs; Reset Coordinates below Iteration Function
+- Manual Real, Imaginary, and Zoom text inputs
+- On desktop, the inputs and Apply Coordinates sit at the lower left of the canvas and can be collapsed; on mobile they are under **Navigate** in the settings. Enter also applies them. Reset Coordinates is below Iteration Function
 - Render time for the main fractal includes GPU queueing, any CPU retry, coloring and the final canvas draw. During interactive GPU navigation it starts at the latest view request. Browser compositing and display refresh occur separately.
 - During canvas navigation, quick renders keep the previous Render time until 400 ms after the last input. Other renders in rapid succession, such as slider changes, also show only the last Render time. If rendering is still in progress after the 500 ms cooldown, the percentage and the canvas indicator appear together. The display delay is not included in Render time.
 
