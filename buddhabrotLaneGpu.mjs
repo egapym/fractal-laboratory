@@ -13,7 +13,9 @@ const MIN_QUEUE_CAPACITY = 2 ** 17
 const MAX_GROUP_SAMPLES = 2 ** 22
 // 次の標本を取りに行く判定は塊ごとに行い、分岐の回数を減らす。
 const BLOCK_STEPS = 16
-const COUNT_WORDS = 8
+const COUNT_WORDS = 12
+// 区間を飛ばす描画で、判定の間に覚えておく画面内の点の数。これより多く通る軌道だけを再生する。
+const KEPT_VISITS = 12
 
 // 動的な履歴は private 配列に置く。レーンごとに反復番号がずれると配列の読み書きが揃わず
 // 数倍遅いので、1レーンに1標本だけを渡し、全レーンの番号をそろえて進める。
@@ -87,14 +89,25 @@ export function laneShader({
   outsideOrbit, historyDeclarations, historyInitialize, historyBefore, historyAfter, historyReset, diskTest,
 }) {
   const step = wgslIterationStep(iteration, '_tmp_iter')
+  // 画面に入り得ない点が続く区間は、一度に進める。区間の中では脱出もしないので、軌道の終わりを越えてもよい。
+  const { leaps } = points, advanced = leaps ? 'leapt' : '1u'
   // 周期に入った後の各点へ残り回数をまとめて加える。色が反復ごとに変わる場合は使えない。
   const folded = cycles && anti && perTrajectory
+  // 区間を飛ばす軌道が画面に残す点はわずかなので、判定の間に覚え、採用が決まったらそのまま加える。
+  // 標本自身の点は 0 番、反復の点は反復番号に 1 を足した番号で区別する。標本自身は、周期に入っても一度しか通らない。
+  const visit = (pixel, at) => `{
+        let p = ${pixel};
+        if (${visible('p')}) {
+          if (visits < ${KEPT_VISITS}u) { kept[visits] = vec2<u32>(u32(p.y) * u.width + u32(p.x), ${at}); }
+          visits++;
+        }
+      }`
   const finishTally = checked ? '' : `
   let previous = atomicAdd(&counts[4], tallyLow);
   let carried = tallyHigh + select(0u, 1u, previous > 0xffffffffu - tallyLow);
   if (carried > 0u) { atomicAdd(&counts[5], carried); }`
   const start = `
-  ${points.enter}
+  ${points.enter}${leaps ? '\n  leaping = true;' : ''}
   let iterationLimit = u.maxIter;
   ${convergence ? '' : 'let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;'}
   var c = ${points.type}(0.0);
@@ -114,8 +127,20 @@ ${historyReset}`
   const paired = points.type === 'vec4<f32>'
   const bits = paired ? 'vec4<u32>' : 'vec2<u32>'
   const accept = (length, period = '0u') => paired
-    ? `{ let kept = 2u * atomicAdd(&counts[2], 1u); accepted[kept] = bitcast<vec4<u32>>(point); accepted[kept + 1u] = vec4<u32>(0u, 0u, ${length}, ${period}); }`
+    ? `{ let place = 2u * atomicAdd(&counts[2], 1u); accepted[place] = bitcast<vec4<u32>>(point); accepted[place + 1u] = vec4<u32>(0u, 0u, ${length}, ${period}); }`
     : `accepted[atomicAdd(&counts[2], 1u)] = vec4<u32>(bitcast<vec2<u32>>(point), ${length}, ${period});`
+  // 覚えた点だけで描ける軌道は、その場で加える。whole が false なら、まだたどっていない点が残っている。
+  const settle = (length, { period = '0u', whole = true } = {}) => leaps ? `if (visits > ${whole ? KEPT_VISITS : 0}u) { ${accept(length, period)} } else {
+        ${perTrajectory ? `let color = sampleColor(${folded ? 'iterationLimit' : length}).xyz;` : ''}
+        for (var i = 0u; i < visits; i++) {
+          let turn = kept[i].y;
+          ${perTrajectory ? '' : 'let color = sampleColor(max(turn, 1u) - 1u).xyz;'}
+          ${period === '0u' ? '' : `if (turn > iter - (${period})) { addRepeated(kept[i].x, color, 1u + (iterationLimit - turn) / (${period})); continue; }`}
+          addDensity(kept[i].x, color);
+        }
+        settled++;
+        if (faded) { smeared++; }
+      }` : accept(length, period)
   return `
 ${declarations}
 @group(0) @binding(13) var<storage, read_write> accepted: array<vec4<u32>>;
@@ -126,6 +151,12 @@ fn search() {
 ${start}
   var point = ${points.type}(0.0);
   var running = false;
+  ${leaps ? `var kept: array<vec2<u32>, ${KEPT_VISITS}>;
+  var visits = 0u;
+  var settled = 0u;
+  var smeared = 0u;
+  // 描く点までに桁が足りなくなったかどうか。脱出する最後の一歩や、上限を越えて進めた分は描かないので数えない。
+  var faded = false;` : ''}
   ${cycles ? `var anchor = ${bits}(0u);
   var anchorIter = 0u;
   var checkpoint = 0u;` : ''}
@@ -138,6 +169,9 @@ ${start}
       let sample = point;
 ${load}
       running = true;
+      ${leaps ? `visits = 0u;
+      faded = false;
+      if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ` && dot(${points.high('sample')}, ${points.high('sample')}) <= escapeRadiusSquared`}) ${visit((points.samplePixel ?? points.pixel)('sample'), '0u')}` : ''}
       ${cycles ? `anchor = bitcast<${bits}>(z); anchorIter = 0u; checkpoint = 16u;` : ''}
       ${diskTest(`{ running = false; used++; ${anti ? accept('iterationLimit') : ''} continue; }`)}
     }
@@ -153,25 +187,32 @@ ${historyBefore('iter')}
 ${historyAfter('iter')}
       if (${outsideOrbit('_tmp_iter')}) { escaped = true; break; }
       z = _tmp_iter;
-      iter++;
+      ${leaps ? `if (iter < iterationLimit) {
+      ${visit(points.pixel('z'), 'iter + 1u')}
+      faded = blurred;
+      }` : ''}
+      iter += ${advanced};
       ${cycles ? `// 両成分がビット単位で元へ戻った自律式は、同じ点を永久に回る。
       if (all(bitcast<${bits}>(z) == anchor)) { closed = true; break; }` : ''}
     }
     if (iter >= iterationLimit) {
       running = false;
-      ${anti ? accept('iterationLimit') : ''}
+      ${anti ? settle('iterationLimit') : ''}
     } else if (escaped) {
       running = false;
-      ${anti ? '' : accept('iter')}
+      ${anti ? '' : settle('iter')}
     }${cycles ? ` else if (closed) {
       running = false;
-      ${anti ? folded ? accept('iter', 'iter - anchorIter') : accept('iterationLimit') : ''}
+      ${anti ? folded ? settle('iter', { period: 'iter - anchorIter' }) : settle('iterationLimit', { whole: false }) : ''}
     } else if (iter >= checkpoint) {
       anchor = bitcast<${bits}>(z);
       anchorIter = iter;
       checkpoint = select(iter * 2u, 0xffffffffu, iter > 0x7fffffffu);
     }` : ''}
   }
+  ${leaps ? `if (settled > 0u) { atomicAdd(&counts[8], settled); }
+  if (smeared > 0u) { atomicAdd(&counts[7], smeared); }
+${finishTally}` : ''}
 }
 
 @compute @workgroup_size(64)
@@ -193,7 +234,7 @@ ${start}
       let sample = bitcast<vec4<f32>>(accepted[2u * slot]);` : `orbit = accepted[slot];
       let sample = bitcast<vec2<f32>>(orbit.xy);`}
 ${load}
-      used += max(1u, orbit.z);
+      used += ${leaps ? '1u' : 'max(1u, orbit.z)'};
       ${perTrajectory ? `color = sampleColor(${folded ? 'iterationLimit' : 'orbit.z'}).xyz;` : ''}
       if ((u.coordinateMask & 3u) != 0u${convergence ? '' : ` && dot(${points.high('sample')}, ${points.high('sample')}) <= escapeRadiusSquared`}) {
         let first = ${(points.samplePixel ?? points.pixel)('sample')};
@@ -203,6 +244,7 @@ ${load}
       }
       if (orbit.z == 0u) { continue; }
     }
+    ${leaps ? `used += ${BLOCK_STEPS}u;` : ''}
     for (var k = 0u; k < ${BLOCK_STEPS}u; k++) {
       let n = f32(iter);
 ${historyBefore('iter')}
@@ -234,7 +276,7 @@ ${historyAfter('iter')}
         }` : 'addDensity(idx, color);'}
         ${folded ? '}' : ''}
       }
-      iter++;
+      iter += ${advanced};
       if (iter >= orbit.z) { break; }
     }${points.settle ?? ''}
   }
@@ -339,7 +381,7 @@ fn settle() {
 `
 
 /** 列と計数を flights 組持ち、その数の群まで同時に投入できる。 */
-export async function createLanePipelines(device, code, { uniforms, bands, histogram, pixels, capacity, paired, flights, checked, colorCount, lockstep, extra = {} }) {
+export async function createLanePipelines(device, code, { uniforms, bands, histogram, pixels, capacity, paired, flights, checked, colorCount, lockstep, leaps = false, extra = {} }) {
   const owned = []
   const buffer = (label, size, usage) => {
     const created = device.createBuffer({ label, size, usage })
@@ -374,8 +416,8 @@ export async function createLanePipelines(device, code, { uniforms, bands, histo
       const accepted = buffer('Buddhabrot accepted orbits', capacity * (paired ? 32 : 16), STORAGE)
       const staging = buffer('Buddhabrot lane count readback', COUNT_WORDS * 4, COPY_DST | MAP_READ)
       return { counts, staging,
-        classify: bind(classify, { ...drawing, 6: queue, 7: counts }),
-        search: bind(search, { 0: uniforms, 6: queue, 7: counts, 13: accepted, ...extra }),
+        classify: bind(classify, leaps ? { 0: uniforms, 6: queue, 7: counts, ...extra } : { ...drawing, 6: queue, 7: counts }),
+        search: bind(search, leaps ? { ...drawing, 6: queue, 7: counts, 13: accepted } : { 0: uniforms, 6: queue, 7: counts, 13: accepted, ...extra }),
         replay: bind(replay, { ...drawing, 7: counts, 13: accepted }),
         settle: settle && bind(settle, { 2: audit, 3: counts }) }
     })
@@ -410,7 +452,7 @@ export async function createLanePipelines(device, code, { uniforms, bands, histo
       const searched = Math.min(words[1], queued)
       const drawn = Math.min(words[3], words[2])
       return { queued: words[0], overflow: words[0] > capacity, invalid: words[6] !== 0,
-        remaining: queued - searched + words[2] - drawn, searched, accepted: words[2], drawn, blurred: words[7] }
+        remaining: queued - searched + words[2] - drawn, searched, accepted: words[2], drawn, blurred: words[7], settled: words[8] }
     }
     return {
       slots, destroy, checked, capacity,

@@ -11,7 +11,8 @@ import { formulaOf, MAX_PAIRED_BITS, pairedBuddhabrotProgram, pairedProjection, 
 import { splitPair } from './pairedFloatWgsl.mjs'
 import { historyShader } from './rebasedHistory.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
-import { ATLAS_EXPONENT, canShareKernel, isLocked, NEVER, prepareRebase, UNRECORDED } from './rebasedPerturbation.mjs'
+import { ATLAS_EXPONENT, canShareKernel, extended, FIRST_LEVEL, isLocked, NEVER, prepareRebase, UNRECORDED } from './rebasedPerturbation.mjs'
+import { cubicShader } from './rebasedCubic.mjs'
 import { atlasShader } from './formulaAtlas.mjs'
 import { COLOR_PARAMETERS, extendedDelta, extendedHelpers, fineFunctions, FREE_EXPONENT, pairedAdvance, rebasedParameters, richExtended, rimShader } from './rebasedPerturbationGpu.mjs'
 
@@ -65,6 +66,9 @@ function placeSamples(params, { width, height }) {
   return { precision, view, zoom, source, sampleZoom, extent: [half, vertical] }
 }
 
+// シェーダーへ渡す、描画ごとの値の数。区間の表の位置はこの後に続く。
+const SETTINGS = 36
+
 const absolute = (value) => (value < 0n ? -value : value)
 
 // z^2+z/c を -1 から始めた軌道のように、どの標本もちょうど反発的な周期点に乗る式がある。浮動小数点では丸めの分だけ
@@ -99,22 +103,21 @@ function staysOnUnstableCycle(deep, { orbit }, exponent) {
 // 一つ前の点から求め直す。それも始点から遠ければ、先頭から全桁で計算する。
 const KEPT_DIGITS = 192
 const PASSING_DIGITS = 150
-function exactPoints(deep, { orbit: { fixed, fixedC } }, count, distance) {
+function exactPoints(deep, { orbit: { fixed, fixedC } }, passes) {
   const { precision, task } = deep, stored = (n) => fixed.at(n)
   if (Array.isArray(fixed) || task.requiredPrecision < PASSING_DIGITS) return stored
   const near = 1n << BigInt(precision - PASSING_DIGITS), home = 1n << BigInt(precision - KEPT_DIGITS / 3), start = fixed.at(0)
-  const points = new Map(), locked = isLocked(kernelProgram(deep.program))
-  for (let n = 1; n < count; n++) {
-    if (distance(fixed.at(n)).some((v) => absolute(v) >= near)) continue
-    const z = fixed.at(n - 1)
-    if (locked || z.some((v, i) => absolute(v - start[i]) >= home)) {
-      const history = [], full = [start]
-      while (full.length < count) full.push(deep.evaluate({ z: full.at(-1), c: fixedC, n: full.length - 1, history }) ?? fixed.at(full.length))
-      return (k) => full[k]
+  const points = new Map(), locked = isLocked(kernelProgram(deep.program)), history = [], full = [start]
+  const advance = (z, n, past) => deep.evaluate({ z, c: fixedC, n: n - 1, history: past }) ?? fixed.at(n)
+  return (n) => {
+    if (!n || !passes(n, near)) return stored(n)
+    if (!points.has(n)) {
+      const z = fixed.at(n - 1), rough = locked || z.some((v, i) => absolute(v - start[i]) >= home)
+      while (rough && full.length <= n) full.push(advance(full.at(-1), full.length, history))
+      points.set(n, rough ? full[n] : advance(z, n, []))
     }
-    points.set(n, deep.evaluate({ z, c: fixedC, n: n - 1, history: [] }) ?? fixed.at(n))
+    return points.get(n)
   }
-  return (n) => points.get(n) ?? stored(n)
 }
 
 /** 参照軌道と、シェーダーが読む表を作る。描けない条件では null を返す。 */
@@ -153,13 +156,8 @@ export function prepareDeltaBuddhabrot(params, size, stopped = () => false) {
     const at = [middle[0] + (x - 1) * spread[0], middle[1] + (y - 1) * spread[1]], { orbit, c } = reference
     return [orbit[0].map((v, k) => (deep.mask & (4 << k) ? at[k] : v)), c.map((v, k) => (deep.mask & (1 << k) ? v : at[k]))]
   }
-  // 途中の点をすべて画素へ加えるので、複数の反復をまとめて進める表は使わない。
-  const data = prepareRebase(deep, reference, null, maxIter + 1)
-  if (!data || halted() || data.loop || data.gap || staysOnUnstableCycle(deep, reference, data.exponent)) return null
   const program = kernelProgram(deep.program), { fixed, fixedC } = reference.orbit
   const shift = deep.precision - precision, wide = (value) => value << BigInt(shift)
-  const scaled = (value) => splitPair(toNumber(value, deep.precision - data.exponent))
-  const plain = (value) => splitPair(toNumber(value, deep.precision))
 
   // 参照の各点の、画面上の位置。画面の外でも、近くの標本が画面に入ることがある。
   const { xx, xy, yx, yy, tx, ty } = getBuddhabrotProjection(params.iterationFunction, params.fractalType)
@@ -174,10 +172,38 @@ export function prepareDeltaBuddhabrot(params, size, stopped = () => false) {
     const [x, y] = project(point), clip = (value) => Math.max(-1e30, Math.min(1e30, value))
     return [clip(toNumber(x - target[0], deep.precision - lift) * mantissa + width / 2), clip(toNumber(target[1] - y, deep.precision - lift) * mantissa + height / 2)]
   }
+  // 画面から遠い点は、倍精度の差で足りる。深い画角では画素の位置が必ず打ち切り値になるので、桁の多い変換を省く。
+  const [aimX, aimY] = view.map((v) => toNumber(v, precision)), swift = lift > 130
+  const rough = (n) => {
+    const [x, y] = reference.orbit[n] ?? [NaN, NaN]
+    return [xx * x + xy * y + tx - aimX, yx * x + yy * y + ty - aimY]
+  }
+  const remote = (value) => swift && Math.abs(value) > 2 ** -20
+  const beside = (point) => project(point).map((v, i) => v - target[i])
+  const points = exactPoints(deep, reference, (n, near) => !rough(n).some(remote) && beside(fixed.at(n)).every((v) => absolute(v) < near))
+  // 参照の n 番目の点から画面までの距離（log2）。差分がこれより小さい標本の点は、画面に入らない。
+  const turn = Math.log2(Math.hypot(xx, xy, yx, yy)) + 2 ** -8
+  const distance = (n) => {
+    const far = Math.max(...rough(n).map(Math.abs))
+    if (remote(far)) return Math.log2(far) - turn
+    const gap = beside(points(n)), [x, y] = gap.map((v) => Math.abs(toNumber(v, deep.precision - lift) * mantissa))
+    // 画面からはみ出した長さを、画素の間隔を単位に求める。
+    const beyond = Math.hypot(Math.max(0, x - width / 2), Math.max(0, y - height / 2))
+    if (beyond < 2 ** -4) return NEVER
+    if (Number.isFinite(beyond)) return Math.log2(beyond) - Math.log2(mantissa) - lift - turn
+    return Math.max(...gap.map((v) => extended(v, deep.precision)).map(([m, e]) => (m ? Math.log2(Math.abs(m)) + e : NEVER))) - turn
+  }
+  deep.sight = { distance, key: [...target, magnification, width, height, xx, xy, yx, yy, tx, ty].join() }
+  const data = prepareRebase(deep, reference, null, maxIter + 1)
+  if (!data || halted() || data.loop || data.gap || staysOnUnstableCycle(deep, reference, data.exponent)) return null
+  const scaled = (value) => splitPair(toNumber(value, deep.precision - data.exponent))
+  const plain = (value) => splitPair(toNumber(value, deep.precision))
   const count = data.last + 1, rows = new Float32Array(4 * (count + Math.ceil(count / 2)))
   rows.set(data.points.subarray(0, 4 * count))
-  const points = exactPoints(deep, reference, count, (point) => project(point).map((v, i) => v - target[i]))
-  for (let n = 0; n < count; n++) rows.set(pixel(points(n)), 4 * count + 2 * n)
+  for (let n = 0; n < count; n++) {
+    const [x, y] = rough(n)
+    rows.set(remote(x) && remote(y) ? [Math.sign(x) * 1e30, -Math.sign(y) * 1e30] : pixel(points(n)), 4 * count + 2 * n)
+  }
 
   const step = [0, 0], origin = fixed.at(0), sampled = source.map(wide)
   const settings = rebasedParameters(deep, reference, data, step, [
@@ -192,13 +218,13 @@ export function prepareDeltaBuddhabrot(params, size, stopped = () => false) {
   ])
   return {
     program, detached, precise: data.precise, valued: !!data.valued, slots: data.slots, locked: isLocked(program), rimmed: data.rimWidth > 0,
-    atlas: !!data.atlas, shifted: data.shifted, lean: data.lean,
+    atlas: !!data.atlas, shifted: data.shifted, lean: data.lean, leaps: data.bases.length > 0, cubic: data.cubic, stride: data.stride,
     buffers: { orbit: rows, table: data.table, settings },
   }
 }
 
 /** 差分で進める反復・標本座標・投影の WGSL。状態は、差分なら (差分, 指数, 参照の番号)、離れた後は組の精度の座標。 */
-export function deltaBuddhabrotShader({ program, detached, precise, valued, slots, locked, rimmed, atlas, shifted, lean }, projection, { samplingRadius }) {
+export function deltaBuddhabrotShader({ program, detached, precise, valued, slots, locked, rimmed, atlas, shifted, lean, leaps, cubic, stride }, projection, { samplingRadius }) {
   const { converge } = program, home = converge ? 1 : 0
   const parts = [program, converge?.residual], rich = parts.some((part) => part?.ops.some(({ kind }) => isRichKind(kind)))
   const held = parameterOnly(program)
@@ -217,6 +243,9 @@ ${atlas ? atlasShader('u32(table[u32(params[33])].w)') : ''}
 @group(0) @binding(3) var<storage,read> table:array<vec4f>;
 @group(0) @binding(9) var<storage,read> params:array<f32>;
 var<private> uncertain:bool;
+// 複数の反復をまとめて進めてよいかどうかと、実際に進めた反復数。
+var<private> leaping:bool;
+var<private> leapt:u32;
 fn power(k:i32)->f32{return bitcast<f32>(u32(clamp(k,-127,127)+127)<<23u);}
 ${historyShader(program, slots)}
 ${fineFunctions}
@@ -235,6 +264,7 @@ fn peakExponent(d:vec2f)->i32{
   return i32((bitcast<u32>(max(abs(d.x),abs(d.y)))>>23u)&255u)-127;
 }
 ${rimmed ? rimShader : ''}
+${leaps && cubic ? cubicShader : ''}
 // apart は参照から離れたかどうか。whereabouts は単精度の現在地で、脱出の判定に使う。
 var<private> apart:bool;
 var<private> whereabouts:vec2f;
@@ -323,6 +353,7 @@ fn deltaStart(sample:vec4f)->vec4f{
 
 fn deltaOrbit(state:vec4f,n:f32)->vec4f{
   sampleConverged=false;
+  leapt=1u;
   let ec=i32(params[8]);
   let c=vec2f(params[9],params[10]);
   var z=state;
@@ -362,7 +393,45 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
     if(dot(rest,rest)<=${(converge.tolerance ** 2).toExponential()}){sampleConverged=true;return z;}` : ''}
     // 参照が尽きた点からは、組の精度の座標で続ける。
     var leaves=m>=u32(params[13]);
-    if(!leaves){
+    var skipped=false;
+    ${leaps ? `if(leaping && m>0u && ((m-1u)&${(1 << FIRST_LEVEL) - 1}u)==0u){
+      // 参照の点が画面に近づかず、差分も範囲に収まる最も長い区間を選ぶ。
+      let size=select(log2(max(abs(d.x),abs(d.y)))+0.5-f32(e),NEVER,shift== -127);
+      var length=0u;
+      var at=0u;
+      var scales=vec4f(0.0);
+      var curved=false;
+      for(var l=0u;l<u32(params[16]);l++){
+        let bits=l+${FIRST_LEVEL}u;
+        let k=(m-1u)>>bits;
+        let step=1u<<bits;
+        if((k<<bits)!=m-1u || m+step>u32(params[13])){break;}
+        let base=u32(params[${COLOR_PARAMETERS + SETTINGS}u+l])+${stride}u*k;
+        let info=table[base+2u];
+        ${cubic ? `let within=info.z>size;
+        if(!within){
+          let range=table[base+8u];
+          if(!(range.z>size && range.w<size)){break;}
+        }
+        curved=!within;` : 'if(!(info.z>size)){break;}'}
+        length=step;
+        at=base;
+        scales=info;
+      }
+      if(length>0u){
+        let a=table[at];let b=table[at+1u];
+        let ka=select(scales.x-f32(e),NEVER,shift== -127);
+        let kb=select(scales.y-f32(ec),NEVER,still);
+        let top=max(ka,kb);
+        var moved=vec2f(dot(a.xy,d),dot(a.zw,d));
+        ${cubic ? 'if(curved){moved=cubicMap(a,at+3u,d,sampleOffset,power(-e-i32(scales.w)));}' : ''}
+        d=weigh(moved,ka,top)+weigh(vec2f(dot(b.xy,sampleOffset),dot(b.zw,sampleOffset)),kb,top);
+        e=select(-i32(top),ec,top<=NEVER);
+        leapt=length;
+        skipped=true;
+      }
+    }` : ''}
+    if(!leaves && !skipped){
       let here=orbit[m];
       let previous=d;
       let before=e;
@@ -396,7 +465,7 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
       }
     }
     if(!leaves){
-      m++;
+      m+=leapt;
       let reach=orbit[m].xy;
       whereabouts=reach+d*power(-e);
       ${locked ? 'leaves=dot(whereabouts,whereabouts)<1e-6*dot(reach,reach);' : ''}

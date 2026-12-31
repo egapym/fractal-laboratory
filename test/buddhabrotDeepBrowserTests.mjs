@@ -69,6 +69,12 @@ try {
       const fixedView = screen([decimal(x, bits), decimal(y, bits)], depth - 0.5, bits)
       await compare(`Anti, period ${period}, 1e${depth}`, { iterationFunction, fixedView, maxIter: 1000 })
       if (period < 100) await compare(`Buddha, period ${period}, 1e${depth}`, { iterationFunction, fixedView, maxIter: 1000, mode: 'buddha' })
+      if (period < 100) await compare(`Buddha per trajectory, period ${period}, 1e${depth}`, { iterationFunction, fixedView, maxIter: 1000, mode: 'buddha', buddhaBandMode: 'perTrajectory' })
+    }
+    // 同じ点を回り始めた軌道は途中で打ち切り、残りの反復で通る点をまとめて加える。
+    for (const buddhaBandMode of ['perTrajectory', 'perPoint']) {
+      const depth = 24.86, bits = bitsFor(depth), center = ['-0.261841454255466621434922191010480930097698384', '-0.976905989884677970068490055376919559919500338']
+      await compare(`Anti ${buddhaBandMode}, closed, 1e${depth}`, { iterationFunction: 'z^3 + c', fixedView: screen(center.map((v) => decimal(v, bits)), depth, bits), maxIter: 5000, samples: 1500, buddhaBandMode })
     }
     // 標本域と画面が別の場所にある描画。n 回目の点が集まる所を画面の中心にする。
     for (const [iterationFunction, steps, depth, extra] of [

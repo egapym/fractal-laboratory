@@ -1397,7 +1397,7 @@ const prepared = new WeakMap()
 export function prepareRebase(deep, reference, trap = null, tail = 0, returns = NEVER, marked = false) {
   const { task, span, size, mask, bailout } = deep
   const key = JSON.stringify([task.iterationFunction, task.maxIter, ...span.map(String), size, mask, bailout, reference.c, trap,
-    task.supersampling || 0, tail, returns, marked, task.cycle, deep.mapped])
+    task.supersampling || 0, tail, returns, marked, task.cycle, deep.mapped, deep.sight?.key])
   const last = prepared.get(reference.orbit)
   if (last?.key === key && !deep.stopped()) return last.data
   const data = buildRebase(deep, reference, trap, tail, returns, null, marked)
@@ -1545,6 +1545,22 @@ function skipSteady(steady, n, stop, startSlope) {
 const turnLimit = ({ moved, shift, away }, logDc, startSlope, limit) =>
   Math.min(limit, CUBIC_LIMIT, moved > Math.max(shift + logDc + 4, startSlope + away + 2) ? 2 ** (away - 1) : Infinity)
 
+// 途中の点を描く計算でも、画面に入り得ない点が続く区間はまとめて進められる。distance は、参照の n 番目の点から画面までの
+// 距離（log2）を返す。反復の終点の差分がその距離に届かない幅まで、有効半径を狭める。
+function keepUnseen(distance, steps, curves, fresh, count, logDc, ids) {
+  const at = curves.length ? new Map(fresh.map((k, i) => [k, i])) : null
+  for (let k = 0; k < count; k++) {
+    const { m, e } = steps, limit = distance(k + 2), drift = clampLog(singularValues(m, 8 * k + 4)[1]) + e[3 * k + 1] + logDc
+    const room = limit > drift + 1e-6 ? limit + Math.log2(1 - 2 ** (drift - limit)) : NEVER
+    const radius = room > NEVER ? Math.max(NEVER, room - clampLog(singularValues(m, 8 * k)[1]) - e[3 * k]) : NEVER
+    const i = at?.get(k), near = i !== undefined && 2 ** room < curves[i].room
+    if (!near && radius >= e[3 * k + 2]) continue
+    e[3 * k + 2] = Math.min(e[3 * k + 2], radius)
+    ids[k] = -1
+    if (near) curves[i] = { ...curves[i], room: 2 ** room }
+  }
+}
+
 // 参照軌道ごとの表を作る。画角の幅だけが変わった場合も有効半径は作り直す。
 // trap を渡すと、飛ばした区間の軌道配色も参照側の集計で補えるようにする。
 // carry を渡すと、前のフレームと同じ値になる計算を省く。
@@ -1587,7 +1603,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   const separated = finest + Math.log2(Math.max(...deep.size))
   const escape = Math.sqrt(bailout) * (1 - 2 ** -14)
   // 画像のトラップは画素の境目で値が跳ぶので、差分がごく小さい範囲だけを飛ばす。
-  const curve = tail <= task.maxIter && !(trap && isBitmapTrap(trap)) && (usesCubic(program, orbit.length, exponent) || (join && usesCubic(program, 1, exponent))) ? makeJets(program, parameterOperations(program.ops)) : null
+  const curve = (tail <= task.maxIter || deep.sight) && !(trap && isBitmapTrap(trap)) && (usesCubic(program, orbit.length, exponent) || (join && usesCubic(program, 1, exponent))) ? makeJets(program, parameterOperations(program.ops)) : null
   const rimmed = rimWidth(deep, reference, exponent)
   // 参照が単精度の範囲の外へ脱出するかどうか。
   const thrown = !program.converge && !(Math.max(...orbit[orbit.length - 1].map(Math.abs)) < THROWN)
@@ -1890,6 +1906,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   // 先頭をまとめて飛ばした画素が、残りの反復で読む参照の点は、飛ばした先と、乗り換えた後の先頭だけになる。
   // 通常の配色の表は、先頭から進める CPU の計算でも使うので省かない。
   const idle = (trap || tail) && known && !join && !orbit.gaps ? [task.maxIter - known + 2, known - 1] : [0, 0]
+  if (deep.sight) keepUnseen(deep.sight.distance, steps, curves, fresh, count, logDc, rowIds)
   // 三次の係数は、飛ばす番号が決まってから、使う反復だけで求める。
   const bents = []
   for (let i = 0; i < curves.length; i++) {
@@ -1991,7 +2008,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   }
   if (deep.stopped()) return null
   if (series) steps.series ??= traced
-  const levels = program.history || tail > task.maxIter ? [] : buildTable(steps, last - 1, logDc, series, join, idle[1] > idle[0], carry)
+  const levels = program.history || (tail > task.maxIter && !deep.sight) ? [] : buildTable(steps, last - 1, logDc, series, join, idle[1] > idle[0], carry)
   const ladder = join ? buildLadder(steps, orbit, logDc, task.maxIter) : null
   const used = levels.length
   if (ladder) levels.push(ladder)

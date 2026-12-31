@@ -381,7 +381,7 @@ export class BuddhabrotWebGPU {
     // 座標の型と、標本から c と z0 を選ぶ部分だけが精度によって変わる。
     const points = delta ? {
       type: 'vec4<f32>', high: () => 'samplePlace(sample)', pixel: (point) => `deltaPixel(${point})`, enter: 'pairGuard = u.padding;',
-      parameter: 'sample', initial: 'deltaStart(sample)', sample: 'deltaSample', samplePixel: () => 'samplePixel(sample)',
+      leaps: delta.leaps, parameter: 'sample', initial: 'deltaStart(sample)', sample: 'deltaSample', samplePixel: () => 'samplePixel(sample)',
       settle: `
     if (blurred && !reported) { reported = true; atomicAdd(&counts[7], 1u); }`,
     } : pairedProgram ? {
@@ -536,7 +536,11 @@ fn addDensity(idx: u32, contribution: vec3<u32>) {
   if (b > 0xffffffffu - contribution.z) { atomicAdd(&accHigh[3u * idx + 2u], 2u); }
 }
 `
-    const laneBody = `
+    const laneBody = delta?.leaps ? `
+${sampleCoordinates()}
+  // 区間を飛ばす描画では、短い軌道を先に描き切るより、全部を同じ方法で進める方が速い。
+  _ = &orbit; _ = &table; _ = &params;
+  enqueue(sample);` : `
 ${sampleCoordinates()}
   ${testMainBulbs ? `if (insideMainBulbs(${points.high('c')})) { return; }` : ''}
 ${escapePass(`min(${SHORT_ORBIT_STEPS}u, iterationLimit)`)}
@@ -1139,7 +1143,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
       try {
         created = useLanes
           ? await createLanePipelines(device, code, { uniforms: uniformBuf, bands: [bandBuf, bandContribBuf], histogram,
-              pixels: len, capacity: laneCapacity, paired: extended, flights: laneFlights, checked, colorCount, lockstep: !!(historyRequirements.historySize || slots), extra: extraBuffers })
+              pixels: len, capacity: laneCapacity, paired: extended, flights: laneFlights, checked, colorCount, lockstep: !!(historyRequirements.historySize || slots), leaps: !!delta?.leaps, extra: extraBuffers })
           : createGpuSamplingPipelines(device, code, samplingBuffers, colorCount, extraBuffers)
       } finally {
         validationError = await device.popErrorScope()
@@ -1215,7 +1219,7 @@ fn readTrajectoryDensity(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         flights.shift()
         free.push(flight.slot)
-        return { size: flight.size - (stopping ? words.remaining : 0), queued: words.queued, failed, invalid: words.invalid, blurred: words.blurred, accepted: words.accepted }
+        return { size: flight.size - (stopping ? words.remaining : 0), queued: words.queued, failed, invalid: words.invalid, blurred: words.blurred, accepted: words.accepted + words.settled }
       }
       const restart = async (group) => {
         const unsettled = group.size + flights.reduce((sum, { size }) => sum + size, 0)
