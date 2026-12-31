@@ -5,7 +5,7 @@ import { fixedFormula } from './customFixedFormula.mjs'
 import { kernelProgram } from './customPerturbation.mjs'
 import { toNumber } from './fxp.mjs'
 import { followReturn } from './orbitFollow.mjs'
-import { extended, makeLinearizer, NEVER } from './rebasedPerturbation.mjs'
+import { extended, makeLinearizer, makeSlopes, NEVER } from './rebasedPerturbation.mjs'
 import { reuseSteps } from './repeatedPoints.mjs'
 
 // これより短い桁では、桁を替える手間に見合わない。
@@ -274,6 +274,8 @@ export const gapAt = (fixed, n, precision) => fixed.gap?.(n) ??
 export function fixedPoint(value, exponent, precision) {
   if (!value) return 0n
   const k = Math.floor(Math.log2(Math.abs(value)))
+  // 倍精度の範囲の下限に近い値では、そろえる倍率が無限大になる。
+  if (k < -1000) return fixedPoint(value * 2 ** 200, exponent - 200, precision)
   const shift = BigInt(exponent + k + precision - 52), mantissa = BigInt(Math.round(value * 2 ** -k * 2 ** 52))
   return shift < 0n ? mantissa >> -shift : mantissa << shift
 }
@@ -283,7 +285,7 @@ export function makeSpread(mask) {
   const free = [mask & 1 ? 0 : 1, mask & 2 ? 0 : 1]
   // 毎反復呼ぶので、配列を作り直さない。
   const m = [mask & 4 ? 1 : 0, 0, 0, mask & 8 ? 1 : 0]
-  const spread = { m, exponent: 0, small: 0, large: 0, advance, compose, save }
+  const spread = { m, exponent: 0, small: 0, large: 0, advance, compose, follow, save }
   // 今の状態へ戻す関数を返す。
   function save() {
     const values = m.slice(), { exponent, small, large } = spread
@@ -291,6 +293,11 @@ export function makeSpread(mask) {
       values.forEach((v, k) => { m[k] = v })
       Object.assign(spread, { exponent, small, large })
     }
+  }
+  // makeSlopes が返す一反復の微分で進める。
+  function follow({ a, b, shift }) {
+    if (shift) compose(a, shift, b, 0)
+    else advance(a, b)
   }
   // 係数の指数を分けて持つ写像 a·2^p, b·2^q で、何反復ぶんかをまとめて進める。
   function compose(a, p, b, q) {
@@ -355,7 +362,7 @@ export function canTaper(deep) {
  */
 export function* traceReference(deep, orbit, frame, last, visit) {
   const { precision, task, mask } = deep, program = kernelProgram(deep.program)
-  const linearize = reuseSteps(makeLinearizer(program)), spread = makeSpread(mask)
+  const linearize = makeSlopes(program, reuseSteps(makeLinearizer(program))), spread = makeSpread(mask)
   const unit = bitUnit(precision, program.special)
   const parameters = new Map(), c = frame.c.map((v) => deep.number(v))
   const parameter = (bits) => {
@@ -375,11 +382,11 @@ export function* traceReference(deep, orbit, frame, last, visit) {
     yield
     let need = precision
     if (!exact) {
-      const step = linearize(x, y, c[0], c[1], 0, n)
+      const step = linearize(x, y, c[0], c[1], n, spread, () => [z, parameter(bits), bits])
       // 微分の相対的な桁が残らない点を通った後は、育ち方を見積もれないので桁を減らさない。
       if (step.lost) exact = true
       else {
-        spread.advance(step.a, step.b)
+        spread.follow(step)
         if (Number.isNaN(spread.small)) exact = true
         else if (spread.small > 0) need = Math.min(precision, Math.max(LEAST_BITS, Math.ceil((precision - spread.small) / unit) * unit))
       }

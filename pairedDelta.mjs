@@ -5,6 +5,8 @@ import { fixedMath } from './customFixedMath.mjs'
 import { toNumber } from './fxp.mjs'
 
 const SPLIT = 2 ** 27 + 1
+// これより小さい値には、倍精度の範囲の下で桁が残っていないことがある。
+const TINY = 2 ** -1000
 // 直前の演算の下位の桁。戻り値は上位の桁。
 let low = 0
 
@@ -31,6 +33,9 @@ function divide(a, b, c, d) {
 }
 export const lowPart = () => low
 
+/** 0 でない値が倍精度の範囲の下に消えたときに、符号だけを残す。 */
+export const signed = (v, negative) => v || (negative ? -Number.MIN_VALUE : Number.MIN_VALUE)
+
 const bitLength = (v) => (v < 0n ? -v : v).toString(2).length
 
 /** 固定小数点の値を、二つの倍精度の和に直す。 */
@@ -45,8 +50,8 @@ export function toPair(value, precision) {
   }
   const rest = Number(top - BigInt(high)), scale = shift - precision
   if (scale > -900) return [high * 2 ** scale, rest * 2 ** scale]
-  // 倍精度の範囲を下回る桁は落とす。
-  return [toNumber(value, precision), 0]
+  // 倍精度の範囲を下回る桁は落とす。0 に消える値は、符号だけを残す。
+  return [signed(toNumber(value, precision), value < 0n), 0]
 }
 
 // 短い十進数の定数は、式に書かれた値を二つ組の桁で読み直せる。π や 1/3 のように桁の続く定数は、倍精度に丸めた値しか残っていない。
@@ -101,6 +106,7 @@ export function makePairedDelta({ ops, output }) {
         case '*': {
           v[i] = multiply(v[p], v[p + 1], v[q], v[q + 1])
           v[i + 1] = low
+          if (v[p] && v[q]) v[i] = signed(v[i], v[p] < 0 !== v[q] < 0)
           const x = multiply(v[p], v[p + 1], d[q], d[q + 1]), xl = low
           const w = add(v[q], v[q + 1], u * d[q], u * d[q + 1]), y = multiply(w, low, d[p], d[p + 1])
           d[i] = add(x, xl, y, low)
@@ -110,6 +116,7 @@ export function makePairedDelta({ ops, output }) {
         case '/': {
           v[i] = divide(v[p], v[p + 1], v[q], v[q + 1])
           v[i + 1] = low
+          if (v[p] && v[q]) v[i] = signed(v[i], v[p] < 0 !== v[q] < 0)
           const x = multiply(v[i], v[i + 1], d[q], d[q + 1]), n = add(d[p], d[p + 1], -x, -low), nl = low
           const w = add(v[q], v[q + 1], u * d[q], u * d[q + 1])
           d[i] = divide(n, nl, w, low)
@@ -121,8 +128,8 @@ export function makePairedDelta({ ops, output }) {
           v[i] = Math.abs(v[p])
           v[i + 1] = sign * v[p + 1]
           const w = add(v[p], v[p + 1], u * d[p], u * d[p + 1])
-          // 折り目をまたぐ差分は、呼び出し側が固定小数点で求め直す。
-          if (sign * w < 0) return false
+          // 折り目をまたぐ差分と、値も差も小さすぎて左右が決まらない差分は、呼び出し側が固定小数点で求め直す。
+          if (sign * w < 0 || v[p] && d[p] && Math.abs(v[p]) < TINY && Math.abs(u * d[p]) < TINY) return false
           d[i] = sign * d[p]
           d[i + 1] = sign * d[p + 1]
           break

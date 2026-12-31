@@ -74,7 +74,7 @@
         </ol>
         <p>Use <strong>Navigate</strong> for coordinates, <strong>Animation</strong> for playback, and <strong>Buddhabrot</strong> for sampling and rendering orbits.
           Scroll through the settings or use the shortcuts at the top to jump to a section.</p>
-        <p><strong>Reset Coordinates</strong> below Max iterations and z0 restores the selected preset’s initial view.
+        <p><strong>Reset Coordinates</strong> below Iteration Function restores the selected preset’s initial view.
           <strong>Reset All Settings</strong> keeps the selected fractal type and resets its settings,
           including any uploaded Orbit Trap image. On desktop, the <strong>Fullscreen</strong> button sits just below the settings toggle
           in the upper-right corner of the canvas. Click it again to exit fullscreen.
@@ -101,9 +101,9 @@
         <p>Turn on <strong>Julia Set</strong>. By default, the center of the main fractal supplies a fixed
           <code>c</code>, while each pixel of the Julia image supplies a different starting
           <code>z</code>. Move the center of the main fractal across the Mandelbrot boundary to see
-          how the Julia image changes. Drag the <strong>Fractal View</strong> preview to move the center. On desktop, find it under <strong>Explore</strong>.</p>
+          how the Julia image changes. Drag the <strong>Fractal View</strong> preview to move the center. On desktop, turning on <strong>Julia Set</strong> scrolls to it under <strong>Explore</strong>.</p>
         <p>On phones, turning on <strong>Julia Set</strong> opens <strong>Fractal View</strong> below the shortcuts.
-          Tap <strong>Formula</strong> to edit the iteration function, maximum iterations, or <code>z0</code>.
+          Tap <strong>Formula</strong> to edit the iteration function, or <strong>Explore</strong> to change maximum iterations and <code>z0</code>.
           Tap <strong>Fractal View</strong> to return to the preview.</p>
         <p>Under <strong>Fixed Components of c</strong>, choose <strong>Real Only</strong> to fix the real part
           at the main view’s center and take the imaginary part from each Julia pixel. Each row then has its own
@@ -116,7 +116,7 @@
 
       <section aria-labelledby="custom-formulas">
         <h2 id="custom-formulas">Edit fractal formulas and try Newton fractals</h2>
-        <p>Enter a formula in <strong>Iteration Function</strong> and leave the field to apply it.
+        <p>Enter a formula in <strong>Iteration Function</strong> and select <strong>Apply Formula</strong>.
           Try <code>z*z*z + c</code> to see how cubing changes the outline, or <code>sin(z) + c</code>
           for a different pattern. The <strong>Burning Ship</strong> preset folds the real and
           imaginary parts of <code>z</code> before squaring.</p>

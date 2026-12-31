@@ -3,7 +3,7 @@
 // 芯の上の写像は、始点か c を少しずらした軌道との差から求める。式を計算できればよく、微分の式も、式ごとの場合分けも要らない。
 // 写像は、通る区間の分だけを初めて使うときに作る。
 import { bitUnit, evaluatorFor, fixedPoint, readNumber, rescale } from './deepReference.mjs'
-import { extended, makeLinearizer, NEVER } from './rebasedPerturbation.mjs'
+import { extended, makeSlopes, NEVER } from './rebasedPerturbation.mjs'
 
 // 写像に残す、差の桁より余分の桁。
 const SPARE = 8
@@ -104,7 +104,7 @@ export class WideMaps {
  */
 export function makeWideSteps({ deep, core, orbit, state, spread, maps, digits, shift, gap, pixel, guard }) {
   const { precision, task } = deep, { fixed } = orbit, { levels, block } = maps, end = core.length - 1
-  const linearize = makeLinearizer(core.program), c = orbit.fixedC.map((v) => deep.number(v)), unit = bitUnit(precision)
+  const linearize = makeSlopes(core.program), c = orbit.fixedC.map((v) => deep.number(v)), unit = bitUnit(precision)
   const parameters = new Map(), own = sizeOf(shift.exact, shift.scale), first = Math.ceil(guard - pixel)
   const parameter = (bits) => {
     let found = parameters.get(bits)
@@ -133,8 +133,8 @@ export function makeWideSteps({ deep, core, orbit, state, spread, maps, digits, 
     loss: () => loss,
     settle: () => place(),
     single() {
-      const step = linearize(...orbit[state.n], c[0], c[1], 0, state.n)
-      spread.advance(step.a, step.b)
+      const step = linearize(...orbit[state.n], c[0], c[1], state.n, spread, () => [fixed.at(-1), orbit.fixedC, precision])
+      spread.follow(step)
       if (step.lost || Number.isNaN(spread.small)) return false
       const need = needed(), use = Math.max(bits, need), from = core.near(state.m, use), evaluate = use === precision ? deep.evaluate : evaluatorFor(task.iterationFunction, use)
       let next = evaluate({ z: from.map((v, i) => v + (use > bits ? d[i] << BigInt(use - bits) : d[i])), c: parameter(use), n: state.n, history: [] })
@@ -195,7 +195,7 @@ const PATH_BEND = 56
  * move は、path の c から見た今の c の差（仮数の組と指数）。たどれなくなれば、rest が返す makeWideSteps で続ける。
  */
 export function makePathSteps({ core, orbit, state, spread, levels, block, path, move, rest }) {
-  const { from, base, offset, count } = path.fixed, { fixed } = orbit, linearize = makeLinearizer(core.program), c = path.fixedC.map((v) => readNumber(v, path.fixed.precision))
+  const { from, base, offset, count } = path.fixed, { fixed } = orbit, linearize = makeSlopes(core.program), c = path.fixedC.map((v) => readNumber(v, path.fixed.precision))
   const sizeOfPair = (x, y, e) => (x || y ? Math.log2(Math.max(Math.abs(x), Math.abs(y))) + e : NEVER)
   const { m: [u, w], e: far } = move, reach = sizeOfPair(u, w, far), pick = (v, o) => [v[o], v[o + 2], v[o + 4], v[o + 6]]
   // 今いる点の区間の番号と、path との差 (x, y)·2^e。
@@ -261,13 +261,14 @@ export function makePathSteps({ core, orbit, state, spread, levels, block, path,
       if (steps) return steps.single()
       const next = k + 1
       if (next >= from.length || from[next] !== state.n + 1 || !offset[next] || offset[next].length !== 3 || from[next] >= count) return leave().single()
-      const step = linearize(...path[state.n], c[0], c[1], 0, state.n), bend = step.bend > 0 ? Math.log2(step.bend / step.large) : NEVER
-      // 二次の項が残る差と、折り目は、長い桁で進める。
-      if (step.lost || step.mode || !(size === NEVER || step.bend === 0 || bend + size < -PATH_BEND)) return leave().single()
+      const step = linearize(...path[state.n], c[0], c[1], state.n, spread, () => [path.fixed.at(state.n), path.fixedC, path.fixed.precision])
+      const refined = step.shift !== undefined, bend = step.bend > 0 ? Math.log2(step.bend) - (step.depth ?? Math.log2(step.large)) : NEVER
+      // 二次の項が残る差と、折り目の上や折り目をまたぎうる差は、長い桁で進める。
+      if (step.lost || !refined && (step.mode || size !== NEVER && size > Math.log2(step.limit)) || !(size === NEVER || step.bend === 0 || bend + size < -PATH_BEND)) return leave().single()
       const m = startOf(next)
-      spread.advance(step.a, step.b)
+      spread.follow(step)
       if (Number.isNaN(spread.small)) return false
-      advance(step.a, 0, step.b, 0)
+      advance(step.a, step.shift ?? 0, step.b, 0)
       state.n++
       land(next, m + 1)
       return true

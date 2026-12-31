@@ -2841,6 +2841,9 @@ function initSettingsKeyboard(settings, body, mobile) {
   window.addEventListener('resize', adjust)
 }
 
+// 設定欄の項目をメニューのすぐ下までスクロールする。initSettingsNavigation() で設定する。
+let scrollToSettingsSection
+
 function initSettingsNavigation() {
   const scroll = document.querySelector('.settings-scroll')
   const body = document.querySelector('.settings-body')
@@ -2873,6 +2876,14 @@ function initSettingsNavigation() {
     return getComputedStyle(body).overflowY === 'auto' ? body : scroll
   }
 
+  // 固定されたメニューのすぐ下に項目の先頭を合わせる。
+  function scrollToSection(section) {
+    const target = scrollTarget()
+    // 高さが小さい画面ではナビゲーションだけが固定される。
+    const offset = target === body && !mobile.matches ? pinned.offsetHeight || navigation.offsetHeight : 0
+    target.scrollTop += section.getBoundingClientRect().top - target.getBoundingClientRect().top - offset
+  }
+
   function updateCurrentSection() {
     const target = scrollTarget()
     const top = navigation.getBoundingClientRect().bottom + 1
@@ -2898,17 +2909,14 @@ function initSettingsNavigation() {
   for (const [index, button] of jumps.entries()) {
     button.addEventListener('click', () => {
       const section = sections[index]
-      // 高さが小さい画面ではナビゲーションだけが固定される。
-      const target = scrollTarget()
-      const offset = target === body && !mobile.matches ? pinned.offsetHeight || navigation.offsetHeight : 0
-      const top = target.getBoundingClientRect().top + offset
-      if (!mobile.matches && section.id === 'panel-explore') target.scrollTop = 0
-      else target.scrollTop += section.getBoundingClientRect().top - top
+      if (!mobile.matches && section.id === 'panel-explore') scrollTarget().scrollTop = 0
+      else scrollToSection(section)
       section.focus({ preventScroll: true })
       selected = index
       updateCurrentSection()
     })
   }
+  return scrollToSection
 }
 
 function initMenu() {
@@ -10051,6 +10059,13 @@ function initListeners() {
     }
   })
 
+  document.getElementById('applyIterationFunction').addEventListener('click', () => {
+    // ボタンを押しても入力欄のフォーカスが残る端末では、ここでキーボードを閉じる。
+    DOM.iterationFunctionInput.blur()
+    // 欄を離れたときに適用済みなら、同じ式を再描画しない。
+    applyIterationFunction(DOM.iterationFunctionInput.value)
+  })
+
   DOM.gpuToggle.addEventListener('change', (event) => {
     fractal.useGpu = event.target.checked
     clearPendingInteractiveRedrawState()
@@ -11080,7 +11095,8 @@ function showJuliaPreview() {
   }
   if (previewWrap) {
     previewWrap.removeAttribute('hidden')
-    if (previewWrap.parentElement.matches('.settings-body')) previewWrap.parentElement.scrollTop = 0
+    // PC ではプレビューが「探索」の先頭にあるため、その項目ごと見える位置へ移動する。
+    scrollToSettingsSection(previewWrap.closest('section') ?? previewWrap)
   }
   syncBuddhabrotViewUi()
 }
@@ -11314,7 +11330,7 @@ async function init() {
   const params = readLinkParams(new URL(window.location))
   applyingSettings = true
   initUI()
-  initSettingsNavigation()
+  scrollToSettingsSection = initSettingsNavigation()
   // resizeTmpCanvas()
   onResize()
   fractal.initPallete()

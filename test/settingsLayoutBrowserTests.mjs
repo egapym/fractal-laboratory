@@ -184,7 +184,7 @@ async function checkSettings(width, height, url) {
     }
     assertPair('buddha-iterations', 'buddha-palette')
     assertPair('buddhaMode', 'buddha-bandmode')
-    const common = ['fractalType', 'max-iterations', 'z0-real', 'z0-imag', 'julia-toggle', 'resetPosition', 'save-image']
+    const common = ['fractalType', 'julia-toggle', 'resetPosition', 'save-image']
     const header = doc.querySelector('.settings-toolbar')
     assert(rect('iterationFunction').top >= rect('fractalType').bottom &&
       rect('iterationFunction').bottom <= rect('max-iterations').top, 'Formula is not under Fractal Type')
@@ -214,8 +214,9 @@ async function checkSettings(width, height, url) {
     'Missing custom palette name or unexpected tooltip')
     assert(get('palette-density').hasAttribute('title'), 'Missing density help')
     assert(get('trap-swatches').children.length === 3, 'Missing trap colors')
-    assert(rect('escape-radius').top > rect('supersampling').bottom && rect('reset').top > rect('panel-trap').bottom,
-      'Formula or reset misplaced')
+    assert(rect('max-iterations').bottom < rect('escape-radius').top && rect('escape-radius').bottom < rect('orbit-toggle').top &&
+      get('panel-explore').contains(get('max-iterations')) && get('panel-explore').contains(get('z0-real')) &&
+      rect('reset').top > rect('panel-trap').bottom, 'Formula or reset misplaced')
     assert(doc.documentElement.scrollWidth <= width && doc.documentElement.scrollHeight <= height, 'Page overflow')
     const viewport = getComputedStyle(scroll).overflowY === 'auto' ? scroll : scroll.parentElement
     assert(viewport.clientWidth === viewport.scrollWidth && viewport.scrollHeight > viewport.clientHeight, 'Panel overflow')
@@ -292,11 +293,12 @@ async function checkSettings(width, height, url) {
       viewport.scrollTop = 0
     }
     const reset = rect('resetPosition')
-    assert(reset.top >= Math.max(rect('max-iterations').bottom, rect('julia-toggle').bottom) &&
+    const applyFormula = rect('applyIterationFunction')
+    assert(applyFormula.top >= rect('iterationFunction').bottom && reset.top >= applyFormula.bottom &&
       (mobile || reset.bottom <= navigation.getBoundingClientRect().top) &&
-      Math.abs(reset.left - rect('max-iterations').left) < 1 &&
-      Math.abs(reset.right - imaginary.right) < 1,
-      'Coordinate reset should span all columns')
+      Math.abs(reset.left - rect('iterationFunction').left) < 1 &&
+      Math.abs(reset.right - rect('iterationFunction').right) < 1,
+      'Coordinate reset should span the formula width below Apply Formula')
     function checkJump(jump) {
       const tops = common.map((id) => rect(id).top)
       jump.click()
@@ -322,7 +324,8 @@ async function checkSettings(width, height, url) {
     assert(get('anim-speed').value === get('anim-speed').defaultValue && rect('anim-speed').height > 0,
       'Reset should restore animation speed without hiding controls')
     viewport.scrollTop = viewport.scrollHeight
-    const spacing = reset.top - real.bottom
+    assert(rect('z0-real').bottom < viewport.getBoundingClientRect().top, 'Max iterations and z0 should scroll with Explore')
+    const spacing = reset.top - applyFormula.bottom
     const apply = rect('applyCoords')
     const resetAll = rect('reset')
     const resetPanelRect = resetPanel.getBoundingClientRect()
@@ -332,13 +335,31 @@ async function checkSettings(width, height, url) {
     const gaps = [
       doc.querySelector('.settings-common').getBoundingClientRect().bottom - rect('resetPosition').bottom,
       apply.top - rect('coordZoom').bottom,
-      rect('animation-panel').top - apply.bottom,
-      resetAll.top - resetPanelRect.top - parseFloat(resetBorder.borderTopWidth),
-      resetPanelRect.bottom - resetAll.bottom,
     ]
     assert(spacing >= 6 && gaps.every((gap) => Math.abs(gap - spacing) < 0.1), 'Uneven button spacing')
+    // 区切り線の上下は、入力欄どうしの間隔より広くそろえる。
+    const sectionSpacing = rect('animation-panel').top - apply.bottom
+    const sectionGaps = [
+      resetAll.top - resetPanelRect.top - parseFloat(resetBorder.borderTopWidth),
+      resetPanelRect.bottom - resetAll.bottom,
+      ...[...scroll.querySelectorAll(':scope > section')].flatMap((section) =>
+        [parseFloat(style(section).paddingTop), parseFloat(style(section).paddingBottom)]),
+    ]
+    assert(sectionSpacing >= 16 && sectionGaps.every((gap) => Math.abs(gap - sectionSpacing) < 0.1), 'Uneven section spacing')
     // スクロール位置の丸めによる端数を許容する。
-    assert(Math.abs(viewport.getBoundingClientRect().bottom - resetAll.bottom - spacing) < 1, 'Missing bottom spacing')
+    assert(Math.abs(viewport.getBoundingClientRect().bottom - resetAll.bottom - sectionSpacing) < 1, 'Missing bottom spacing')
+
+    // 式を書き換えただけでは描き直さず、ボタンで反映する。
+    const formula = get('iterationFunction')
+    const initialType = get('fractalType').value
+    formula.value = 'z^3 + c'
+    formula.dispatchEvent(new Event('input', { bubbles: true }))
+    assert(canvas.toDataURL() === image, 'Editing the formula redrew before applying')
+    get('applyIterationFunction').click()
+    await waitFor(() => canvas.toDataURL() !== image && get('fractalType').value === 'preset:-1', 'Apply Formula did not redraw')
+    get('fractalType').value = initialType
+    get('fractalType').dispatchEvent(new Event('change', { bubbles: true }))
+    await waitFor(() => canvas.toDataURL() === image && formula.value === 'z^2 + c', 'Preset did not restore the formula')
     const initialZoom = get('coordZoom').value
     get('coordZoom').value = '2'
     get('applyCoords').click()
@@ -536,7 +557,12 @@ async function checkSettings(width, height, url) {
     const area = rect('mandelbrot')
     assert(get('julia-mb-preview-col').contains(canvas) && (mobile ? source.width > 0 : Math.abs(source.width - rect('panel-explore').width) < 1) &&
       Math.abs(source.height - source.width * 0.75) < 1, 'Incorrect Fractal View size')
-    if (mobile) {
+    if (!mobile) {
+      assert(source.top >= navigation.getBoundingClientRect().bottom && source.top < viewport.getBoundingClientRect().bottom,
+        'Fractal View was not scrolled into view after Julia activation')
+      await waitFor(() => navigation.querySelector('[aria-current]').getAttribute('aria-controls') === 'panel-explore',
+        'Explore was not marked as current after Julia activation')
+    } else {
       assert(source.top >= navigation.getBoundingClientRect().bottom && source.bottom <= viewport.getBoundingClientRect().bottom,
         'Fractal View requires scrolling after Julia activation')
       const shortcuts = visibleJumps()

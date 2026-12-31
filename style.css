@@ -287,6 +287,8 @@ html.embedded-mode #mandelbrot-canvas {
 #settings {
   --settings-label-gap: .25rem;
   --settings-gap: .375rem;
+  /* 区切り線の上下に取る余白。 */
+  --settings-section-gap: 1.25rem;
   --settings-inset: .625rem;
   --settings-editor-inset: .5rem;
   --settings-action-height: 2.15rem;
@@ -368,7 +370,7 @@ html.embedded-mode #mandelbrot-canvas {
   background: var(--accent-hover);
 }
 
-.settings-common, .settings-grid {
+.settings-grid {
   display: grid;
   column-gap: var(--settings-gap);
   row-gap: var(--settings-label-gap);
@@ -454,14 +456,11 @@ html.embedded-mode #mandelbrot-canvas {
 
 .settings-common {
   flex: none;
-  grid-template-columns: 1fr 1.65fr;
   padding: 0 var(--settings-inset) var(--settings-gap);
 }
 
-.settings-common > #resetPosition {
-  grid-column: 1 / -1;
-  /* グリッドの行間を含めて、ボタンの上下の余白をそろえる。 */
-  margin-top: calc(var(--settings-gap) - var(--settings-label-gap));
+.formula-fields {
+  grid-template-columns: 1fr 1.65fr;
 }
 
 .settings-field-stack {
@@ -478,11 +477,11 @@ html.embedded-mode #mandelbrot-canvas {
 
 .settings-reset {
   display: flex;
-  padding-block: var(--settings-gap);
+  padding-block: var(--settings-section-gap);
 }
 
 /* 同じ段のラベルが折り返しても、入力欄とスイッチの中心線を合わせる。 */
-.settings-common > div, .settings-grid > div {
+.settings-grid > div {
   display: grid;
   grid-row: span 2;
   grid-template-rows: subgrid;
@@ -491,22 +490,22 @@ html.embedded-mode #mandelbrot-canvas {
 }
 
 /* 上限のエラーは入力欄の下の行に出し、同じ段の欄も行数をそろえる。 */
-:is(.settings-common, .settings-grid):has(> div > .invalid-feedback) > div {
+.settings-grid:has(> div > .invalid-feedback) > div {
   grid-row: span 3;
 }
 
-:is(.settings-common, .settings-grid) > div > .invalid-feedback {
+.settings-grid > div > .invalid-feedback {
   margin: 0;
   align-self: start;
 }
 
-#settings :is(.settings-common, .settings-grid) .col-form-label {
+#settings .settings-grid .col-form-label {
   margin: 0;
   align-self: end;
   overflow-wrap: anywhere;
 }
 
-.settings-grid > div > .d-flex, .settings-common > div > .d-flex {
+.settings-grid > div > .d-flex {
   min-height: 2.15rem;
 }
 
@@ -590,7 +589,7 @@ html.embedded-mode #mandelbrot-canvas {
 }
 
 .settings-scroll > section {
-  padding-block: var(--settings-gap);
+  padding-block: var(--settings-section-gap);
   outline: none;
 }
 
@@ -983,7 +982,7 @@ kbd {
     padding: .4rem;
   }
 
-  .settings-common, .settings-grid {
+  .settings-grid {
     font-size: .8rem;
   }
 
@@ -1151,7 +1150,7 @@ kbd {
   accent-color: var(--accent);
 }
 
-#settings #quick-formula > button {
+#settings .formula-help {
   background: none;
   border: 0;
   padding-inline: 0;
@@ -1161,7 +1160,7 @@ kbd {
   text-underline-offset: 3px;
 }
 
-#settings #quick-formula > button:hover {
+#settings .formula-help:hover {
   color: var(--accent);
 }
 
@@ -1195,7 +1194,7 @@ kbd {
     display: block;
     overflow: hidden auto;
     overscroll-behavior: contain;
-    scroll-padding-top: 10rem;
+    scroll-padding-top: 6.5rem;
   }
 
   .settings-pinned {
@@ -1322,8 +1321,12 @@ kbd {
   padding: 0 var(--settings-inset) var(--settings-gap);
 }
 
-#quick-formula > button {
-  margin-block-start: var(--settings-label-gap);
+.formula-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--settings-gap);
+  margin-block-start: var(--settings-gap);
 }
 
 .component-fields {
@@ -1503,12 +1506,6 @@ kbd {
   flex: auto;
   padding-inline: .4rem;
   font-size: .8rem;
-}
-
-@media (max-height: 440px) {
-  #settings .settings-common .col-form-label {
-    font-size: .75rem;
-  }
 }
 
 /* 共通の設定背景が見えるようにパネルを透明にし、枠線にアクセント色を使う。 */

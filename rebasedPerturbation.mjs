@@ -10,6 +10,7 @@ import { kernelProgram, makeDeltas, richLimit } from './customPerturbation.mjs'
 import { CUBIC_LIMIT, CUBIC_STRIDE, CUBIC_VALUES, cubicStep, describeMap, makeJets, mergeCubic, SETTLED, usesCubic, writeCubic } from './rebasedCubic.mjs'
 import { directView } from './cycleProbe.mjs'
 import { toNumber } from './fxp.mjs'
+import { signed } from './pairedDelta.mjs'
 import { gapAt } from './deepReference.mjs'
 import { historyLength, historyPoints, splitPair } from './pairedFloatWgsl.mjs'
 import { planHistory } from './rebasedHistory.mjs'
@@ -394,7 +395,13 @@ export function reachOf(m, offset) {
 function normalize(m, offset, exponent) {
   const peak = Math.max(Math.abs(m[offset]), Math.abs(m[offset + 1]), Math.abs(m[offset + 2]), Math.abs(m[offset + 3]))
   if (!(peak > 0)) return NEVER
-  const shift = Math.floor(Math.log2(peak)), scale = 2 ** -shift
+  const shift = Math.floor(Math.log2(peak))
+  // 倍精度の範囲の下限に近い値では、そろえる倍率が無限大になるので、二度に分ける。
+  if (shift < -1000) {
+    for (let k = 0; k < 4; k++) m[offset + k] *= 2 ** 500
+    return normalize(m, offset, exponent - 500)
+  }
+  const scale = 2 ** -shift
   for (let k = 0; k < 4; k++) m[offset + k] *= scale
   return exponent + shift
 }
@@ -585,12 +592,12 @@ export function extended(value, precision) {
 }
 
 // 臨界点・折り返しの近くだけ、全演算の値を固定小数点で求めて仮数と指数に分ける。
-export function makeRecorder({ ops }, precision, plan, split = extended) {
-  const m = fixedMath(precision), f = m.functions
+export function makeRecorder({ ops }, precision, plan, split = extended, quick = false) {
+  const m = fixedMath(precision, null, quick), f = m.functions
   const constants = ops.map(({ kind, a }) => (kind === 'const' ? m.literal(a) : 0n))
   const zero = [0, NEVER]
-  return (z, c, n, past) => {
-    const v = [...z, ...c]
+  const run = (z, c, n, past) => {
+    const v = (run.values = [...z, ...c])
     // 0 に近い入力も f32 で消えないよう、中間値の前に座標と定数の仮数・指数を置く。
     const record = v.flatMap((value) => split(value, precision))
     for (let j = 0; j < ops.length; j++) {
@@ -673,6 +680,78 @@ export function makeRecorder({ ops }, precision, plan, split = extended) {
       record.push(...split(value, precision), ...(other === undefined ? zero : split(other, precision)))
     }
     return record
+  }
+  return run
+}
+
+// これより小さい微分は、倍精度の範囲の下に消えたかもしれない（2 の冪）。
+const LEAST_SLOPE = -900
+// 固定小数点で求め直した微分の、一反復ごとの割合の上限と、始めから許す回数。
+const REFINED_SHARE = 1 / 256, REFINED_FREE = 16
+// 差分の両側の違いが、差分のこの割合（2 の冪）を超えれば、折り目の上とみなす。
+const ONE_SIDED = -20
+
+// 値の符号で左右が分かれる演算。
+const foldKinds = new Set(['abs', 'max', 'test'])
+const recorders = new WeakMap()
+// 固定小数点の差分で求めた、z と c での微分。仮数の組と 2 の指数に分ける。折り目の上では null を返す。
+function exactSlope(program, z, c, bits, n) {
+  let known = recorders.get(program)
+  if (!known) recorders.set(program, known = new Map())
+  // 刻みは点の最後の桁より小さくし、差に 60 桁ほど残す。
+  const wide = 2 * bits + 128, step = 1n << BigInt(bits + 64), raise = (v) => v << BigInt(bits + 128)
+  let record = known.get(wide)
+  if (!record) known.set(wide, record = makeRecorder(program, wide, null, extended, true))
+  if (known.size > 32) known.delete(known.keys().next().value)
+  const from = [...z, ...c].map(raise), analytic = isAnalytic(program)
+  const at = (k, by) => {
+    const moved = from.slice()
+    if (by) moved[k] += by
+    record(moved.slice(0, 2), moved.slice(2), n, null)
+    return program.output.map((i) => record.values[i])
+  }
+  const middle = analytic ? null : at(0, 0n)
+  const slope = (first) => {
+    const columns = []
+    for (let k = first; k < first + (analytic ? 1 : 2); k++) {
+      const up = at(k, step), down = at(k, -step), column = up.map((v, i) => v - down[i])
+      if (middle) {
+        const apart = Math.max(...up.map((v, i) => extended(v + down[i] - 2n * middle[i], wide)[1]))
+        if (apart > ONE_SIDED + Math.max(...column.map((v) => extended(v, wide)[1]))) return null
+      }
+      columns.push(column)
+    }
+    if (analytic) columns.push([-columns[0][1], columns[0][0]])
+    // 刻みの二倍で割る。
+    const parts = [columns[0][0], columns[1][0], columns[0][1], columns[1][1]].map((v) => extended(v, wide)), top = Math.max(...parts.map(([v, k]) => (v ? k : NEVER)))
+    return { m: Float64Array.from(parts, ([v, k]) => (v ? v * 2 ** Math.max(-1000, k - top) : 0)), e: top === NEVER ? NEVER : top + bits + 63 }
+  }
+  const a = slope(0), b = a && slope(2)
+  return b && { a, b }
+}
+
+/**
+ * 一反復の微分を返す関数を作る。倍精度で足りる点では makeLinearizer の結果をそのまま返す。
+ * 臨界点へ倍精度の範囲より近づいた点と、桁が打ち消し合う点だけ、固定小数点の点から求め直し、a の指数を shift に分ける。
+ * exact は、その点と c と小数部の桁数を返す。求め直せなければ lost を立てる。cancelled は、桁が打ち消し合う点を表す。
+ */
+export function makeSlopes(program, linearize = makeLinearizer(program)) {
+  const usable = !program.history && !program.special && !program.converge, folds = program.ops.some(({ kind }) => foldKinds.has(kind))
+  let count = 0
+  return (x, y, cx, cy, n, spread, exact) => {
+    // 折り目の左右は、倍精度では 0 に消える座標の符号で決まる。
+    if (n && folds && (!x || !y)) [x, y] = exact()[0].map((v, i) => [x, y][i] || (v ? signed(0, v < 0n) : 0))
+    const step = linearize(x, y, cx, cy, 0, n)
+    // これまでの微分が 0 なら、z での微分は使わない。
+    if (!n && !spread.m.some(Boolean)) return step.lost ? { ...step, lost: false } : step
+    if (!step.lost && !(step.large < 2 ** LEAST_SLOPE && spread.large > -LEAST_SLOPE - 60)) return step
+    if (!usable || count > REFINED_FREE + n * REFINED_SHARE) return { ...step, lost: true }
+    count++
+    const [z, c, bits] = exact(), found = exactSlope(program, z, c, bits, n)
+    if (!found) return { ...step, lost: true }
+    const { a, b } = found, depth = Math.log2(Math.max(...a.m.map(Math.abs))) + a.e, unit = b.e === NEVER ? 0 : 2 ** b.e
+    // z での微分がちょうど 0 なら、c での微分から始め直す。
+    return { ...step, a: a.m, b: b.m.map((v) => v * unit), shift: a.e === NEVER ? -spread.exponent : a.e, large: 0, depth: a.e === NEVER ? NEVER : depth, cancelled: step.mode === 2, mode: 2, lost: false }
   }
 }
 
@@ -773,8 +852,9 @@ function makeGrowth(parameterFixed) {
   let g0 = Number(parameterFixed), g1 = 0, g2 = 0, g3 = g0, exponent = 0
   // 係数の指数を分けて持つ写像 m·2^p, n·2^q で、何反復ぶんかをまとめて進める。
   grow.compose = (m, p, n, q) => {
-    grow(m, n, q - p)
+    const { mean, peak } = grow(m, n, q - p)
     exponent += p
+    return { mean: mean + p, peak: peak + p }
   }
   return grow
   function grow(m, n, shift = 0) {
@@ -1787,7 +1867,9 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     }
     if (n === home) startSlope = clampLog(step.large)
     if (n < orbit.length - 1) lead?.push(step.lost ? 0 : Math.min(quiet, step.limit))
-    const growth = gap ? grow(gap.across, gap.shear.m, gap.shear.e) : grow(step.a, step.b), arrived = spread
+    // 倍精度の範囲より始点へ近づいた点の微分は、固定小数点の点から求める。
+    const faint = !gap && n > home && !parameterFixed && step.large < 2 ** LEAST_SLOPE && spread + exponent > -LEAST_SLOPE - 60 && !program.history && !program.special && exactSlope(program, fixed.at(n), fixedC, precision, n)
+    const growth = gap ? grow(gap.across, gap.shear.m, gap.shear.e) : faint ? grow.compose(faint.a.m, faint.a.e, faint.b.m, faint.b.e) : grow(step.a, step.b), arrived = spread
     spread = growth.peak - exponent
     if (spreads) spreads[n + 1] = spread
     if (margins) margins[n] = { quiet, limit: step.limit }

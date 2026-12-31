@@ -5,11 +5,11 @@ import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
 import { kernelProgram } from '../customPerturbation.mjs'
 import { parseDecimalString } from '../decimalText.mjs'
-import { FollowedOrbit, gapAt, makeSpread } from '../deepReference.mjs'
+import { fixedPoint, FollowedOrbit, gapAt, makeSpread } from '../deepReference.mjs'
 import { FxP } from '../fxp.mjs'
 import { coreOf, followFrom, pathFrom, pixelLog, roundingOf, senseOf } from '../orbitFollow.mjs'
-import { add, lowPart, multiply, toPair } from '../pairedDelta.mjs'
-import { extended, fitSharedRebase, makeLinearizer, NEVER, prepareCarriedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from '../rebasedPerturbation.mjs'
+import { add, lowPart, makePairedDelta, multiply, toPair } from '../pairedDelta.mjs'
+import { extended, fitSharedRebase, makeLinearizer, makeSlopes, NEVER, prepareCarriedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from '../rebasedPerturbation.mjs'
 import { makeLabels, reuseSteps } from '../repeatedPoints.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
@@ -46,12 +46,11 @@ const open = (task) => new CustomDeepZoom(task, running, true, undefined, true)
 // 参照の点の誤差を、全桁より細かい計算と比べて画素の間隔の単位（log2）で返す。
 function offset(deep, orbit) {
   const extra = 128n, bits = deep.precision + 128, { evaluate } = fixedFormula(deep.task.iterationFunction, bits), { fixed } = orbit
-  const spread = makeSpread(deep.mask), linearize = reuseSteps(makeLinearizer(kernelProgram(deep.program))), pixel = pixelLog(deep)
+  const spread = makeSpread(deep.mask), linearize = makeSlopes(kernelProgram(deep.program)), pixel = pixelLog(deep)
   const c = orbit.fixedC.map((v) => v << extra), parameter = orbit.fixedC.map((v) => deep.number(v))
   let z = orbit.fixed.at(0).map((v) => v << extra), worst = -Infinity, checked = 0
   for (let n = 0; n + 1 < orbit.length; n++) {
-    const step = linearize(...orbit[n], ...parameter, 0, n)
-    spread.advance(step.a, step.b)
+    spread.follow(linearize(...orbit[n], ...parameter, n, spread, () => [z, c, bits]))
     // 許す誤差が軌道と同じ大きさに育った後は、全桁の計算とも合わない。
     if (spread.small + pixel > 6) break
     z = evaluate({ z, c, n, history: [] })
@@ -76,6 +75,130 @@ test('始点の近くへ戻った参照の続きは、差で進めても画素�
     const worst = offset(deep, orbit)
     assert.ok(worst < -16 && worst < orbit.error - pixelLog(deep) + 2, `${bits} ${closer}: ${worst}`)
   }
+})
+
+// c = -2 のすぐ近くにある、周期 n の核。n 反復後の点が始点 0 へ戻る c を、実軸の上で求める。
+function realNucleus(n, bits) {
+  const one = 1n << BigInt(bits)
+  let c = -2n * one
+  for (let step = 0; step < 60; step++) {
+    let z = 0n, slope = 0n
+    for (let k = 0; k < n; k++) {
+      slope = ((2n * z * slope) >> BigInt(bits)) + one
+      z = ((z * z) >> BigInt(bits)) + c
+    }
+    const move = (z << BigInt(bits)) / slope
+    c -= move
+    if (move >= -1n && move <= 1n) return c
+  }
+  throw new Error('nucleus')
+}
+const PERIOD = 640, DEEP_BITS = 2900
+let deepCenter = null
+// 核から 2^-away 離れた、半分の幅が 2^-half の画角。shift は、幅の半分を単位とした移動量。
+function deepView(iterationFunction, away, half, shift = 0) {
+  deepCenter ??= realNucleus(PERIOD, DEEP_BITS)
+  const unit = (k) => 1n << BigInt(DEEP_BITS - k), size = unit(half), moved = size * BigInt(Math.round(shift * 1000)) / 1000n
+  const center = [deepCenter + unit(away) + moved, unit(away + 1) + moved], corner = (sign) => center.map((v) => new FxP(v + sign * size, DEEP_BITS))
+  return { ...view(DEEP_BITS), iterationFunction, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), requiredPrecision: half + 8, maxIter: 12000 }
+}
+// 始点へ最も近づいた点の、始点との差（log2）。
+const nearest = (deep, orbit) => Math.min(...Array.from({ length: orbit.length - 1 }, (_, n) => Math.max(...gapAt(orbit.fixed, n + 1, deep.precision).map(log))))
+
+test('始点への戻りが倍精度の下限を下回る深さでも、式の形によらず、参照は差で進む', () => {
+  // 折り目のある式では、倍精度で 0 に消える虚部の符号が、折り目の左右を決める。
+  for (const formula of ['z^2 + c', 'conj(z)^2 + c', '(|Re(z)| - i*|Im(z)|)^2 + c']) for (const half of [2470, 2530]) {
+    const same = fresh(), first = open({ ...deepView(formula, 2420, half - 9, 0.2), ...same }), own = first.references[0].orbit, name = `${formula} ${half}`
+    assert.ok(nearest(first, own) < -1100, name)
+    assert.ok(own.fixed instanceof FollowedOrbit, name)
+    assert.ok(offset(first, own) < -20, `${name}: ${offset(first, own)}`)
+    const moved = open({ ...deepView(formula, 2420, half), ...same }), { orbit } = moved.references[0]
+    assert.ok(orbit.fixed instanceof FollowedOrbit && orbit.fixed.core === own.fixed.core, name)
+    assert.ok(offset(moved, orbit) < -20, `${name}: ${offset(moved, orbit)}`)
+  }
+})
+
+test('0 でない臨界点へ深く戻る参照も、差で進む', () => {
+  // z^2 + a と c*z*(1-z) は a = c/2 - c^2/4 で移り合う。臨界点 1/2 の近くでは、微分の桁が打ち消し合う。
+  const bits = BigInt(DEEP_BITS), one = 1n << bits, root = (v) => {
+    for (let x = 1n << BigInt((v.toString(2).length + 1) >> 1); ;) {
+      const next = (x + v / x) >> 1n
+      if (next >= x) return x
+      x = next
+    }
+  }
+  const center = one + root((one - 4n * realNucleus(PERIOD, DEEP_BITS)) << bits), unit = (k) => 1n << (bits - BigInt(k)), same = { ...fresh(), z0: [0.5, 0], z0Real: 0.5 }
+  for (const half of [2452, 2461, 2520, 2550]) {
+    const at = [center + unit(2420) + unit(half) / 4n, unit(2421)], corner = (sign) => at.map((v) => new FxP(v + sign * unit(half), DEEP_BITS))
+    const deep = open({ ...view(DEEP_BITS), ...same, iterationFunction: 'c*z*(1-z)', frameTopLeft: corner(-1n), frameBottomRight: corner(1n), requiredPrecision: half + 8, maxIter: 12000 }), { orbit } = deep.references[0]
+    assert.ok(orbit.fixed instanceof FollowedOrbit, `${half}`)
+    assert.ok(offset(deep, orbit) < -20, `${half}: ${offset(deep, orbit)}`)
+    // 0 の近くを通る点では、c での微分も倍精度の範囲の下限まで小さくなる。
+    assert.ok(prepareRebase(deep, deep.references[0]).table.every(Number.isFinite), `${half}`)
+  }
+})
+
+test('倍精度の下限を下回る深さの相似形のまわりでも、画面の近くの核で軌道を閉じる', () => {
+  // 相似形の中の座標 v を c に直す。一周期の微分から決まる縮尺は、約 2^-2554。
+  const bits = BigInt(DEEP_BITS), one = 1n << bits, center = realNucleus(PERIOD, DEEP_BITS)
+  let z = 0n, slope = 0n, turn = one
+  for (let k = 0; k < PERIOD; k++) {
+    slope = ((2n * z * slope) >> bits) + one
+    z = ((z * z) >> bits) + center
+    if (k < PERIOD - 1) turn = (2n * turn * z) >> bits
+  }
+  const scale = (one << bits) * one / (slope * turn), scaled = (v) => (scale * BigInt(Math.round(v * 2 ** 40))) >> 40n
+  for (const [x, y, half, period] of [[0.2, 0.1, 0.5, 1], [-1.05, 0.02, 0.03, 2], [-0.9, 0.05, 0.05, 2], [-0.12, 0.74, 0.05, 3], [-1.76, 0.02, 0.02, 3], [-1.3, 0.02, 0.02, 4]]) {
+    const at = [center + scaled(x), scaled(y)], size = scaled(half) < 0n ? -scaled(half) : scaled(half), corner = (sign) => at.map((v) => new FxP(v + sign * size, DEEP_BITS))
+    const deep = open({ ...view(DEEP_BITS, fresh()), frameTopLeft: corner(-1n), frameBottomRight: corner(1n), requiredPrecision: 2570, maxIter: 40000 }), { orbit } = deep.references[0]
+    assert.equal(orbit.period, period * PERIOD, `${x}`)
+    assert.ok(offset(deep, orbit) < -20, `${x}: ${offset(deep, orbit)}`)
+  }
+})
+
+test('倍精度の範囲の下に消えた微分を、固定小数点の点から求め直す', () => {
+  const bits = 4000, point = [3n, -2n].map((v) => v << BigInt(bits - 1500)), c = [1n, 1n].map((v) => v << BigInt(bits - 2))
+  // z = (3 - 2i)·2^-1500 での微分。[実部, 虚部] の各行を、始点の大きさの k 乗を単位として並べる。
+  for (const [formula, k, expected] of [
+    ['z^2 + c', 1, [6, 4, -4, 6]], ['z^3 + c', 2, [15, 36, -36, 15]], ['conj(z)^2 + c', 1, [6, 4, 4, -6]],
+    ['(|Re(z)| - i*|Im(z)|)^2 + c', 1, [6, 4, -4, 6]], ['z^2*exp(z) + c', 1, [6, 4, -4, 6]], ['z^2/(1+0.2*z^2) + c', 1, [6, 4, -4, 6]],
+  ]) {
+    const program = kernelProgram(open({ ...view(1000, fresh()), iterationFunction: formula }).program), spread = makeSpread(0)
+    spread.compose([1, 0, 0, 1], 0, [1, 0, 0, 1], 3500)
+    const step = makeSlopes(program)(0, 0, 0.25, 0.25, 700, spread, () => [point, c, bits])
+    assert.equal(step.lost, false, formula)
+    expected.forEach((v, i) => assert.ok(Math.abs(step.a[i] * 2 ** (step.shift + 1500 * k) - v) < 1e-12, `${formula} ${i}`))
+    assert.deepEqual([...step.b], [1, 0, 0, 1])
+  }
+  // 折り目のある式では、0 に消える座標にも符号を残し、折り目の上の点として扱う。
+  const ship = kernelProgram(open({ ...view(1000, fresh()), iterationFunction: '(|Re(z)| - i*|Im(z)|)^2 + c' }).program)
+  for (const sign of [1n, -1n]) {
+    const step = makeSlopes(ship)(-2, 0, -2, 0, 700, makeSpread(0), () => [[-2n << BigInt(bits), sign << 100n], c, bits])
+    assert.equal(step.a[3], -4 * Number(sign))
+    assert.ok(step.mode)
+  }
+  // 微分がまだ小さい所では、倍精度の結果をそのまま返す。
+  const program = kernelProgram(open(view(1000, fresh())).program), spread = makeSpread(0)
+  spread.compose([1, 0, 0, 1], 0, [1, 0, 0, 1], 10)
+  assert.equal(makeSlopes(program)(2 ** -950, 0, 0.25, 0.25, 700, spread, () => assert.fail()).shift, undefined)
+})
+
+test('倍精度の下限に近い値も、固定小数点へ直せる', () => {
+  for (const k of [-900, -1010, -1060, -1074]) {
+    assert.equal(fixedPoint(2 ** k, 0, 1200), 1n << BigInt(1200 + k))
+    assert.equal(fixedPoint(-(2 ** k), 40, 1200), -(1n << BigInt(1240 + k)))
+  }
+})
+
+test('折り目の左右が倍精度で決まらない差分は、二つ組では求めない', () => {
+  const program = kernelProgram(open({ ...view(1000, fresh()), iterationFunction: '(|Re(z)| - i*|Im(z)|)^2 + c' }).program)
+  const delta = makePairedDelta(program), none = new Float64Array(4), out = new Float64Array(4), bits = 1500
+  const at = (y) => Float64Array.of(...toPair(-2n << 1500n, bits), ...toPair(y, bits)), d = Float64Array.of(1, 0, 1, 0)
+  // 虚部 -2^-1200 は倍精度では 0 に消えるが、差が 2^-1300 なら折り目の下側に残る。
+  assert.equal(delta(at(-(1n << 300n)), none, d, none, 2 ** -1300, out), false)
+  // 虚部がちょうど 0 なら、差の符号だけで決まる。
+  assert.equal(delta(at(0n), none, d, none, 2 ** -900, out), true)
+  assert.equal(out[2], -4)
 })
 
 test('動いた画角の参照は、前の参照との差で求めても、単独で求めた参照と同じ画像になる', () => {

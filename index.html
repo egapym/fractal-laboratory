@@ -191,57 +191,23 @@
             rows="2"
             class="form-control form-control-sm py-0 iteration-formula-field"
             placeholder="e.g., z^2 + c"
-            title="Custom iteration function. Ctrl+↑/↓ on a number adjusts its last written digit and applies the formula immediately. Other edits apply when you leave the field. See the help button below for symbols and examples."
+            title="Custom iteration function. Ctrl+↑/↓ on a number adjusts its last written digit and applies the formula immediately. Other edits apply when you select Apply Formula or leave the field. See the help button below for symbols and examples."
           >z^2 + c</textarea>
-          <button
-            type="button"
-            class="btn btn-outline-secondary btn-sm py-0"
-            data-bs-toggle="modal"
-            data-bs-target="#iteration-function-help-modal"
-          >
-            How to use the iteration function
-          </button>
+          <div class="formula-actions">
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm py-0 formula-help"
+              data-bs-toggle="modal"
+              data-bs-target="#iteration-function-help-modal"
+            >
+              How to use the iteration function
+            </button>
+            <button id="applyIterationFunction" type="button" class="btn btn-sm btn-primary"
+              title="Apply the entered iteration function and redraw">Apply Formula</button>
+          </div>
         </div>
         <div class="settings-pinned">
         <div class="settings-common">
-          <div>
-            <label for="max-iterations" class="col-form-label py-0">Max iterations</label>
-            <input
-              id="max-iterations"
-              type="number"
-              class="form-control form-control-sm py-0"
-              value="1000"
-              step="1000"
-              title="Maximum number of iterations per pixel. Higher values reveal more detail but are slower."
-            />
-          </div>
-          <div>
-            <label
-              class="col-form-label py-0"
-              data-bs-toggle="tooltip"
-              data-bs-placement="left"
-              title="Initial z0 for iteration"
-              >z0</label
-            >
-            <div class="d-flex gap-1">
-              <input
-                id="z0-real"
-                type="number"
-                class="form-control form-control-sm iteration-z0-field py-0 px-1"
-                value="0"
-                step="0.1"
-                title="Real part of the initial z0 value for iteration (default: 0)"
-              />
-              <input
-                id="z0-imag"
-                type="number"
-                class="form-control form-control-sm iteration-z0-field py-0 px-1"
-                value="0"
-                step="0.1"
-                title="Imaginary part of the initial z0 value for iteration (default: 0)"
-              />
-            </div>
-          </div>
           <button id="resetPosition" type="button" class="btn btn-outline-secondary btn-sm w-100"
             title="Reset coordinates and zoom to initial values"><svg class="tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/></svg>Reset Coordinates</button>
         </div>
@@ -263,6 +229,76 @@
               <div class="col col-sm-12" id="julia-mb-preview-col">
                 <label class="col-form-label py-0" style="font-size: 0.82em; opacity: 0.7">Fractal View</label>
                 <!-- 全画面の Julia モードでは #mandelbrot-canvas-wrap をここに移す。 -->
+              </div>
+            </div>
+            <h2>Formula</h2>
+            <div class="settings-field-stack">
+              <div class="settings-grid formula-fields">
+                <div>
+                  <label for="max-iterations" class="col-form-label py-0">Max iterations</label>
+                  <input
+                    id="max-iterations"
+                    type="number"
+                    class="form-control form-control-sm py-0"
+                    value="1000"
+                    step="1000"
+                    title="Maximum number of iterations per pixel. Higher values reveal more detail but are slower."
+                  />
+                </div>
+                <div>
+                  <label
+                    class="col-form-label py-0"
+                    data-bs-toggle="tooltip"
+                    data-bs-placement="left"
+                    title="Initial z0 for iteration"
+                    >z0</label
+                  >
+                  <div class="d-flex gap-1">
+                    <input
+                      id="z0-real"
+                      type="number"
+                      class="form-control form-control-sm iteration-z0-field py-0 px-1"
+                      value="0"
+                      step="0.1"
+                      title="Real part of the initial z0 value for iteration (default: 0)"
+                    />
+                    <input
+                      id="z0-imag"
+                      type="number"
+                      class="form-control form-control-sm iteration-z0-field py-0 px-1"
+                      value="0"
+                      step="0.1"
+                      title="Imaginary part of the initial z0 value for iteration (default: 0)"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div class="component-fields">
+                <div>
+                  <label for="escape-radius" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
+                    title="Escape radius for escape-time formulas. Convergence formulas continue after crossing this radius. Changing disables smooth coloring.">Escape
+                    R</label>
+                  <input id="escape-radius" type="number" class="form-control form-control-sm py-0" value="4" min="0" step="0.1"
+                    title="Escape radius (default: 4). For z²+c boundary is 2; larger values shift color bands. Useful with custom functions." />
+                </div>
+                <div id="julia-components-wrap" hidden>
+                  <label for="julia-components" class="col-form-label py-0">Fixed Components of c</label>
+                  <select id="julia-components" class="form-select form-select-sm py-0">
+                    <option value="both">Both</option>
+                    <option value="real">Real Only</option>
+                    <option value="imag">Imaginary Only</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="z0-components" class="col-form-label py-0">Fixed Components of z0</label>
+                  <select id="z0-components" class="form-select form-select-sm py-0"
+                    title="Unfixed components use the pixel coordinates at the start of the iteration.">
+                    <option value="both">Both</option>
+                    <option value="real">Real Only</option>
+                    <option value="imag">Imaginary Only</option>
+                    <option value="none">None</option>
+                  </select>
+                </div>
               </div>
             </div>
             <h2>Display guides</h2>
@@ -406,34 +442,6 @@
               For these modes, the theoretical WebGPU zoom limit is about 10^5,050,440× at a canvas width of 1,920 px.
               <br />
               Actual limits depend on the formula, rendering mode, and available resources. Rendering may switch to the CPU for complex formulas or high-precision calculations.
-            </div>
-            <h2>Formula</h2>
-            <div class="component-fields">
-              <div>
-                <label for="escape-radius" class="col-form-label py-0 d-block" data-bs-toggle="tooltip" data-bs-placement="left"
-                  title="Escape radius for escape-time formulas. Convergence formulas continue after crossing this radius. Changing disables smooth coloring.">Escape
-                  R</label>
-                <input id="escape-radius" type="number" class="form-control form-control-sm py-0" value="4" min="0" step="0.1"
-                  title="Escape radius (default: 4). For z²+c boundary is 2; larger values shift color bands. Useful with custom functions." />
-              </div>
-              <div id="julia-components-wrap" hidden>
-                <label for="julia-components" class="col-form-label py-0">Fixed Components of c</label>
-                <select id="julia-components" class="form-select form-select-sm py-0">
-                  <option value="both">Both</option>
-                  <option value="real">Real Only</option>
-                  <option value="imag">Imaginary Only</option>
-                </select>
-              </div>
-              <div>
-                <label for="z0-components" class="col-form-label py-0">Fixed Components of z0</label>
-                <select id="z0-components" class="form-select form-select-sm py-0"
-                  title="Unfixed components use the pixel coordinates at the start of the iteration.">
-                  <option value="both">Both</option>
-                  <option value="real">Real Only</option>
-                  <option value="imag">Imaginary Only</option>
-                  <option value="none">None</option>
-                </select>
-              </div>
             </div>
           </section>
           <section id="panel-colors" tabindex="-1">
