@@ -8,7 +8,7 @@ import { closeRepeated, makeCycleFinder } from './cycleReference.mjs'
 import { canTaper, finishTrace, makeSpread, rescale, traceAhead, traceReference } from './deepReference.mjs'
 import { MAX_ITERATIONS, needsDeepZoom } from './deepZoomRules.mjs'
 import { FxP, toNumber } from './fxp.mjs'
-import { BUDGET, canFollow, coreOf, followFrom, followReturn, pathFrom, pixelLog, START, withinReach } from './orbitFollow.mjs'
+import { BUDGET, canFollow, coreOf, followFrom, followReturn, pathFrom, pixelLog, restateOrbit, roundingOf, senseOf, START, withinReach } from './orbitFollow.mjs'
 import { makePeriodFinder } from './periodicReference.mjs'
 import { canRebase, canShareKernel, extended, makeLinearizer } from './rebasedPerturbation.mjs'
 import { makeRoughStep } from './referenceSeries.mjs'
@@ -103,8 +103,12 @@ const keptReferences = []
 const MAX_KEPT = 4
 // 長い参照は、使い回す数よりメモリーの量が問題になる。
 const MAX_KEPT_POINTS = 2 ** 18
-// 芯を求め直すときの桁数の、画角の桁数に対する比。
-const DEEPER = 1.25
+// 軌道の差が倍精度に現れない深さより、さらに余分に取る桁。
+const UNSEEN = 64
+// 浅い画角で求めて試す価値がある、深さの比。外れたときの無駄を小さくする。
+const SHALLOWER = 0.7
+// 芯を求め直すときに余分に取る桁の、画角の桁数に対する比と上限。
+const DEEPER = 0.25, DEEPER_BITS = 256
 // 画素の間隔（log2）がこれより広い画角では、長い桁の一反復の方が、差で進める一反復より軽い。
 const KEPT_PIXEL = -128
 
@@ -150,8 +154,8 @@ export class CustomDeepZoom {
       cachedFormula = {
         source: task.iterationFunction,
         precision: this.precision,
-        ...fixedFormula(task.iterationFunction, this.precision),
-        ...(task.closed && { evaluate: repeatFixedOrbit(fixedFormula(task.closed.formula, this.precision).evaluate, task.closed.cycle) }),
+        ...fixedFormula(task.iterationFunction, this.precision, null, true),
+        ...(task.closed && { evaluate: repeatFixedOrbit(fixedFormula(task.closed.formula, this.precision, null, true).evaluate, task.closed.cycle) }),
         preparations: [],
       }
     }
@@ -340,6 +344,10 @@ export class CustomDeepZoom {
         this.insideReference = { x, y, orbit: nearby.orbit, c: nearby.c }
         return
       }
+      if (allowNearby && key && this.shallowReference(x, y)) {
+        this.savePreparation(key, this.references[0], bound)
+        return
+      }
       this.addReference(x, y, false, record, allowNearby && !!key)
       if (key && !this.task.traceLater) {
         this.savePreparation(key, this.references[0], bound)
@@ -373,8 +381,52 @@ export class CustomDeepZoom {
     // 短い軌道は、長い桁のまま求めても一瞬で終わる。
     const pixel = pixelLog(this)
     if (this.stopped() || pixel > KEPT_PIXEL || !canFollow(this) || orbit.length < START || orbit.length > MAX_KEPT_POINTS || orbit.gaps || orbit.junction || orbit.rough) return
-    keptReferences.unshift({ key: this.referenceKey(), precision: this.precision, program: kernelProgram(this.program), orbit })
+    keptReferences.unshift({ key: this.referenceKey(), pixel, precision: this.precision, program: kernelProgram(this.program), orbit })
     keptReferences.length = Math.min(keptReferences.length, MAX_KEPT)
+  }
+
+  // 画面のどの点の軌道も倍精度では区別できないほど深ければ、同じ中心の、区別できる限りの深さの画角で参照を求める。
+  // 必要な桁は、画角の深さではなく軌道の感度で決まるので、どれほど拡大しても計算は増えない。
+  shallowReference(x, y) {
+    const pixel = pixelLog(this), { task } = this
+    if (!keptReferences.length || pixel > KEPT_PIXEL || task.recordOrbit || task.traceLater || task.traced || !canFollow(this) || this.stopped()) return false
+    const key = this.referenceKey(), c = this.frame(x, y).c
+    let nearest = Infinity, near = null
+    for (const entry of keptReferences) {
+      if (entry.key !== key) continue
+      const size = this.distanceTo(c, entry.orbit.fixedC, entry.precision)
+      if (size < nearest) {
+        nearest = size
+        near = entry
+      }
+    }
+    // 前の画角とあまり変わらない深さでは、差で求める方が軽い。
+    if (!near || pixel > near.pixel - 2 * UNSEEN) return false
+    const depth = Math.ceil(senseOf(near.orbit, near.program, near.precision) + 2 * UNSEEN)
+    if (!(depth < -pixel * SHALLOWER)) return false
+    const by = BigInt(Math.floor(-pixel) - depth), scale = depth + 2 * UNSEEN, half = this.span.map((v) => (v << by) / 2n)
+    // 虚部は下向きが正の画面座標に直す。
+    const corner = (side) => c.map((v, i) => new FxP(rescale(v + side * half[i], this.precision, scale) * (i ? -1n : 1n), scale))
+    const view = new CustomDeepZoom({ ...task, xOffset: 0, yOffset: 0, precision: scale, requiredPrecision: depth, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }, this.stopped, true, undefined, true)
+    const [found] = view.references
+    if (!found || this.stopped()) return false
+    const { orbit, result } = found
+    // 周期で閉じた参照の感度は一周期ぶんしか分からない。周期を重ねると、ずれは一次式より速く育つ。
+    if (orbit.period || orbit.gaps || orbit.junction || orbit.rough) return false
+    // 参照の位置のずれ、軌道に積もった誤差、画面の広さのどれも、軌道の点に現れないことを、できた軌道で確かめる。
+    // 誤差は浅い画角の画素を基準に許してあるので、c の丸めよりずっと大きい。
+    const program = kernelProgram(view.program), error = orbit.error ?? roundingOf(orbit, program, view.precision)
+    const off = Math.max(this.distanceTo(c, orbit.fixedC, view.precision), error, pixel + Math.log2(Math.hypot(...this.size)))
+    if (!(off + senseOf(orbit, program, view.precision) < -UNSEEN)) return false
+    const same = Object.assign(restateOrbit(Object.assign(orbit, { precision: view.precision }), this.precision), { fixedC: c })
+    this.references.push({ x, y, orbit: same, c: c.map((v) => this.number(v)), result, bla: null })
+    return true
+  }
+
+  // 桁数の違う二点の距離（log2）。
+  distanceTo(c, other, precision) {
+    const scale = Math.max(this.precision, precision)
+    return Math.max(...c.map((v, i) => extended(rescale(v, this.precision, scale) - rescale(other[i], precision, scale), scale)[1]))
   }
 
   // 前の画角の参照のうち、今の中心の軌道を差で求めるための芯に最も向くもの。
@@ -392,10 +444,11 @@ export class CustomDeepZoom {
       if (core.error < pixel + BUDGET) {
         nearest = size
         found = core
-      } else shallow ??= core
+      } else if (orbit.period || 2 * core.length < orbit.length) shallow ??= core
     }
     // 桁だけが足りない芯は、点を長い桁で求め直して使う。続けて拡大しても当分は足りるように、余分に取る。
-    if (!found && shallow?.deepen(Math.ceil(this.precision * DEEPER), this.task.iterationFunction, this.stopped)) return shallow
+    // 参照と同じ長さの芯を求め直す時間があれば、今の中心の参照をじかに求められる。
+    if (!found && shallow?.deepen(Math.ceil(this.precision + Math.min(this.precision * DEEPER, DEEPER_BITS)), this.task.iterationFunction, this.stopped)) return shallow
     return found
   }
 

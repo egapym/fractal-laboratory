@@ -81,7 +81,7 @@ function smallRoots(c) {
  * signs は、絶対値などの折り目で使う側。戻り値の time は、二点の間を進む回数を返す。
  */
 function makeFlow({ formula, bits, c, period, base, entry, need, stopped, signs = null }) {
-  const folds = signs && makeFolds(), { evaluate, math } = fixedFormula(formula, bits, folds), C = complexMath(bits), shift = BigInt(bits)
+  const folds = signs && makeFolds(), { evaluate, math } = fixedFormula(formula, bits, folds, true), C = complexMath(bits), shift = BigInt(bits)
   const cycle = (z) => {
     const frame = { z, c, n: 0, history: [] }
     folds?.start(signs)

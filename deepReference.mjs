@@ -227,6 +227,13 @@ export class FollowedOrbit extends FixedOrbit {
     return this.at(n).map((v) => readNumber(v, this.precision))
   }
 
+  restate(precision) {
+    const raise = (v) => rescale(v, this.precision, precision), next = new FollowedOrbit(this.core, precision, this.start.map(raise))
+    for (const key of ['from', 'base', 'offset', 'count', 'wide']) next[key] = this[key]
+    next.rest = this.rest.map((point) => point.map(raise))
+    return next
+  }
+
   repeat(period, length) {
     while (this.length < length) this.rest.push(this.at(this.length - period))
   }
@@ -329,7 +336,7 @@ export function evaluatorFor(source, bits) {
   const key = bits + ' ' + source
   let found = evaluators.get(key)
   if (found) evaluators.delete(key)
-  else found = fixedFormula(source, bits).evaluate
+  else found = fixedFormula(source, bits, null, true).evaluate
   evaluators.set(key, found)
   if (evaluators.size > 64) evaluators.delete(evaluators.keys().next().value)
   return found
@@ -360,6 +367,7 @@ export function* traceReference(deep, orbit, frame, last, visit) {
   const bailout = deep.bailout, near = 1e-9 * bailout
   let bits = precision, z = frame.z, [x, y] = orbit[0], exact = false
   let checkpoint = z, checkpointBits = bits, checkpointIndex = 0
+  let evaluate = deep.evaluate, evaluated = precision
   // 始点の近くへ戻った後の反復は、長い桁を使わずに、自分の先頭との差で進める。
   const follow = deep.findCycle ? followReturn(deep, spread) : null
   for (let n = 0; n < last; n++) {
@@ -378,7 +386,10 @@ export function* traceReference(deep, orbit, frame, last, visit) {
     }
     const use = Math.max(bits, need)
     // 全桁の区間では、準備済みの式を使う。特殊関数の定数は桁ごとに求め直すと重い。
-    const evaluate = use === precision ? deep.evaluate : evaluatorFor(task.iterationFunction, use)
+    if (use !== evaluated) {
+      evaluate = use === precision ? deep.evaluate : evaluatorFor(task.iterationFunction, use)
+      evaluated = use
+    }
     let next = evaluate({ z: use > bits ? z.map((v) => rescale(v, bits, use)) : z, c: parameter(use), n, history: [] })
     if (!next) return { kind: 'pole', n, x, y }
     if (use > need) next = next.map((v) => rescale(v, use, need))

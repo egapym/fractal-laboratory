@@ -74,15 +74,39 @@ const ROUNDING = 16
  */
 export const roundingOf = (orbit, program, precision, count = orbit.length) => slopesOf(orbit, program, precision, count).error
 
+/**
+ * c のずれが、軌道の点とその始点からの差に、相対的にどれだけ大きく現れるか（log2）。
+ * ずれにこれを足して十分小さければ、どの点も倍精度では区別できない。
+ */
+export const senseOf = (orbit, program, precision) => slopesOf(orbit, program, precision, orbit.length).sense
+
+const measured = new WeakMap()
 function slopesOf(orbit, program, precision, count) {
+  // 軌道は後から延びることがあるので、点の数も比べる。
+  const known = measured.get(orbit)
+  if (known?.count === count) return { ...known, error: ROUNDING - precision - known.least }
   const spread = makeSpread(0), linearize = makeLinearizer(program), c = orbit.fixedC.map((v) => readNumber(v, precision))
-  let least = 0
+  const [p, q] = orbit[0], sizeOf = (v) => (v ? Math.log2(Math.abs(v)) : 0)
+  let least = 0, sense = 0
   for (let n = 0; n + 1 < count; n++) {
-    const { a, b } = linearize(...orbit[n], ...c, 0, n)
+    const { a, b, bend, large, lost } = linearize(orbit[n][0], orbit[n][1], c[0], c[1], 0, n)
+    // 微分が 0 になる点の近くでは、小さいずれでも二次の項が一次の項を超える。
+    if (bend > 0 && large > 0 && spread.large + Math.log2(bend / large) > sense) sense = spread.large + Math.log2(bend / large)
     spread.advance(a, b)
     if (spread.small < least) least = spread.small
+    if (lost || Number.isNaN(spread.large)) sense = Infinity
+    const [x, y] = orbit[n + 1], u = Math.abs(x - p), w = Math.abs(y - q), near = Math.min(Math.abs(x) || 1, Math.abs(y) || 1, u, w)
+    // これまでの最大を超えない点は調べない。
+    if (sense === Infinity || near > 0 && spread.large - Math.log2(near) <= sense) continue
+    // 始点に近い点の差には倍精度の桁が残らないので、固定小数点の点から求める。始点へちょうど戻る点は、続きの軌道が始めと同じになる。
+    const gap = Math.min(u, w) > 2 ** -20 ? [[u, 0], [w, 0]] : gapAt(orbit.fixed, n + 1, precision)
+    sense = Math.max(sense, spread.large - Math.min(sizeOf(x), sizeOf(y), ...gap.map(([v, k]) => (v ? sizeOf(v) + k : 0))))
   }
-  return { error: ROUNDING - precision - least, last: spread.small }
+  // 閉じた軌道のまわりでは、一周期の微分の二乗の逆数の大きさまでが、同じ周期の範囲になる。
+  if (orbit.period) sense = Math.max(sense, 2 * spread.small)
+  const found = { count, least, last: spread.small, sense }
+  if (count === orbit.length) measured.set(orbit, found)
+  return { ...found, error: ROUNDING - precision - least }
 }
 
 const cores = new WeakMap()

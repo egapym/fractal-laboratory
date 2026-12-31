@@ -186,18 +186,42 @@ function memoParameter(evaluate) {
   }
 }
 
+// 同じ式どうしの積。
+const isSquare = (t) => t.type === 'binary' && t.op === '*' && JSON.stringify(t.left) === JSON.stringify(t.right)
+
+// 一反復の中に二度以上現れる、長い掛け算を含む関数の呼び出し。
+// 繰り返しの中では変数が変わり、履歴と分岐は現れた場所ごとに記録するので、どちらも除く。
+function repeatedCalls(tree) {
+  const seen = new Set(), repeated = new Set()
+  const visit = (t) => {
+    if (!t || typeof t !== 'object') return
+    if (t.args && !/^(?:form|complex(?:Add|Subtract|Conj|Re|Im|ZAt|ZDelay)$)/.test(t.name)) {
+      const key = JSON.stringify(t)
+      if (seen.has(key)) {
+        if (!/"form|complexZ(?:At|Delay)/.test(key)) repeated.add(key)
+        return
+      }
+      seen.add(key)
+    }
+    for (const child of Object.values(t)) Array.isArray(child) ? child.forEach(visit) : visit(child)
+  }
+  visit(tree)
+  return repeated
+}
+
 // folds を渡すと、折り目のどちら側の式を使ったかを記録し、同じ側の式で計算し直せる。
-export function fixedFormula(formula, precision, folds = null) {
-  const m = fixedMath(precision, folds)
+// quick は fixedMath と同じ。深いズームの参照と、それを確かめる計算だけが使う。
+export function fixedFormula(formula, precision, folds = null, quick = false) {
+  const m = fixedMath(precision, folds, quick)
   const { unit, zero, one, add, sub, product, divide, real, check, functions, abs } = m
   const parsed = getParsedIteration(formula)
   let forms
   const history = usesIterationHistory(formula)
   const pole = [m.integer(1e20), 0n]
   if (/complex(?:Factorial|Zeta)/.test(JSON.stringify(parsed))) Object.assign(functions, specialFunctions(m))
-  const locals = []
+  const locals = [], shared = {}
   let comparisons = 0
-  let budget, e
+  let budget, e, round = 0, repeated = null
   function spend(cost) {
     budget -= cost
     if (budget < 0) throw new RangeError('formula budget')
@@ -285,6 +309,19 @@ export function fixedFormula(formula, precision, folds = null) {
     }
   }
   function compile(t) {
+    const evaluate = compileNode(t)
+    if (!t.args || !repeated?.has(JSON.stringify(t))) return evaluate
+    // 同じ反復の中では、先に求めた値を使う。
+    const key = JSON.stringify(t), slot = (shared[key] ??= { round: -1, value: null })
+    return (f) => {
+      if (slot.round !== round) {
+        slot.value = evaluate(f)
+        slot.round = round
+      }
+      return slot.value
+    }
+  }
+  function compileNode(t) {
     if (t.type === 'number') {
       const n = m.literal(t.value)
       return () => n
@@ -313,10 +350,24 @@ export function fixedFormula(formula, precision, folds = null) {
       return (f) => -operand(f)
     }
     if (t.type === 'binary') {
+      if (m.reduced && t.op === '-' && isSquare(t.left) && isSquare(t.right)) {
+        // 二乗の差は、和と差の積にすると掛け算が一回で済む。
+        const a = compile(t.left.left), b = compile(t.right.left)
+        return (f) => {
+          const x = a(f), y = b(f)
+          return m.mul(x + y, x - y)
+        }
+      }
       const a = compile(t.left),
         b = compile(t.right)
       if (t.op === '+') return (f) => a(f) + b(f)
       if (t.op === '-') return (f) => a(f) - b(f)
+      // 整数との積は、長い桁どうしの掛け算にしない。
+      const [factor, other] = t.left.type === 'number' ? [m.literal(t.left.value), b] : t.right.type === 'number' ? [m.literal(t.right.value), a] : [1n, null]
+      if (other && factor % unit === 0n) {
+        const count = factor / unit
+        return (f) => count * other(f)
+      }
       return (f) => m.mul(a(f), b(f))
     }
     if (t.name.startsWith('form')) return form(t.name.slice(4), t.args)
@@ -348,11 +399,7 @@ export function fixedFormula(formula, precision, folds = null) {
     }
     if (t.name === 'complexPower') {
       if (t.args[1].type === 'number' && t.args[1].value === '2') {
-        return (f) => {
-          const [x, y] = a(f)
-          const xy = m.mul(x, y)
-          return check([m.mul(x, x) - m.mul(y, y), xy + xy])
-        }
+        return (f) => check(m.square(a(f)))
       }
       const guard = !forms
       return (f) => {
@@ -377,12 +424,15 @@ export function fixedFormula(formula, precision, folds = null) {
     forms = binding || /\bform/.test(code)
     return code && compile(parseExprFromString(code))
   }
-  const step = build(parsed.step, parsed.binding !== undefined),
-    seed = build(parsed.seed),
+  repeated = repeatedCalls(parseExprFromString(parsed.step))
+  const step = build(parsed.step, parsed.binding !== undefined)
+  repeated = null
+  const seed = build(parsed.seed),
     residual = build(parsed.residual),
     tolerance = build(parsed.tolerance)
   function evaluate(frame) {
     budget = FORMULA_WORK_LIMIT
+    round++
     if (history) frame.history[frame.n] = frame.z
     try {
       if (seed) {

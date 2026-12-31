@@ -27,9 +27,113 @@ export function makeFolds() {
   return folds
 }
 
+// 直前と同じ引数なら、求めた値をそのまま返す。sin と cos のように、同じ級数の組を続けて使う式のため。
+function keepLast(evaluate) {
+  let last = null, result
+  return (x) => {
+    if (x !== last) {
+      result = evaluate(x)
+      last = x
+    }
+    return result
+  }
+}
+
+// 複素数の積を三回の掛け算で求める桁数。
+const LONG = 1024
+// 級数の引数を先に小さくし、二乗を二回の掛け算で求める桁数。これより短い桁では、得が小さい。
+const REDUCED = 384
+
+// 級数の項数と倍角の回数が釣り合うように、引数を 2 の何乗で割るか。
+const halvingsFor = (bits) => Math.round(Math.sqrt(bits) * 0.8)
+
+// w 桁の |r| < 1 の指数。引数を小さくして級数を短くし、二乗を繰り返して戻す。丸めは最後の数桁に収まる。
+function shortExp(r, w) {
+  const halvings = halvingsFor(w), extra = BigInt(halvings + 16), bits = BigInt(w) + extra, unit = 1n << bits
+  const x = r << (extra - BigInt(halvings))
+  let term = x, sum = x
+  for (let k = 2n; term > 1n || term < -1n; k++) {
+    term = ((term * x) >> bits) / k
+    sum += term
+  }
+  // 1 との差のまま二乗すると、足し算の桁落ちが起きない。
+  for (let k = 0; k < halvings; k++) sum = (sum << 1n) + ((sum * sum) >> bits)
+  return (unit + sum) >> extra
+}
+
+// w 桁の 0 <= r < 2 の余弦と正弦。
+function shortSincos(r, w) {
+  const halvings = halvingsFor(w), extra = BigInt(2 * halvings + 16), bits = BigInt(w) + extra, unit = 1n << bits
+  const x = r << (extra - BigInt(halvings)), square = (x * x) >> bits
+  // 正弦と、1 から余弦を引いた値を求める。
+  let term = x, sin = x
+  for (let k = 2n; term > 1n || term < -1n; k += 2n) {
+    term = -((term * square) >> bits) / (k * (k + 1n))
+    sin += term
+  }
+  let less = square >> 1n
+  term = less
+  for (let k = 3n; term > 1n || term < -1n; k += 2n) {
+    term = -((term * square) >> bits) / (k * (k + 1n))
+    less += term
+  }
+  // 倍角：1 - cos 2x = 2(1 - cos x)(1 + cos x)、sin 2x = 2 sin x cos x。
+  for (let k = 0; k < halvings; k++) {
+    sin = (sin * (unit - less)) >> (bits - 1n)
+    less = (less * ((unit << 1n) - less)) >> (bits - 1n)
+  }
+  return [(unit - less) >> extra, sin >> extra]
+}
+
+// 倍精度の近似値 start から始め、桁数を増やしながら直す。step は、w 桁の近似値を約 6.5 倍の桁まで合わせる。
+function refine(start, w, step) {
+  const widths = [w]
+  while (widths[0] > 280) widths.unshift(Math.ceil(widths[0] / 6) + 24)
+  let value = null, last = 0
+  for (const next of widths) {
+    value = value === null ? BigInt(Math.round(start * 2 ** 52)) << BigInt(next - 52) : value << BigInt(next - last)
+    value = step(value, next)
+    last = next
+  }
+  return value
+}
+
+// t の奇数次の級数 t + s t^3/3 + t^5/5 + …を、7 乗の手前まで足す。
+function oddSeries(t, w, sign) {
+  const bits = BigInt(w), square = (t * t) >> bits, cube = (t * square) >> bits
+  return t + (sign * cube) / 3n + ((cube * square) >> bits) / 5n
+}
+
+// 1/d の逆双曲線正接（sign が -1n なら逆正接）を w 桁で求める。小さい整数で割るだけなので、余分の桁を持っても軽い。
+function inverseSeries(d, w, sign) {
+  let power = (1n << BigInt(w + 32)) / d, sum = power
+  for (let k = 3n; power; k += 2n) {
+    power = (sign * power) / (d * d)
+    sum += power / k
+  }
+  return sum
+}
+const longLogTwo = (w) => (2n * inverseSeries(3n, w, 1n)) >> 32n
+const longPi = (w) => (16n * inverseSeries(5n, w, -1n) - 4n * inverseSeries(239n, w, -1n)) >> 32n
+
+const topNumber = (v, w) => Number(v >> BigInt(w - 52)) * 2 ** -52
+
+// w 桁の 1 <= v < 2 の自然対数。
+const shortLog = (v, w) => refine(Math.log(topNumber(v, w)), w, (y, p) => {
+  const e = shortExp(y, p), x = v >> BigInt(w - p)
+  return y + 2n * oddSeries(((x - e) << BigInt(p)) / (x + e), p, 1n)
+})
+
+// 0 <= y <= x の点 (x, y) の偏角。x は 2^w 以上に直しておく。
+const shortArg = (x, y, w) => refine(Math.atan2(Number(y >> BigInt(w - 52)), Number(x >> BigInt(w - 52))), w, (angle, p) => {
+  const drop = BigInt(w - p), u = x >> drop, v = y >> drop, [c, s] = shortSincos(angle < 0n ? 0n : angle, p), from = angle < 0n ? 0n : angle
+  return from + oddSeries(((v * c - u * s) << BigInt(p)) / (u * c + v * s), p, -1n)
+})
+
 // 深いズーム用の固定小数点演算。乗算と除算のたびに小数部の桁をそろえる。
-export function fixedMath(precision, folds = null) {
-  const bits = BigInt(precision)
+// quick を渡すと、長い桁では掛け算と級数の項を減らす。最後の数桁の丸めが変わるので、同じ丸めを GPU で再現する計算には使わない。
+export function fixedMath(precision, folds = null, quick = false) {
+  const bits = BigInt(precision), reduced = quick && precision >= REDUCED
   const unit = 1n << bits
   const zero = [0n, 0n],
     one = [unit, 0n]
@@ -55,7 +159,17 @@ export function fixedMath(precision, folds = null) {
   }
   const add = ([x, y], [u, v]) => [x + u, y + v]
   const sub = ([x, y], [u, v]) => [x - u, y - v]
-  const product = ([x, y], [u, v]) => [mul(x, u) - mul(y, v), mul(x, v) + mul(y, u)]
+  // 桁が多いときは、足し算を増やして掛け算を四回から三回に減らす方が速い。
+  const product = !quick || precision < LONG ? ([x, y], [u, v]) => [mul(x, u) - mul(y, v), mul(x, v) + mul(y, u)] : ([x, y], [u, v]) => {
+    const p = x * u, q = y * v
+    if (!y || !v) return [p >> bits, (y ? y * u : x * v) >> bits]
+    return [(p - q) >> bits, ((x + y) * (u + v) - p - q) >> bits]
+  }
+  // 二乗は、和と差の積にすると掛け算が二回で済む。
+  const square = reduced ? ([x, y]) => [((x + y) * (x - y)) >> bits, (x * y) >> (bits - 1n)] : ([x, y]) => {
+    const xy = mul(x, y)
+    return [mul(x, x) - mul(y, y), xy + xy]
+  }
   const norm = ([x, y]) => mul(x, x) + mul(y, y)
   const denominatorMin = literal(1e-12) * unit
   function divide([x, y], [u, v], guard = false) {
@@ -94,24 +208,27 @@ export function fixedMath(precision, folds = null) {
   }
   let logTwo, piValue
   function pi() {
-    piValue ??= 16n * series(unit / 5n, true) - 4n * series(unit / 239n, true)
+    piValue ??= reduced ? longPi(precision) : 16n * series(unit / 5n, true) - 4n * series(unit / 239n, true)
     return piValue
   }
+  const naturalTwo = () => (logTwo ??= reduced ? longLogTwo(precision) : 2n * series(unit / 3n, false))
   function log(x) {
     if (x === unit) return 0n
     if (x <= 0n) throw new RangeError('log')
     const e = BigInt(x.toString(2).length - 1) - bits
     const v = x >> e
-    logTwo ??= 2n * series(unit / 3n, false)
+    naturalTwo()
+    if (reduced) return shortLog(v, precision) + e * logTwo
     return 2n * series(div(v - unit, v + unit), false) + e * logTwo
   }
   function exp(x) {
     if (x === 0n) return unit
-    logTwo ??= 2n * series(unit / 3n, false)
+    naturalTwo()
     const e = -logTwo < x && x < logTwo ? 0n : x / logTwo
     if (e > bits + 1024n) throw new RangeError('exp')
     if (e < -bits - 1n) return 0n
     const r = e === 0n ? x : x - e * logTwo
+    if (reduced) return shortExp(r, precision) << e
     let term = unit,
       sum = unit
     for (let k = 1; term !== 0n; k++) {
@@ -122,14 +239,19 @@ export function fixedMath(precision, folds = null) {
   }
   // ±x の指数を同時に求める。縮約と各項の除算はゼロ方向に丸めるため、
   // 符号を反転した級数と奇数次の項だけ符号が異なる。
-  function hyperbolicPair(x) {
+  const hyperbolicPair = keepLast((x) => {
     if (x === 0n) return [unit, 0n]
-    logTwo ??= 2n * series(unit / 3n, false)
+    naturalTwo()
     const e = x / logTwo
     if (abs(e) > bits + 1024n) throw new RangeError('exp')
     const r = x - e * logTwo
     let term = unit, even = unit, odd = 0n
-    for (let k = 1; term !== 0n; k++) {
+    if (reduced) {
+      // 符号を変えた引数で、値の符号だけが変わるようにする。
+      const p = shortExp(abs(r), precision), q = (unit << bits) / p
+      even = (p + q) >> 1n
+      odd = r < 0n ? -((p - q) >> 1n) : (p - q) >> 1n
+    } else for (let k = 1; term !== 0n; k++) {
       term = truncateProduct(term, r) / BigInt(k)
       if (k & 1) odd += term
       else even += term
@@ -137,8 +259,8 @@ export function fixedMath(precision, folds = null) {
     const p = e < -bits - 1n ? 0n : (even + odd) << e
     const q = e > bits + 1n ? 0n : (even - odd) >> e
     return [(p + q) / 2n, (p - q) / 2n]
-  }
-  function sincos(x) {
+  })
+  const sincos = keepLast((x) => {
     if (x === 0n) return [unit, 0n]
     const half = pi() / 2n
     const turns = -half < x && x < half ? 0n : x / half
@@ -147,7 +269,11 @@ export function fixedMath(precision, folds = null) {
     let sin = r,
       cos = unit,
       term = r
-    for (let k = 2; term !== 0n; k++) {
+    if (reduced) {
+      const pair = shortSincos(abs(r), precision)
+      cos = pair[0]
+      sin = r < 0n ? -pair[1] : pair[1]
+    } else for (let k = 2; term !== 0n; k++) {
       term = truncateProduct(term, r) / BigInt(k)
       const signed = k & 2 ? -term : term
       if (!(k & 1)) cos += signed
@@ -159,13 +285,20 @@ export function fixedMath(precision, folds = null) {
       [-cos, -sin],
       [sin, -cos],
     ][quadrant]
-  }
+  })
   function arg([x, y]) {
     if (y === 0n) return x < 0n ? pi() : 0n
     if (x === 0n) return y < 0n ? -pi() / 2n : pi() / 2n
-    const r = integerSqrt(x * x + y * y)
-    const t = div(abs(y), abs(x) + r)
-    let angle = 4n * series(div(t, unit + sqrt(unit + mul(t, t))), true)
+    let angle
+    if (reduced) {
+      // 八分円に収めてから求める。
+      const u = abs(x), v = abs(y), [large, small] = u < v ? [v, u] : [u, v], shift = BigInt(precision + 1 - large.toString(2).length)
+      angle = shift > 0n ? shortArg(large << shift, small << shift, precision) : shortArg(large >> -shift, small >> -shift, precision)
+      if (u < v) angle = pi() / 2n - angle
+    } else {
+      const r = integerSqrt(x * x + y * y), t = div(abs(y), abs(x) + r)
+      angle = 4n * series(div(t, unit + sqrt(unit + mul(t, t))), true)
+    }
     if (x < 0n) angle = pi() - angle
     return y < 0n ? -angle : angle
   }
@@ -183,9 +316,9 @@ export function fixedMath(precision, folds = null) {
       let n = Number(abs(x / unit)),
         result = one
       while (n > 0) {
-        if (n % 2) result = check(product(result, z))
+        if (n % 2) result = check(result === one ? z : product(result, z))
         n = Math.floor(n / 2)
-        if (n) z = check(product(z, z))
+        if (n) z = check(square(z))
       }
       return x < 0n ? divide(one, result, guard) : result
     }
@@ -250,6 +383,7 @@ export function fixedMath(precision, folds = null) {
   return {
     unit,
     bits,
+    reduced,
     zero,
     one,
     functions,
@@ -263,6 +397,7 @@ export function fixedMath(precision, folds = null) {
     sub,
     mul,
     product,
+    square,
     divide,
     norm,
     magnitude,

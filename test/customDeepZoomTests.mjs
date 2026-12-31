@@ -178,6 +178,73 @@ test('符号付き級数は2の冪を先に除いてもゼロ方向の丸めを�
   }
 })
 
+test('長い桁の指数・対数・三角関数は、桁を増やして足した級数と最下位の数桁まで合う', () => {
+  const extra = 192n
+  for (const bits of [384, 700, 1295, 2900]) {
+    const math = fixedMath(bits, null, true), { unit, functions: f } = math, wide = unit << extra
+    const close = (value, exact, name) => {
+      const error = (value << extra) - exact
+      assert.ok((error < 0n ? -error : error) < 16n << extra, `${bits} ${name}: ${Number(error >> extra)}`)
+    }
+    for (const x of [0n, 1n, -1n, unit / 3n, -unit / 3n, unit / 7919n, (unit * 69n) / 100n, -(unit * 69n) / 100n, unit >> BigInt(bits >> 1)]) {
+      const r = x << extra
+      let term = wide, even = wide, odd = 0n, cos = wide, sin = 0n
+      for (let k = 1n; term; k++) {
+        term = (term * r) / (wide * k)
+        const sign = k % 4n >= 2n ? -1n : 1n
+        if (k % 2n) {
+          odd += term
+          sin += sign * term
+        } else {
+          even += term
+          cos += sign * term
+        }
+      }
+      close(math.exp(x), even + odd, 'exp')
+      close(f['Math.cosh'](x), even, 'cosh')
+      close(f['Math.sinh'](x), odd, 'sinh')
+      close(f['Math.cos'](x), cos, 'cos')
+      close(f['Math.sin'](x), sin, 'sin')
+      // 対数と偏角は、指数と三角関数の逆になる。
+      close(math.log(math.exp(x)), r, 'log')
+      close(f.complexArg([f['Math.cos'](x), f['Math.sin'](x)]), r, 'arg')
+      assert.deepEqual([f['Math.sin'](-x), f['Math.sinh'](-x)], [-f['Math.sin'](x), -f['Math.sinh'](x)])
+    }
+    const eighth = f.complexArg([unit, unit])
+    for (const [z, turn] of [[[-unit, unit], 3n], [[-unit, -unit], -3n], [[unit, -unit], -1n]]) close(f.complexArg(z), (eighth * turn) << extra, 'arg')
+  }
+})
+test('掛け算を減らした式の計算は、桁を増やした計算と最下位の数桁まで合う', () => {
+  for (const formula of ['z^2 + c', 'z^3 + c', '2.5*z^2 - 3*z + c', '0.1*z^2 + c', 'z^2/(1+0.2*z^2) + c', 'conj(z)^5 + c', 'c*z*(1-z)', 'z*exp(z) + z^2*exp(z) + c', 'sin(z)*cos(z) + c']) {
+    for (const bits of [200, 1100]) {
+      const { evaluate } = fixedFormula(formula, bits, null, true), { evaluate: fine } = fixedFormula(formula, bits + 128), one = 1n << BigInt(bits)
+      // 続けて別の点を渡しても、前の点の値を使い回さない。
+      for (const [x, y] of [[3n, -7n], [-5n, 2n], [0n, 4n], [6n, 0n], [-5n, -2n]]) {
+        const z = [(one * x) / 9n, (one * y) / 9n], c = [one / 7n, -one / 3n], wide = (v) => v << 128n
+        const value = evaluate({ z, c, n: 1, history: [] }), exact = fine({ z: z.map(wide), c: c.map(wide), n: 1, history: [] })
+        value.forEach((v, k) => {
+          const error = Number((wide(v) - exact[k]) >> 118n) / 1024
+          assert.ok(Math.abs(error) < 256, `${formula} ${bits} ${x},${y}: ${error}`)
+        })
+      }
+    }
+  }
+})
+test('掛け算を減らした階乗とゼータは、旧来の丸めより正確になる', () => {
+  const extra = 256
+  for (const bits of [1024, 1760]) {
+    const { math } = fixedFormula('zeta(z)+(z)!', bits, null, true), fine = fixedFormula('zeta(z)+(z)!', bits + extra).math
+    for (const point of [['2.125', '0.3125'], ['-0.625', '0.21875'], ['-1.125', '-0.171875'], ['0.875', '0'], ['0', '0.3125']]) {
+      for (const name of ['complexFactorial', 'complexZeta']) {
+        const exact = fine.functions[name](point.map(fine.literal))
+        math.functions[name](point.map(math.literal)).forEach((value, k) => {
+          const error = Math.abs(Number(((value << BigInt(extra)) - exact[k]) >> BigInt(extra)))
+          assert.ok(error < 2 ** 15, `${name} ${bits} ${point}: ${error}`)
+        })
+      }
+    }
+  }
+})
 test('双曲線関数は正負の指数を別々に計算したときと同じ桁で丸める', () => {
   for (const bits of [128, 397, 1295]) {
     const { unit, exp, log, functions } = fixedMath(bits)

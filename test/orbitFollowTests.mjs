@@ -7,7 +7,7 @@ import { kernelProgram } from '../customPerturbation.mjs'
 import { parseDecimalString } from '../decimalText.mjs'
 import { FollowedOrbit, gapAt, makeSpread } from '../deepReference.mjs'
 import { FxP } from '../fxp.mjs'
-import { coreOf, followFrom, pathFrom, pixelLog, roundingOf } from '../orbitFollow.mjs'
+import { coreOf, followFrom, pathFrom, pixelLog, roundingOf, senseOf } from '../orbitFollow.mjs'
 import { add, lowPart, multiply, toPair } from '../pairedDelta.mjs'
 import { extended, makeLinearizer, prepareCarriedRebase, prepareRebase, RebaseCarry } from '../rebasedPerturbation.mjs'
 import { makeLabels, reuseSteps } from '../repeatedPoints.mjs'
@@ -161,6 +161,67 @@ test('差の桁が芯までの距離の桁に近い深さでは、全桁の軌�
   assert.equal(orbit.length, plain.length)
   assert.equal(result[0], direct[0])
   plain.forEach(([x, y], n) => assert.ok(Math.hypot(orbit[n][0] - x, orbit[n][1] - y) < 1e-9, `point ${n}`))
+})
+
+test('軌道の感度よりはるかに深い画角の参照は、浅い画角の桁で求めても、全桁の軌道と同じになる', () => {
+  const own = fresh(), first = open(view(1000, own))
+  assert.equal(first.references[0].orbit.length, 46041)
+  for (const [bits, closer, shift] of [[2000, 1000, 0.4], [3400, 2400, -0.7]]) {
+    const deep = open({ ...view(bits, own, closer, shift), requiredPrecision: 936 + closer }), [{ orbit, result, x, y }] = deep.references
+    // 桁は、画角の深さではなく感度で決まる。
+    assert.ok((orbit.fixed.core?.precision ?? Math.max(...orbit.fixed.scales)) < 1600, String(bits))
+    assert.equal(orbit.fixed.precision, deep.precision)
+    assert.deepEqual([x, y], [16, 16])
+    assert.deepEqual(orbit.fixedC, deep.frame(16, 16).c)
+    const plain = [], direct = new CustomDeepZoom({ ...view(bits, own, closer, shift), directOnly: true }, running).direct(16, 16, plain)
+    assert.equal(orbit.length, plain.length)
+    assert.equal(result[0], direct[0])
+    plain.forEach((point, n) => point.forEach((v, i) => assert.ok(Math.abs(orbit[n][i] - v) <= Math.abs(v) * 2 ** -44, `${bits} point ${n}`)))
+  }
+})
+
+test('閉じた参照を描いた後に、核から離れた深い画角を開いても、一周期の軌道で済ませない', () => {
+  const own = fresh(), [{ orbit: closed }] = open(view(1000, own, -8)).references
+  assert.equal(closed.period, 5005)
+  const deep = open({ ...view(2400, own, 1400), requiredPrecision: 936 + 1400 }), [{ orbit }] = deep.references
+  assert.equal(orbit.period, undefined)
+  assert.equal(orbit.length, 46041)
+  assert.ok((orbit.fixed.core?.precision ?? Math.max(...orbit.fixed.scales)) < 1600)
+})
+
+test('浅い画角の感度で足りない所へ動いた深い画角では、浅い桁の参照を使わない', () => {
+  // 遠くの、早く脱出する軌道の感度は小さい。
+  const own = fresh(), wide = open({ ...view(1000, own, -460, 0.9), requiredPrecision: 476 }), [{ orbit: early }] = wide.references
+  assert.ok(early.length >= 1024 && early.length < 46041, String(early.length))
+  const sense = senseOf(early, kernelProgram(wide.program), wide.precision)
+  assert.ok(sense + 128 < -0.7 * pixelLog(open(view(1000, fresh()))), String(sense))
+  const deep = open(view(1000, own)), [{ orbit }] = deep.references, alone = open(view(1000, fresh())).references[0].orbit
+  assert.equal(orbit.length, alone.length)
+  assert.ok(offset(deep, orbit) < -16)
+})
+
+test('感度より十分小さい c のずれは、式の形によらず、軌道のどの点にも現れない', () => {
+  const bits = 700, one = 1n << BigInt(bits), place = (v) => (BigInt(Math.round(v * 2 ** 50)) * one) >> 50n
+  for (const [formula, x, y] of [
+    ['z^2 + c', 0.135004, 0.633829], ['z^3 + c', 0.32, 0.690395], ['(|Re(z)| - i*|Im(z)|)^2 + c', -1.358568, -0.27298], ['conj(z)^2 + c', -1.028501, 0.111168],
+    ['sin(z^2) + c', 0.333124, 0.623173], ['z^2*exp(z) + c', -0.210042, 1.043313], ['z^2/(1+0.2*z^2) + c', -1.671536, 0.862634],
+  ]) {
+    const c = [place(x), place(y)], half = one >> 400n, corner = (sign) => c.map((v) => new FxP(v + sign * half, bits))
+    const deep = open({ ...view(1000), ...fresh(), frameTopLeft: corner(-1n), frameBottomRight: corner(1n), precision: bits, requiredPrecision: 400, maxIter: 1000, iterationFunction: formula })
+    const [{ orbit }] = deep.references, sense = senseOf(orbit, kernelProgram(deep.program), deep.precision)
+    assert.ok(sense > 10 && sense < 1000, `${formula}: ${sense}`)
+    const miss = (by) => {
+      const wide = deep.precision + 1200, { evaluate } = fixedFormula(formula, wide), base = orbit.fixedC.map((v) => v << 1200n), moved = [base[0] + (1n << BigInt(Math.floor(wide + by))), base[1]]
+      let z = [0n, 0n], w = z, worst = -Infinity
+      for (let n = 0; n + 1 < orbit.length; n++) {
+        z = evaluate({ z, c: base, n, history: [] })
+        w = evaluate({ z: w, c: moved, n, history: [] })
+        worst = Math.max(worst, largest(z, w, wide) - Math.max(...z.map((v) => log(extended(v, wide)))))
+      }
+      return worst
+    }
+    assert.ok(miss(-sense - 64) < -60, `${formula}: ${miss(-sense - 64)}`)
+  }
 })
 
 test('微分の状態は、保存した所へ戻せる', () => {

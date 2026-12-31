@@ -52,7 +52,7 @@ const pack = (values) => {
 // f^period を bits 桁で評価する道具。周期点の近くの差分商から、乗数と 1 の差も桁落ちなしに求める。
 // signs を渡すと、折り目では常にその側の式を使う。
 function makeReturn(deep, bits, c, period, points, signs = null) {
-  const folds = signs && makeFolds(), { evaluate } = fixedFormula(deep.task.iterationFunction, bits, folds), escape = deep.bailout * 1.01
+  const folds = signs && makeFolds(), { evaluate } = fixedFormula(deep.task.iterationFunction, bits, folds, true), escape = deep.bailout * 1.01
   const step = 1n << BigInt(bits - Math.floor(bits / 3))
   const go = (start) => {
     const frame = { z: start, c, n: 0, history: [] }
@@ -184,7 +184,7 @@ function smoothReturn(deep, orbit, n, period) {
   // 一周期ごとの歩みがそろっている軌道だけを、抜ける途中とみなす。
   const step = [0, 1].map((k) => [0, 1].map((i) => orbit[n - k * whole][i] - orbit[n - (k + 1) * whole][i]))
   if (!(Math.hypot(step[0][0] - step[1][0], step[0][1] - step[1][1]) < Math.hypot(...step[0]) / 4)) return null
-  const folds = makeFolds(), { evaluate } = fixedFormula(deep.task.iterationFunction, deep.precision, folds)
+  const folds = makeFolds(), { evaluate } = fixedFormula(deep.task.iterationFunction, deep.precision, folds, true)
   const frame = { z: orbit.fixed.at(-1), c: orbit.fixedC, n: 0, history: [] }
   folds.start()
   for (; frame.n < whole; frame.n++) if (!(frame.z = evaluate(frame))) return null
