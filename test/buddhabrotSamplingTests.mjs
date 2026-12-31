@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { isParameterOnlyAst, parseExprFromString } from '../wgslCompiler.mjs'
 import { getParsedIteration } from '../customFunctionParser.mjs'
 import { getBuddhabrotDrivenModel, getBuddhabrotLinearModel } from '../buddhabrotDeepLinearGpu.mjs'
+import { CONTINUOUS_SAMPLES } from '../buddhabrotContinuous.mjs'
 import { FixedBuddhabrotSamples, getInitialBuddhabrotSamplingRange } from '../buddhabrotSampling.mjs'
 
 // 固定点CPU・汎用GPU・両摂動の不変項判定を共通化しても採否とノード上限は変えない。
@@ -63,6 +64,7 @@ const executionLock = new FixedBuddhabrotSamples(() => 456)
 const executionContext = {
   DOM: { buddha: { fixedSamples: { checked: true }, continuous: { checked: false } } },
   fixedBuddhaSamples: executionLock,
+  CONTINUOUS_SAMPLES,
 }
 const applyStart = source.indexOf('function applyFixedBuddhaSamples(')
 runInNewContext(source.slice(applyStart, source.indexOf('let realtimeBuddhaDrag', applyStart)), executionContext)
@@ -73,13 +75,17 @@ for (const kind of ['main', 'julia']) {
     const locked = executionContext.applyFixedBuddhaSamples(domain, kind)
     for (const gpu of [false, true]) {
       executionContext.DOM.buddha.continuous.checked = true
-      const continuous = executionContext.applyFixedBuddhaSamples({ ...insideView, gpu }, kind)
+      const continuous = executionContext.applyFixedBuddhaSamples({ ...insideView, gpu, samples: CONTINUOUS_SAMPLES }, kind)
       for (const key of ['samplingCenter', 'samplingZoom', 'samplingRadius', 'samplingAspect']) {
         assert.deepEqual(continuous[key], locked[key], `Continuous must retain ${kind} ${key} with GPU ${gpu}`)
       }
       assert.deepEqual(continuous.center, insideView.center)
       assert.equal(continuous.zoom, insideView.zoom, 'Display projection must keep the zoomed view')
       assert.equal(continuous.sampleSeed, undefined, 'Continuous must draw fresh samples')
+      const prepared = executionContext.applyFixedBuddhaSamples({ ...insideView, gpu, samples: 20000 }, kind)
+      for (const key of ['sampleSeed', 'samplingCenter', 'samplingZoom', 'samplingRadius', 'samplingAspect']) {
+        assert.deepEqual(prepared[key], locked[key], `A finite animation frame must keep the locked ${key} while Continuous is ON`)
+      }
       executionContext.DOM.buddha.continuous.checked = false
       const resumed = executionContext.applyFixedBuddhaSamples(insideView, kind)
       assert.equal(resumed.sampleSeed, locked.sampleSeed, 'Returning to finite rendering must replay the saved seed')
@@ -89,9 +95,11 @@ for (const kind of ['main', 'julia']) {
 }
 executionContext.DOM.buddha.fixedSamples.checked = false
 executionContext.DOM.buddha.continuous.checked = true
-const unlockedContinuous = executionContext.applyFixedBuddhaSamples(insideView, 'main')
+const unlockedContinuous = executionContext.applyFixedBuddhaSamples({ ...insideView, samples: CONTINUOUS_SAMPLES }, 'main')
 assert.equal(unlockedContinuous.samplingCenter, undefined, 'Unlocked Continuous must follow Current View')
 assert.equal(unlockedContinuous.sampleSeed, undefined)
+assert.equal(executionContext.applyFixedBuddhaSamples({ ...insideView, samples: 20000 }, 'main').sampleSeed, 456,
+  'Unlocked animation frames must share one seed while Continuous is ON')
 console.log('PASS: Continuous retains locked rectangular/disk domains for CPU/GPU and main/Julia; finite seed survives')
 // 通常描画とリアルタイム描画に共通の範囲選択を検証する。
 const samplingContext = {

@@ -120,6 +120,49 @@ async function navigate(doc, gesture, phase) {
   assert(pixels(doc).some((v, i) => i % 4 !== 3 && v > 0), `Navigation left a blank canvas after ${phase}`)
 }
 
+// Continuous が ON でも、Prepare は固定シードの有限描画と同じ画像を作る。再生後に始まる Continuous 描画とは分けて最終フレームを比べる。
+async function checkContinuousPrepare(doc, baseline) {
+  const canvas = doc.getElementById('mandelbrot-canvas')
+  const play = doc.getElementById('anim-play')
+  const prototype = doc.defaultView.CanvasRenderingContext2D.prototype
+  const originalRead = prototype.getImageData
+  let last = null
+  prototype.getImageData = function (...args) {
+    const image = originalRead.apply(this, args)
+    if (this.canvas === canvas && play.textContent === 'Stop') last = image.data
+    return image
+  }
+  try {
+    change(doc, 'buddha-continuous', true)
+    doc.getElementById('anim-prepare').click()
+    await waitFor(() => !play.disabled && play.textContent === 'Play', 'Prepare with Continuous ON failed')
+    play.click()
+    await waitFor(() => play.textContent === 'Stop', 'Playback with Continuous ON did not start')
+    await waitFor(() => play.textContent === 'Play', 'Playback with Continuous ON did not finish')
+  } finally { prototype.getImageData = originalRead }
+  assert(last?.length === baseline.length && baseline.every((v, i) => v === last[i]),
+    'Continuous ON changed the samples of prepared frames')
+  // 準備済みフレームの破棄が描画より遅く終わっても、描画後の表示切り替えを無効へ戻さない。
+  const handle = doc.defaultView.FileSystemDirectoryHandle.prototype
+  const removeEntry = handle.removeEntry
+  let removals = 0
+  handle.removeEntry = async function (...args) {
+    await delay(1000)
+    removals++
+    return removeEntry.apply(this, args)
+  }
+  try {
+    change(doc, 'buddha-continuous', false)
+    await waitFor(() => pixels(doc).every((v, i) => v === baseline[i]), 'Turning Continuous OFF did not restore the finite render')
+    assert(removals === 0, 'The render did not finish before the prepared frames were discarded')
+    assert(doc.getElementById('canvas-view-normal').disabled, 'View switching was available while prepared frames were being discarded')
+    await waitFor(() => removals > 0 && !doc.getElementById('anim-prepare').disabled, 'Prepared frames were not discarded')
+  } finally { handle.removeEntry = removeEntry }
+  for (const id of ['buddha-toggle', 'canvas-view-normal', 'canvas-view-buddhabrot']) {
+    assert(!doc.getElementById(id).disabled, `${id} stayed disabled after the prepared frames were discarded`)
+  }
+}
+
 try {
   for (const gpu of [new URLSearchParams(location.search).get('gpu') === 'true']) {
     result.textContent = `Checking ${gpu ? 'GPU' : 'CPU'}…`
@@ -145,6 +188,7 @@ try {
     const baseline = pixels(doc)
     assert(doc.getElementById('anim-speed').offsetHeight > 0, 'Animation panel is hidden')
     change(doc, 'anim-fps', '15')
+    await checkContinuousPrepare(doc, baseline)
     doc.getElementById('anim-prepare').click()
     await waitFor(() => !doc.getElementById('anim-play').disabled && doc.getElementById('anim-play').textContent === 'Play',
       `Prepare failed: ${doc.getElementById('anim-status').textContent}`)

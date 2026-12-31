@@ -3593,15 +3593,16 @@ function getBuddhaSamplingRange(renderer, kind) {
 }
 
 function applyFixedBuddhaSamples(params, kind, baseline = params) {
+  // アニメーションの Prepare は Continuous が ON でも有限描画なので、画面の切り替えではなくこの描画のサンプル数で判定する。
+  const continuous = params.samples === CONTINUOUS_SAMPLES
   if (DOM.buddha.fixedSamples?.checked) {
     const fixed = fixedBuddhaSamples.apply(params, kind, baseline)
     // Continuous では新しい点を取得する。脱出する開始座標のない表示域へ移動した場合にも、固定済みの取得範囲を保つ。
-    return DOM.buddha.continuous?.checked ? { ...fixed, sampleSeed: undefined } : fixed
+    return continuous ? { ...fixed, sampleSeed: undefined } : fixed
   }
   // 固定を有効にしたときに直前の有限描画と同じ座標を使えるよう、固定前から再現可能な元シードを保持する。
   const { sampleSeed, samplingAspect, fixedSampling, convergenceView, ...unlocked } = params
-  return { ...unlocked, sampleSeed: DOM.buddha.continuous?.checked
-    ? undefined : fixedBuddhaSamples.createSeed() }
+  return { ...unlocked, sampleSeed: continuous ? undefined : fixedBuddhaSamples.createSeed() }
 }
 let realtimeBuddhaDrag = null
 // ズームや移動の元になる画像と、その画像を描いた表示位置。次の画像が表示されるまで使い続ける。
@@ -3799,9 +3800,8 @@ function showBuddhabrotViewError() {
 async function changeBuddhabrotView(showBuddha) {
   const state = buddhaViewDisplay
   const toggle = DOM.buddha.toggle
-  const unlockedByAnimationCleanup = animationLockedControls.get(toggle) === false &&
-    !preparedAnimation?.busy && !animationUiPending
-  if ((toggle.disabled && !unlockedByAnimationCleanup) || (showBuddha && buddhaLockedByFractalChange)) {
+  const lockedByAnimation = !!preparedAnimation?.busy || animationUiPending
+  if (toggle.disabled || lockedByAnimation || (showBuddha && buddhaLockedByFractalChange)) {
     toggle.checked = state.selected
     syncBuddhabrotViewUi()
     return
@@ -5648,7 +5648,8 @@ function updateAnimationUi() {
     animationLockedControls.set(gpu, gpu.disabled)
     gpu.disabled = true
   }
-  const exceptions = new Set(['anim-play', 'gpu'])
+  // buddha-toggle は描画側が更新する非表示の状態で、操作はラジオ側で止める。控えた値を書き戻すと、破棄中に終わった描画の結果を失う。
+  const exceptions = new Set(['anim-play', 'gpu', 'buddha-toggle'])
   if (busy && !animationControlsLocked) {
     animationControlsLocked = true
     for (const control of document.querySelectorAll(
@@ -5862,8 +5863,8 @@ async function showAnimationFrames(options) {
       buddhaViewDisplay.kind = 'main'
       buddhaViewDisplay.phase = 'idle'
       syncBuddhabrotViewUi()
-      // 完了・停止後に他の操作と一緒にロックを解除する。通常描画の処理は再生前に View を一時無効にした際にクリア済み。
-      animationLockedControls.set(DOM.buddha.toggle, false)
+      // 再生中の操作は表示切り替えのラジオ側で止める。通常描画の処理は再生前に View を一時無効にした際にクリア済み。
+      DOM.buddha.toggle.disabled = false
       savedBuddhaImageData = {
         type: 'imageData', imageData: context.getImageData(0, 0, canvasElement.width, canvasElement.height),
         width: canvasElement.width, height: canvasElement.height, targetKind: 'main',

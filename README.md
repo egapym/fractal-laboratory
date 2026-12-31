@@ -307,7 +307,8 @@ When Buddhabrot is displayed, preparation renders Buddhabrot frames using the
 current formula, Max iterations, Samples, Supersampling, palette, mode, band mode,
 sampling range, Fixed Samples, brightness/gamma and Buddhabrot GPU selection.
 Each frame uses a finite sample budget; with Continuous ON this is the Samples
-value saved before enabling Continuous. In live CPU and WebGPU rendering,
+value saved before enabling Continuous, and all frames share one random seed.
+Fixed Samples keeps its saved seed and sampling range. In live CPU and WebGPU rendering,
 **Render Slowdown** displays a trajectory one step at a time and **Points per
 Batch** sets how many trajectories can advance together. A slowdown of zero
 keeps the full-speed renderer. Prepared animations always run at full speed. Automatic iteration/density adjustment
