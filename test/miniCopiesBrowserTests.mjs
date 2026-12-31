@@ -34,7 +34,8 @@ async function open(path) {
     status: () => get('mini-copy-status').textContent,
     view: () => ['coordX', 'coordY', 'coordZoom', 'max-iterations'].map((id) => get(id).value).join(),
     zoom: () => Number(get('coordZoom').value),
-    shown: (id) => get(id).getClientRects().length > 0,
+    // 探索中は、押したボタンがキャンセルに切り替わる。
+    cancels: (id) => get(id).classList.contains('btn-outline-danger'),
     // 画面の中心が集合の内側（黒）で、まわりに外側の色がある。相似形が中央に描かれたときだけ成り立つ。
     copyAtCenter() {
       const { width, height } = canvas,
@@ -57,7 +58,7 @@ async function move(app, id, name) {
   const before = app.view()
   app.get(id).click()
   await waitFor(
-    () => app.view() !== before && !app.shown('mini-copy-cancel'),
+    () => app.view() !== before && !app.cancels(id),
     () => `${name}: did not move (${app.status()})`,
   )
   await waitFor(
@@ -69,7 +70,8 @@ async function move(app, id, name) {
 async function check() {
   const app = await open('../index.html'),
     notes = []
-  assert(!app.shown('mini-copy-cancel'), 'Unused buttons are visible')
+  const labels = ['mini-copy-nearby', 'mini-copy-random'].map((id) => app.get(id).textContent)
+  assert(labels.join() === 'Go Nearby,Go Random' && !app.get('mini-copy-cancel'), 'Unexpected buttons: ' + labels)
 
   // 最も近い相似形へ移動し、続けて押しても動かない。
   const stays = async () => {
@@ -139,15 +141,33 @@ async function check() {
   // 探している間に取り消すと、画角は変わらない。
   await delay(300)
   const still = app.view()
+  for (const [i, id] of ['mini-copy-nearby', 'mini-copy-random'].entries()) {
+    const button = app.get(id), other = app.get(id === 'mini-copy-random' ? 'mini-copy-nearby' : 'mini-copy-random')
+    const width = button.offsetWidth
+    button.click()
+    assert(app.cancels(id) && button.textContent === 'Cancel' && !app.cancels(other.id) && button.offsetWidth === width,
+      'The button did not become Cancel: ' + id)
+    // ダブルクリックの2回目では取り消さない。
+    button.dispatchEvent(new app.frame.contentWindow.MouseEvent('click', { bubbles: true, detail: 2 }))
+    assert(app.cancels(id), 'A double click cancelled the search: ' + id)
+    button.click()
+    await waitFor(
+      () => !app.cancels(id),
+      () => 'Cancel did not finish: ' + id,
+    )
+    await delay(500)
+    assert(app.view() === still && app.status() === '' && button.textContent === labels[i], 'A cancelled search moved the view: ' + id)
+  }
+  // もう一方のボタンを押すと、探索がそちらへ切り替わる。
   app.get('mini-copy-random').click()
-  assert(app.shown('mini-copy-cancel'), 'Cancel is hidden during the search')
-  app.get('mini-copy-cancel').click()
+  app.get('mini-copy-nearby').click()
+  assert(app.cancels('mini-copy-nearby') && !app.cancels('mini-copy-random'), 'The search did not switch')
+  app.get('mini-copy-nearby').click()
   await waitFor(
-    () => !app.shown('mini-copy-cancel'),
-    () => 'Cancel did not finish',
+    () => !app.cancels('mini-copy-nearby'),
+    () => 'Cancel did not finish after switching',
   )
-  await delay(500)
-  assert(app.view() === still && app.status() === '', 'A cancelled search moved the view')
+  assert(app.view() === still, 'A switched search moved the view')
 
   // 臨界点から始まらない設定では、理由を示して動かない。
   app.change('z0-real', '0.3')

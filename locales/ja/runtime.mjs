@@ -108,6 +108,8 @@ export default {
   'Enter a value no greater than {limit}.': '{limit} 以下の値を入力してください。',
   'Enter a value from -{limit} to {limit}.': '-{limit} から {limit} までの値を入力してください。',
   'Searching…': '探しています…',
+  'Cancel': 'キャンセル',
+  'Cancel the search': '探索を中止します。',
   'Moved to a mini copy at zoom {zoom}.': '{zoom} 倍の相似形へ移動しました。',
   'Moved to a mini copy at zoom {zoom}. Max iterations raised to {iterations}.':
     '{zoom} 倍の相似形へ移動し、最大反復回数を {iterations} に上げました。',

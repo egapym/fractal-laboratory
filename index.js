@@ -7563,12 +7563,30 @@ async function applyCoordinates() {
 // 小さな相似形への移動
 const miniCopyFinder = new MiniCopyFinder()
 
-function showMiniCopyState(message) {
-  const cancel = document.getElementById('mini-copy-cancel'), focused = document.activeElement === cancel
-  cancel.hidden = !miniCopyFinder.busy
+const miniCopyButtons = ['mini-copy-nearby', 'mini-copy-random'].map((id) => {
+  const button = document.getElementById(id)
+  return { button, label: button.textContent, title: button.title }
+})
+// 探索中で、キャンセルに切り替えているボタン
+let miniCopyCancelButton = null
+
+function showMiniCopyState(message, started = miniCopyCancelButton) {
+  miniCopyCancelButton = miniCopyFinder.busy ? started : null
+  for (const { button, label, title } of miniCopyButtons) {
+    const cancels = button === miniCopyCancelButton
+    button.textContent = cancels ? t('Cancel') : label
+    button.title = cancels ? t('Cancel the search') : title
+    button.classList.toggle('btn-primary', !cancels)
+    button.classList.toggle('btn-outline-danger', cancels)
+  }
   document.getElementById('mini-copy-status').textContent = message
-  // 押したボタンが消えたら、キーボード操作の位置を隣の操作へ移す。
-  if (focused && cancel.hidden) document.getElementById('mini-copy-nearby').focus({ preventScroll: true })
+}
+
+function onMiniCopyClick(event) {
+  const button = event.currentTarget
+  if (button !== miniCopyCancelButton) moveToMiniCopy(button.id === 'mini-copy-nearby')
+  // ダブルクリックの2回目で、始めたばかりの探索を取り消さない。
+  else if (event.detail < 2) miniCopyFinder.cancel()
 }
 
 /** 画面の中心に最も近いか、全体からランダムに選んだ小さな相似形へ移動する。 */
@@ -7590,7 +7608,7 @@ async function moveToMiniCopy(nearby) {
     iterations,
     keepsZoom: document.getElementById('mini-copy-zoom').value === 'current',
   })
-  if (searching) showMiniCopyState(t('Searching…'))
+  if (searching) showMiniCopyState(t('Searching…'), document.getElementById(nearby ? 'mini-copy-nearby' : 'mini-copy-random'))
   const result = searching ? await searching : { unsupported: true }
   // 取り消したときは、次の探索がすでに始まっていれば、その表示を残す。
   if (!result) {
@@ -10611,9 +10629,7 @@ function initListeners() {
 
   initInputLimits()
   initAnimationControls()
-  document.getElementById('mini-copy-nearby').addEventListener('click', () => moveToMiniCopy(true))
-  document.getElementById('mini-copy-random').addEventListener('click', () => moveToMiniCopy(false))
-  document.getElementById('mini-copy-cancel').addEventListener('click', () => miniCopyFinder.cancel())
+  for (const { button } of miniCopyButtons) button.addEventListener('click', onMiniCopyClick)
 
   // Orbit 表示の操作
   try {
