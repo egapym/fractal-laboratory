@@ -31,6 +31,11 @@ export function readNumber(value, bits) {
   }
   return toNumber(value, bits)
 }
+// 芯の点 base に差を足した倍精度の点。軌道が 0 のそばへ戻る点では和が打ち消し合って桁が残らないので、固定小数点の点 fixed の末尾から読み直す。
+export function joinPoint(base, u, v, fixed, precision) {
+  const point = [base[0] + u, base[1] + v]
+  return point.some((value, i) => Math.abs(value) < Math.abs(base[i]) * 2 ** -10) ? fixed.at(-1).map((value) => readNumber(value, precision)) : point
+}
 export const rescale = (v, from, to) => (to > from ? v << BigInt(to - from) : v >> BigInt(from - to))
 
 // 参照軌道の固定小数点の点。全桁を残すと長い軌道でメモリーが足りなくなるので、始点との差の上位だけを残す。

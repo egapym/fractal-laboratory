@@ -2,7 +2,7 @@
 // 二つ組（約 103 桁）で足りない、芯の c までの距離が画素の間隔よりはるかに大きい画角で使う。
 // 芯の上の写像は、始点か c を少しずらした軌道との差から求める。式を計算できればよく、微分の式も、式ごとの場合分けも要らない。
 // 写像は、通る区間の分だけを初めて使うときに作る。
-import { bitUnit, evaluatorFor, fixedPoint, readNumber, rescale } from './deepReference.mjs'
+import { bitUnit, evaluatorFor, fixedPoint, joinPoint, readNumber, rescale } from './deepReference.mjs'
 import { extended, makeSlopes, NEVER } from './rebasedPerturbation.mjs'
 
 // 写像に残す、差の桁より余分の桁。
@@ -226,9 +226,9 @@ export function makePathSteps({ core, orbit, state, spread, levels, block, path,
   const land = (next, m) => {
     const [a, b, bits] = offset[next], { n } = state, [p, q] = path[n], near = Math.min(p ? Math.log2(Math.abs(p)) : NEVER, q ? Math.log2(Math.abs(q)) : NEVER)
     const d = size === NEVER ? [a, b] : [a + fixedPoint(x, e, bits), b + fixedPoint(y, e, bits)]
-    // 差が倍精度の最下位より小さければ、同じ点になる。
-    orbit.push(size < near - 60 ? path[n] : [p + x * 2 ** e, q + y * 2 ** e])
     fixed.pushOffset(m, d, bits)
+    // 差が倍精度の最下位より小さければ、同じ点になる。
+    orbit.push(size < near - 60 ? path[n] : joinPoint(path[n], x * 2 ** e, y * 2 ** e, fixed, fixed.precision))
     last = { exact: d, scale: bits }
     loss = Math.max(Math.max(size, reach + Math.max(0, spread.large)) - PATH_DIGITS, 1 - bits)
     k = next

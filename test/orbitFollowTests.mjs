@@ -11,6 +11,7 @@ import { coreOf, followFrom, pathFrom, pixelLog, roundingOf, senseOf } from '../
 import { add, lowPart, makePairedDelta, multiply, toPair } from '../pairedDelta.mjs'
 import { extended, fitSharedRebase, makeLinearizer, makeSlopes, NEVER, prepareCarriedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from '../rebasedPerturbation.mjs'
 import { makeLabels, reuseSteps } from '../repeatedPoints.mjs'
+import { findNuclei } from './nucleusSearch.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 // 周期 5,005 の小さい相似形の核から、画面 42 枚ぶん離れた点。参照は一周期で閉じず、46,040 反復で脱出する。
@@ -223,6 +224,29 @@ test('動いた画角の参照は、前の参照との差で求めても、単�
   // 参照を決める条件が違えば使わない。
   for (const options of [{ maxIter: 99999 }, { escapeRadius: 5 }, { iterationFunction: 'z*z + c' }])
     assert.ok(at(0, 0.01, options).references[0].orbit.fixed.core !== first.fixed.core, JSON.stringify(options))
+})
+
+test('前の参照と違う反復で始点のそばへ戻る参照も、倍精度の点に桁が残る', () => {
+  for (const [formula, digits, seed] of [['z^4 + c', 60, 1], ['conj(z)^3 + c', 40, 2], ['z^2 + (0.25+0.1i)*z^3 + c', 40, 3], ['(|Re(z)| + i*|Im(z)|)^3 + c', 60, 1]]) {
+    // 相似形の大きさが 2^6 倍と 2^2 倍になる画角。周期の違う核を、続けて画面の中央に置く。
+    const views = [6, 2].map((wider) => {
+      const { c, bits, depth, period } = findNuclei({ formula, depth: digits * Math.log2(10) - wider, seed }).next().value
+      const scale = Math.ceil(depth) + 128, center = [c[0], -c[1]].map((v) => v >> BigInt(bits - scale)), half = 1n << 129n
+      const corner = (sign) => center.map((v) => new FxP(v + sign * half + (half >> 5n), scale))
+      return { period, task: { ...view(96), iterationFunction: formula, maxIter: 5000, precision: scale, requiredPrecision: Math.ceil(depth) + 10,
+        frameTopLeft: corner(-1n), frameBottomRight: corner(1n), ...fresh() } }
+    })
+    views[1].task.escapeRadius = views[0].task.escapeRadius
+    assert.notEqual(views[0].period, views[1].period)
+    open(views[0].task)
+    const deep = open(views[1].task), { orbit } = deep.references[0]
+    assert.ok(orbit.fixed instanceof FollowedOrbit, formula)
+    const wrong = Array.from(orbit).findIndex((point, n) => {
+      const exact = orbit.fixed.at(n).map((v) => deep.number(v))
+      return Math.hypot(point[0] - exact[0], point[1] - exact[1]) > 2 ** -40 * Math.hypot(...exact)
+    })
+    assert.equal(wrong, -1, `${formula}: ${wrong}`)
+  }
 })
 
 test('二つ組の桁でも足りない深さでは、必要な桁数の整数の差で進める', () => {

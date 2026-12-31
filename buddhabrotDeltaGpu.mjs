@@ -11,10 +11,10 @@ import { formulaOf, MAX_PAIRED_BITS, pairedBuddhabrotProgram, pairedProjection, 
 import { splitPair } from './pairedFloatWgsl.mjs'
 import { historyShader } from './rebasedHistory.mjs'
 import { coordinateMask } from './sharedCalculations.mjs'
-import { ATLAS_EXPONENT, canShareKernel, extended, FIRST_LEVEL, isLocked, NEVER, prepareRebase, UNRECORDED } from './rebasedPerturbation.mjs'
+import { ATLAS_EXPONENT, canShareKernel, extended, FIRST_LEVEL, isLocked, NEVER, powerVanishes, prepareRebase, UNRECORDED } from './rebasedPerturbation.mjs'
 import { cubicShader } from './rebasedCubic.mjs'
 import { atlasShader } from './formulaAtlas.mjs'
-import { COLOR_PARAMETERS, extendedDelta, extendedHelpers, fineFunctions, FREE_EXPONENT, pairedAdvance, rebasedParameters, richExtended, rimShader } from './rebasedPerturbationGpu.mjs'
+import { COLOR_PARAMETERS, extendedDelta, extendedHelpers, fineFunctions, FREE_EXPONENT, HOME_LIMIT, pairedAdvance, rebasedParameters, richExtended, rimShader } from './rebasedPerturbationGpu.mjs'
 
 // 差分が 2^-28 より小さいうちに参照を離れると、標本どうしの差が組の精度の座標に残らない。
 const PAIRED_EXPONENT = 28
@@ -479,8 +479,7 @@ fn deltaOrbit(state:vec4f,n:f32)->vec4f{
           let near=select(pair.xy,pair.zw,(m&1u)==1u);
           if(gap<=100){
             let moved=d+near*power(gap);
-            let vanishing=e>100 && 2*e<ec+30;
-            if(ended || dot(moved,moved)<dot(d,d) || (vanishing && all(moved==d))){
+            if(ended || dot(moved,moved)<dot(d,d) || ${powerVanishes(`i32(params[${HOME_LIMIT}])`, 'peakExponent(d)')}){
               // 参照が尽きた時点で差分がまだ小さいと、始点からの距離に足した桁が残らない。
               if(gap<=8+peakExponent(d)){
                 d=moved;

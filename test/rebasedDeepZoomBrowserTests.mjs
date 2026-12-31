@@ -12,6 +12,7 @@ import { finishPixels, longSampler } from '../rebasedCpu.mjs'
 import { renderRebasedPeriod, staysUndecided } from '../rebasedOrbitGpu.mjs'
 import { prepareRebase } from '../rebasedPerturbation.mjs'
 import { WorkerContext } from '../workerContext.mjs'
+import { findNuclei } from './nucleusSearch.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 // 小さい相似形の中心を写す画角。名前、式、初期値、小数部の桁数、中心の整数、倍率の指数、中心の周期の順。
@@ -766,6 +767,30 @@ try {
     assert(samples.every(([actual, expected]) => expected > 3 && Math.abs(actual - expected) <= 1), 'close return: ' + JSON.stringify(samples))
     return { name: 'close return', inside: values.filter((value) => value === 2).length, samples }
   })
+  // 参照が小さい相似形の核に重なるか、半画素ずれた画角。始点へ戻った差分を参照の先頭へ乗り換えないか、始点に記録がないと、
+  // 差分のべきが f32 の範囲を下回って消え、相似形の外側の画素が内側になる。
+  for (const [formula, digits, seed] of [['z^2 + c', 100, 1], ['z^3 + c', 70, 4], ['z^4 + c', 60, 1], ['z^6 + c', 140, 1],
+    ['conj(z)^2 + c', 140, 4], ['(|Re(z)| + i*|Im(z)|)^3 + c', 140, 3], ['(|Re(z)| + i*|Im(z)|)^4 + c', 70, 1]]) {
+    const name = `nucleus ${formula} e${digits}`
+    await check(name, async () => {
+      const { c, bits, depth, period } = findNuclei({ formula, depth: digits * Math.log2(10), seed }).next().value
+      const scale = Math.ceil(depth) + 128, center = [c[0], -c[1]].map((v) => v >> BigInt(bits - scale)), row = { name }
+      // 大きい画面は、区画ごとに進めた点から始める描画を調べる。
+      for (const [label, w, h, halves] of [['on', 32, 20, 0n], ['beside', 32, 20, 1n], ['tiled', 960, 600, 0n]]) {
+        const pixel = (4n << 128n) / BigInt(w), corner = (sign) => [w, h].map((size, i) => new FxP(center[i] + (halves * pixel + sign * pixel * BigInt(size)) / 2n, scale))
+        const task = { ...frame(find('mandel-50')), w, h, frameWidth: w, frameHeight: h, iterationFunction: formula, smooth: false, maxIter: Math.min(8000, 30 * period), precision: scale,
+          requiredPrecision: Math.ceil(depth) + 10, frameTopLeft: corner(-1n), frameBottomRight: corner(1n) }
+        const words = label === 'tiled' && await renderTiled(device, task), { values } = words ? {} : await renderCustomDeepGpu(device, task, stopped)
+        const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped), stride = w / 32
+        const samples = Array.from({ length: 64 }, (_, n) => [((n * 13 + 5) % 32) * stride, ((n * 7 + 3 + (n >> 5)) % 20) * stride]).map(([x, y]) => [words ? words[y * w + x] & (2 ** 22 - 1) : values[y * w + x], deep.direct(x, y)[0]])
+        // 境界の画素は、ごく小さな丸めでも反復数が変わる。
+        const outside = samples.filter(([, expected]) => expected > 3).length, wrong = samples.filter(([actual, expected]) => Math.abs(actual - expected) > 1).length
+        assert(outside >= 24 && wrong <= 6, name + ': ' + JSON.stringify({ label, outside, wrong, samples: samples.slice(0, 8) }))
+        row[label] = wrong
+      }
+      return row
+    })
+  }
   // 中央の参照が周期点にちょうど重なり、ずれが 0 になる画角。合流点で差分を失うと、-2 の針が左右逆に描かれる。
   for (const [formula, re, im] of [['z^2 + c', -2, 0], ['z^2 + c', 0, 1]])
     for (const digits of [290, 500]) {

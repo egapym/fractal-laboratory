@@ -4,7 +4,7 @@
 // 差が小さい区間は芯と同じ点を通るので、2^k 反復ぶんの一次の写像で一度に進む。式の形には依存しない。
 import { fixedMath } from './customFixedMath.mjs'
 import { kernelProgram, makeDelta } from './customPerturbation.mjs'
-import { bitUnit, evaluatorFor, fixedPoint, FixedOrbit, FollowedOrbit, gapAt, makeSpread, readNumber, rescale } from './deepReference.mjs'
+import { bitUnit, evaluatorFor, fixedPoint, FixedOrbit, FollowedOrbit, gapAt, joinPoint, makeSpread, readNumber, rescale } from './deepReference.mjs'
 import { add, lowPart, makePairedDelta, makePairedSlope, multiply, pairedKind, toPair } from './pairedDelta.mjs'
 import { extended, isAnalytic, makeLinearizer, makeRecorder, makeSlopes, NEVER, reachOf } from './rebasedPerturbation.mjs'
 import { makePathSteps, makeWideSteps, PATH_DIGITS, WideMaps } from './wideDelta.mjs'
@@ -478,9 +478,9 @@ function makeFollow(deep, core, orbit, n, shift, gap, spread, least = 0, path = 
     settle()
   }
   const place = () => {
-    const [x, y] = points[state.m], u = unit(e)
-    orbit.push([x + d[0] * u, y + d[2] * u])
+    const u = unit(e)
     fixed.pushNear(state.m, d, e)
+    orbit.push(joinPoint(points[state.m], d[0] * u, d[2] * u, fixed, precision))
     rebase()
   }
   // 固定小数点で一反復進める。芯の点に残っている桁によらないように、同じ点から始めた二つの軌道の差を取る。

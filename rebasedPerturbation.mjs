@@ -1247,11 +1247,32 @@ function fitTrap([values, count], sums) {
     [base, count, 0, 0, ...terms]
 }
 
+// 始点に近い点では、差分の二乗以上の項だけが残る。差分が 2^-e のとき、そのどれかが f32 の範囲を下回って消え、しかも
+// δc に比べて無視できないことがあれば、参照の先頭からの差分に置き換える。k 乗の項は (k-1)e > 100 で消えうるので、式の次数によらず e だけで決まる。
+// 差分が始点までの距離のおよそ 2^HOME_RATIO 倍を越えるまでは、反復ごとの記録が桁を保つ。
+const VANISHING = 100, NEGLIGIBLE = 30, HOME_RATIO = 2
+// カーネルの条件。gap は始点までの距離、peak は差分の、2^-e を単位とした指数。limit は vanishingLimit の値。
+export const powerVanishes = (limit, peak) => `(max(e,${VANISHING})+e<${limit} && gap+${HOME_RATIO + 1}<${peak})`
+// 始点での微分がこの大きさに届く式では、始点の近くでも一次の項が残り、二乗以上の項が消えても値は変わらない。
+const CRITICAL_SLOPE = 2 ** -8
+const criticalStarts = new WeakMap()
+function startsCritical({ program: source }, { orbit, c }) {
+  let critical = criticalStarts.get(orbit)
+  if (critical === undefined) {
+    const program = kernelProgram(source), home = program.converge ? 1 : 0
+    // 履歴を読む式は、参照の先頭へ乗り換えない。
+    critical = !program.history && orbit.length > home && !(makeLinearizer(program)(...orbit[home], ...c, 0, home).large >= CRITICAL_SLOPE)
+    criticalStarts.set(orbit, critical)
+  }
+  return critical
+}
+/** powerVanishes に渡す上限。exponent は δc の指数（δc は 2^-exponent ほど）。 */
+export const vanishingLimit = (deep, reference, exponent) => (startsCritical(deep, reference) ? exponent + NEGLIGIBLE : NEVER)
 // 反復 first + n の差分が、始点からの距離より大きいまま始点の近くへ戻っているかどうか。
-function returnsHome(deep, { fixed }, { path, home }, exponent, n, first) {
-  const size = leadSize(path.at(n))
-  return size < 2 ** -100 && size ** 2 > 2 ** -(exponent + 30) && first + n > home &&
-    size > 4 * 2 ** Math.max(...gapAt(fixed, first + n, deep.precision).map(([, k]) => k))
+function returnsHome(deep, reference, { path, home }, exponent, n, first) {
+  const size = leadSize(path.at(n)), e = -Math.log2(size)
+  return Math.max(e, VANISHING) + e < vanishingLimit(deep, reference, exponent) && first + n > home &&
+    size > 2 ** HOME_RATIO * 2 ** Math.max(...gapAt(reference.orbit.fixed, first + n, deep.precision).map(([, k]) => k))
 }
 
 // guide は途中までの計算を共有する多項式。plan は履歴の置き場所。trap は、飛ばした反復の集計も求める軌道配色。
@@ -1303,7 +1324,7 @@ function makeLead(deep, reference, range, guide = null, traced = null, plan = nu
   // 深い画角で始点の近くへ戻った点から始めると、差分が始点からの距離より大きいまま一反復進み、f32 では二乗の項が消える。
   // その項が δc に比べて無視できなければ、カーネルが参照の先頭へ乗り換えられるように、手前の点から始める。
   // 履歴式と、参照を使わない直接計算は、参照の先頭へ乗り換えない。
-  const near = (n) => returnsHome(deep, orbit, trace, exponent, n, first)
+  const near = (n) => returnsHome(deep, reference, trace, exponent, n, first)
   // 軌道配色では、飛ばす反復の集計も多項式で表せる番号まで戻す。当てはまらないのは、折れ目をまたぐ末尾の数反復がほとんど。
   let total = null
   if (trap) {
@@ -1449,8 +1470,8 @@ function guideAt(n, tolerance, place, deepest, outer, inner) {
 // 始点から離れている手前の番号の多項式も求めておく。係数を f32 へ丸めた値が先頭から進めた場合と変わらない桁まで求める。
 const RETURN_STEPS = 256, RETURN_TOLERANCE = 2 ** -38
 function beforeReturn({ n: from, place, locate }, wide, reference, deepest, range, outer, inner) {
-  const { home } = outer, inside = deepest.references[0].orbit
-  const near = (n) => returnsHome(wide, reference.orbit, outer, range.exponent, n, home) || returnsHome(deepest, inside, inner, range.exponent, n, home)
+  const { home } = outer, inside = deepest.references[0]
+  const near = (n) => returnsHome(wide, reference, outer, range.exponent, n, home) || returnsHome(deepest, inside, inner, range.exponent, n, home)
   if (!near(from - home)) return null
   const fit = (n) => guideAt(n, RETURN_TOLERANCE, place, deepest, outer, inner), [last] = lastFit(from - home, fit) ?? [0]
   for (let n = last, tries = 0; n > 0 && tries < RETURN_STEPS; n--, tries++) {
@@ -1887,7 +1908,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       // 差分は始点からの距離までしか育たない。参照の先頭へ戻った直後だけは任意の大きさになる。
       // δc より十分小さくなる積は消えても影響しない。
       const reach = n ? Math.min(0, top + 2) : 0
-      if (Math.max(clampLog(step.large) + reach, clampLog(step.bend) + 2 * reach) > logDc - 26 - (finest - exponent)) mode = 1
+      // 先頭が折れ目の上にある式は、二次の項を幅 0 でしか測れない。高次の項が残るかどうか分からないので、記録を付ける。
+      if ((!n && !step.limit) || Math.max(clampLog(step.large) + reach, clampLog(step.bend) + 2 * reach) > logDc - 26 - (finest - exponent)) mode = 1
     }
     if (mode) pending.push([n, mode, step.limit])
     // 飛ばす反復の記録を省く描画では、記録を持つ点を写さない。

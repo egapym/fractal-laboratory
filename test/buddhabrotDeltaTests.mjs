@@ -3,10 +3,11 @@ import test from 'node:test'
 import { prepareDeltaBuddhabrot } from '../buddhabrotDeltaGpu.mjs'
 import { fixedFormula } from '../customFixedFormula.mjs'
 import { FxP, fromNumber } from '../fxp.mjs'
+import { COLOR_PARAMETERS } from '../rebasedPerturbationGpu.mjs'
 
 const WIDTH = 320, HEIGHT = 200
 // シェーダーへ渡す値の並び。区間の表の位置は、描画ごとの値の後に続く。
-const SETTINGS = 36, BASES = 72, FIRST_LEVEL = 2, UNUSABLE = -(2 ** 27)
+const SETTINGS = COLOR_PARAMETERS, BASES = SETTINGS + 36, FIRST_LEVEL = 2, UNUSABLE = -(2 ** 27)
 const decimal = (text, bits) => {
   const [whole, digits = ''] = text.replace('-', '').split('.')
   const value = (BigInt(whole + digits) << BigInt(bits)) / 10n ** BigInt(digits.length)

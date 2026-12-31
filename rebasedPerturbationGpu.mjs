@@ -2,7 +2,7 @@ import { deltaShader, isRichKind, parameterOnly, referenceValues, richFunctions,
 import { kernelProgram } from './customPerturbation.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
-import { ATLAS_EXPONENT, FIRST_LEVEL, GAP_MARK, HOME_GAP, isAnalytic, isLocked, LEAD_TOLERANCE, NEVER, prefixPowers, prefixStride, UNRECORDED } from './rebasedPerturbation.mjs'
+import { ATLAS_EXPONENT, FIRST_LEVEL, GAP_MARK, HOME_GAP, isAnalytic, isLocked, LEAD_TOLERANCE, NEVER, powerVanishes, prefixPowers, prefixStride, UNRECORDED, vanishingLimit } from './rebasedPerturbation.mjs'
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { convergingShader, homePeriodShader, periodShader, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
@@ -433,9 +433,9 @@ const WORTHY_LEVEL = 3
 // 短いループを使う画角の境。16 反復の区間が使える差分の大きさの中央値を、2 の指数で表す。
 const STEADY_EXPONENT = -31
 // 描画条件の後に配色の設定、区間の位置を続ける。
-// その手前に、一回の投入で各レーンが回る回数と、CPU へ引き渡すまでに一つの標本が回る回数を置く。
-export const COLOR_PARAMETERS = 36
-export const TURN_BUDGET = COLOR_PARAMETERS - 1, TURN_LIMIT = COLOR_PARAMETERS - 2
+// その手前に、一回の投入で各レーンが回る回数、CPU へ引き渡すまでに一つの標本が回る回数、参照の先頭へ乗り換える差分の上限を置く。
+export const COLOR_PARAMETERS = 37
+export const HOME_LIMIT = COLOR_PARAMETERS - 1, TURN_BUDGET = COLOR_PARAMETERS - 2, TURN_LIMIT = COLOR_PARAMETERS - 3
 // 脱出せずに反復を終えたことを表す値。負の値のうち -1 は、確定できなかった標本を表す。
 const ENDED = -4
 // 同時に動かすレーンの数。残りの画素は、先に終わったレーンが順に引き受ける。
@@ -938,14 +938,12 @@ fn main(@builtin(global_invocation_id) lane:vec3u){
           let near=select(pair.xy,pair.zw,(m&1u)==1u)*power(gap);
           var before=0.0;
           var after=0.0;
-          var same=true;
           ${each(`
             let moved=d[i]+near;
             before+=dot(d[i],d[i]);
             after+=dot(moved,moved);
-            same=same && all(moved==d[i]);
           `)}
-          if(ended || after<before || (same && e>100 && 2*e<ec+30)){
+          if(ended || after<before || ${powerVanishes(`i32(params[${HOME_LIMIT}])`, 'peak')}){
             if(gap>8+peak){break;}
             ${each('d[i]+=near;')}
             m=0u;
@@ -1443,6 +1441,7 @@ fn main(@builtin(global_invocation_id) lane:vec3u${resumes ? ',@builtin(local_in
   var c:vec2f;
   var dc:vec2f;
   var ec:i32;
+  var homeLimit:i32;
   var still:bool;
   var bailout:f32;
   var limit:u32;
@@ -1591,6 +1590,7 @@ ${packed ? `        index=thread;
   dc=pixelDelta*vec2f(params[24],params[25]);
   still=all(dc==vec2f(0.0));
   ec=i32(params[8]);
+  homeLimit=i32(params[${HOME_LIMIT}]);
   c=vec2f(params[9],params[10]);
   bailout=params[11];
   limit=u32(params[12]);
@@ -2122,10 +2122,9 @@ ${!creeps ? '' : `
       let near=select(pair.xy,pair.zw,(m&1u)==1u);
       if(gap<=100){
         let moved=d+near*power(gap);${homeward('moved', 'e')}${homing ? 'if(n>=limit){hit=orbitEnded;running=false;break;}' : ''}
-        // 始点が f32 の桁より近いと moved は d と同じ値になる。乗り換えないと次の反復で二乗の項が f32 の範囲を下回るので、
-        // その項が δc に比べて無視できない間は、同じ値でも乗り換える。始点から動かない軌道では、区間の表を使い続ける。
-        let vanishing=e>100 && 2*e<ec+30;
-        if(ended || dot(moved,moved)<dot(d,d) || (vanishing && all(moved==d))){
+        // 始点のすぐ近くでは、乗り換えないと次の反復で差分の二乗以上の項が f32 の範囲を下回る。その項が δc に比べて
+        // 無視できない間は、差が短くならなくても乗り換える。始点から動かない軌道では、区間の表を使い続ける。
+        if(ended || dot(moved,moved)<dot(d,d) || ${powerVanishes('homeLimit', 'peakExponent(d)')}){
           // 参照が尽きた時点で差分がまだ小さいと、始点からの距離に足した桁が残らない。
           if(gap>8+peakExponent(d))${rescue}
           d=moved;${gap ? '\n          strayed=true;' : ''}
@@ -2238,6 +2237,7 @@ export function rebasedParameters(deep, reference, data, scaledStep, colors = []
   params[30] = data.rimWidth
   params[33] = data.rim
   params[34] = Number(isSteady(data))
+  params[HOME_LIMIT] = vanishingLimit(deep, reference, data.exponent)
   return params
 }
 
