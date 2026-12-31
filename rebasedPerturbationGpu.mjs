@@ -425,6 +425,9 @@ const LATE_EXPONENT = -1
 // 絶対座標の画素を、参照の先頭からの差分へ戻す距離。広げると、すぐまた離れる画素が二つの計算を行き来し、同じ組のレーンを待たせる。
 // 収束式は、根に集まる画素の細かな差で収束と周期を決めるので、早めに差分へ戻して桁を保つ。
 const HOME_RETURN = 2 ** -12, CONVERGING_RETURN = 2 ** -6
+// 参照から離れる点が始点からこの距離より近ければ、離れずに参照の先頭へ戻す。単精度の絶対座標に移すと、
+// 0 の近くで縮んだ画素の差が、次の反復で足す c の桁に埋もれて消える。離れる差分（FREE_EXPONENT）より十分小さく取る。
+const LEAVING_RETURN = 2 ** -6
 // 短いループを抜けて区間の表へ移る、最短の区間の段。これより短い区間は、一反復ずつ進める方が速い。
 const WORTHY_LEVEL = 3
 // 短いループを使う画角の境。16 反復の区間が使える差分の大きさの中央値を、2 の指数で表す。
@@ -770,6 +773,8 @@ function tileShader({ hasTable, cubic, lean, precise, direct, locked, late, stri
   const each = (body) => TILE_NODES.map((_, i) => `{${body.replaceAll('[i]', i)}}`).join('\n    ')
   const list = (name) => TILE_NODES.map((_, i) => name + i).join(',')
   const declare = (name) => TILE_NODES.map((_, i) => `var ${name}${i}:vec2f;`).join('')
+  // 画素ごとの計算と同じく、始点の近くで離れる区画は、参照の先頭へ戻す。
+  const homeFirst = !direct && !locked
   return `
 @group(0) @binding(9) var<storage,read_write> tiles:array<vec4f>;
 // 点の値を格子の差分に直し、三次式で検算の点を表せるかどうかを返す。
@@ -908,14 +913,16 @@ fn main(@builtin(global_invocation_id) lane:vec3u){
     let reach=orbit[m];
     let real=power(-e);
     top=vec2f(0.0);
+    ${homeFirst ? 'var fromStart=0.0;' : ''}
     ${each(`
       let point=reach.xy+d[i]*real;
       fine=fine && dot(point,point)<=bailout;
       top=max(top,abs(d[i]));
+      ${homeFirst ? 'let away=point-orbit[0].xy;fromStart=max(fromStart,dot(away,away));' : ''}
     `)}
     let peak=peakExponent(top);
     if(!fine || uncertain || peak==128){break;}
-    if(!skipped && peak-e>=${late ? LATE_EXPONENT : FREE_EXPONENT}){
+    if(!skipped && peak-e>=${late ? LATE_EXPONENT : FREE_EXPONENT}${homeFirst ? ` && fromStart>=${LEAVING_RETURN ** 2}` : ''}){
       // 組の精度で進める式は、離れた後を画素ごとの計算に任せる。
       ${direct ? 'break;' : `apart=true;
       ${each('d[i]=reach.xy+d[i]*real;')}`}
@@ -1040,6 +1047,8 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   // 級数を使わない収束式は、どの画素も近い回数で終わるので、短く区切る利点がない。
   // 手順の上限は APART_RUN 反復ずつの回数で決まっているので、短く区切る分だけ増やす。
   const run = settles ? (prolonged ? 2 : 1) * SETTLE_RUN : program.ops.length >= HEAVY_OPERATIONS && (distant || atlas || !converge) ? HEAVY_RUN : APART_RUN, shorter = APART_RUN / run
+  // 組の精度で続ける式は、離れた後も画素の差の桁が残る。
+  const homeFirst = !direct && !locked && !absolute
   // c だけで決まる部分式の差分は、画素の開始時の指数で一度だけ求める。
   const held = parameterOnly(program)
   // 残差は参照の値に差分を足して求め、許容値の近くでも画素間の桁を保つ。
@@ -2096,7 +2105,8 @@ ${!creeps ? '' : `
         // 差分の実数値が f32 の範囲を下回っても、参照が軸上なら仮数で象限を決められる。
         {hit=vec4f(${counted('n+3u')},select(point,sign(d)*1e-30,point==vec2f(0.0)),q);running=false;break;}
       }`}${follow('point', 'reach', 'lowDigits(m)+d*power(-e)', 'false')}
-      if(peakExponent(d)-e>=${late ? LATE_EXPONENT : atlas ? ATLAS_EXPONENT : FREE_EXPONENT}${distant ? ' && seriesRow(m,d,e)==0u' : ''}){
+      ${homeFirst ? 'let fromStart=point-start.xy;' : ''}
+      if(peakExponent(d)-e>=${late ? LATE_EXPONENT : atlas ? ATLAS_EXPONENT : FREE_EXPONENT}${distant ? ' && seriesRow(m,d,e)==0u' : ''}${homeFirst ? ` && dot(fromStart,fromStart)>=${LEAVING_RETURN ** 2}` : ''}){
         apart=true;
         z=${direct ? 'separate(m,d,e)' : 'select(point,sign(d)*1e-30,point==vec2f(0.0))'};
         if(n>=limit){hit=orbitEnded;running=false;break;}

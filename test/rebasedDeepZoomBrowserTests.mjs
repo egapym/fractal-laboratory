@@ -54,7 +54,7 @@ function frame([, iterationFunction, z0, bits, re, im, depth, period], options =
 
 // 画面を横に shift/10000 画素ずらした、固定小数点の直接計算。
 function shifted(task, shift) {
-  const offset = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) * BigInt(shift) / BigInt(10000 * w)
+  const offset = (task.frameBottomRight[0].bigInt - task.frameTopLeft[0].bigInt) * BigInt(shift) / BigInt(10000 * task.w)
   const move = ([x, y]) => [new FxP(x.bigInt + offset, x.scale), y]
   return { ...task, directOnly: true, frameTopLeft: move(task.frameTopLeft), frameBottomRight: move(task.frameBottomRight) }
 }
@@ -86,6 +86,48 @@ async function counted(device, run) {
   } finally {
     delete device.queue.submit
   }
+}
+
+// 滑らかな配色では、脱出した番号から対数の整数部を引いた値を並べる。
+const smoothCount = ([n, size]) => (n < 4 || !(size > 1) ? n : Math.max(4, n - Math.floor(Math.log2(Math.log2(size)) - 1)))
+
+// 区画ごとに進めた点から始める描画の、画素の値を読む。
+async function renderTiled(device, task) {
+  let words
+  const encodeFrame = async (source) => {
+    const read = device.createBuffer({ size: 4 * task.w * task.h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), encoder = device.createCommandEncoder()
+    encoder.copyBufferToBuffer(source, 0, read, 0, read.size)
+    device.queue.submit([encoder.finish()])
+    await read.mapAsync(GPUMapMode.READ)
+    words = new Uint32Array(read.getMappedRange().slice(0))
+    read.destroy()
+    return {}
+  }
+  await renderCustomDeepGpu(device, { ...task, encodeFrame }, stopped)
+  return words
+}
+
+// 画面の一部だけが、参照から離れるのと同じ反復で 0 の近くを通る画角。先に離れると、その部分の全画素が同じ値になる。
+async function checkNearStart(device) {
+  const [w, h] = [1320, 944], bits = 212, step = 424614355715798274350681045461194940n
+  const center = [283173831517541035817234433164027888206114474n, -411297466448386712661723892375097933234059285n].map((v) => v << 64n)
+  const corner = (sign) => [w, h].map((size, k) => new FxP(center[k] + sign * step * BigInt(size) / 2n, bits))
+  const task = { ...frame(find('ship-15')), w, h, frameWidth: w, frameHeight: h, frameTopLeft: corner(-1n), frameBottomRight: corner(1n),
+    precision: bits, requiredPrecision: 114, maxIter: 1000 }
+  const points = Array.from({ length: 256 }, (_, k) => [460 + 3 * (k % 16), 431 + 3 * (k >> 4)])
+  const exact = [0, 5].map((shift) => {
+    const deep = new CustomDeepZoom(shifted(task, shift), stopped)
+    return points.map(([x, y]) => smoothCount(deep.direct(x, y)))
+  })
+  const { values } = await renderCustomDeepGpu(device, task, stopped), words = await renderTiled(device, task)
+  const wrong = (list) => list.filter((value, i) => Math.abs(value - exact[0][i]) > 1).length
+  const row = { name: 'near start', allowed: wrong(exact[1]) }
+  for (const [name, at] of [['alone', (i) => values[i]], ['tiled', (i) => words[i] & (2 ** 22 - 1)]]) {
+    const list = points.map(([x, y]) => at(y * w + x))
+    row[name] = { wrong: wrong(list), distinct: new Set(list).size }
+    assert(row[name].wrong <= row.allowed + 0.05 * points.length, `near start ${name}: ${row[name].wrong} of ${points.length} pixels are wrong, 1/2000 pixel shift changes ${row.allowed}`)
+  }
+  return row
 }
 
 async function checkColors(device, view, options) {
@@ -369,6 +411,7 @@ try {
     assert(same && short.smooth.every((light, i) => Math.abs(light - long.smooth[i]) <= 5 || short.values[i] === 2), 'long wide: packed channels differ')
     return { name: 'long wide', largest: Math.max(...long.values) }
   })
+  await check('near start', () => checkNearStart(device))
   await check('colors plain', () => checkColors(device, find('ship-15'), { smooth: false }))
   for (const name of ['cubic-6', 'tricorn-6', 'cosine-15'])
     await check('period ' + name, () => checkOrbits(device, find(name), { periodRotation: 0, showPeriodLabels: true }))
@@ -780,29 +823,14 @@ try {
         if ([...options.entries].some(({ binding }) => binding === 9)) tiled++
         return createBindGroup.call(device, options)
       }
-      const render = async () => {
-        let words
-        const encodeFrame = async (source) => {
-          const read = device.createBuffer({ size: 4 * w * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), encoder = device.createCommandEncoder()
-          encoder.copyBufferToBuffer(source, 0, read, 0, read.size)
-          device.queue.submit([encoder.finish()])
-          await read.mapAsync(GPUMapMode.READ)
-          words = new Uint32Array(read.getMappedRange().slice(0))
-          read.destroy()
-          return {}
-        }
-        await renderCustomDeepGpu(device, { ...task, encodeFrame }, stopped)
-        return words
-      }
+      const render = () => renderTiled(device, task)
       try {
         const first = await render(), { values } = await renderCustomDeepGpu(device, task, stopped)
         assert(tiled, name + ': the frame did not start from tiles')
         // 境界の画素は、どちらの計算でも単精度の丸めで変わる。固定小数点の計算から外れる画素が増えないことを確かめる。
         const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped), mask = 2 ** 22 - 1
         const samples = Array.from({ length: 500 }, (_, k) => (k * 7919 * 83) % (w * h)).map((i) => [i, deep.direct(i % w, Math.floor(i / w))])
-        // 滑らかな配色では、脱出した番号から対数の整数部を引いた値を並べる。
-        const count = ([n, size]) => (n < 4 || !(size > 1) ? n : Math.max(4, n - Math.floor(Math.log2(Math.log2(size)) - 1)))
-        const wrong = (at) => samples.filter(([i, exact]) => at(i) && Math.abs(at(i) - count(exact)) > 1).length
+        const wrong = (at) => samples.filter(([i, exact]) => at(i) && Math.abs(at(i) - smoothCount(exact)) > 1).length
         row.wrong = wrong((i) => first[i] & mask)
         row.alone = wrong((i) => values[i])
         assert(new Set(values).size > 8 && row.wrong <= row.alone + 0.02 * samples.length, `${name}: ${row.wrong} of ${samples.length} pixels are wrong, ${row.alone} when computed one by one`)
