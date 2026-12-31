@@ -69,6 +69,16 @@ export function hasSignOfChange(samples) {
   })
 }
 
+export const MAX_WORKLOAD = 16
+
+// 数 ms の描画では GPU のクロックが定まらず、往復を増やしても揺れが消えない。差の兆候があるのに判定できない条件を
+// 測り直すときの描画量を返す。測り直す必要がないか、これ以上増やせなければ null。
+export function steadierWorkload({ verdict, samples, gpu, failures }, workload) {
+  if (failures || verdict !== 'unclear' || !gpu || !hasSignOfChange(samples)) return null
+  const heavier = Math.min(MAX_WORKLOAD, 8 * workload)
+  return heavier > workload ? heavier : null
+}
+
 // 文字列中の ./name.mjs をすべて依存とみなす。動的 import・Worker・wasm も含め、多めに拾う。
 export function moduleGraph(sources) {
   const graph = new Map()

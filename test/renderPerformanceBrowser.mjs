@@ -1427,7 +1427,7 @@ async function presetFormula(variant, spec, entries) {
  * plan.affected があれば、その入口を使わない条件は描画せずに返す。
  */
 async function compareCase(name, config, timer, plan) {
-  const { spec, settings } = prepareCase(name, config)
+  const { spec, settings } = prepareCase(name, plan.workload ? { ...config, workload: plan.workload } : config)
   const context = { entries: new Set(), task: null }
   const { entries } = context
   const renderers = {}

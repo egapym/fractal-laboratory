@@ -705,7 +705,9 @@ node test/renderPerformanceBenchmark.mjs --baseline HEAD --backend all --workloa
 
 `--workload` accepts integers from 1 to 16 and defaults to 1. For Mandelbrot,
 Julia, custom formulas, and Orbit Trap, it scales the pixel count approximately
-by that factor while preserving the aspect ratio and view. For Buddhabrot and
+by that factor while preserving the aspect ratio and view. A GPU case whose timing
+stays unclear is measured again automatically with 8 times the work (up to 16);
+the report then shows the workload it used. For Buddhabrot and
 Anti-Buddhabrot, it multiplies the sample count and keeps the resolution fixed.
 Use `--max-iter N` to set the iteration limit independently. The
 `mandelbrot-direct` case exercises the GPU path used at ordinary zoom levels,

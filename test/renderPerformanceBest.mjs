@@ -33,7 +33,7 @@ export function bestConditions(machine, measurement, row, spec, options) {
     name: row.name,
     spec,
     settings: row.settings,
-    workload: options.workload,
+    workload: row.workload ?? options.workload,
     rounds: options.rounds,
     warmup: options.warmup,
   })

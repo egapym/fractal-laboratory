@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  affectedModules, compileChange, hasSignOfChange, judge, moduleGraph, reachableModules, saltShader, selectCases, summarize,
+  affectedModules, compileChange, hasSignOfChange, judge, moduleGraph, reachableModules, saltShader, selectCases, steadierWorkload, summarize,
 } from './renderPerformanceAnalysis.mjs'
 import { formatReport } from './renderPerformanceReport.mjs'
 
@@ -51,6 +51,19 @@ test('粗い調査は外れ値が 1 つあっても差の兆候を拾い、揺�
   assert.equal(hasSignOfChange(samples), true)
   assert.equal(hasSignOfChange(pairs(8, 1)), false)
   assert.equal(hasSignOfChange(pairs(8, 1, { noise: 0.2 })), false)
+})
+
+test('差の兆候があるのに判定できない GPU の条件だけ、描画量を増やして測り直す', () => {
+  const row = (samples) => ({ samples, ...judge(samples) })
+  // 三往復に二回は遅いが、残りは大きく速い。
+  const swaying = pairs(9, 1).map((pair, i) => ({ ...pair, after: { wallMs: pair.after.wallMs * (i % 3 ? 1.2 : 0.7), gpuMs: pair.after.gpuMs * (i % 3 ? 1.2 : 0.7) } }))
+  assert.equal(row(swaying).verdict, 'unclear')
+  assert.equal(steadierWorkload(row(swaying), 1), 8)
+  assert.equal(steadierWorkload(row(swaying), 4), 16)
+  assert.equal(steadierWorkload(row(swaying), 16), null)
+  assert.equal(steadierWorkload({ ...row(swaying), gpu: null }, 1), null)
+  assert.equal(steadierWorkload(row(pairs(9, 1.1)), 1), null)
+  assert.equal(steadierWorkload(row(pairs(9, 1)), 1), null)
 })
 
 test('変更の影響は、静的・動的 import と Worker を逆にたどって求める', () => {

@@ -3,7 +3,7 @@ import { cpus, release, tmpdir, totalmem, version } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { withChrome } from './headlessChrome.mjs'
-import { affectedModules, compileChange, hasSignOfChange, judge, reachableModules, selectCases } from './renderPerformanceAnalysis.mjs'
+import { affectedModules, compileChange, hasSignOfChange, judge, MAX_WORKLOAD, reachableModules, selectCases, steadierWorkload } from './renderPerformanceAnalysis.mjs'
 import { bestConditions, compareBest, MIN_AUTO_ROUNDS, withBestLedger } from './renderPerformanceBest.mjs'
 import { renderCases } from './renderPerformanceBrowser.mjs'
 import { formatHistory, measureHistory } from './renderPerformanceHistory.mjs'
@@ -54,6 +54,7 @@ node test/renderPerformanceBenchmark.mjs --save-baseline DIR
 
 Compares HEAD with the working tree. Every case that can reach a changed module is scanned briefly,
 then only cases with a possible difference are measured again until the result is clear.
+A GPU case that stays unclear is measured once more with 8 times the work per render.
 A difference is measured once more on a fresh page before it is reported.
 Named cases skip the scan and are always measured in full.
 
@@ -134,7 +135,7 @@ Set CHROME_BIN to override Chrome/Chromium discovery.`)
     // 名前を 1 件ずつ指定した条件は、兆候の有無によらず必ず確認まで計測する。
     named: patterns?.filter((pattern) => !pattern.includes('*')) ?? [],
     maxIter: values['max-iter'] === undefined ? undefined : readInteger('max-iter', 1, 0x7fffffff),
-    workload: readInteger('workload', 1, 16),
+    workload: readInteger('workload', 1, MAX_WORKLOAD),
     rounds: values.rounds === undefined ? 'auto' : readInteger('rounds', 1, 1000),
     warmup: values.warmup === undefined ? CONFIRM_PLAN.warmup : readInteger('warmup', 0, 1000),
     budget: readInteger('budget', 0, 3600),
@@ -202,9 +203,11 @@ async function measureCases({ call, reload }, cases, options, affected, interrup
   const run = async (name, stage, plan) => {
     failure.case = name
     status(stage + ' ' + name)
-    const result = summarized({ ...await call('measureCase', name, { ...plan, checkAll: options.checkCpu }), stage })
+    const result = summarized({ ...await call('measureCase', name, { ...plan, checkAll: options.checkCpu }), stage, workload: plan.workload })
     // 確認中だけ描画に失敗した場合も、その失敗を残す。前の段階の不一致は、後で一致しても消さない。
     const earlier = results.get(name)
+    // 描画量を増やした画像だけがメモリの上限などで描けない場合は、元の計測を残す。
+    if (plan.workload && result.failures) return earlier
     if (earlier?.quality?.status === 'mismatch' && result.quality.status === 'match') result.quality = earlier.quality
     if (stage === 'repeat' && !result.failures) {
       result.samples = [...earlier.samples, ...result.samples]
@@ -235,6 +238,10 @@ async function measureCases({ call, reload }, cases, options, affected, interrup
       const deadline = performance.now() + options.budget * 1000
       while (queue.length && performance.now() < deadline) await run(queue.shift(), 'confirm', plan)
       postponed = queue
+      for (const { name, ...result } of [...results.values()]) {
+        const workload = result.stage === 'confirm' ? steadierWorkload(result, options.workload) : null
+        if (workload && performance.now() < deadline) await run(name, 'confirm', { ...plan, workload })
+      }
       // JIT の状態など、1 つのページを通して続く偏りは往復を増やしても消えない。差がある条件は別のページでも確かめる。
       const decided = [...results.values()].filter(({ stage, failures, verdict }) =>
         stage === 'confirm' && !failures && (verdict === 'slower' || verdict === 'faster')).map(({ name }) => name)
@@ -244,7 +251,7 @@ async function measureCases({ call, reload }, cases, options, affected, interrup
       for (const name of decided) {
         // 確認で上限に達しても、差が大きい順に半分の時間までは確かめる。
         if (performance.now() >= repeatDeadline && !named.has(name)) break
-        await run(name, 'repeat', { ...plan, maxRounds: plan.minRounds })
+        await run(name, 'repeat', { ...plan, maxRounds: plan.minRounds, workload: results.get(name).workload })
       }
     }
   } catch (error) {

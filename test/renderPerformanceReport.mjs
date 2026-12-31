@@ -29,6 +29,7 @@ function formatTiming(row, width) {
   return '  ' + row.name.padEnd(width) + ' ' + [
     formatMetric('total', row.wall), formatMetric('GPU', row.gpu), route,
     count ? 'samples ' + count : row.settings.width + '×' + row.settings.height + ', ' + row.settings.maxIter + ' iterations',
+    row.workload && 'workload ×' + row.workload,
     row.samples.length + ' pairs' + ({ scan: ' (scan only)', confirm: decisive(row) ? ' (not repeated)' : '' }[row.stage] ?? ''),
   ].filter(Boolean).join(' | ') + formatBest(row)
 }
