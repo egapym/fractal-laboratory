@@ -224,7 +224,8 @@ test('zooms beyond the double range advance evenly, are analyzed and share refer
     { path, startZoom, targetZoom, targetCenter: options.targetCenter, minimum: '', targetMaxIter: 100000, targetDensity: 1 },
     async ({ zoom }) => {
       depths.push(logZoom(zoom))
-      return { values: Array.from({ length: 100 }, (_, k) => 2000 + 10 * depths.length + k) }
+      // 集合の内側も映る画面とし、終点の上限に切り替わらない深度を調べる。
+      return { values: Array.from({ length: 100 }, (_, k) => (k < 5 ? 2 : 2000 + 10 * depths.length + k)) }
     }, undefined, () => {},
   )
   const spacing = (logZoom(targetZoom) - logZoom(startZoom)) / (ANALYSIS_SAMPLES - 1)
@@ -652,7 +653,8 @@ test('analysis ignores markers and measures escaped iteration count and robust s
   const stats = analyzeAnimationIterations(values)
   assert.equal(stats.count, 100)
   assert.ok(Math.abs(stats.inside - 6 / 106) < 1e-9)
-  assert.ok(Math.abs(stats.high - 99.01) < 1e-9)
+  // 集合の 6 画素に対して外せるのは 0.12 画素まで。
+  assert.ok(Math.abs(stats.high - (1 + 99 * 0.9988)) < 1e-9)
   assert.ok(Math.abs(stats.spread - 89.1) < 1e-9)
   assert.equal(analyzeAnimationIterations(new Int32Array(32).fill(20)).spread, 0)
 })
@@ -704,16 +706,32 @@ test('iterations stay above the staircase of escape counts between samples', () 
   for (let exponent = 0; exponent < 275; exponent++) {
     const { maxIter } = profile.atZoom(fxp.fromNumber(10 ** exponent, 936))
     assert.ok(maxIter > needed(exponent), `1e${exponent}: ${maxIter}`)
-    assert.ok(maxIter < 40_000, 'The target limit is not used where fewer iterations are enough')
+    if (exponent <= 275 * 15 / 16) assert.ok(maxIter < 40_000, 'The target limit is not used where fewer iterations are enough')
+    else assert.equal(maxIter, 100_000, 'The last interval shows the target')
   }
   assert.equal(profile.atZoom(fxp.fromNumber(1e275, 936)).maxIter, 100_000)
 })
 
-test('iterations follow the measured need down again and get spare room only where every pixel escapes', () => {
-  const samples = [[200, 0.1], [600, 0], [100, 0], [100, 0.2], [100, 0.2]].map(([high, inside]) => ({ high, inside, spread: 40 }))
-  const profile = createAnimationAdjustmentProfile({ ...profileOptions, minimum: '1', targetMaxIter: 5000, samples })
-  assert.deepEqual([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].map((exponent) => profile.atZoom(fxp.fromNumber(10 ** exponent)).maxIter),
-    [220, 900, 900, 900, 900, 150, 150, 110, 5000])
+test('iterations follow the measured need down again, and use the target limit where every pixel escapes and near the target', () => {
+  const at = (needs) => {
+    const samples = needs.map(([high, inside]) => ({ high, inside, spread: 40 }))
+    const profile = createAnimationAdjustmentProfile({ ...profileOptions, minimum: '1', targetMaxIter: 5000, samples })
+    return [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].map((exponent) => profile.atZoom(fxp.fromNumber(10 ** exponent)).maxIter)
+  }
+  assert.deepEqual(at([[200, 0.1], [600, 0.1], [100, 0.2], [100, 0.2], [100, 0.2]]), [220, 660, 660, 660, 660, 110, 110, 5000, 5000])
+  assert.deepEqual(at([[200, 0.1], [600, 0], [100, 0.2], [100, 0.2], [100, 0.2]]), [220, 5000, 5000, 5000, 5000, 110, 110, 5000, 5000])
+})
+
+test('a minibrot keeps its outline: the iterations cover all but a sliver of the pixels around it', () => {
+  // 集合が 80 画素だけ映り、その周りの 120 画素だけが多くの反復を要する画面。全体の 1% を外すと、周りがすべて黒くなる。
+  const around = Array.from({ length: 120 }, (_, i) => 30_000 + 900 * i)
+  const values = [...Array(80).fill(2), ...Array(19_800).fill(15_000), ...around].map((v, i) => (i < 80 ? v : v + 3))
+  const { high, inside } = analyzeAnimationIterations(values)
+  assert.ok(inside >= 0.001)
+  assert.ok(around.filter((need) => need > high).length <= 80 * 0.02 + 1, `${high}`)
+  // 集合が広く映る画面では、わずかな画素のために反復数を増やさない。
+  const wide = analyzeAnimationIterations([...Array(1000).fill(2), ...Array(995).fill(100), ...Array(5).fill(1e6)])
+  assert.ok(wide.high < 200, `${wide.high}`)
 })
 
 test('missing samples keep the known iterations and use depth smoothstep for density; equal/higher minima stay fixed', () => {
@@ -798,7 +816,7 @@ test('the iteration profile follows the depth of each probe, not the order they 
     const adjusted = await analyzeAnimationPath({ ...profileOptions, ...ends, targetMaxIter: 1e6, path, targetCenter }, async ({ zoom }) => {
       const share = (logZoom(zoom) - from) / span
       order.push(share)
-      return { values: Int32Array.from({ length: 100 }, () => Math.round(100 + 4000 * share)) }
+      return { values: Int32Array.from({ length: 100 }, (_, k) => (k < 5 ? 2 : Math.round(100 + 4000 * share))) }
     }, new AbortController().signal, () => {})
     assert.deepEqual(order, order.toSorted((a, b) => b - a), 'The deepest view comes first')
     const first = adjusted.at(0).maxIter, middle = adjusted.at(path.count * 3 >> 2).maxIter

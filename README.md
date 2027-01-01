@@ -397,11 +397,12 @@ throughout; zoom-out paths use the same start-to-end adjustment rules.
 
 Preparation first analyzes 17 evenly spaced logarithmic zoom depths at the target
 center, with a probe image of at most 192 pixels on its long edge and smoothing and
-supersampling disabled only for analysis. The need at a depth is the iteration count by
-which 99% of the escaping probe pixels have escaped, plus 10% headroom, or 50% where
-almost every pixel escapes and a higher limit costs little. Each interval between two
-probes uses the larger need of its ends instead of interpolating: the need rises in
-steps near minibrots, and a lower limit would paint escaping pixels as inside.
+supersampling disabled only for analysis. The need at a depth is the iteration count that
+leaves unescaped at most 2% of the area inside the set (and at most 1% of the escaping probe
+pixels), plus 10% headroom. Where almost every pixel escapes, a higher limit costs little, so the
+target's Max iterations is used. Each interval between two probes uses the larger need of its
+ends instead of interpolating: the need rises in steps near minibrots, and a lower limit would
+paint escaping pixels as inside. The last interval always uses the target's Max iterations.
 **Minimum iterations** is a lower bound, so the first frames can use more. With fewer
 than 32 escaped samples, the previous depth's value is kept.
 Palette density matches the escape-count spread, with fixed endpoints, monotonic

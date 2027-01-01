@@ -75,8 +75,10 @@ export function analyzeAnimationIterations(values) {
     const lower = Math.floor(position)
     return escaped[lower] + (escaped[Math.ceil(position)] - escaped[lower]) * (position - lower)
   }
-  // 境界のごく近くに残る 1% は、反復数が何桁も大きくなり得るので、必要な反復数の見積もりから外す。
-  return { count: escaped.length, inside: 1 - escaped.length / values.length, high: quantile(0.99), spread: quantile(0.95) - quantile(0.05) }
+  // 境界のごく近くに残る画素は、反復数が何桁も大きくなり得るので、必要な反復数の見積もりから外す。外した画素は黒くなるため、
+  // 集合の形がつぶれないよう、集合の面積の 2% までにする。集合が広く映るときも、脱出した画素の 1% を超えない。
+  const dropped = Math.min(0.01, (0.02 * (values.length - escaped.length)) / escaped.length)
+  return { count: escaped.length, inside: 1 - escaped.length / values.length, high: quantile(1 - dropped), spread: quantile(0.95) - quantile(0.05) }
 }
 
 // 等重みの単調回帰。順序に反する隣接区間をまとめて候補範囲を保ち、上下限に達した端点は固定する。
@@ -133,12 +135,14 @@ export function createAnimationAdjustmentProfile({
   const direction = targetDensity < 0 ? -1 : 1
   // 必要な反復数は、小さい相似形のそばを通るたびに階段状に変わる。隣の試し描きと平均したり補間したりすると足りなくなり、
   // 脱出する画素まで黒くなるので、区間の両端で測った値の大きい方を区間全体で使う。測れない深度では、手前の値を使う。
-  // 全画素が脱出する深度では、上限を上げても計算はほとんど増えない。間の深度に映る相似形の縁まで描けるよう、余裕を 10% から 50% に増やす。
+  // 全画素が脱出する深度では、上限を上げても計算はほとんど増えない。間の深度に映る相似形の縁まで描けるよう、終点の反復数を使う。
   let need = minIter
   const needs = samples.map((sample) => {
-    if (sample) need = clamp(Math.ceil(sample.high + sample.high / (sample.inside < 0.001 ? 2 : 10)), minIter, targetMaxIter)
+    if (sample) need = sample.inside < 0.001 ? targetMaxIter : clamp(Math.ceil(sample.high + sample.high / 10), minIter, targetMaxIter)
     return need
   })
+  // 終点に映る相似形は手前から見えているので、最後の区間は終点と同じ反復数で描く。
+  needs[needs.length - 1] = targetMaxIter
   const iterations = needs.map((value, i) => Math.max(value, needs[i - 1] ?? 0))
   const densities = []
   samples.forEach((sample, i) => {
