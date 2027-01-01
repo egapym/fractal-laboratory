@@ -3,6 +3,8 @@ import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import { AnimationBuddhabrotSession } from '../animationBuddhabrotSession.mjs'
 import { createBuddhaRunner } from '../buddhabrot.mjs'
 import { buildBuddhaStops } from '../buddhaPalettes.mjs'
+import { coilOf, rememberCoil } from '../coiledOrbit.mjs'
+import { findNuclei, nucleusView } from '../nucleusSearch.mjs'
 import { getPalette, initPallet } from '../palette.js'
 import * as fxp from '../fxp.mjs'
 
@@ -77,14 +79,33 @@ async function pixelHash(blob) {
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixels)), b => b.toString(16).padStart(2, '0')).join('')
 }
-async function run(name, repeat) {
+// 通常描画で核が求まっている状態から、同じ参照を何周も使う終点手前の区間を準備する。
+function nucleusPath() {
+  const formula = 'z^2 + c', start = [0, 0]
+  const nucleus = findNuclei({ formula, z0: start, depth: 10000 * Math.log2(10), seed: 3, approach: 8 }).next().value
+  const { c, bits, period } = nucleus
+  const coil = coilOf({ formula, start, c, bits })
+  if (!coil || coil.period !== period) throw new Error('Missing short orbit')
+  rememberCoil(coil)
+  const frame = nucleusView(nucleus), center = frame.center.map(fxp.fromJSON), { bigInt, scale } = frame.zoom
+  const count = 96
+  return { count, fps: 30, formula, scale, period, at: (i) => ({
+    center, zoom: new fxp.FxP(bigInt >> BigInt(count - 1 - i), scale),
+  }) }
+}
+
+async function run(name, repeat, nucleus) {
   const cpu = name === 'buddha-cpu'
   const deep = name === 'deep'
   const width = deep ? 320 : 640, height = deep ? 180 : 360
-  const maxIter = deep ? 4096 : 512
-  const count = deep ? 12 : 24
+  const maxIter = nucleus ? 50 * nucleus.period : deep ? 4096 : 512
+  const count = nucleus?.count ?? (deep ? 12 : 24)
   const view = makeView(width, height, name, maxIter)
-  const path = { count, fps: 30, at: (index) => ({
+  if (nucleus) Object.assign(view, {
+    iterationFunction: nucleus.formula, precision: nucleus.scale, requiredPrecision: nucleus.scale - 96,
+    canvas2complex(x, y) { return fxp.canvasPoint(this, x, y) },
+  })
+  const path = nucleus ?? { count, fps: 30, at: (index) => ({
     center: [deep ? -0.743643887037151 : -0.745, deep ? 0.13182590420533 : 0.186].map(v => fxp.fromNumber(v, 96)),
     zoom: fxp.fromNumber(deep ? 1e9 * 1.12 ** index : 1.08 ** index, 96),
   }) }
@@ -99,9 +120,9 @@ async function run(name, repeat) {
       samplingRange: () => ({}),
       createRunner: options => createBuddhaRunner({ ...options, devicePromise: Promise.resolve(trackedDevice) }),
     })
-  } else session = new AnimationGpuSession({ view,
+  } else session = new AnimationGpuSession({ view, path: nucleus, workerCount: nucleus ? 4 : 0,
     sources: Object.fromEntries(['direct', 'perturbation', 'orbit'].map(k => [k, { available: true, devicePromise: Promise.resolve(trackedDevice) }])),
-    select: () => deep ? 'perturbation' : 'direct', z0: [0, 0], colorPatternId: 'cosine_rgb',
+    select: () => deep || nucleus ? 'perturbation' : 'direct', z0: [0, 0], colorPatternId: 'cosine_rgb',
     createScreen: () => makeScreen(view),
   })
   if (deep) {
@@ -121,22 +142,30 @@ async function run(name, repeat) {
   try {
     const timeout = setTimeout(() => { metrics.errors.push(`${name}: preparation timed out`); animation.stop() }, 60000)
     try {
-      await animation.prepare(path, (frame, signal) =>
-        session.prepareFrame ? session.prepareFrame(frame, signal) : session.render(frame, signal))
+      await animation.prepare(path, (frame, signal, position) =>
+        session.prepareFrame ? session.prepareFrame(frame, signal, position) : session.render(frame, signal), {
+        concurrency: () => session.concurrency ?? 1,
+      })
     } finally { clearTimeout(timeout) }
     const elapsed = Date.now() - started
     if (animation.state !== 'ready') throw new Error(animation.error || 'Animation did not finish')
+    if (nucleus && (!session.coiled || !session.pool?.intact)) throw new Error('Missing shared orbit or GPU workers')
     const hashes = []
     for (let i = 0; i < count; i++) hashes.push(await pixelHash(await animation.store.get(i)))
-    const entry = { name, repeat, width, height, maxIter, frames: count, elapsed, bytes: animation.store.bytes,
-      ...Object.fromEntries(Object.entries(stats).map(([key, value]) => [key, value - before[key]])), hashes }
+    // Worker のデバイスはページ側のカウンターには含まれない。
+    const details = nucleus ? { period: nucleus.period, workers: session.pool.size } :
+      Object.fromEntries(Object.entries(stats).map(([key, value]) => [key, value - before[key]]))
+    const entry = { name, repeat, width, height, maxIter, frames: count, elapsed, bytes: animation.store.bytes, ...details, hashes }
     metrics.cases.push(entry)
     output.textContent = JSON.stringify(metrics, null, 2)
   } finally { session.dispose(); await animation.discard() }
 }
 try {
   const cases = (params.get('case') || 'normal,buddha-gpu,buddha-cpu,deep').split(',')
-  for (const name of cases) for (let i = 0; i < Number(params.get('repeats') || 2); i++) await run(name, i)
+  for (const name of cases) {
+    const nucleus = name === 'nucleus' ? nucleusPath() : null
+    for (let i = 0; i < Number(params.get('repeats') || 2); i++) await run(name, i, nucleus)
+  }
   if (metrics.errors.length) throw new Error(metrics.errors.join('\n'))
   document.documentElement.dataset.result = 'passed'
   output.textContent = `PASS\n${JSON.stringify(metrics, null, 2)}`

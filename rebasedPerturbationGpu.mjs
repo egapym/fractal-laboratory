@@ -1189,6 +1189,8 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   const captures = loop && cubic && !trap && !period
   // 相似形の中で、一周期をまとめて進める。
   const turning = coil && turn > 1 && !trap && !period && !locked && !homing && !tia && !converge
+  // 核の参照を何周も進む間は、同じ長い区間を繰り返し使える。軌道の集計や周期の判定では区間ごとに追加の制約がある。
+  const longestFirst = coil && !trap && !period
   // 始点の近くにいる画素は、一周期をまとめた歩（turnShader）で進める。
   const turnLoop = `
     {
@@ -2259,7 +2261,22 @@ ${!creeps ? '' : `
       var length=0u;
       var at=0u;
       var scales=vec4f(0.0);${cubic ? '\n      var curved=false;' : ''}
-      for(var l=0u;l<u32(params[16]);l++){
+      ${longestFirst ? `// m から始まり、参照の末尾と反復上限を越えない最長の区間を先に試す。
+      // 一次式の有効半径は合成前の前半の半径以下なので、使えるなら短い段から調べても同じ区間になる。
+      var levels=u32(params[16]);
+      let room=min(last-m,limit-n);
+      if(room>=${1 << FIRST_LEVEL}u){
+        let bits=min(min(countTrailingZeros(m-1u),firstLeadingBit(room)),levels+${FIRST_LEVEL - 1}u);
+        let base=u32(params[${levels - FIRST_LEVEL}u+bits])+${stride}u*((m-1u)>>bits);
+        let info=table[base+2u];
+        if(info.z>size){
+          length=1u<<bits;
+          at=base;
+          scales=info;
+          levels=0u;
+        }
+      }
+      ` : ''}for(var l=0u;l<${longestFirst ? 'levels' : 'u32(params[16])'};l++){
         let bits=l+${FIRST_LEVEL}u;
         let k=(m-1u)>>bits;
         let step=1u<<bits;
