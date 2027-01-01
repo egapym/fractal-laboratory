@@ -97,15 +97,13 @@ async function check() {
     await stays()
   }
 
-  const options = [...app.get('mini-copy-zoom').options].map(({ value }) => value)
-  assert(options.join() === 'current,any' && app.get('mini-copy-zoom').value === 'any', 'Zoom choices: ' + options)
   // ランダムな移動は、設定した深さの範囲だけから選ぶ。最大反復回数は、移動先に必要な回数へ上げも下げもする。
   const range = ['mini-copy-min-zoom', 'mini-copy-max-zoom'],
     depths = (from = app) => range.map((id) => from.get(id).value).join()
   assert(depths() === '1e5,1e100' && app.get('mini-copy-range').offsetHeight > 0, 'Default depths: ' + depths())
   app.change('max-iterations', '100')
   await delay(300)
-  for (const values of [['1e5', '1e100'], ['1e5', '1e8'], ['1e50', '1e50'], ['1e150', '1e160'], ['1e280', '1e300']]) {
+  for (const values of [['1e1', '1e2'], ['1e5', '1e100'], ['1e5', '1e8'], ['1e50', '1e50'], ['1e150', '1e160'], ['1e280', '1e300']]) {
     for (const [i, id] of range.entries()) app.change(id, values[i])
     await move(app, 'mini-copy-random', 'Any in ' + values)
     const [least, most] = values.map(Number)
@@ -126,12 +124,12 @@ async function check() {
   // 読めない値や上限を超える値では、理由を示して動かない。
   for (const id of range) {
     const valid = app.get(id).value
-    for (const text of ['', 'abc', '0', '1e5001']) {
+    for (const text of ['', 'abc', '0', '1e5050441']) {
       const view = app.view()
       app.change(id, text)
       app.get('mini-copy-random').click()
       assert(/valid depth/.test(app.status()) && !app.cancels('mini-copy-random'), `${id}: "${text}" was searched`)
-      assert(!!app.get(id + '-limit-error') === (text === '1e5001'), `${id}: limit error for "${text}"`)
+      assert(!!app.get(id + '-limit-error') === (text === '1e5050441'), `${id}: limit error for "${text}"`)
       await delay(200)
       assert(app.view() === view, `${id}: "${text}" moved the view`)
     }
@@ -152,21 +150,25 @@ async function check() {
     () => 'Reset kept the depths: ' + depths(linked),
   )
   linked.frame.remove()
-  // 現在のズーム率では、場所だけが変わる。深さの範囲は使わない。
-  app.change('mini-copy-zoom', 'current')
-  assert(app.get('mini-copy-range').offsetHeight === 0, 'The depth range is visible for the current zoom')
-  for (const zoom of ['1e5', '1e30', '1e200']) {
-    app.change('coordZoom', zoom)
-    app.get('applyCoords').click()
-    await waitFor(app.rendered, () => 'Coordinates were not applied')
-    await delay(100)
-    const place = app.get('coordX').value
-    await move(app, 'mini-copy-random', 'Current zoom ' + zoom)
-    assert(Math.abs(app.zoom() / Number(zoom) - 1) < 1e-9, `Current zoom ${zoom} became ${app.zoom()}`)
-    assert(app.get('coordX').value !== place, 'Current zoom stayed at the same place')
+  // 必要な反復回数の目安は、範囲と式に合わせて変わり、読めない範囲や対象外の設定では消える。
+  const predicted = () => app.get('mini-copy-prediction').textContent,
+    numbers = () => (predicted().match(/[\d,]+/g) ?? []).map((text) => Number(text.replaceAll(',', '')))
+  const predict = async (values, check, message) => {
+    for (const [i, id] of range.entries()) app.change(id, values[i])
+    await waitFor(check, () => message + ': ' + predicted())
   }
+  await predict(['1e5', '1e100'], () => numbers().at(-1) > 3000 && numbers().at(-1) < 100000, 'No prediction for the default range')
+  await predict(['1e5', '1e5050440'], () => numbers().at(-1) > 2e8, 'No prediction at the zoom limit')
+  await predict(['1e300', '1e300'], () => numbers()[0] > 5000 && numbers().at(-1) < 1e6, 'No prediction for one zoom level')
+  await predict(['abc', '1e300'], () => predicted() === '', 'A prediction for an unreadable range')
+  await predict(['1e5', '1e100'], () => predicted() !== '', 'The prediction did not return')
+  app.change('fractalType', 'preset:3')
+  await waitFor(() => predicted() === '', () => 'A prediction for an unsupported formula: ' + predicted())
+  await delay(1500)
+  assert(predicted() === '', 'A prediction for an unsupported formula: ' + predicted())
+  app.change('fractalType', 'preset:0')
+  await waitFor(() => predicted() !== '', () => 'The prediction did not return with the formula')
 
-  app.change('mini-copy-zoom', 'any')
   app.change('max-iterations', '1000')
   await delay(300)
 
@@ -174,6 +176,12 @@ async function check() {
   app.change('fractalType', 'preset:1')
   await delay(300)
   await move(app, 'mini-copy-nearby', 'Burning Ship')
+  for (const [i, id] of range.entries()) app.change(id, ['1e300', '1e300'][i])
+  for (let i = 0; i < 3; i++) {
+    await move(app, 'mini-copy-random', 'Deep Burning Ship')
+    await stays()
+  }
+  for (const [i, id] of range.entries()) app.change(id, ['1e5', '1e100'][i])
 
   // 探している間に取り消すと、画角は変わらない。
   await delay(300)

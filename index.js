@@ -46,7 +46,7 @@ import { BAILOUT_SMOOTH, coordinateMask, juliaMask, mandelbrot_high_precision } 
 import { compileIterationToWGSL } from './wgslCompiler.mjs'
 import { WorkerContext } from './workerContext.mjs'
 import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
-import { iterationsFor, MiniCopyFinder } from './miniCopies.mjs'
+import { iterationsFor, longestPeriod, MiniCopyFinder } from './miniCopies.mjs'
 
 let preparedAnimation = null
 let preparedBuddhabrotParams = null
@@ -6780,6 +6780,7 @@ function updateCoordinateInputs() {
   document.getElementById('coordZoom').value = zoomFormatted
   for (const input of [DOM.coords.x, DOM.coords.y, DOM.coords.zoom]) clearLimitError(input)
   updateAnimationReturnButton()
+  updateMiniCopyPrediction()
 }
 
 /**
@@ -7693,20 +7694,55 @@ function onMiniCopyClick(event) {
   else if (event.detail < 2) miniCopyFinder.cancel()
 }
 
+/** 設定した深さの範囲（倍率の log2）。読めないか上限を超える欄を wrong に入れる。 */
+function miniCopyRange() {
+  const inputs = ['mini-copy-min-zoom', 'mini-copy-max-zoom'].map((id) => document.getElementById(id))
+  const [least, most] = inputs.map(({ value }) => log2Of(value))
+  const wrong = inputs.find((input) => Number.isNaN(log2Of(input.value)) || !checkInputLimit(input))
+  return { least, most, wrong, first: inputs[0] }
+}
+
+/** いまの式と配色で描ける反復回数の上限。 */
+function miniCopyIterationLimit() {
+  const formula = fractal.iterationFunction, palette = fractal.paletteComponent?.palette
+  return iterationLimit(formula, deltaProgram(formula), !!(palette?.colorsOrbitPeriod || palette?.trapSpec))
+}
+
+const miniCopyPredictor = new MiniCopyFinder()
+let miniCopyPrediction = '', miniCopyPredictionTimer = 0
+
+/** ランダムな移動で必要になる反復回数の目安を、式か深さの範囲が変わったときに求め直す。 */
+function updateMiniCopyPrediction() {
+  const { least, most, wrong } = miniCopyRange(), { z0Real, z0Imag, z0Components, iterationFunction: formula, escapeRadius: radius } = fractal
+  const aspect = fractal.height / fractal.width, limit = miniCopyIterationLimit()
+  const key = JSON.stringify([least, most, !!wrong, formula, z0Real, z0Imag, z0Components, radius, aspect, limit])
+  if (key === miniCopyPrediction) return
+  miniCopyPrediction = key
+  clearTimeout(miniCopyPredictionTimer)
+  miniCopyPredictor.cancel()
+  const output = document.getElementById('mini-copy-prediction')
+  output.textContent = ''
+  if (wrong || least > most || z0Components !== 'both') return
+  miniCopyPredictionTimer = setTimeout(async () => {
+    const result = await miniCopyPredictor.predict({ formula, z0: [z0Real, z0Imag], radius, aspect, least, most, longest: longestPeriod(limit) })
+    if (key !== miniCopyPrediction || !result?.answer) return
+    const [low, high] = [result.answer.low, result.answer.high].map((period) =>
+      Number(iterationsFor(period, limit).toPrecision(2)).toLocaleString('en-US'))
+    output.textContent = low === high
+      ? t('Expected Max iterations: about {low}', { low })
+      : t('Expected Max iterations: about {low} to {high}', { low, high })
+  }, 300)
+}
+
 /** 画面の中心に最も近いか、全体からランダムに選んだ小さな相似形へ移動する。 */
 async function moveToMiniCopy(nearby) {
-  const keepsZoom = document.getElementById('mini-copy-zoom').value === 'current'
-  const range = ['mini-copy-min-zoom', 'mini-copy-max-zoom'].map((id) => document.getElementById(id))
-  const [least, most] = range.map(({ value }) => log2Of(value))
-  // 深さの範囲は、ランダムな移動で倍率を任せるときだけ使う。
-  if (!nearby && !keepsZoom) {
-    const wrong = range.find((input) => Number.isNaN(log2Of(input.value)) || !checkInputLimit(input))
-    if (wrong || least > most) {
-      miniCopyFinder.cancel()
-      showMiniCopyState(t(wrong ? 'Enter a valid depth, such as 1e50.' : 'Set the minimum depth no greater than the maximum depth.'))
-      ;(wrong ?? range[0]).focus()
-      return
-    }
+  const { least, most, wrong, first } = miniCopyRange(), limit = miniCopyIterationLimit()
+  // 深さの範囲は、ランダムな移動だけで使う。
+  if (!nearby && (wrong || least > most)) {
+    miniCopyFinder.cancel()
+    showMiniCopyState(t(wrong ? 'Enter a valid depth, such as 1e50.' : 'Set the minimum depth no greater than the maximum depth.'))
+    ;(wrong ?? first).focus()
+    return
   }
   const settings = () => JSON.stringify([
     fractal.viewRevision, fractal.iterationFunction, fractal.z0Real, fractal.z0Imag, fractal.z0Components, fractal.max_iter,
@@ -7722,9 +7758,7 @@ async function moveToMiniCopy(nearby) {
     aspect: fractal.height / fractal.width,
     nearby,
     view,
-    keepsZoom,
-    least,
-    most,
+    ...(nearby ? {} : { least, most, longest: longestPeriod(limit) }),
   })
   if (searching) showMiniCopyState(t('Searching…'), document.getElementById(nearby ? 'mini-copy-nearby' : 'mini-copy-random'))
   const result = searching ? await searching : { unsupported: true }
@@ -7739,8 +7773,8 @@ async function moveToMiniCopy(nearby) {
       ? 'Mini copies cannot be searched with this formula or z0.'
       : result.error ? 'The search failed. Please try again.'
         : nearby ? 'No mini copy was found.'
-          : keepsZoom ? 'No mini copy was found at this depth. Try a lower zoom.'
-            : 'No mini copy was found in this depth range. Try again or change the range.'))
+          : result.shallow ? 'Mini copies are rare at this depth. Raise the maximum depth.'
+            : 'This depth cannot be reached with the current formula and palette. Lower the minimum depth.'))
     return
   }
   // 探している間に別の操作で表示や設定が変わったら、移動しない。
@@ -7754,7 +7788,7 @@ async function moveToMiniCopy(nearby) {
   }
   const { answer } = result, fixed = (value) => new fxp.FxP(value.bigInt, value.scale)
   // 前の移動先や設定の値が大きすぎても小さすぎても、移動先に必要な回数へ合わせる。
-  const needed = iterationsFor(answer.nucleus.period)
+  const needed = iterationsFor(answer.nucleus.period, limit)
   setIterations(needed)
   moveMainView(answer.center.map(fixed), fixed(answer.zoom))
   const values = { zoom: formatZoomValueForInput(fractal.zoom).replace(/(\.\d\d)\d+/, '$1'), iterations: needed }
@@ -10749,6 +10783,7 @@ function initListeners() {
   initInputLimits()
   initAnimationControls()
   for (const { button } of miniCopyButtons) button.addEventListener('click', onMiniCopyClick)
+  document.getElementById('mini-copy-range').addEventListener('input', updateMiniCopyPrediction)
 
   // Orbit 表示の操作
   try {

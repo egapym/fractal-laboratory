@@ -5,13 +5,14 @@ import { fixedFormula } from '../customFixedFormula.mjs'
 import { fixedPoint } from '../deepReference.mjs'
 import { decodeSettings, readLinkParams } from '../settingsState.mjs'
 import { formatDecimal, formatZoom, nucleusLink, parseZoom } from './findNucleus.mjs'
-import { iterationsFor, randomDepth } from '../miniCopies.mjs'
+import { findUntilFound, iterationsFor, longestPeriod, randomDepth } from '../miniCopies.mjs'
 import {
   findNearestNucleus,
   findNuclei,
   findRandomNucleus,
   logOf,
   nucleusView,
+  predictPeriods,
   UnsupportedFormula,
 } from '../nucleusSearch.mjs'
 
@@ -190,7 +191,7 @@ test('the nearest search recognizes a deep copy, and one exactly in the center o
   for (const [digits, seed] of [[200, 1], [293, 1011], [300, 1013], [1000, 2]]) {
     const depth = digits / Math.log10(2)
     const { center, zoom, nucleus } = findRandomNucleus({
-      formula: 'z^2 + c', center: [0n, 0n], bits: 64, depth: 0, aspect: 0.64, seed, least: depth - 3, most: depth + 3, reach: depth,
+      formula: 'z^2 + c', center: [0n, 0n], bits: 64, aspect: 0.64, seed, least: depth - 3, most: depth + 3, reach: depth,
     })
     const again = (out) =>
       findNearestNucleus({
@@ -201,6 +202,15 @@ test('the nearest search recognizes a deep copy, and one exactly in the center o
     assert.ok(same?.centered && same.period === nucleus.period, `1e${digits}: moved to period ${same?.period}`)
     assert.ok(again(5), `1e${digits}: nothing in the wider view`)
   }
+})
+
+test('the nearest search finds a deep copy that is off center', () => {
+  const depth = 2000 * Math.log2(10),
+    { nucleus } = findRandomNucleus({ formula: 'z^2 + c', center: [0n, 0n], bits: 64, aspect: 0.7, seed: 1, least: depth, most: depth, reach: depth })
+  const shift = 1n << BigInt(Math.round(nucleus.bits - nucleus.depth + 2)),
+    again = findNearestNucleus({ formula: 'z^2 + c', center: [nucleus.c[0] + shift, nucleus.c[1]], bits: nucleus.bits, depth: nucleus.depth, aspect: 0.7 })
+  assert.equal(again.period, nucleus.period)
+  assert.ok(Math.abs(again.depth - nucleus.depth) < 0.01)
 })
 
 test('the nearest search widens the view inside and outside the set', () => {
@@ -267,35 +277,125 @@ test('random moves use the chosen magnification and enough iterations', () => {
       [0, 1].map((v) => Math.round(randomDepth(least, most, () => v))),
       range,
     )
-  assert.equal(iterationsFor(100), 5000)
-  assert.equal(iterationsFor(3), 1000)
-  assert.equal(iterationsFor(12_000), 100_000)
+  assert.equal(iterationsFor(100, 1e300), 5000)
+  assert.equal(iterationsFor(3, 1e300), 1000)
+  assert.equal(iterationsFor(5_000_000, 1e300), 250_000_000)
+  // 反復回数に上限がある式では、少なくとも十周できる周期までを選ぶ。
+  assert.equal(longestPeriod(100_000), 10_000)
+  assert.equal(iterationsFor(10_000, 100_000), 100_000)
 })
 
-test('random moves can keep the current zoom', () => {
-  const move = (depth, seed, center = [0n, 0n], bits = 64) =>
-    findRandomNucleus({ formula: 'z^2 + c', center, bits, depth, aspect: 0.625, seed })
-  for (const depth of [14, 40.5, 400]) {
-    const places = [1, 2, 3, 4, 5, 6].map((seed) => {
-      const { zoom, center } = move(depth, seed)
-      assert.equal(zoom, null, `zoom changed at 2^${depth}`)
-      return center.map(({ bigInt, scale }) => bigInt >> BigInt(scale - 60)).join()
-    })
-    assert.ok(new Set(places).size >= 3, `${new Set(places).size} places at 2^${depth}`)
+test('random moves to one zoom level lead to different places', () => {
+  const move = (digits, seed, center = [0n, 0n], bits = 64) => {
+    const least = digits / Math.log10(2)
+    return findRandomNucleus({ formula: 'z^2 + c', center, bits, aspect: 0.625, seed, least, most: least, reach: least })
   }
-  // 浅い倍率では、相似形が見える倍率まで拡大する。
-  const { zoom } = move(0, 1)
-  assert.ok(logOf(zoom.bigInt, zoom.scale) > 7)
+  for (const digits of [5, 12.2, 120]) {
+    const places = [1, 2, 3, 4, 5, 6].map((seed) =>
+      move(digits, seed).center.map(({ bigInt, scale }) => bigInt >> BigInt(scale - 60)).join(),
+    )
+    assert.ok(new Set(places).size >= 3, `${new Set(places).size} places at 1e${digits}`)
+  }
   // いま中央にある相似形は選ばない。
-  const shown = move(40, 1)
-  const again = move(40, 1, [shown.center[0].bigInt, -shown.center[1].bigInt], shown.center[0].scale)
+  const shown = move(12, 1)
+  const again = move(12, 1, [shown.center[0].bigInt, -shown.center[1].bigInt], shown.center[0].scale)
   assert.notDeepEqual(again.center, shown.center)
+})
+
+test('random moves with folded formulas pick copies that are visible, not buried inside the set', () => {
+  // 周りが脱出しない核を選ぶと、画面全体が黒くなり、最も近い相似形としても見分けられない。
+  for (const [digits, seeds] of [[30, [2, 3]], [300, [1, 2, 3]]]) {
+    const depth = digits * Math.log2(10), formula = '(|Re(z)| + i*|Im(z)|)^2 + c'
+    for (const seed of seeds) {
+      const { center, zoom, nucleus } = findRandomNucleus({ formula, center: [0n, 0n], bits: 64, aspect: 0.7, seed, least: depth, most: depth, reach: depth })
+      const again = findNearestNucleus({ formula, center: [center[0].bigInt, -center[1].bigInt], bits: center[0].scale, depth: logOf(zoom.bigInt, zoom.scale), aspect: 0.7 })
+      assert.ok(again.centered && again.period === nucleus.period, `1e${digits}, seed ${seed}: period ${nucleus.period}, then ${again.period}`)
+    }
+  }
+})
+
+test('random moves in a shallow range pick small copies, not discs attached to the set', () => {
+  const [least, most] = [10, 100].map(Math.log2)
+  let moved = 0
+  for (let seed = 1; seed <= 20; seed++) {
+    const found = findRandomNucleus({ formula: 'z^2 + c', center: [0n, 0n], bits: 64, aspect: 0.7, seed, least, most, reach: (least + most) / 2 })
+    if (!found) continue
+    const { center, zoom, nucleus } = found,
+      again = findNearestNucleus({ formula: 'z^2 + c', center: [center[0].bigInt, -center[1].bigInt], bits: center[0].scale, depth: logOf(zoom.bigInt, zoom.scale), aspect: 0.7 })
+    moved++
+    assert.ok(again.centered && again.period === nucleus.period, `seed ${seed}: period ${nucleus.period}, then ${again.period}`)
+  }
+  assert.ok(moved >= 5, `${moved} of 20 seeds moved`)
+})
+
+test('a random move ends when no sampled place reaches the depth', () => {
+  const depth = 1000 * Math.log2(10)
+  const found = findRandomNucleus({ formula: 'c*z*(1-z)', z0: [0.5, 0], center: [0n, 0n], bits: 64, aspect: 0.7, seed: 102947, least: depth, most: depth, reach: depth })
+  assert.ok(found === null || found.nucleus.depth > depth - 1)
+})
+
+test('a random search goes on until it finds a copy, unless the range has none', async () => {
+  const search = (range, misses, prediction) => {
+    const asked = []
+    const ask = async (request) => {
+      asked.push(request)
+      if (request.predicts) return { answer: prediction }
+      return { answer: asked.filter((one) => !one.predicts).length > misses ? 'copy' : null }
+    }
+    return findUntilFound({ least: range[0], most: range[1], view: {} }, ask).then((result) => ({ result, asked }))
+  }
+  const long = await search([1000, 1000], 500, { low: 1, high: 2 })
+  assert.equal(long.result.answer, 'copy')
+  assert.equal(new Set(long.asked.map((one) => one.seed)).size, long.asked.length, 'the same place was searched twice')
+  assert.deepEqual((await search([1000, 1000], Infinity, null)).result, { answer: null })
+  assert.deepEqual((await search([0, 3], Infinity, { low: 1, high: 2 })).result, { answer: null, shallow: true })
+  assert.equal(await findUntilFound({ least: 20, most: 30 }, async () => null), null)
+})
+
+test('random moves reach the deep end of a wide range', () => {
+  // 短い周期では届かない深さを目指しても、浅い側へ移らない。
+  const [least, most] = [5, 5000].map((digits) => digits / Math.log10(2))
+  const { nucleus } = findRandomNucleus({
+    formula: 'z^2 + c', center: [0n, 0n], bits: 64, seed: 1, least, most, reach: 4000 / Math.log10(2),
+  })
+  assert.ok(nucleus.depth * Math.log10(2) > 3990, `1e${nucleus.depth * Math.log10(2)}`)
+})
+
+test('the predicted iterations cover most random moves', () => {
+  for (const [formula, ...ranges] of [
+    ['z^2 + c', [5, 100], [300, 300], [1000, 1000]],
+    ['z^3 + c', [5, 100]],
+    ['(|Re(z)| + i*|Im(z)|)^2 + c', [5, 100]],
+    ['cos(z) + c', [5, 30]],
+  ])
+    for (const range of ranges) {
+      const [least, most] = range.map((digits) => digits / Math.log10(2)),
+        { low, high } = predictPeriods({ formula, least, most })
+      let inside = 0
+      for (let seed = 1; seed <= 10; seed++) {
+        const reach = randomDepth(least, most, () => seed / 11)
+        const { period } = findRandomNucleus({ formula, center: [0n, 0n], bits: 64, seed, least, most, reach }).nucleus
+        if (period >= low * 0.9 && period <= high * 1.1) inside++
+      }
+      assert.ok(inside >= 7, `${inside} of 10 within ${low} to ${high} for ${formula} in ${range}`)
+    }
+})
+
+test('iterations are predicted quickly up to the zoom limit', () => {
+  // 一反復で深くなる量は z^2 + c で高々 4 bit なので、1e5050440 倍には少なくとも約 420 万の周期が要る。
+  const depth = 5_050_440 / Math.log10(2),
+    started = performance.now(),
+    { low, high } = predictPeriods({ formula: 'z^2 + c', least: depth, most: depth })
+  assert.ok(low > depth / 4.01 && high >= low && high < 2 * depth, `${low} to ${high}`)
+  assert.ok(performance.now() - started < 3000)
+  // 周期の上限が短い式では、届かない。
+  assert.equal(predictPeriods({ formula: 'z^2 + c', least: depth, most: depth, longest: 10_000 }), null)
 })
 
 test('random moves stay within the depth range', () => {
   const move = (formula, range, options) => {
     const [least, most] = range.map((digits) => digits / Math.log10(2))
-    return findRandomNucleus({ formula, center: [0n, 0n], bits: 64, depth: 0, aspect: 0.3, least, most, ...options })
+    return findRandomNucleus({ formula, center: [0n, 0n], bits: 64, aspect: 0.3, least, most, ...options })
   }
   for (const [formula, ...ranges] of [
     ['z^2 + c', [0, 100], [5, 100], [50, 50], [99.5, 101], [300, 300], [1000, 1010]],
@@ -317,5 +417,5 @@ test('random moves stay within the depth range', () => {
     [0, 1],
     [60_000, 60_000],
   ])
-    assert.equal(move('z^2 + c', range, { seed: 1, reach: range[1] / Math.log10(2) }), null)
+    assert.equal(move('z^2 + c', range, { seed: 1, longest: 10_000, reach: range[1] / Math.log10(2) }), null)
 })

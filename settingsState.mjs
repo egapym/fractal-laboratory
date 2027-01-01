@@ -7,7 +7,7 @@ export const SETTING_CONTROL_IDS = [
   'z0-components', 'julia-toggle', 'julia-components', 'buddha-gpu', 'buddha-iterations', 'buddha-palette', 'buddhaMode',
   'buddha-bandmode', 'buddha-sampling-range', 'buddha-brightness', 'buddha-gamma',
   'buddha-draw-speed', 'buddha-point-batch-size', 'buddha-continuous', 'buddha-fixed-samples',
-  'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations', 'mini-copy-zoom',
+  'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations',
   'mini-copy-min-zoom', 'mini-copy-max-zoom',
 ]
 
@@ -149,6 +149,7 @@ export const LINK_FIELDS = [
   ['orbitTrap.trapSpec.captureStep', 1],
   ['orbitTrap.colorPattern', 'cosine_rgb'],
   ['orbitTrap.patternSettings', { cosine_rgb: { cycles: 3 }, tia_triangle: { cycles: 4 } }],
+  // 廃止した設定。公開済みのリンクの番号がずれないように残す。
   ['controls.mini-copy-zoom', 'any'],
   ['controls.mini-copy-min-zoom', '1e5'],
   ['controls.mini-copy-max-zoom', '1e100'],

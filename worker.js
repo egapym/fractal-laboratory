@@ -157,22 +157,20 @@ async function finishLong({ task, pixels, patience, orbits, options }) {
 // 小さな相似形を一つ探し、その全体が見える画角を返す。使う操作だけがモジュールを読み込む。
 async function findNucleus({ request }) {
   try {
-    const { UnsupportedFormula, findNearestNucleus, findRandomNucleus, logOf, nucleusView } = await import('./nucleusSearch.mjs')
-    const { nearby, view, ...options } = request
+    const { UnsupportedFormula, findNearestNucleus, findRandomNucleus, logOf, nucleusView, predictPeriods } = await import('./nucleusSearch.mjs')
+    const { nearby, predicts, view, ...options } = request
     // 画面の虚部は下が正なので、式の座標へ直す。
-    const from = {
+    const from = view && {
       ...options, center: [view.center[0].bigInt, -view.center[1].bigInt], bits: view.center[0].scale,
       depth: logOf(view.zoom.bigInt, view.zoom.scale),
     }
     try {
       let answer = null
-      if (nearby) {
+      if (predicts) answer = predictPeriods(options)
+      else if (nearby) {
         const nucleus = findNearestNucleus(from)
         if (nucleus) answer = { ...nucleusView(nucleus, options.aspect), nucleus }
-      } else {
-        answer = findRandomNucleus(from)
-        if (answer) answer.zoom ??= view.zoom
-      }
+      } else answer = findRandomNucleus(from)
       postMessage({ type: 'nucleus-answer', answer })
     } catch (error) {
       if (!(error instanceof UnsupportedFormula)) throw error

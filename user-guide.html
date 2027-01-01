@@ -93,13 +93,14 @@
         <p>Many fractals hide small copies of the whole shape. Under <strong>Mini Copies</strong> in <strong>Explore</strong>,
           <strong>Go Nearby</strong> moves to the copy nearest to the center of the view, and <strong>Go Random</strong> moves to one
           chosen from the whole fractal. <strong>Go Nearby</strong> does not move the view when the nearest copy is already in the center.
-          For random moves, <strong>Current Zoom</strong> keeps the magnification, and
-          <strong>Any</strong> also picks the magnification. Few copies are large enough for low magnifications, so below
-          about 4,000× <strong>Current Zoom</strong> zooms in to show the copy.</p>
-        <p>With <strong>Any</strong>, <strong>Go Random</strong> chooses copies at zoom levels from
-          <strong>Minimum depth</strong> to <strong>Maximum depth</strong>. Enter values such as <code>1e50</code>, up to <code>1e5000</code>.
-          Deeper searches and complex formulas take longer. Ranges below about 1,000× may contain no copies.</p>
-        <p>Both moves set <strong>Max iterations</strong> to the number needed to draw the copy, from 1,000 to 100,000.</p>
+          Random moves choose copies at zoom levels from <strong>Minimum depth</strong> to <strong>Maximum depth</strong>.
+          Enter the same value in both to move to that zoom level.</p>
+        <p>Enter depths such as <code>1e50</code>, up to the deep zoom limit. The line below the fields shows roughly how many
+          <strong>Max iterations</strong> the destination will need. Deeper searches and complex formulas take longer to find and draw.
+          For <code>z^2 + c</code>, expect under a second at 1e1000× and a few seconds at 1e10000×. At 1e20000× it takes
+          about 10 to 20 seconds. Times rise steeply beyond that, and near the limit a search will not finish in a practical time.
+          The search continues until it finds a copy or you cancel it. Copies below about 1,000× are rare.</p>
+        <p>Both moves set <strong>Max iterations</strong> to the number needed to draw the copy.</p>
         <p>Formulas that use <code>n</code>, <code>zAt</code>, <code>zDelay</code> or <code>converge</code> are not supported.
           <code>z0</code> must be a point where the derivative of the formula in <code>z</code> is zero for every <code>c</code>.</p>
         <h3>Deep zoom limits</h3>

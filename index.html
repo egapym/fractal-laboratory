@@ -315,13 +315,6 @@
             <h2>Mini Copies</h2>
             <div id="mini-copies" class="settings-field-stack">
               <div class="form-text">Jump to a small copy of the whole shape hidden inside the fractal.</div>
-              <div>
-                <label for="mini-copy-zoom" class="col-form-label py-0">Zoom for random moves</label>
-                <select id="mini-copy-zoom" class="form-select form-select-sm py-0">
-                  <option value="current">Current Zoom</option>
-                  <option value="any" selected>Any</option>
-                </select>
-              </div>
               <div id="mini-copy-range" class="settings-field-pair">
                 <div>
                   <label for="mini-copy-min-zoom" class="col-form-label py-0">Minimum depth</label>
@@ -334,6 +327,7 @@
                     placeholder="e.g., 1e100" title="Highest zoom level for random moves (e.g., 1e100)" />
                 </div>
               </div>
+              <div id="mini-copy-prediction" class="form-text"></div>
               <div class="settings-field-pair">
                 <button id="mini-copy-nearby" type="button" class="btn btn-primary btn-sm"
                   title="Move to the mini copy nearest to the center of the view">Go Nearby</button>

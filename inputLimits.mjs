@@ -9,18 +9,18 @@ const MAX_SINGLE = '3.4e38'
 const MAX_SQUARED = '1.8e19'
 // シェーダーの f32 で、反復番号を一つずつ区別できる範囲。
 const MAX_STEP = String(2 ** 24)
+const ZOOM = { get max() { return maxZoom(document.getElementById('mandelbrot-canvas').width || 1920) }, min: 0, text: true }
 const compact = (value) => String(value).replace('e+', 'e')
 
 // max は十進の文字列。min を省いた欄は、負の側にも同じ大きさの下限を置く。下限が 0 の欄は、上限だけを調べる。
 // commits の欄は、入力の途中では設定へ反映せず、確定時の値を使う。text の欄は、長い座標を消さないよう書き戻さない。
 export const INPUT_LIMITS = {
-  // これより深いと、z^2 + c でも一度の探索に十秒以上かかる。
-  'mini-copy-min-zoom': { max: '1e5000', min: 0, text: true },
-  'mini-copy-max-zoom': { max: '1e5000', min: 0, text: true },
   'max-iterations': { max: compact(MAX_LONG_ITERATIONS), min: 0, commits: true },
   coordX: { max: '1.7e308', text: true },
   coordY: { max: '1.7e308', text: true },
-  coordZoom: { get max() { return maxZoom(document.getElementById('mandelbrot-canvas').width || 1920) }, min: 0, text: true },
+  coordZoom: ZOOM,
+  'mini-copy-min-zoom': ZOOM,
+  'mini-copy-max-zoom': ZOOM,
   'z0-real': { max: MAX_SINGLE },
   'z0-imag': { max: MAX_SINGLE },
   'escape-radius': { max: MAX_SQUARED, min: 0 },
