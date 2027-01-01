@@ -1,5 +1,6 @@
 import { AnimationStore, analyzeAnimationIterations, analyzeAnimationPath, createAnimationPath } from '../animation.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
+import { decodeFrame, indexedFrame } from '../indexedFrame.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { COLOR_PATTERN, colorRange, getPalette, initPallet, paintColors, paletteFrom, trapColorTable } from '../palette.js'
@@ -164,7 +165,7 @@ async function encoderChecks() {
 }
 
 const readPixels = async (blob) => {
-  const bitmap = await createImageBitmap(blob), { width, height } = bitmap
+  const bitmap = await decodeFrame(blob), { width, height } = bitmap
   const context = new OffscreenCanvas(width, height).getContext('2d')
   context.drawImage(bitmap, 0, 0)
   bitmap.close()
@@ -200,6 +201,12 @@ async function gpuEncoderChecks(device) {
         const colors = (first, last) => colorRange(color, first, last), format = { bits, levels, smooth }
         const blob = await encoder.encode(source, format, colors)
         assert(blob?.type === 'image/webp', `${label}: not encoded`)
+        if (name === 'noise' && !smooth && width === 900) {
+          const indexed = await encoder.readPixels((pixels) => indexedFrame(pixels, width, height, blob.size))
+          assert(indexed && indexed.size < blob.size, `${label}: no storage saving`)
+          const restored = new Int32Array((await readPixels(indexed)).buffer)
+          assert(restored.length === expected.length && restored.every((v, i) => v === expected[i]), `${label}: indexed pixels changed`)
+        }
         // 直前の画像に合わせた符号が合わなければ、その画像に合わせて書き直す。
         const again = await encoder.encode(source, format, colors)
         assert(blob.size <= 1.05 * again.size + 64, `${label}: ${blob.size} bytes with the previous codes, ${again.size} bytes with its own`)

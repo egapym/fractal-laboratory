@@ -23,6 +23,7 @@ import {
   decodedImageCount,
   usesWebpFrames,
 } from '../animation.mjs'
+import { indexedFrame, unpackFrame } from '../indexedFrame.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import * as fxp from '../fxp.mjs'
 import { colorRange, initPallet, isFixedPalette, paintColors, paletteFrom, PALETTES, pixelSettings, renderColorTable, usesColorTable } from '../palette.js'
@@ -1008,6 +1009,28 @@ test('a worker only calculates the colors a frame uses', (t) => {
   assert.equal(getColor.mock.callCount(), 6)
 })
 
+test('worker frames reuse only matching colors and fill newly visible iterations', (t) => {
+  const [first, second] = PALETTES.filter((item) => usesColorTable(item) && isFixedPalette(item))
+  const getColor = t.mock.method(first, 'getColor'), cache = {}
+  const settings = { palette: first.id, density: 1, rotate: 0, maxIter: 2000000, smooth: true }
+  const paint = (color, last, reuse) => {
+    const pixels = new Int32Array(4)
+    paintColors(pixels, { values: [2, 4, 10, last], smooth: [0, 100, 50, 200] }, color, reuse)
+    return pixels
+  }
+  const firstFrame = paint(settings, 300, cache)
+  const calls = getColor.mock.callCount()
+  assert.deepEqual(paint({ ...settings }, 300, cache), firstFrame)
+  assert.equal(getColor.mock.callCount(), calls)
+  const next = paint(settings, 400, cache)
+  assert.equal(getColor.mock.callCount(), calls + 2)
+  assert.deepEqual(next, paint(settings, 400))
+  for (const change of [{ density: 7 }, { rotate: 40 }, { maxIter: 400 }, { palette: second.id }]) {
+    const color = { ...settings, ...change }
+    assert.deepEqual(paint(color, 404, cache), paint(color, 404))
+  }
+})
+
 test('analysis owns the first 10% of progress and only saved frames complete preparation', async () => {
   const analysisGate = deferred()
   const saveGate = deferred()
@@ -1248,4 +1271,25 @@ test('a rendering failure cancels queued saves and drains the previous encoder',
   assert.equal(animation.progress, 0)
   assert.equal(store.files.length, 0)
   assert.equal(store.disposed, true)
+})
+
+test('indexed frames preserve opaque colors, rare entries and dimensions within a strict byte limit', async () => {
+  const width = 512, height = 256
+  for (const color of [() => 0xffffff, (i) => i % 4, (i) => i < 32768 ? (i * 509) : 0]) {
+    const pixels = Uint32Array.from({ length: width * height }, (_, i) => 0xff000000 | color(i))
+    const frame = indexedFrame(pixels, width, height, pixels.byteLength)
+    assert.ok(frame.size < pixels.byteLength / 2)
+    const buffer = await frame.arrayBuffer()
+    assert.deepEqual(unpackFrame(buffer), { pixels, width, height })
+    assert.throws(() => unpackFrame(buffer.slice(0, -1)))
+    assert.equal(indexedFrame(pixels, width, height, frame.size), null)
+  }
+})
+
+test('indexed frames leave transparency and excessive color counts to the image encoder', () => {
+  const pixels = Uint32Array.from({ length: 32769 }, (_, i) => 0xff000000 | i)
+  assert.equal(indexedFrame(pixels, pixels.length, 1, pixels.byteLength), null)
+  pixels.fill(0xffffffff)
+  pixels[1] = 0x80ffffff
+  assert.equal(indexedFrame(pixels, pixels.length, 1, pixels.byteLength), null)
 })

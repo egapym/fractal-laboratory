@@ -1,3 +1,4 @@
+import { decodeFrame } from './indexedFrame.mjs'
 import { bitLength } from './decimalText.mjs'
 import * as fxp from './fxp.mjs'
 
@@ -540,7 +541,7 @@ export class PreparedAnimation {
   constructor({
     changed = () => {},
     createStore = () => AnimationStore.create(),
-    decode = (blob) => createImageBitmap(blob),
+    decode = decodeFrame,
     wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   } = {}) {
     Object.assign(this, { changed, createStore, decode, wait })

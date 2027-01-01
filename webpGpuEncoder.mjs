@@ -324,7 +324,7 @@ export class WebpGpuEncoder {
     const { UNIFORM, STORAGE, COPY_DST, COPY_SRC } = GPUBufferUsage, make = (size, usage) => this.device.createBuffer({ size, usage })
     this.params = make(64, UNIFORM | COPY_DST)
     this.codes = make(4 * GROUPS * CODES, STORAGE | COPY_DST)
-    this.work = make(this.lengths.work, STORAGE | COPY_DST)
+    this.work = make(this.lengths.work, STORAGE | COPY_DST | COPY_SRC)
     this.result = make(this.lengths.result, STORAGE | COPY_SRC | COPY_DST)
     // 配色を省くときに、計算結果の代わりにつなぐ。
     this.unused = make(16, STORAGE)
@@ -469,6 +469,19 @@ export class WebpGpuEncoder {
     const blob = !missing && fits ? frameWebp(width, height, data.subarray(TILES, head), TILE_BITS, CACHE_BITS, tables, data.subarray(head, head + words), total) : null
     read.unmap()
     return { missing, lowest, highest, blob }
+  }
+
+  // 符号化後も作業領域の先頭に配色済みの画素が残っている。
+  async readPixels(use) {
+    const size = 4 * this.width * this.height
+    const read = this.grow('read', size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
+    const encoder = this.device.createCommandEncoder()
+    encoder.copyBufferToBuffer(this.work, 0, read, 0, size)
+    this.device.queue.submit([encoder.finish()])
+    await read.mapAsync(GPUMapMode.READ, 0, size)
+    try {
+      return use(new Uint32Array(read.getMappedRange(0, size)))
+    } finally { read.unmap() }
   }
 
   dispose() {

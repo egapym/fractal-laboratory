@@ -331,14 +331,17 @@ chosen position. After the last frame, **Play** starts from the beginning.
 After playback is paused partway, **Return to view before playback** goes back to the
 destination. It shows the saved final frame when available and otherwise redraws the view.
 
-Ordinary fractal frames are computed, colored and encoded to lossless WebP by up to
-six module workers, each with its own WebGPU device; the count follows the CPU cores
+Ordinary fractal frames are computed, colored and compressed losslessly by up to
+six module workers, each with its own WebGPU device. The count follows the CPU cores
 and the canvas size. The workers stay ready for one minute, so preparing again starts faster.
 Images are encoded on the GPU (`webpGpuEncoder.mjs`), which also paints colors that depend only
 on the iteration value and orbit traps other than images; pixels the GPU cannot decide fall back
 to JavaScript coloring, and very large images to the JavaScript encoder (`webpEncoder.mjs`).
-Files are roughly half the size of the browser's PNGs. Frames colored on the page
-itself (Buddhabrot, no worker GPU) stay PNG, as do canvases above about
+When lossless WebP takes more than one byte per pixel on frames of at least 16,384 pixels,
+the worker also tries indexing up to 32,768 opaque colors and coding the color indices
+with rANS (`indexedFrame.mjs`). It keeps the indexed frame only if the entire frame,
+including the color table, is smaller. Each frame can be decoded independently.
+Frames colored on the page itself (Buddhabrot, no worker GPU) stay PNG, as do canvases above about
 8.4 million pixels, where four decoded images exceed the budget and PNG decodes faster.
 Deep custom-formula frames that share a center and lie within a
 factor of 256 in zoom also share one reference orbit and skip table. When workers

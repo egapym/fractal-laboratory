@@ -171,10 +171,20 @@ function blendColor(base, over, alpha) {
  * 計算結果は、画素ごとの配列か、反復の番号（bits ビット）、象限（2 ビット）、滑らかさ（0〜levels）を詰めた words で渡す。
  * color.table を省くと、画面にある反復の色と、滑らかな配色で重ねる隣の色だけを求める。反復の上限が大きくても、使わない色を計算しない。
  */
-export function paintColors(pixels, { values, smooth, words, bits, levels }, color) {
+export function paintColors(pixels, { values, smooth, words, bits, levels }, color, cache) {
   let { table } = color, want = () => {}
   if (!table) {
-    const { rgbaBuffer, fill } = createColorTable(getPalette(color.palette), color.density, color.rotate, color.maxIter)
+    // 同じ設定のフレーム間で、使った色だけ埋めた表を Worker ごとに一つ再利用する。
+    const { palette, density, rotate, maxIter } = color
+    // 保持する表を約 16 MiB までに制限する。
+    const reusable = cache && maxIter <= 2 ** 22
+    const key = reusable && JSON.stringify([palette, density, rotate, maxIter])
+    let entry = reusable && cache.key === key && cache.entry
+    if (!entry) {
+      entry = createColorTable(getPalette(palette), density, rotate, maxIter)
+      if (reusable) Object.assign(cache, { key, entry })
+    }
+    const { rgbaBuffer, fill } = entry
     table = rgbaBuffer
     want = (i) => { if (i >= 0 && i <= color.maxIter && !rgbaBuffer[i * 4 + 19]) fill(i) }
   }

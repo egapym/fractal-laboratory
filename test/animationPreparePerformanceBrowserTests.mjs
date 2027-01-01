@@ -1,3 +1,4 @@
+import { decodeFrame } from '../indexedFrame.mjs'
 import { PreparedAnimation } from '../animation.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import { AnimationBuddhabrotSession } from '../animationBuddhabrotSession.mjs'
@@ -71,7 +72,7 @@ function makeScreen(view) {
   return screen
 }
 async function pixelHash(blob) {
-  const bitmap = await createImageBitmap(blob)
+  const bitmap = await decodeFrame(blob)
   const canvas = document.createElement('canvas')
   canvas.width = bitmap.width; canvas.height = bitmap.height
   const context = canvas.getContext('2d')

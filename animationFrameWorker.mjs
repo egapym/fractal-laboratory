@@ -4,6 +4,7 @@ import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import { ReferenceExchange } from './animationReference.mjs'
 import { rememberCoil } from './coiledOrbit.mjs'
 import * as fxp from './fxp.mjs'
+import { indexedFrame } from './indexedFrame.mjs'
 import { colorRange, initPallet, paintColors, paletteFrom, trapColorTable } from './palette.js'
 import { isBitmapTrap } from './rebasedTrap.mjs'
 import { encodeWebp } from './webpEncoder.mjs'
@@ -19,6 +20,7 @@ const lanes = []
 const LANES = 2, MAX_PARALLEL_PIXELS = 2 ** 20
 let running = 0
 let painter = null
+const colorCache = {}
 // 中心が動かない区間の参照。計算する Worker は、先に頼まれた順に AnimationFramePool が決める。
 const references = new ReferenceExchange((id) => self.postMessage({ type: 'path', id }))
 const jobs = []
@@ -70,11 +72,13 @@ function paintPixels(data, { values, ...answer }, { pixels, density, rotate, max
 
 // 配色した画素を可逆圧縮の画像にする。GPU で配色まで済んだ結果はそのまま使う。
 async function encode(lane, { w, h }, answer, color) {
-  if (lane.screen?.width !== w || lane.screen.height !== h) lane.screen = { width: w, height: h, image: new ImageData(w, h) }
-  const { screen } = lane, { image } = screen
+  if (lane.screen?.width !== w || lane.screen.height !== h) lane.screen = { width: w, height: h }
+  const { screen } = lane
+  screen.image ??= new ImageData(w, h)
+  const { image } = screen
   if (answer.rgba) image.data.set(answer.rgba)
   else if (color.pixels) paintPixels(image.data, answer, color)
-  else paintColors(new Int32Array(image.data.buffer), answer, color)
+  else paintColors(new Int32Array(image.data.buffer), answer, color, colorCache)
   const webp = usesWebpFrames(w, h)
     ? (isOpaque(image.data) && await encoderFor(lane, w, h).encodePixels(image.data)) || encodeWebp(image.data, w, h) : null
   if (webp) return webp
@@ -89,6 +93,29 @@ const isOpaque = ({ buffer }) => {
   let all = -1
   for (let i = 0; i < colors.length; i++) all &= colors[i]
   return all >>> 24 === 255
+}
+
+// WebP が十分に縮んだ画像では、画素の読み戻しと再圧縮を省く。
+function shouldTryIndexed({ w, h }, blob) {
+  return blob.type === 'image/webp' && w * h >= 16384 && blob.size > w * h
+}
+
+async function compactGpu(lane, task, blob) {
+  if (!shouldTryIndexed(task, blob)) return blob
+  return await lane.encoder.readPixels((rgba) => indexedFrame(rgba, task.w, task.h, blob.size)) ?? blob
+}
+
+// 配色済みの画像だけを手元に残し、描画器を次の計算に返してから圧縮する。
+async function compactImage(screen, blob, signal) {
+  const { image } = screen
+  screen.image = null
+  try {
+    await afterNextFrame()
+    signal.throwIfAborted()
+    return indexedFrame(new Uint32Array(image.data.buffer), image.width, image.height, blob.size) ?? blob
+  } finally {
+    screen.image ??= image
+  }
 }
 
 // 色の表で描く画像は、計算結果を読み戻さずに GPU で圧縮まで済ませる。
@@ -130,11 +157,17 @@ async function render(lane, { id, kind, task, color, signal }) {
     task.keepWords = !!color && !color.pixels
     if (color) task.encodeFrame = frameEncoder(lane, task, color)
     const answer = await lane.renderer.run(kind, task, signal)
-    if (answer.blob) return void await report(id, async () => ({ result: { blob: answer.blob } }))
+    if (answer.blob) return void await report(id, async () => ({ result: { blob: await compactGpu(lane, task, answer.blob) } }))
     if (answer.rgba || color) {
       // 続くフレームを GPU へ渡してから塗り、その計算を待つ間に進める。
       await afterNextFrame()
-      return void await report(id, async () => ({ result: { blob: await encode(lane, task, answer, color) } }))
+      const blob = await encode(lane, task, answer, color)
+      // report が結果とエラーを引き受けるので、色番号の圧縮完了を待たずに次の描画を始められる。
+      void report(id, async () => {
+        const frame = shouldTryIndexed(task, blob) ? await compactImage(lane.screen, blob, signal) : blob
+        return { result: { blob: frame } }
+      })
+      return
     }
     const result = {}
     for (const name of channels) if (answer[name]) result[name] = answer[name]
