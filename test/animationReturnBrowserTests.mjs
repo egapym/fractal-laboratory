@@ -35,8 +35,8 @@ async function check(buddhabrot) {
   }
   const rendered = () => get('renderTimeValue').style.visibility === 'visible' && get('renderTimeValue').textContent.endsWith('ms')
   const visible = () => get('anim-return').getClientRects().length > 0
-  const playing = () => get('anim-play').textContent === 'Stop'
-  const ready = () => !playing() && !get('anim-play').disabled
+  const playing = () => get('anim-play').textContent === 'Pause'
+  const ready = () => get('anim-play').textContent === 'Play' && !get('anim-play').disabled
   const assertMenuLocked = (phase) => {
     const toggle = get('menu-toggle')
     assert(toggle.disabled, `Settings toggle was enabled during ${phase}`)

@@ -84,11 +84,21 @@ export default {
     'ブッダブロを表示できませんでした。「ブッダブロを描画」を押して、もう一度お試しください。',
   'Stop Buddhabrot': 'ブッダブロの描画を停止',
   Play: '再生',
+  Pause: '一時停止',
   'The current view is the destination.': '現在の表示位置と拡大率がアニメーションの終点です。',
   'Analyzing zoom depths…': 'ズーム経路を解析中…',
   'Preparing frames…': 'フレームを生成中…',
   'Select Play to start the animation from the beginning.': '「再生」を押すと、アニメーションを最初から再生します。',
   'Playing…': '再生中…',
+  'Paused. Select Play to resume from this position.': '一時停止中です。「再生」を押すと、この位置から再生します。',
+  'Saving video…': '動画を保存中…',
+  '×{factor} per second': '毎秒{factor}倍',
+  'Length: about {time} ({frames} frames).': '長さは約{time}（{frames}フレーム）です。',
+  'Length: about {time} ({frames} frames). The zoom peaks at ×{factor} per second on the way to this destination.':
+    '長さは約{time}（{frames}フレーム）です。この終点までの拡大では、最高でも毎秒{factor}倍です。',
+  'This browser cannot save MP4 videos. Try the latest version of Chrome, Edge or Safari.':
+    'このブラウザは MP4 動画の保存に対応していません。最新の Chrome、Edge、Safari をお試しください。',
+  'The video could not be saved. Please try again.': '動画を保存できませんでした。もう一度お試しください。',
   'There is not enough storage space for this animation. Free up browser storage or reduce the frame rate, then prepare again.':
     'アニメーションを保存する空き容量が足りません。ブラウザの保存領域を空けるか、フレームレートを下げてから準備し直してください。',
   'The connection to the graphics device was interrupted. Reload the page and prepare the animation again.':

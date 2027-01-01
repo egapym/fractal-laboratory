@@ -18,6 +18,7 @@ import {
   zoomFromLog,
   decodedImageCount,
   usesWebpFrames,
+  zoomFactorPerSecond,
 } from '../animation.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import * as fxp from '../fxp.mjs'
@@ -92,7 +93,7 @@ test('path preserves pan first, slows through the full ending ramp, exact endpoi
   }
 })
 
-test('every speed above the default slows to the target exactly like the default speed', () => {
+test('every speed above the reference slows to the target exactly like the reference speed', () => {
   const { MAX_LOG_RATE_PER_MS, DECELERATION_MS } = ZOOM_PROFILE
   for (const zoom of [1.5, 1000, 1e100, 1e-20]) {
     let previous = Infinity
@@ -178,7 +179,7 @@ test('zoom logarithms keep the double result and continue past its range', () =>
 test('zooms beyond the double range advance evenly, are analyzed and share references by depth', async () => {
   const startZoom = fxp.fromNumber(1), targetZoom = beyondDouble
   const path = createAnimationPath({ ...options, startZoom, targetZoom, speed: 1, fps: 15 })
-  const limit = (ZOOM_PROFILE.MAX_LOG_RATE_PER_MS / ZOOM_PROFILE.DEFAULT_SPEED) * (1000 / 15) + 1e-6
+  const limit = (ZOOM_PROFILE.MAX_LOG_RATE_PER_MS / ZOOM_PROFILE.REFERENCE_SPEED) * (1000 / 15) + 1e-6
   let last = logZoom(startZoom)
   for (let i = 0; i < path.count; i++) {
     const log = logZoom(path.at(i).zoom), step = log - last
@@ -310,7 +311,7 @@ test('GPU or storage failures stop preparation instead of producing a ready anim
   }
 })
 
-test('playback never renders, retains at most two decoded images and restarts after Stop', async () => {
+test('playback never renders, retains at most two decoded images and resumes from the paused frame', async () => {
   let alive = 0
   let maximum = 0
   const animation = new PreparedAnimation({
@@ -338,7 +339,11 @@ test('playback never renders, retains at most two decoded images and restarts af
   assert.equal(alive, 0)
   const second = []
   await animation.play((_image, frame) => second.push(frame))
-  assert.deepEqual(second, [0, 1, 2, 3])
+  assert.deepEqual(second, [1, 2, 3])
+  // 終点まで表示した後は最初から始まる。
+  const again = []
+  await animation.play((_image, frame) => again.push(frame))
+  assert.deepEqual(again, [0, 1, 2, 3])
   const last = []
   await animation.play((_image, frame) => last.push(frame), { start: 3 })
   assert.deepEqual(last, [3])
@@ -421,6 +426,102 @@ test('playback decodes ahead in order within the image budget and closes every i
 test('frames too large to decode four ahead stay PNG', () => {
   assert.deepEqual([[860, 701], [3840, 2160], [4000, 2160], [5120, 2880], [5700, 2900]].map(([w, h]) => [decodedImageCount(w, h), usesWebpFrames(w, h)]),
     [[4, true], [4, true], [3, false], [2, false], [2, false]])
+})
+
+test('seeking shows the chosen frames while paused, and playback continues from a position chosen during playback', async () => {
+  let alive = 0
+  const animation = new PreparedAnimation({
+    createStore: async () => memoryStore(), wait,
+    decode: async (value) => ({ value, width: 8, height: 8, close() { alive-- }, ...(alive++, {}) }),
+  })
+  await animation.prepare({ count: 8, fps: 60, at: (i) => i }, async (x) => x)
+  assert.equal(animation.hold(3), false)
+  const shown = []
+  const display = (image, frame) => { assert.equal(image.value, frame); shown.push(frame) }
+  // 止めた状態では、指定した位置だけを表示して止まる。
+  const scrub = animation.play(display, { start: 5, scrub: true })
+  assert.equal(animation.scrubbing, true)
+  while (shown.length < 1) await wait()
+  for (let k = 0; k < 5; k++) await wait()
+  assert.deepEqual(shown, [5])
+  animation.hold(7)
+  while (shown.length < 2) await wait()
+  // 表示する前に離しても、最後の位置は表示する。
+  animation.hold(2)
+  animation.release()
+  await scrub
+  assert.deepEqual(shown, [5, 7, 2])
+  assert.deepEqual([animation.state, animation.position, animation.scrubbing, alive], ['ready', 2, false, 0])
+  // 再生中の操作では、離した位置から再生が続く。終点に置いたままでも、離すまでは終わらない。
+  shown.length = 0
+  const playing = animation.play((image, frame) => {
+    display(image, frame)
+    if (shown.length === 2) animation.hold(7)
+  })
+  while (shown.length < 3) await wait()
+  for (let k = 0; k < 5; k++) await wait()
+  assert.equal(animation.state, 'playing')
+  animation.hold(4)
+  while (shown.length < 4) await wait()
+  animation.release()
+  await playing
+  assert.deepEqual(shown, [2, 3, 7, 4, 5, 6, 7])
+  assert.equal(alive, 0)
+  // 位置の操作を待つ間も中止できる。
+  const held = animation.play(display, { start: 1, scrub: true })
+  while (animation.position !== 1) await wait()
+  await animation.stop()
+  await held
+  assert.deepEqual([animation.state, alive], ['ready', 0])
+  await animation.discard()
+  assert.equal(animation.position, 0)
+})
+
+test('saving reads every frame in order, keeps the frames after Stop or failure, and returns no partial file', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const store = memoryStore()
+  const animation = new PreparedAnimation({ createStore: async () => store, wait, decode: async (value) => value })
+  await animation.prepare({ count: 4, fps: 30, at: (i) => i }, async (x) => x)
+  const encode = async ({ count, fps, image }, signal, report) => {
+    const seen = []
+    for (let i = 0; i < count; i++) {
+      seen.push(await image(i))
+      report((i + 1) / count)
+      if (signal.aborted) throw signal.reason
+    }
+    return { fps, seen }
+  }
+  assert.deepEqual(await animation.save(encode), { fps: 30, seen: [0, 1, 2, 3] })
+  assert.equal(animation.state, 'ready')
+  const stopped = animation.save((frames, signal, report) => encode(frames, signal, (value) => {
+    assert.equal(animation.state, 'saving')
+    report(value)
+    if (value === 0.5) void animation.stop()
+  }))
+  assert.equal(await stopped, null)
+  while (animation.busy) await wait()
+  assert.deepEqual([animation.state, animation.error, store.disposed], ['ready', '', false])
+  assert.equal(await animation.save(async () => { throw new Error('H.264 encoding is unavailable') }), null)
+  assert.match(animation.error, /cannot save MP4/)
+  assert.deepEqual([animation.state, store.disposed], ['ready', false])
+})
+
+test('zoom speed is described by the factor gained per second, including paths too short to reach it', () => {
+  assert.ok(Math.abs(zoomFactorPerSecond(0.15) - Math.exp(2)) < 1e-9)
+  assert.ok(Math.abs(zoomFactorPerSecond(0.5) - 785.77) < 0.01)
+  const path = (zoom, speed) => createAnimationPath({
+    startCenter: [fxp.fromNumber(0), fxp.fromNumber(0)], targetCenter: [fxp.fromNumber(0), fxp.fromNumber(0)],
+    startZoom: fxp.fromNumber(1), targetZoom: fxp.fromNumber(zoom), speed, fps: 60,
+  })
+  assert.ok(Math.abs(path(1e12, 0.5).peakFactor / zoomFactorPerSecond(0.5) - 1) < 1e-9)
+  const short = path(1e6, 2)
+  assert.ok(short.peakFactor < zoomFactorPerSecond(2))
+  // 表示する最高速度は、実際に隣り合うフレームの倍率の比と一致する。
+  let fastest = 0
+  for (let i = 1; i < short.count; i++) {
+    fastest = Math.max(fastest, short.at(i).zoom.toNumber() / short.at(i - 1).zoom.toNumber())
+  }
+  assert.ok(Math.abs(Math.log(fastest) * 60 / Math.log(short.peakFactor) - 1) < 0.02)
 })
 
 test('a later frame that fails to decode ends playback only after the frames before it', async (t) => {

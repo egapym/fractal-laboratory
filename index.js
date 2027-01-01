@@ -4,11 +4,12 @@
  */
 
 import {
-  AnimationStore, PreparedAnimation, analyzeAnimationPath, createAnimationPath, resolveAnimationMinimum,
+  AnimationStore, PreparedAnimation, analyzeAnimationPath, createAnimationPath, resolveAnimationMinimum, zoomFactorPerSecond,
 } from './animation.mjs'
 import { animationWorkerCount } from './animationFramePool.mjs'
 import { AnimationGpuSession } from './animationGpuSession.mjs'
 import { AnimationBuddhabrotSession } from './animationBuddhabrotSession.mjs'
+import { encodeAnimationVideo } from './animationVideo.mjs'
 import { BuddhabrotRunner, createBuddhaRunner, prepareBuddhabrotWorkers } from './buddhabrot.mjs'
 import { getBuddhabrotFrameTransform } from './buddhabrotRealtime.mjs'
 import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotContinuous.mjs'
@@ -56,6 +57,9 @@ let preparedAnimationView = null
 let animationReturnView = null
 let animationSetupGeneration = 0
 let animationRedrawAfterStop = false
+// 再生位置のスライダーを操作している間は true。
+let animationSeeking = false
+let animationSeekIndex = 0
 
 // ============================================================================
 // ユーティリティ: trapSpecのキャッシュキー生成
@@ -355,7 +359,6 @@ const IOS_ORBIT_LINE_PATH_MAX_RELIABLE_ZOOM = fxp.fromNumber(1.0e7)
 const ANIMATION_CONSTANTS = {
   REDRAW_COOLDOWN: 500, // パーマリンク更新前の待機時間（ms）
   BUDDHA_REDRAW_DEBOUNCE: 16, // 待機時間（60fps で約 1 フレーム）
-  DEFAULT_ANIMATION_SPEED: 0.15,
 }
 
 const PROGRESS_INDICATOR_CONSTANTS = {
@@ -5683,6 +5686,63 @@ function updateAnimationReturnButton() {
   if (preparedAnimation) document.getElementById('anim-return').hidden = !canReturnFromAnimation()
 }
 
+// 設定欄の速度とフレームレートで、現在の表示を終点とする経路の条件。
+function currentAnimationRoute() {
+  return {
+    // プリセットは選択時と同じ中心から、手入力のカスタム式は原点から始める。
+    startCenter: getPresetCenter(functionPresets[parseInt(DOM.fractalTypeSelect.value.split(':')[1], 10)]),
+    startZoom: getInitialFractalZoom(fractal.precision),
+    targetCenter: [...fractal.center],
+    targetZoom: fractal.zoom,
+    speed: Number(document.getElementById('anim-speed').value),
+    fps: Number(document.getElementById('anim-fps').value),
+  }
+}
+
+function formatAnimationTime(seconds) {
+  const whole = Math.floor(seconds)
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
+function formatZoomFactor(factor) {
+  return new Intl.NumberFormat(document.documentElement.lang || 'en', { notation: 'compact', maximumSignificantDigits: 3 })
+    .format(factor)
+}
+
+// 速度の設定値だけでは仕上がりが分からないため、1 秒間の倍率と全体の長さで示す。
+function updateAnimationSpeedUi() {
+  const speed = document.getElementById('anim-speed')
+  const requested = zoomFactorPerSecond(Number(speed.value))
+  const label = t('×{factor} per second', { factor: formatZoomFactor(requested) })
+  document.getElementById('anim-speed-value').value = label
+  speed.setAttribute('aria-valuetext', label)
+  let path = preparedAnimation.path
+  try {
+    path ??= createAnimationPath(currentAnimationRoute())
+  } catch {
+    // 経路を作れない条件は、フレームの生成を始めたときに理由を示す。
+  }
+  const [time, frames, factor] = path
+    ? [formatAnimationTime(Math.max(1, (path.count - 1) / path.fps)), path.count.toLocaleString(), formatZoomFactor(path.peakFactor)]
+    : []
+  const limited = path?.peakFactor > 1 && Math.log(path.peakFactor) < Math.log(requested) * 0.99
+  document.getElementById('anim-estimate').textContent = !path ? '' : t(limited
+    ? 'Length: about {time} ({frames} frames). The zoom peaks at ×{factor} per second on the way to this destination.'
+    : 'Length: about {time} ({frames} frames).', { time, frames, factor })
+}
+
+function updateAnimationPosition() {
+  const { path, position } = preparedAnimation
+  if (!path) return
+  const seek = document.getElementById('anim-seek')
+  seek.max = path.count - 1
+  // 操作中のつまみは動かさない。
+  if (!animationSeeking) seek.value = position
+  const time = `${formatAnimationTime(seek.value / path.fps)} / ${formatAnimationTime((path.count - 1) / path.fps)}`
+  document.getElementById('anim-time').value = time
+  seek.setAttribute('aria-valuetext', time)
+}
+
 function updateAnimationUi() {
   if (!preparedAnimation) return
   const busy = preparedAnimation.busy || animationUiPending || !!animationInvalidation
@@ -5692,7 +5752,7 @@ function updateAnimationUi() {
     gpu.disabled = true
   }
   // buddha-toggle は描画側が更新する非表示の状態で、操作はラジオ側で止める。控えた値を書き戻すと、破棄中に終わった描画の結果を失う。
-  const exceptions = new Set(['anim-play', 'gpu', 'buddha-toggle'])
+  const exceptions = new Set(['anim-play', 'anim-seek', 'gpu', 'buddha-toggle'])
   if (busy && !animationControlsLocked) {
     animationControlsLocked = true
     miniCopyFinder.cancel()
@@ -5722,17 +5782,25 @@ function updateAnimationUi() {
   const canStop = preparedAnimation.busy || animationUiPending
   // 設定欄の開閉はキャンバスのサイズを変えて画像を消すため、再描画できない準備中と再生中は操作させない。
   document.getElementById('menu-toggle').disabled = canStop
-  playButton.textContent = t(canStop ? 'Stop' : 'Play')
-  playButton.classList.toggle('btn-success', !canStop)
-  playButton.classList.toggle('btn-outline-danger', canStop)
+  const { state, path, position } = preparedAnimation
+  const playing = state === 'playing'
+  // 止めたまま位置だけを操作している間は、表示を切り替えない。
+  playButton.textContent = t(playing ? (preparedAnimation.scrubbing ? 'Play' : 'Pause') : canStop ? 'Stop' : 'Play')
+  playButton.classList.toggle('btn-success', playing || !canStop)
+  playButton.classList.toggle('btn-outline-danger', !playing && canStop)
   playButton.disabled = (!canStop && (busy || !!reason || preparedAnimation.state !== 'ready')) ||
     (canStop && preparedAnimation.stopping)
-  document.getElementById('anim-speed-value').value = Number(document.getElementById('anim-speed').value).toFixed(2)
+  const unavailable = !!animationInvalidation || animationUiPending || !!reason || state !== 'ready'
+  for (const id of ['anim-player', 'anim-save']) document.getElementById(id).classList.toggle('d-none', !path)
+  document.getElementById('anim-seek').disabled = !playing && unavailable
+  document.getElementById('anim-save').disabled = unavailable
+  updateAnimationPosition()
+  if (!busy) updateAnimationSpeedUi()
   document.getElementById('anim-fps-value').value = `${document.getElementById('anim-fps').value} fps`
   document.getElementById('anim-progress').value = preparedAnimation.progress
   document.getElementById('anim-progress-value').value =
     `${preparedAnimation.progress === 100 ? 100 : Math.floor(preparedAnimation.progress)}%`
-  document.getElementById('anim-progress-row').classList.toggle('d-none', preparedAnimation.state !== 'preparing')
+  document.getElementById('anim-progress-row').classList.toggle('d-none', state !== 'preparing' && state !== 'saving')
   document.getElementById('anim-status').textContent =
     (preparedAnimation.error && t(preparedAnimation.error)) ||
     reason ||
@@ -5740,9 +5808,12 @@ function updateAnimationUi() {
     t({
       idle: 'The current view is the destination.',
       preparing: preparedAnimation.phase === 'analysis' ? 'Analyzing zoom depths…' : 'Preparing frames…',
-      ready: 'Select Play to start the animation from the beginning.',
-      playing: 'Playing…',
-    }[preparedAnimation.state])
+      ready: position > 0 && position < path?.count - 1
+        ? 'Paused. Select Play to resume from this position.'
+        : 'Select Play to start the animation from the beginning.',
+      playing: preparedAnimation.scrubbing ? 'Paused. Select Play to resume from this position.' : 'Playing…',
+      saving: 'Saving video…',
+    }[state])
 }
 
 function invalidateAnimation() {
@@ -5791,23 +5862,14 @@ async function prepareAnimation() {
       (!isBuddhabrotAnimation() && !fractal.useGpu)
     )
       return
-    const targetCenter = [...fractal.center]
-    const targetZoom = fractal.zoom
+    const route = currentAnimationRoute()
+    const { startZoom, targetCenter, targetZoom } = route
     const targetMaxIter = fractal.max_iter
     const targetDensity = Number(fractal.paletteComponent.density)
     const minimum = document.getElementById('anim-min-iterations').value
     const buddhaAnimation = isBuddhabrotAnimation()
     const autoAdjust = !buddhaAnimation && document.getElementById('anim-auto-adjust').checked
-    const startZoom = getInitialFractalZoom(fractal.precision)
-    const path = createAnimationPath({
-      // プリセットは選択時と同じ中心から、手入力のカスタム式は原点から始める。
-      startCenter: getPresetCenter(functionPresets[parseInt(DOM.fractalTypeSelect.value.split(':')[1], 10)]),
-      startZoom,
-      targetCenter,
-      targetZoom,
-      speed: Number(document.getElementById('anim-speed').value),
-      fps: Number(document.getElementById('anim-fps').value),
-    })
+    const path = createAnimationPath(route)
     // 座標計算は継承し、変化する値は独立して保持する。
     const view = Object.assign(Object.create(Mandelbrot.prototype), fractal, {
       center: [...targetCenter],
@@ -5875,6 +5937,36 @@ async function playAnimation() {
   await showAnimationFrames()
 }
 
+// スライダーの位置のフレームを表示する。
+async function seekAnimation(index) {
+  animationSeeking = true
+  animationSeekIndex = index
+  updateAnimationPosition()
+  if (preparedAnimation.hold(index)) return
+  // 再生の終了処理と重なったときは、それを待ってから、最後に指定された位置を表示する。
+  if (preparedAnimation.busy) {
+    await preparedAnimation.operation
+    if (preparedAnimation.hold(animationSeekIndex)) return
+  }
+  if (preparedAnimation.state !== 'ready' || animationInvalidation || animationUiPending || animationUnavailableReason()) return
+  animationReturnView = preparedAnimationView
+  const showing = showAnimationFrames({ start: animationSeekIndex, scrub: true })
+  if (!animationSeeking) preparedAnimation.release()
+  await showing
+}
+
+function finishAnimationSeek() {
+  if (!animationSeeking) return
+  animationSeeking = false
+  preparedAnimation.release()
+}
+
+async function saveAnimationVideo() {
+  if (animationInvalidation || animationUiPending || animationUnavailableReason()) return
+  const video = await preparedAnimation.save(encodeAnimationVideo)
+  if (video) downloadBlob(video, `fractal-animation-${Date.now()}.mp4`)
+}
+
 async function showAnimationFrames(options) {
   fractal.progress.supersedeCanvasStatus()
   clearPendingInteractiveRedrawState()
@@ -5917,6 +6009,7 @@ async function showAnimationFrames(options) {
     updateCoordinateInputs()
     showZoomFactor()
     _refreshActiveOrbitOverlays()
+    updateAnimationPosition()
   }, options)
   if (buddhaParams && BuddhabrotState.targetKind === 'main' && BuddhabrotState.isViewEnabled()) {
     // PNG 再生には密度バッファがない。表示中の画角を通常描画に引き継ぎ、露出、View の切り替え、移動を再開できるようにする。
@@ -5966,6 +6059,17 @@ function initAnimationControls() {
       playAnimation()
     }
   })
+  document.getElementById('anim-save').addEventListener('click', saveAnimationVideo)
+  const seek = document.getElementById('anim-seek')
+  seek.addEventListener('input', () => { seekAnimation(Number(seek.value)) })
+  // 再生中につまみを押したら、動かす前から時間を止める。
+  seek.addEventListener('pointerdown', () => {
+    if (preparedAnimation.hold()) animationSeeking = true
+  })
+  // 値が元に戻ると change が届かないことがあるため、指を離したことも調べる。
+  seek.addEventListener('change', finishAnimationSeek)
+  seek.addEventListener('blur', finishAnimationSeek)
+  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, finishAnimationSeek)
   document.getElementById('anim-reset').addEventListener('click', () => {
     const speed = document.getElementById('anim-speed')
     const fps = document.getElementById('anim-fps')
@@ -5982,7 +6086,7 @@ function initAnimationControls() {
       invalidateAnimation()
       updateAnimationUi()
     })
-  // 準備中は Stop と GPU 切り替えで中断できる。再生中に操作できるのは Stop のみ。
+  // 準備中は Stop と GPU 切り替えで中断できる。再生中に操作できるのは一時停止と再生位置のみ。
   for (const type of [
     'pointerdown',
     'pointermove',
@@ -6000,7 +6104,7 @@ function initAnimationControls() {
       type,
       (event) => {
         const target = event.target
-        const allowed = target.closest?.('#anim-play, .settings-jumps button, #navigate-toggle') ||
+        const allowed = target.closest?.('#anim-play, #anim-seek, .settings-jumps button, #navigate-toggle') ||
           (!animationLockedControls.has(DOM.gpuToggle) && target.closest?.('#gpu'))
         if (
           (preparedAnimation.busy || animationUiPending) &&
@@ -11241,14 +11345,25 @@ function captureCanvasForExport(canvas) {
   return output
 }
 
+function downloadUrl(url, filename) {
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  downloadUrl(url, filename)
+  // 大きな動画でもブラウザーが読み終えるよう、解放まで間を空ける。
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
 function downloadCanvasAsPNG(canvas, filename, onDownloadStarted) {
   function download(url) {
-    const link = document.createElement('a')
-    link.href = url
-    link.download = filename
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
+    downloadUrl(url, filename)
     onDownloadStarted()
   }
 

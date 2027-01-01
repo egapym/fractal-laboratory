@@ -299,7 +299,7 @@ Navigation reuses this project's CPU/WebGPU renderers.
 - Fullscreen toggle
 - Reset All Settings action
 - Save Image action
-- Prepared animation with zoom-speed and frame-rate sliders
+- Prepared animation with zoom-speed and frame-rate sliders, pause, seeking and MP4 export
 - Moves to small copies of the set, nearby or at random (**Explore** > **Mini Copies**)
 
 Apply coordinates at the lower left of the canvas (under **Navigate** in the settings on mobile). Open **Animation**, set the speed and frame rate, then select **Prepare**.
@@ -325,7 +325,10 @@ coloring, and supersampling settings. The percentage reaches 100% after all fram
 have been saved; **Play** then starts at the initial view, pans to the target, and
 zooms in. Playback uses the saved images without recalculating the fractal, and decodes up to four
 images ahead (fewer on very large canvases) so decoding overlaps instead of delaying each frame.
-After playback stops partway, **Return to view before playback** goes back to the
+**Pause** holds the current frame, **Play** resumes from it, and the **Playback position**
+slider shows any frame; dragging it during playback holds the picture and continues from the
+chosen position. After the last frame, **Play** starts from the beginning.
+After playback is paused partway, **Return to view before playback** goes back to the
 destination. It shows the saved final frame when available and otherwise redraws the view.
 
 Ordinary fractal frames are computed, colored and encoded to lossless WebP by up to
@@ -357,8 +360,20 @@ seed and Julia settings. Stop/worker release clears the cache, and replay retain
 the original Float32 flush boundaries. Progress updates only lock controls when
 entering the busy state.
 
-**Stop** cancels preparation or holds the current playback frame. A subsequent
-**Play** starts again from the beginning. Changing rendering settings, speed, frame
+**Zoom speed** is shown as the zoom factor gained per second at full speed (default ×786,
+maximum about ×381 billion). The line below the sliders gives the resulting length and frame count for
+the current destination. Acceleration is the same at every speed above ×7.4, so a short zoom
+can start slowing down before it reaches the selected speed; the line then shows the actual peak.
+
+**Save video (MP4)** encodes the prepared frames without rendering them again
+(`animationVideo.mjs`): H.264 through WebCodecs, High profile when available, a key frame
+every two seconds and a variable bit rate targeting 8 bits per pixel per second at 30 fps
+(6.5 Mbps at 1020 × 800). The index precedes the data, so playback can start while loading. Videos have no
+sound. Sizes are rounded down to even numbers and reduced to fit H.264 level 5.2 (for example,
+4096 × 2304). H.264 halves the color resolution, so pixel-sized color detail is softer than on
+the canvas; saving needs a browser with WebCodecs H.264 encoding.
+
+**Stop** cancels preparation or saving; saving can be repeated because the prepared frames remain. Changing rendering settings, speed, frame
 rate, coordinates, or canvas resolution requires preparation again. Unapplied
 coordinate text is not used as the target. Check **Animation** to see why preparation is unavailable.
 
@@ -404,8 +419,8 @@ whichever is smaller. Buffer limits and a 128 MiB decoded-image budget are check
 without reducing quality. Temporary frames are deleted on invalidation; abandoned
 sessions are cleaned on the next visit without deleting another tab's active data.
 
-Animation checks: `node --test test/animationTests.mjs test/animationBuddhabrotTests.mjs test/buddhabrotAnimationCacheTests.mjs`. With the local server
-running, open `test/test.html?suite=animation`, `test/test.html?suite=buddhabrot-animation`
+Animation checks: `node --test test/animationTests.mjs test/animationVideoTests.mjs test/animationBuddhabrotTests.mjs test/buddhabrotAnimationCacheTests.mjs`. With the local server
+running, open `test/test.html?suite=animation`, `test/test.html?suite=animation-playback`, `test/test.html?suite=buddhabrot-animation`
 and `test/test.html?suite=gpu-resources`
 in a WebGPU-capable browser for GPU and storage integration tests.
 

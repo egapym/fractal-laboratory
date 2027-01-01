@@ -129,7 +129,7 @@ async function checkContinuousPrepare(doc, baseline) {
   let last = null
   prototype.getImageData = function (...args) {
     const image = originalRead.apply(this, args)
-    if (this.canvas === canvas && play.textContent === 'Stop') last = image.data
+    if (this.canvas === canvas && play.textContent === 'Pause') last = image.data
     return image
   }
   try {
@@ -137,7 +137,7 @@ async function checkContinuousPrepare(doc, baseline) {
     doc.getElementById('anim-prepare').click()
     await waitFor(() => !play.disabled && play.textContent === 'Play', 'Prepare with Continuous ON failed')
     play.click()
-    await waitFor(() => play.textContent === 'Stop', 'Playback with Continuous ON did not start')
+    await waitFor(() => play.textContent === 'Pause', 'Playback with Continuous ON did not start')
     await waitFor(() => play.textContent === 'Play', 'Playback with Continuous ON did not finish')
   } finally { prototype.getImageData = originalRead }
   assert(last?.length === baseline.length && baseline.every((v, i) => v === last[i]),
@@ -194,7 +194,7 @@ try {
       `Prepare failed: ${doc.getElementById('anim-status').textContent}`)
     const gpuWasDisabled = doc.getElementById('gpu').disabled
     doc.getElementById('anim-play').click()
-    await waitFor(() => doc.getElementById('anim-play').textContent === 'Stop', 'Playback did not start')
+    await waitFor(() => doc.getElementById('anim-play').textContent === 'Pause', 'Playback did not start')
     assertPlaybackLock(doc)
     await waitFor(() => doc.getElementById('anim-play').textContent === 'Play', 'Playback did not finish')
     assertPlaybackUnlock(doc, gpuWasDisabled)
@@ -210,7 +210,7 @@ try {
     await waitFor(() => !doc.getElementById('anim-play').disabled && doc.getElementById('anim-play').textContent === 'Play',
       'Could not prepare again after completed animation navigation')
     doc.getElementById('anim-play').click()
-    await waitFor(() => doc.getElementById('anim-play').textContent === 'Stop', 'Replay did not start')
+    await waitFor(() => doc.getElementById('anim-play').textContent === 'Pause', 'Replay did not start')
     await waitFor(() => doc.getElementById('buddha-toggle').checked, 'Replay did not present a Buddhabrot frame')
     assertPlaybackLock(doc)
     doc.getElementById('anim-play').click()

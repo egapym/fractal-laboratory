@@ -1577,6 +1577,10 @@ kbd {
   display: none;
 }
 
+#anim-estimate {
+  margin-block-start: 0;
+}
+
 #anim-status:not(:empty) {
   margin-block-start: var(--settings-gap);
 }

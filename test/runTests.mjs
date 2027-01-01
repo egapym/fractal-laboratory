@@ -6,6 +6,7 @@ const suites = [
   'animationBuddhabrotTests.mjs',
   'animationFramePoolTests.mjs',
   'animationTests.mjs',
+  'animationVideoTests.mjs',
   'buddhabrotAnimationCacheTests.mjs',
   'buddhabrotContinuousTests.mjs',
   'buddhabrotConvergenceTests.mjs',

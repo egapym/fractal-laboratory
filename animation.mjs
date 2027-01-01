@@ -16,12 +16,18 @@ export function usesWebpFrames(width, height) {
 }
 // 深いズームは既定の速度でも約 1 万フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
 export const STORAGE_BUDGET = 8 * 1024 ** 3
-// ACCELERATION_MS を増やすとズーム開始時の加速が、DECELERATION_MS を増やすと終点付近の減速が緩やかになり、MAX_LOG_RATE_PER_MS を増やすと既定の最高ズーム速度が上がる。
+// ACCELERATION_MS を増やすとズーム開始時の加速が、DECELERATION_MS を増やすと終点付近の減速が緩やかになり、MAX_LOG_RATE_PER_MS を増やすと基準の最高ズーム速度が上がる。
+// REFERENCE_SPEED は、上の三つの値がそのまま当てはまる速度。設定欄の既定値とは別に決める。
 export const ZOOM_PROFILE = {
   MAX_LOG_RATE_PER_MS: 0.002,
   ACCELERATION_MS: 600,
   DECELERATION_MS: 1200,
-  DEFAULT_SPEED: 0.15,
+  REFERENCE_SPEED: 0.15,
+}
+
+/** 速度の設定値で巡航したときに、1 秒間で拡大率が何倍になるか。 */
+export function zoomFactorPerSecond(speed) {
+  return Math.exp((1000 * ZOOM_PROFILE.MAX_LOG_RATE_PER_MS * speed) / ZOOM_PROFILE.REFERENCE_SPEED)
 }
 const aborted = () => new DOMException('Animation stopped', 'AbortError')
 export function checkSignal(signal) {
@@ -199,6 +205,10 @@ export async function analyzeAnimationPath(
 
 export function animationErrorMessage(error, phase = 'prepare') {
   const detail = `${error?.name || ''} ${error?.message || error || ''}`
+  if (phase === 'save')
+    return /H\.264 encoding is unavailable/.test(detail)
+      ? 'This browser cannot save MP4 videos. Try the latest version of Chrome, Edge or Safari.'
+      : 'The video could not be saved. Please try again.'
   if (/quota|storage.*(limit|space)|disk full/i.test(detail))
     return 'There is not enough storage space for this animation. Free up browser storage or reduce the frame rate, then prepare again.'
   if (/device.*lost|gpu lost/i.test(detail))
@@ -225,10 +235,10 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
   const panMs = Math.min(Math.max(700, (distance / 800) * 1000), baseDuration * 0.9)
   const delta = targetLog - startLog
   const amount = Math.abs(delta)
-  const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS, DEFAULT_SPEED } = ZOOM_PROFILE
+  const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS, REFERENCE_SPEED } = ZOOM_PROFILE
   // 速度曲線の積分が対数ズームの移動量になる。減速時間を確保し、巡航中に終点に達して急停止するのを防ぐ。
-  // 既定より速い場合は加減速の強さを既定と揃え、速いほど加減速に時間をかける。動き始めと終点の直前はどの速度でも同じ動きになる。
-  const ratio = speed / DEFAULT_SPEED
+  // 基準より速い場合は加減速の強さを基準と揃え、速いほど加減速に時間をかける。動き始めと終点の直前はどの速度でも同じ動きになる。
+  const ratio = speed / REFERENCE_SPEED
   const accelerationRatio = ACCELERATION_MS / DECELERATION_MS
   const minDecelerationMs = DECELERATION_MS / Math.min(1, ratio)
   const deceleration = MAX_LOG_RATE_PER_MS / DECELERATION_MS
@@ -262,6 +272,8 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
     count,
     fps,
     panMs,
+    // 移動量が少ないと、設定した速度に届く前に減速を始める。実際の最高速度を、1 秒間に拡大率が変わる倍数で表す。
+    peakFactor: Math.exp(peakRate * 1000),
     at(index) {
       if (index >= count - 1) return { center: [...targetCenter], zoom: targetZoom }
       const time = Math.min(duration, (index * 1000) / fps)
@@ -433,6 +445,9 @@ export class PreparedAnimation {
     this.state = 'idle'
     this.progress = 0
     this.phase = ''
+    // 最後に表示したフレームの番号。次の再生はここから続ける。
+    this.position = 0
+    this.playback = null
     this.generation = 0
     this.operation = Promise.resolve()
   }
@@ -445,7 +460,7 @@ export class PreparedAnimation {
     this.error = animationErrorMessage(error, phase)
   }
   get busy() {
-    return this.state === 'preparing' || this.state === 'playing' || this.stopping
+    return ['preparing', 'playing', 'saving'].includes(this.state) || this.stopping
   }
   async discard() {
     await this.stop()
@@ -454,6 +469,7 @@ export class PreparedAnimation {
     this.path = null
     this.state = 'idle'
     this.progress = 0
+    this.position = 0
     this.phase = ''
     if (store) await store.dispose()
     this.notify()
@@ -461,7 +477,8 @@ export class PreparedAnimation {
   async stop() {
     this.generation++
     this.controller?.abort(aborted())
-    if (this.state !== 'preparing' && this.state !== 'playing' && !this.stopping) return
+    this.playback?.wake()
+    if (!this.busy) return
     this.stopping = true
     this.notify()
     await this.operation
@@ -559,12 +576,32 @@ export class PreparedAnimation {
     })()
     await this.operation
   }
-  // start に途中の番号を渡すと、そのフレームから表示する。
-  async play(display, { start = 0 } = {}) {
+  /** 位置の操作中は時間を進めない。index を渡すと、そのフレームを表示する。再生中でなければ false を返す。 */
+  hold(index = null) {
+    if (!this.playback || this.controller.signal.aborted) return false
+    this.playback.held = true
+    if (index !== null) this.playback.target = index
+    this.playback.wake()
+    return true
+  }
+  /** 位置の操作を終える。再生中に始めた操作なら、その位置から再生を続ける。 */
+  release() {
+    if (!this.playback) return
+    this.playback.held = false
+    this.playback.wake()
+  }
+  /** 止めた状態で位置だけを操作しているか。 */
+  get scrubbing() {
+    return !!this.playback?.scrub
+  }
+  // 止めた位置から続け、終点まで表示した後は最初から始める。scrub では時間を進めず、release までに指定された位置だけを表示する。
+  async play(display, { start = this.position < this.path?.count - 1 ? this.position : 0, scrub = false } = {}) {
     if (this.busy || !this.store || !this.path) return
     const generation = ++this.generation
     const controller = new AbortController()
     this.controller = controller
+    const playback = { target: start, held: scrub, scrub, wake() {} }
+    this.playback = playback
     this.state = 'playing'
     this.error = ''
     this.notify()
@@ -574,7 +611,10 @@ export class PreparedAnimation {
       let current
       let failed = false
       let room = 2
-      let due = 0
+      let i = start
+      // 次に表示する時刻。位置を変えた後は null にし、表示してから数え直す。
+      let due = null
+      const running = () => !playback.held && !scrub
       const decodeFrom = (first, count) => {
         while (decoding.length < count && first + decoding.length < path.count) {
           const image = store.get(first + decoding.length).then((blob) => this.decode(blob))
@@ -583,27 +623,46 @@ export class PreparedAnimation {
           decoding.push(image)
         }
       }
+      const closeDecoded = async () => {
+        for (const { value } of await Promise.allSettled(decoding.splice(0))) value?.close()
+      }
       try {
-        for (let i = start; i < path.count; i++) {
-          decodeFrom(i, room)
+        while (i < path.count) {
+          if (playback.target !== null) {
+            i = playback.target
+            playback.target = null
+            due = null
+            await closeDecoded()
+          }
+          decodeFrom(i, running() ? room : 1)
           current = await decoding.shift()
           if (controller.signal.aborted || generation !== this.generation) break
-          if (i > start) {
+          if (due !== null) {
             // 予定の時刻から数え、タイマーや描画の遅れを積み重ねない。大きく遅れたときは、取り戻すのを 1 枚分までにする。
             due = Math.max(due + interval, performance.now() - interval)
             await this.wait(Math.max(0, due - performance.now()))
             if (controller.signal.aborted) break
-          } else {
+          } else if (running()) {
             // 先の画像をそろえてから時刻を数え始め、最初の数枚で遅れないようにする。
             room = decodedImageCount(current.width, current.height)
             decodeFrom(i + 1, room - 1)
             await Promise.allSettled(decoding)
             if (controller.signal.aborted) break
-            due = performance.now()
           }
+          this.position = i
           display(current, path.at(i))
           current.close()
           current = null
+          due ??= performance.now()
+          i++
+          while (playback.held && playback.target === null && !controller.signal.aborted) {
+            due = null
+            await new Promise((resolve) => { playback.wake = resolve })
+          }
+          if (controller.signal.aborted) break
+          // 終点でも、操作で指定された位置があれば続ける。
+          if (playback.target !== null) i = playback.target
+          else if (scrub) break
         }
       } catch (error) {
         if (error.name !== 'AbortError') {
@@ -611,13 +670,15 @@ export class PreparedAnimation {
           failed = true
         }
       } finally {
+        this.playback = null
         current?.close()
-        for (const { value } of await Promise.allSettled(decoding)) value?.close()
+        await closeDecoded()
         if (failed) {
           const store = this.store
           this.store = null
           this.path = null
           this.progress = 0
+          this.position = 0
           await store?.dispose().catch((error) => {
             this.reportError(error, 'cleanup')
           })
@@ -627,5 +688,38 @@ export class PreparedAnimation {
       }
     })()
     await this.operation
+  }
+  /** 準備済みのフレームを encode に渡し、作られたファイルを返す。中止や失敗では null を返し、フレームは残す。 */
+  async save(encode) {
+    if (this.busy || !this.store || !this.path) return null
+    this.generation++
+    const controller = new AbortController()
+    this.controller = controller
+    this.state = 'saving'
+    this.progress = 0
+    this.error = ''
+    this.notify()
+    const { store, path } = this
+    let file = null
+    this.operation = (async () => {
+      try {
+        file = await encode(
+          { count: path.count, fps: path.fps, image: (index) => store.get(index).then((blob) => this.decode(blob)) },
+          controller.signal,
+          (progress) => {
+            this.progress = clamp(progress, 0, 1) * 100
+            this.notify()
+          },
+        )
+      } catch (error) {
+        this.reportError(error, 'save')
+      } finally {
+        this.state = 'ready'
+        this.progress = 100
+        this.notify()
+      }
+    })()
+    await this.operation
+    return file
   }
 }
