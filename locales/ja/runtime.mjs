@@ -174,6 +174,8 @@ export default {
   Pop: 'ポップ',
   Jewellery: '宝石',
   'Gray Scale': 'グレースケール',
+  'Neon Glow': 'ネオングロー',
+  'Violet & Amber': '紫と琥珀',
   'Pure B/W': '白黒（外側が白）',
   'Pure W/B': '白黒（内側が白）',
   Stripe: '縞模様',

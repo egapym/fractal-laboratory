@@ -585,6 +585,60 @@ const JEWELLERY = new IndexedPalette(
   false,
 )
 
+// 脱出の早い領域を暗く抑え、境界付近に紫、ピンク、水色、白の色帯を重ねる。
+const NEON_GLOW = new IndexedPalette(
+  'neon_glow',
+  'Neon Glow',
+  [
+    [4, 3, 8],
+    [6, 4, 12],
+    [24, 8, 34],
+    [111, 44, 123],
+    [239, 155, 231],
+    [255, 232, 253],
+    [196, 235, 255],
+    [98, 162, 225],
+    [31, 34, 84],
+    [114, 64, 148],
+    [255, 192, 243],
+    [244, 252, 255],
+    [150, 216, 255],
+    [55, 80, 142],
+    [87, 53, 126],
+    [239, 169, 233],
+    [241, 245, 255],
+    [138, 195, 243],
+    [35, 45, 92],
+    [12, 9, 25],
+  ],
+  false,
+)
+
+// 黒に近い紫から、赤紫、琥珀色、白に近い金色へ滑らかにつなぐ。
+const VIOLET_AMBER = new IndexedPalette(
+  'violet_amber',
+  'Violet & Amber',
+  [
+    [2, 1, 3],
+    [5, 2, 9],
+    [15, 7, 24],
+    [34, 16, 50],
+    [58, 30, 81],
+    [81, 45, 104],
+    [106, 59, 122],
+    [140, 74, 121],
+    [173, 91, 107],
+    [207, 111, 92],
+    [233, 134, 77],
+    [248, 159, 76],
+    [255, 184, 91],
+    [255, 208, 119],
+    [255, 228, 159],
+    [255, 249, 221],
+  ],
+  true,
+)
+
 // ============================================================
 // 反復回数の偶奇や z の符号で色分けする特殊パレット。
 // 標準の lookup buffer は使わず、renderPixels() / renderPreview() を直接実装する。
@@ -1231,6 +1285,8 @@ export const PRESETS = [
   POP,
   JEWELLERY,
   new GrayScalePalette('gray_scale', 'Gray Scale', 0, 255),
+  NEON_GLOW,
+  VIOLET_AMBER,
   new SingleColorPalette('black_white', 'Pure B/W', [255, 255, 255]),
   new InvertedSingleColorPalette('white_black', 'Pure W/B', [0, 0, 0], [255, 255, 255]),
   new PatternPalette('stripe', 'Stripe', 'n % 2 == 1'),

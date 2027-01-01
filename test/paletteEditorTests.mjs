@@ -50,7 +50,7 @@ test('Stripe と Grid の既定条件は反復回数と符号をそれぞれ判�
 
 test('初期RGB波形はMandelbrotと一致し、各プリセットの編集開始時も元の画素を保つ', () => {
   const presets = PRESETS.filter((item) => item.supportsSmooth)
-  assert.equal(presets.length, 11)
+  assert.equal(presets.length, 13)
   for (const item of presets) {
     const copy = editableCopy(item)
     for (const rotate of [-180, 0, 90]) {
