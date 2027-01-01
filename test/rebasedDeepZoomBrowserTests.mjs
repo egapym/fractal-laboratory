@@ -1,3 +1,4 @@
+import { packReference, unpackReference } from '../animationReference.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
@@ -741,6 +742,13 @@ try {
         const { references: [{ orbit }] } = new CustomDeepZoom({ ...deepest, ...group.path.deepest, precision: group.precision }, stopped, true, undefined, true)
         const maxIter = Math.min(deepest.maxIter, orbit.length - 5)
         views.push([4n, maxIter, { ...group, id: crypto.randomUUID(), maxIter }])
+        // 倍率の近いフレームがない画角は表を共有せず、別の Worker から受け取った参照だけを使う。
+        const { path, precision } = group, view = { ...path.deepest, maxIter: path.maxIter, precision }
+        const obtain = async (compute) => {
+          const packed = packReference(await compute(view))
+          return packed ? unpackReference(structuredClone(packed)) : undefined
+        }
+        views.push([2n, deepest.maxIter, { id: crypto.randomUUID(), single: true, precision, maxIter: deepest.maxIter, path: { id: crypto.randomUUID(), obtain } }])
       }
       for (const [scale, maxIter, group] of views) {
         const task = { ...deepest, ...corners(scale), maxIter }

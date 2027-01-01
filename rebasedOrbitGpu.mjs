@@ -181,7 +181,7 @@ export async function renderRebasedPeriod(device, task, stopped, borrowWorker, o
   const cycle = needsCustomDeepZoom({ ...task, periodRotation: null, trapSpec: null }, true) ? deep.exactCycle() : 0
   if (cycle) return { ...uniformPeriod(task, cycle), repaired: 0, uniform: true }
   const closed = viewCycle(task)?.cycle
-  const settled = closed ? new CustomDeepZoom({ ...deep.task, maxIter: closed[1], closeOrbit: false, cycle: closed }, stopped, true) : deep
+  const settled = closed ? new CustomDeepZoom({ ...deep.task, maxIter: closed[1], closeOrbit: false, sharedReference: null, cycle: closed }, stopped, true) : deep
   return stopped() ? null : renderRebasedOrbits(device, settled, task, stopped, onProgress, borrowWorker)
 }
 

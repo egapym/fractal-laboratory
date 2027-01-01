@@ -6,7 +6,7 @@
 
 const MAX_WEBP_SIZE = 16384
 // 予測方式と色の係数を決める区画の幅（2 の冪）と、方式と出現回数を調べる行の間隔。
-export const TILE_BITS = 5
+const TILE_BITS = 5
 const SAMPLE_ROWS = 8
 const CACHE_BITS = 10, CACHE_SIZE = 1 << CACHE_BITS
 export const HASH = 0x1e35a7bd
@@ -149,8 +149,10 @@ function writeTiles(out, channels) {
   })
   const [red, green, blue] = codes, only = { used: [0] }
   for (const code of [green, red, blue, only, only]) writeCode(out, code)
+  // 1 種類の値しかない成分は、本体では 1 ビットも使わない。
+  const written = [1, 0, 2].filter((k) => codes[k].used.length > 1).map((k) => ({ values: channels[k], packed: pack(codes[k]) }))
   for (let i = 0; i < channels[0].length; i++)
-    for (const k of [1, 0, 2]) out.put(codes[k].codes[channels[k][i]], codes[k].lengths[channels[k][i]])
+    for (const { values, packed } of written) out.put(packed[values[i]] >> 4, packed[values[i]] & 15)
 }
 
 // 残差の大きさから見積もる符号の長さ。
@@ -284,7 +286,7 @@ function pack({ codes, lengths }) {
 }
 
 // 画像の大きさから、画素の予測と色の差し引きの区画までを書く。
-function writeTransforms(out, width, height, modes, toRed, toBlue) {
+function writeTransforms(out, width, height, modes, toRed, toBlue, tileBits = TILE_BITS) {
   out.put(0x2f, 8)
   out.put(width - 1, 14)
   out.put(height - 1, 14)
@@ -293,20 +295,26 @@ function writeTransforms(out, width, height, modes, toRed, toBlue) {
   const none = new Uint8Array(modes.length)
   out.put(1, 1)
   out.put(0, 2)
-  out.put(TILE_BITS - 2, 3)
+  out.put(tileBits - 2, 3)
   writeTiles(out, [none, modes, none])
   out.put(1, 1)
   out.put(1, 2)
-  out.put(TILE_BITS - 2, 3)
+  out.put(tileBits - 2, 3)
   writeTiles(out, [none, toBlue, toRed])
 }
 
 // 色のキャッシュの大きさと、緑、赤、青の符号の表を書く。
 function writeCodes(out, cacheBits, codes) {
+  writeCache(out, cacheBits)
+  out.put(0, 1)
+  writeCodeSet(out, codes)
+}
+function writeCache(out, cacheBits) {
   out.put(0, 1)
   out.put(1, 1)
   out.put(cacheBits, 4)
-  out.put(0, 1)
+}
+function writeCodeSet(out, codes) {
   // 連続はすべて左の画素の繰り返しなので、距離の記号は 1 種類になる。
   for (const code of [...codes, { used: [0] }, { used: [1] }]) writeCode(out, code)
 }
@@ -406,16 +414,39 @@ export function prefixTables(counts, cacheBits) {
   const codes = starts.map((start, k) => prefixCode(all.subarray(start, starts[k + 1]), MAX_CODE_LENGTH)), packed = new Uint32Array(all.length)
   codes.forEach((code, k) => packed.set(pack(code), starts[k]))
   const header = new BitWriter(new Uint16Array(8192))
-  writeCodes(header, cacheBits, codes)
+  writeCodeSet(header, codes)
   return { packed, header }
 }
 
-/** GPU が書いた bits ビットの列 body に見出しを付ける。tiles は区画ごとの予測方式と、赤と青の係数を 8 ビットずつ詰めた値。 */
-export function frameWebp(width, height, tiles, { header }, body, bits) {
-  const words = new Uint16Array(2 * (body.length + 2 * tiles.length + header.length + 2048)), out = new BitWriter(words)
-  writeTransforms(out, width, height, ...[0, 8, 16].map((shift) => Uint8Array.from(tiles, (v) => v >>> shift)))
-  for (let i = 0; i < header.length; i++) out.put(header.words[i], 16)
-  out.put(header.bits, header.count)
+/**
+ * GPU が書いた bits ビットの列 body に見出しを付ける。
+ * @param tiles 区画ごとの予測方式、赤と青の係数、符号の組の番号を 8 ビットずつ詰めた値
+ * @param tables 符号の組ごとの表
+ */
+export function frameWebp(width, height, tiles, tileBits, cacheBits, tables, body, bits) {
+  const words = new Uint16Array(2 * (body.length + 3 * tiles.length + 2048 + tables.reduce((sum, { header }) => sum + header.length + 1, 0))), out = new BitWriter(words)
+  const [none, modes, toRed, toBlue, groups] = Array.from({ length: 5 }, () => new Uint8Array(tiles.length))
+  let last = 0
+  for (let i = 0; i < tiles.length; i++) {
+    const tile = tiles[i]
+    modes[i] = tile
+    toRed[i] = tile >>> 8
+    toBlue[i] = tile >>> 16
+    groups[i] = tile >>> 24
+    last = Math.max(last, groups[i])
+  }
+  writeTransforms(out, width, height, modes, toRed, toBlue, tileBits)
+  writeCache(out, cacheBits)
+  // 表の数は、区画が使う最も大きい番号で決まる。
+  out.put(+(last > 0), 1)
+  if (last) {
+    out.put(tileBits - 2, 3)
+    writeTiles(out, [none, groups, none])
+  }
+  for (const { header } of tables.slice(0, last + 1)) {
+    for (let i = 0; i < header.length; i++) out.put(header.words[i], 16)
+    out.put(header.bits, header.count)
+  }
   // 見出しの端数だけずらして、32 ビットずつ続ける。
   const target = new Uint32Array(words.buffer), half = out.length & 1, at = out.length >> 1, shift = 16 * half + out.count
   if (shift) {

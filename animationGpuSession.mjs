@@ -1,6 +1,8 @@
 import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET, logZoom } from './animation.mjs'
 import { borrowAnimationWorkers, returnAnimationWorkers } from './animationFramePool.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
+import { packKept } from './animationReference.mjs'
+import { keptReferenceIn } from './customDeepZoom.mjs'
 import { getConvergenceSupersampling, initPallet, isFixedPalette, pixelSettings, usesColorTable } from './palette.js'
 
 // 参照を共有するフレームの、倍率の幅（2 の冪）と枚数の上限。幅が広いほど、深い側のフレームで飛ばせる反復が減る。
@@ -11,10 +13,13 @@ const GROUPS_PER_WORKER = 3
 // 浅い画角は参照の準備が軽く、共有しても速くならない。
 const GROUP_PRECISION = 100
 
+const sameCenter = (a, b) => a.center.every((v, i) => v.scale === b.center[i].scale && v.bigInt === b.center[i].bigInt)
+const depthOf = ({ zoom }) => logZoom(zoom) / Math.LN2
+
 // デバイスを共有し、バッファとコールバックは分ける。準備途中の画像の表示や CPU への切り替えをメインの描画処理に任せない。
 export class AnimationGpuSession {
-  constructor({ view, sources, select, createScreen, z0, z0Components, colorPatternId, workerCount = 0 }) {
-    Object.assign(this, { view, sources, select, createScreen, z0, z0Components, colorPatternId })
+  constructor({ view, sources, select, createScreen, z0, z0Components, colorPatternId, workerCount = 0, path = null }) {
+    Object.assign(this, { view, sources, select, createScreen, z0, z0Components, colorPatternId, route: path })
     view.paletteComponent = { ...view.paletteComponent }
     this.targetMaxIter = view.max_iter
     this.targetDensity = Number(view.paletteComponent.density)
@@ -55,54 +60,64 @@ export class AnimationGpuSession {
     if (this.groupedPath !== path) {
       this.groupedPath = path
       this.groups = []
-      const same = (a, b) => a.center.every((v, i) => v.scale === b.center[i].scale && v.bigInt === b.center[i].bigInt)
-      const depth = ({ zoom }) => logZoom(zoom) / Math.LN2
       for (let i = 0, open = null; i < path.count; i++) {
         const frame = path.at(i)
-        if (!open || open.count >= GROUP_FRAMES || !same(open.first, frame) || Math.abs(depth(frame) - depth(open.first)) > GROUP_BITS)
-          open = { first: frame, count: 0, maxIter: 0, run: open && same(open.first, frame) ? open.run : { iterations: 0, maxIter: 0, deepest: frame } }
+        if (!open || open.count >= GROUP_FRAMES || !sameCenter(open.first, frame) || Math.abs(depthOf(frame) - depthOf(open.first)) > GROUP_BITS)
+          open = { first: frame, count: 0, maxIter: 0 }
         open.last = frame
         open.count++
         open.maxIter = Math.max(open.maxIter, frame.maxIter ?? this.targetMaxIter)
         this.groups.push(open)
-        const { run } = open
-        run.maxIter = Math.max(run.maxIter, open.maxIter)
-        if (depth(frame) > depth(run.deepest)) run.deepest = frame
       }
-      for (const group of new Set(this.groups)) group.run.iterations += group.maxIter
     }
     const group = this.groups[index]
-    if (group.count < 2) return null
+    if (group.count < 2) return this.singleGroup(group.first)
     if (group.shared === undefined) {
       const { first, last } = group
       const [wide, deep] = logZoom(first.zoom) <= logZoom(last.zoom) ? [first, last] : [last, first]
       const widest = this.show(wide), deepest = this.show(deep)
       group.shared = widest.requiredPrecision < GROUP_PRECISION ? null : {
         id: crypto.randomUUID(), widest, deepest, precision: this.view.precision,
-        maxIter: group.maxIter,
+        maxIter: group.maxIter, path: this.pathFor(first),
       }
-      if (group.shared) group.shared.path = this.pathFor(group.run)
       if (group.shared?.path) group.shared.precision = group.shared.path.precision
     }
     return group.shared
   }
 
-  // 中心が動かない区間の全体で使う参照。各 Worker が一本ずつ作っても、群ごとに作るより計算が少ない場合だけ使う。
-  pathFor(run) {
-    if (run.shared === undefined) {
-      run.shared = null
-      if (run.iterations > this.pool.members.length * run.maxIter) {
-        const deepest = this.show(run.deepest)
-        run.shared = { id: crypto.randomUUID(), deepest, precision: this.view.precision, maxIter: run.maxIter }
+  // 倍率の近いフレームがなくても、中心が同じ区間の参照は使える。
+  singleGroup(frame) {
+    const path = this.pathFor(frame)
+    return path && depthOf(frame) >= GROUP_PRECISION
+      ? { id: crypto.randomUUID(), single: true, path, precision: path.precision, maxIter: frame.maxIter ?? this.targetMaxIter } : null
+  }
+
+  // 中心が動かない区間の全体で使う参照。深いフレームが Worker の数より少なければ、別々に作る方が早く始められる。
+  pathFor(frame) {
+    const { route } = this
+    if (!route) return null
+    if (this.path === undefined) {
+      this.path = null
+      const target = route.at(route.count - 1)
+      let first = route.count - 1
+      while (first > 0 && sameCenter(route.at(first - 1), target)) first--
+      const start = route.at(first), deepest = depthOf(start) > depthOf(target) ? start : target
+      const view = this.show(deepest), { width: w, height: h, precision } = this.view
+      const range = Math.min(view.requiredPrecision - GROUP_PRECISION, Math.abs(depthOf(target) - depthOf(start)))
+      if (Math.min(route.count - first, range / GROUP_BITS) > this.pool.members.length) {
+        this.path = { id: crypto.randomUUID(), precision }
+        this.pathCenter = target
+        // 画角は長いので、計算する Worker だけに渡す。同じ画角を表示してあれば、その参照も渡して計算を省く。
+        this.pool.path = { id: this.path.id, kept: packKept(keptReferenceIn(view)), view: { ...view, precision, maxIter: this.targetMaxIter, w, h, frameWidth: w, frameHeight: h } }
       }
     }
-    return run.shared
+    return this.path && sameCenter(this.pathCenter, frame) ? this.path : null
   }
 
   async compute(frame, signal, { analysis = false, position = null, color = null } = {}) {
     checkSignal(signal)
     const view = this.view
-    const group = position && this.pool ? this.groupFor(position) : null
+    const group = !this.pool ? null : position ? this.groupFor(position) : this.singleGroup(frame)
     const coordinates = this.show(frame)
     view.max_iter = analysis ? this.targetMaxIter : frame.maxIter ?? this.targetMaxIter
     const kind = this.select(view, { analysis })

@@ -200,6 +200,9 @@ async function gpuEncoderChecks(device) {
         const colors = (first, last) => colorRange(color, first, last), format = { bits, levels, smooth }
         const blob = await encoder.encode(source, format, colors)
         assert(blob?.type === 'image/webp', `${label}: not encoded`)
+        // 直前の画像に合わせた符号が合わなければ、その画像に合わせて書き直す。
+        const again = await encoder.encode(source, format, colors)
+        assert(blob.size <= 1.05 * again.size + 64, `${label}: ${blob.size} bytes with the previous codes, ${again.size} bytes with its own`)
         const decoded = new Int32Array((await readPixels(blob)).buffer)
         assert(decoded.length === expected.length && decoded.every((v, i) => v === expected[i]), `${label}: pixels changed`)
       }

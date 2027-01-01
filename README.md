@@ -437,7 +437,7 @@ in a WebGPU-capable browser for GPU and storage integration tests.
 
 - `index.html`, `index.js`, `style.css`: UI and application orchestration
 - `worker.js`, `workerLoader.mjs`, `workerContext.mjs`: parallel rendering infrastructure
-- `animationGpuSession.mjs`, `animationFramePool.mjs`, `animationFrameWorker.mjs`, `animationFrameRenderer.mjs`: parallel Prepare rendering for animations
+- `animationGpuSession.mjs`, `animationFramePool.mjs`, `animationFrameWorker.mjs`, `animationFrameRenderer.mjs`, `animationReference.mjs`: parallel Prepare rendering for animations, sharing one reference orbit between workers
 - `fxp.mjs`: BigInt fixed-point arithmetic utilities
 - `sharedCalculations.mjs`: shared high-precision Mandelbrot calculations
 - `referencePointProvider.mjs`: perturbation reference-point caching

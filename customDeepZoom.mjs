@@ -376,12 +376,12 @@ export class CustomDeepZoom {
     return JSON.stringify([task.iterationFunction, program.terms, bailout, task.maxIter, !!task.closeOrbit, task.z0Real, task.z0Imag, task.z0])
   }
 
-  keepReference({ orbit }) {
+  keepReference({ orbit, result }) {
     // 隙間の写像や合流で閉じた参照は、画角の大きさに合わせて作るので、ほかの画角では使えない。
     // 短い軌道は、長い桁のまま求めても一瞬で終わる。
     const pixel = pixelLog(this)
     if (this.stopped() || pixel > KEPT_PIXEL || !canFollow(this) || orbit.length < START || orbit.length > MAX_KEPT_POINTS || orbit.gaps || orbit.junction || orbit.rough) return
-    keptReferences.unshift({ key: this.referenceKey(), pixel, precision: this.precision, program: kernelProgram(this.program), orbit })
+    keptReferences.unshift({ key: this.referenceKey(), pixel, precision: this.precision, program: kernelProgram(this.program), orbit, result })
     keptReferences.length = Math.min(keptReferences.length, MAX_KEPT)
   }
 
@@ -739,11 +739,12 @@ export class CustomDeepZoom {
     const steps = traceReference(this, orbit, frame, last, this.visitor(findPeriod)), { traceLater, traced } = this.task
     // 後で少しずつ進める場合は、計算を始めずに渡す。
     if (traceLater) {
-      Object.assign(traceLater, { steps, orbit, last })
+      Object.assign(traceLater, { steps, orbit, last, c: frame.c })
       return inside
     }
     let end
-    if (traced && !traced.used && traced.last === last && traced.orbit.fixedC.every((v, i) => v === frame.c[i])) {
+    // 軌道が近くの核で閉じると fixedC は核の座標になるので、計算を始めた点で照合する。
+    if (traced && !traced.used && traced.last === last && traced.c.every((v, i) => v === frame.c[i])) {
       // 計算済みの軌道は、点を写さずに置き換える。
       traced.used = true
       orbit.ready = traced.orbit
@@ -1013,5 +1014,29 @@ export async function prepareSlowReference(task, stopped, options = {}) {
   if (!later.steps) return task
   const end = await traceAhead(later.steps, stopped)
   if (!end || end.kind === 'stopped' || stopped()) return null
-  return { ...task, traced: { orbit: later.orbit, last: later.last, end } }
+  return { ...task, traced: { orbit: later.orbit, last: later.last, c: later.c, end } }
+}
+
+/** 計算に時間のかかる深さで、画面の中にある計算済みの参照。別のスレッドへ渡して adoptKept で確かめる。なければ null を返す。 */
+export function keptReferenceIn({ requiredPrecision, frameTopLeft, frameBottomRight }) {
+  if (!(requiredPrecision > SLOW_PRECISION)) return null
+  const inside = ({ orbit, precision }) => orbit.fixedC.every((v, i) => {
+    // 虚部は下向きが正の画面座標に直す。
+    const [a, b] = [frameTopLeft[i], frameBottomRight[i]], scale = Math.max(precision, a.scale, b.scale), at = rescale(i ? -v : v, precision, scale)
+    return rescale(a.bigInt, a.scale, scale) <= at && at <= rescale(b.bigInt, b.scale, scale)
+  })
+  return keptReferences.find(inside) ?? null
+}
+
+// 脱出しない参照は、脱出の半径によらない。滑らかな配色の有無で半径が変わっても使える。
+const withoutBailout = (key) => JSON.stringify(JSON.parse(key).with(2, 0))
+
+/** keptReferenceIn で見つけた参照を、この画角でも使えるときだけ返す。 */
+export function adoptKept(task, { key, pixel, precision, orbit, result }, stopped) {
+  const later = {}, deep = new CustomDeepZoom({ ...task, traceLater: later }, stopped, true, undefined, true)
+  // 式や反復の上限が違う参照と、もっと浅い画角のために求めた参照は使えない。
+  const own = deep.referenceKey(), same = own === key || (result[0] === inside[0] && withoutBailout(own) === withoutBailout(key))
+  if (!later.steps || deep.mask || !same || pixelLog(deep) < pixel - 0.5) return null
+  const restated = precision === deep.precision ? orbit : restateOrbit(Object.assign(orbit, { precision }), deep.precision)
+  return { c: restated.fixedC.map((v) => deep.number(v)), orbit: restated, result, bla: null }
 }

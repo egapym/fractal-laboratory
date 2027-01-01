@@ -204,7 +204,7 @@ test('zooms beyond the double range advance evenly, are analyzed and share refer
   // 参照を共有するフレームの倍率は、2^8 の幅に収める。
   const shown = []
   const session = Object.assign(Object.create(AnimationGpuSession.prototype), {
-    targetMaxIter: 100000, view: { precision: 3700 }, pool: { members: [{}, {}] },
+    targetMaxIter: 100000, view: { precision: 3700, width: 80, height: 60 }, pool: { members: [{}, {}] }, route: path,
     show: (frame) => (shown.push(logZoom(frame.zoom)), { requiredPrecision: 3000 }),
   })
   const shared = session.groupFor({ path: adjusted, index: path.count >> 1 })

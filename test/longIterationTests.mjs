@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDecimalString, parseLongDecimal } from '../decimalText.mjs'
-import { CustomDeepZoom, prepareSlowReference } from '../customDeepZoom.mjs'
+import { packKept, unpackReference } from '../animationReference.mjs'
+import { adoptKept, CustomDeepZoom, keptReferenceIn, prepareSlowReference } from '../customDeepZoom.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { canvasPoint, divideLong, FxP } from '../fxp.mjs'
 import { crossGap } from '../gapPassage.mjs'
+import { findNuclei } from '../nucleusSearch.mjs'
 import { getPalette, initPallet, paintColors } from '../palette.js'
 import { compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from '../orbitWasm.mjs'
 import { asLongTask, canRenderLong, longSampler } from '../rebasedCpu.mjs'
@@ -201,6 +203,33 @@ test('制御を返しながら進めた参照は、続けて進めた参照と�
   assert.equal(await prepareSlowReference(view('z^2 + c', '-2', '0', 10500, { maxIter: 3000 }), () => true), null)
   const shallow = view('z^2 + c', '-2', '0', 100)
   assert.equal(await prepareSlowReference(shallow, running), shallow)
+})
+
+test('近くの核で閉じた参照も一度だけ計算し、同じ画角を描く別のスレッドへ渡せる', async () => {
+  const { c, bits, depth } = findNuclei({ formula: 'z^2 + c', z0: [0, 0], depth: 33000 }).next().value
+  // 核を画面の中心から外すので、参照は計算を始めた点から核へ移って閉じる。
+  const digits = Math.floor(depth), half = 1n << BigInt(bits - digits + 1), middle = [c[0] + half / 3n, half / 5n - c[1]]
+  const task = (size = 32, options = {}) => ({
+    ...view('z^2 + c', '0', '0', 1, { maxIter: 1e6, ...options }), w: size, h: size, frameWidth: size, frameHeight: size, precision: bits, requiredPrecision: digits + 12,
+    frameTopLeft: middle.map((v) => new FxP(v - half, bits)), frameBottomRight: middle.map((v) => new FxP(v + half, bits)),
+  })
+  const ready = await prepareSlowReference(task(), running)
+  assert.ok(ready.traced.orbit.fixedC.some((v, i) => v !== ready.traced.c[i]), 'The reference must move to the nucleus')
+  const { orbit } = reference(ready)
+  assert.equal(orbit, ready.traced.orbit, 'The traced orbit was computed again')
+
+  const sent = structuredClone(packKept(keptReferenceIn(task())))
+  const kept = { ...sent, orbit: unpackReference(sent.packed).orbit, result: sent.packed.result }
+  // 脱出の半径が違っても、脱出しない参照は使える。
+  for (const radius of [4, Math.sqrt(128)]) {
+    const found = adoptKept(task(32, { escapeRadius: radius, smooth: true }), kept, running)
+    assert.deepEqual([...found.orbit], [...orbit])
+    assert.deepEqual([found.orbit.period, found.orbit.fixedC, found.result], [orbit.period, orbit.fixedC, [2, 0, 0, 0]])
+  }
+  assert.equal(adoptKept(task(32, { maxIter: 5e5 }), kept, running), null, 'Another iteration limit needs another reference')
+  assert.equal(adoptKept(task(128), kept, running), null, 'A finer view needs a more precise reference')
+  assert.equal(keptReferenceIn(view('z^2 + c', '-2', '0', 10500)), null, 'The reference lies outside this view')
+  assert.equal(keptReferenceIn(view('z^2 + c', '-2', '0', 100)), null)
 })
 
 test('退化した周期点の近くでも、参照が短く閉じる', () => {

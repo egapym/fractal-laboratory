@@ -311,19 +311,19 @@ function carriedOrbit(deep, group, trap, stopped) {
 }
 
 export async function renderDeepOrbits(device, task, stopped, allowCompact = true, onProgress) {
-  const options = { ...task, periodRotation: null, trapSpec: null, recordOrbit: true }
+  const { sharedReference, ...options } = { ...task, periodRotation: null, trapSpec: null, recordOrbit: true }
   // 一周期で閉じた参照は、GPU だけで集計する場合に使える。
   // どの画素も同じ周期に乗る画面では、軌道が閉じるまでの点だけを求めて繰り返す。
   const { cycle } = viewCycle(task) ?? {}
   if (cycle && !allowCompact) return { customCpuFallback: true }
   const { group, trapSpec: trap } = task
-  let deep = new CustomDeepZoom(cycle ? { ...options, maxIter: cycle[1], cycle } : { ...options, closeOrbit: allowCompact }, stopped, true)
+  let deep = new CustomDeepZoom(cycle ? { ...options, maxIter: cycle[1], cycle } : { ...options, closeOrbit: allowCompact, sharedReference }, stopped, true)
   let ref = deep.references[0]
   const period = task.periodRotation != null
   // 一本の参照で描ける式は、点を読み戻さずに GPU で集計する。
   if (allowCompact && ref && task.requiredPrecision <= MAX_DELTA_BITS && !stopped()) {
     // 画像のトラップは、画素の境目で値が跳ぶので画角ごとに調べる。
-    const data = group && trap && !cycle && !isBitmapTrap(trap) ? carriedOrbit(deep, group, trap, stopped) : null
+    const data = group && !group.single && trap && !cycle && !isBitmapTrap(trap) ? carriedOrbit(deep, group, trap, stopped) : null
     if (stopped()) return null
     const result = await renderRebasedOrbits(device, deep, task, stopped, onProgress, undefined, data)
     if (result || stopped()) return result
@@ -332,7 +332,8 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   // 全点を読み戻す経路では、長い反復を現実的な時間とメモリーで扱えない。
   if (task.maxIter > MAX_ITERATIONS)
     return task.maxIter > MAX_REFERENCE_LENGTH ? { error: `Max iterations ${task.maxIter} is too large for this view` } : { customCpuFallback: true }
-  if (ref?.orbit.period) {
+  // 読み戻す経路では、画面の中心から求めた全点を使う。
+  if (ref?.orbit.period || sharedReference) {
     deep = new CustomDeepZoom(options, stopped, true)
     ref = deep.references[0]
   }

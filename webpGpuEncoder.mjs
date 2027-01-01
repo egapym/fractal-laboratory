@@ -1,17 +1,26 @@
 // 反復の計算結果の配色と可逆 WebP の符号化を GPU で行い、完成したビット列だけを読み戻す。
-// 画像の形式と縮め方は webpEncoder.mjs と同じ。画素を BAND 個ずつの帯に分けて並列に書き、最後に一本へつなぐ。
+// 画像の形式は webpEncoder.mjs と同じ。画素を BAND 個ずつの帯に分けて並列に書き、最後に一本へつなぐ。
 // 色のキャッシュは前の画素に依存するので、各帯は直前の PRIMED 画素を先に読み、それより前に入った色は使わない。
-// 接頭符号は、直前に作った画像の出現回数から CPU で作る。
-import { FIRST_CACHED, frameWebp, HASH, LITERALS, prefixTables, TILE_BITS } from './webpEncoder.mjs'
+// 接頭符号は、直前に作った画像の出現回数から CPU で作る。絵が変わって符号が合わなくなったら、その画像の出現回数で書き直す。
+import { FIRST_CACHED, frameWebp, HASH, LITERALS, prefixTables } from './webpEncoder.mjs'
 
 const CACHE_BITS = 8, BAND = 64, PRIMED = 256
+// 予測方式と符号の組を決める区画の幅（2 の冪）。
+const TILE_BITS = 4
+// 1 画素の残差の大きさ（ビット）が順にこれを超えた区画で、符号の組を替える。最後を超える荒い区画では、隣から予測しても
+// 縮まないので、色をそのまま書く。同じ色が繰り返し現れる分だけ、キャッシュで短くなる。
+const LEVELS = [3, 7, 10], GROUPS = LEVELS.length + 1
+// 符号が合わないために、これより長くなった画像は書き直す。
+const SLACK = 1.03
+// 前の画像に合わせた符号は、長さが理論上の最短のこの倍率に収まる間は使い続ける。
+const FITTED = 1.01
 // 出現回数を数える帯の間隔。
 const COUNTED = 8
 // これより短い連続は、画素ごとに書く。
 const LEAST_RUN = 8
 const REDS = FIRST_CACHED + (1 << CACHE_BITS), BLUES = REDS + LITERALS, CODES = BLUES + LITERALS
 // 出力の先頭に、総ビット数、決まっていない画素の数、反復の番号の最小の反転、最大を置く。続きは出現回数、区画、ビット列。
-const HEAD = 4, TILES = HEAD + CODES
+const HEAD = 4, TILES = HEAD + GROUPS * CODES
 // 1 画素は最長でも 45 ビット。
 const STRIDE = Math.ceil((45 * BAND) / 32) + 1
 // 配色で一つのレーンが受け持つ、続いた画素の数。
@@ -104,40 +113,34 @@ fn weight(v:u32)->f32{
   let l=log2(1.0+vec3f(abs(vec3i(signed(v,0u),signed(v,8u),signed(v,16u)))));
   return l.x+l.y+l.z;
 }
-fn guess(mode:u32,l:u32,t:u32)->u32{if(mode==1u){return l;}if(mode==2u){return t;}return average(l,t);}
+fn guess(mode:u32,l:u32,t:u32)->u32{if(mode==0u){return 0xff000000u;}if(mode==1u){return l;}if(mode==2u){return t;}return average(l,t);}
 
 // 区画の一部の行から、予測方式と、緑の残差に比例して赤と青から引く係数を選ぶ。一つの区画を一組のレーンで分担する。
-var<workgroup> costs:array<vec3f,${LANES}>;
+var<workgroup> costs:array<vec4f,${LANES}>;
 var<workgroup> slopes:array<vec3i,${LANES}>;
 var<workgroup> picked:u32;
+// 4 行おきに調べるので、区画の画素はレーンの数と同じになる。
 @compute @workgroup_size(${LANES}) fn choose(@builtin(workgroup_id) id:vec3u,@builtin(local_invocation_index) lane:u32){
   let tile=id.x+id.y*65535u; if(tile>=p.residuals-p.tiles){return;}
-  let left=(tile%p.columns)<<${TILE_BITS}u; let top=(tile/p.columns)<<${TILE_BITS}u;
-  let right=min(p.w,left+${1 << TILE_BITS}u); let bottom=min(p.h,top+${1 << TILE_BITS}u);
-  var cost=vec3f(0); var slope=vec3i(0);
-  for(var k=lane;k<${(1 << (2 * TILE_BITS)) / 8}u;k+=${LANES}u){
-    let x=left+(k&${(1 << TILE_BITS) - 1}u); let y=top+4u+(k>>${TILE_BITS}u)*8u;
-    if(x==0u||x>=right||y>=bottom){continue;}
-    let i=y*p.w+x; let v=work[i]; let l=work[i-1u]; let t=work[i-p.w];
-    cost+=vec3f(weight(subtract(v,l)),weight(subtract(v,t)),weight(subtract(v,average(l,t))));
-  }
-  costs[lane]=cost;
+  let x=((tile%p.columns)<<${TILE_BITS}u)+(lane&${(1 << TILE_BITS) - 1}u); let y=((tile/p.columns)<<${TILE_BITS}u)+2u+(lane>>${TILE_BITS}u)*4u;
+  let inside=x>0u&&x<p.w&&y<p.h; let i=select(p.w,y*p.w+x,inside);
+  let v=work[i]; let l=work[i-1u]; let t=work[i-p.w];
+  costs[lane]=select(vec4f(),vec4f(weight(subtract(v,l)),weight(subtract(v,t)),weight(subtract(v,average(l,t))),1.0),inside);
   workgroupBarrier();
   if(lane==0u){
-    for(var i=1u;i<${LANES}u;i++){cost+=costs[i];}
-    picked=select(select(2u,1u,cost.x<cost.y),7u,cost.z<=cost.x&&cost.z<=cost.y);
+    var cost=vec4f();
+    for(var k=0u;k<${LANES}u;k++){cost+=costs[k];}
+    let least=min(cost.x,min(cost.y,cost.z))/max(cost.w,1.0);
+    let group=${LEVELS.map((level) => `u32(least>${level}.0)`).join('+')};
+    picked=(group<<24u)|select(select(select(2u,1u,cost.x<cost.y),7u,cost.z<=cost.x&&cost.z<=cost.y),0u,group==${GROUPS - 1}u);
   }
   let mode=workgroupUniformLoad(&picked);
-  for(var k=lane;k<${(1 << (2 * TILE_BITS)) / 8}u;k+=${LANES}u){
-    let x=left+(k&${(1 << TILE_BITS) - 1}u); let y=top+4u+(k>>${TILE_BITS}u)*8u;
-    if(x==0u||x>=right||y>=bottom){continue;}
-    let i=y*p.w+x; let v=subtract(work[i],guess(mode,work[i-1u],work[i-p.w])); let g=signed(v,8u);
-    slope+=g*vec3i(g,signed(v,0u),signed(v,16u));
-  }
-  slopes[lane]=slope;
+  let d=subtract(v,guess(mode&255u,l,t)); let g=signed(d,8u);
+  slopes[lane]=select(vec3i(),g*vec3i(g,signed(d,0u),signed(d,16u)),inside&&(mode&255u)>0u);
   workgroupBarrier();
   if(lane>0u){return;}
-  for(var i=1u;i<${LANES}u;i++){slope+=slopes[i];}
+  var slope=vec3i();
+  for(var k=0u;k<${LANES}u;k++){slope+=slopes[k];}
   let fit=vec2i(clamp(round(32.0*vec2f(slope.yz)/f32(max(slope.x,1))),vec2f(-128),vec2f(127)));
   let chosen=mode|((u32(fit.x)&255u)<<8u)|((u32(fit.y)&255u)<<16u);
   work[p.tiles+tile]=chosen;
@@ -151,11 +154,13 @@ var<workgroup> picked:u32;
   var guessed=0xff000000u;
   if(y==0u){if(x>0u){guessed=work[i-1u];}}else if(x==0u){guessed=work[i-p.w];}else{guessed=guess(tile&255u,work[i-1u],work[i-p.w]);}
   let v=subtract(work[i],guessed); let g=signed(v,8u);
-  work[p.residuals+i]=(((v-u32((signed(tile,8u)*g)>>5u))&255u)<<16u)|(v&0xff00u)|(((v>>16u)-u32((signed(tile,16u)*g)>>5u))&255u);
+  // 残差の空いた上位 8 ビットに、符号の組の番号を入れておく。
+  work[p.residuals+i]=(tile&0xff000000u)|(((v-u32((signed(tile,8u)*g)>>5u))&255u)<<16u)|(v&0xff00u)|(((v>>16u)-u32((signed(tile,16u)*g)>>5u))&255u);
 }
 
-// 残差の上位 8 ビットは 0 なので、印を付ければ、初めの 0 とは一致しない。
+// 残差は 24 ビットなので、上位に印を付ければ、初めの 0 とは一致しない。
 const FULL=0x1000000u;
+const COLOR=0xffffffu;
 var<private> cache:array<u32,${1 << CACHE_BITS}>;
 var<private> pending:u32;
 var<private> filled:u32;
@@ -177,21 +182,21 @@ fn slotsOf(v:vec4u)->vec4u{return (v*${HASH}u)>>vec4u(${32 - CACHE_BITS}u);}
   if(start>0u){
     // 帯の長さは 4 の倍数なので、4 画素ずつ読める。
     for(var i=start-min(start,${PRIMED}u);i<start;i+=4u){
-      let base=p.residuals+i; let v=vec4u(work[base],work[base+1u],work[base+2u],work[base+3u]); let slot=slotsOf(v); let marked=v|vec4u(FULL);
+      let base=p.residuals+i; let v=vec4u(work[base],work[base+1u],work[base+2u],work[base+3u])&vec4u(COLOR); let slot=slotsOf(v); let marked=v|vec4u(FULL);
       cache[slot.x]=marked.x;cache[slot.y]=marked.y;cache[slot.z]=marked.z;cache[slot.w]=marked.w;
     }
-    last=work[p.residuals+start-1u];
+    last=work[p.residuals+start-1u]&COLOR;
   }
   var i=start;
   loop{
     if(i>=end){break;}
     let base=p.residuals+i; let count=min(4u,end-i);
-    let v=vec4u(work[base],work[base+1u],work[base+2u],work[base+3u]);
+    let word=vec4u(work[base],work[base+1u],work[base+2u],work[base+3u]); let v=word&vec4u(COLOR); let group=(word>>vec4u(24u))*${CODES}u;
     if(v.x==last&&i+${LEAST_RUN}u<=end){
-      var run=1u; while(i+run<end&&work[base+run]==v.x){run++;}
+      var run=1u; while(i+run<end&&(work[base+run]&COLOR)==v.x){run++;}
       if(run>=${LEAST_RUN}u){
         i+=run;
-        let high=firstLeadingBit(run-1u); let extra=high-1u; let symbol=${LITERALS}u+2u*high+(((run-1u)>>extra)&1u); let code=codes[symbol]; let size=code&15u;
+        let high=firstLeadingBit(run-1u); let extra=high-1u; let symbol=group.x+${LITERALS}u+2u*high+(((run-1u)>>extra)&1u); let code=codes[symbol]; let size=code&15u;
         put((code>>4u)|(((run-1u)&((1u<<extra)-1u))<<size),size+extra);
         if(counted){atomicAdd(&result[${HEAD}u+symbol],1u);}
         continue;
@@ -205,20 +210,20 @@ fn slotsOf(v:vec4u)->vec4u{return (v*${HASH}u)>>vec4u(${32 - CACHE_BITS}u);}
     hit.z=select(select(hit.z,v.z==v.x,slot.z==slot.x),v.z==v.y,slot.z==slot.y);
     hit.w=select(select(select(hit.w,v.w==v.x,slot.w==slot.x),v.w==v.y,slot.w==slot.y),v.w==v.z,slot.w==slot.z);
     if(count==4u){cache[slot.x]=marked.x;cache[slot.y]=marked.y;cache[slot.z]=marked.z;cache[slot.w]=marked.w;}
-    let symbol=select((v>>vec4u(8u))&vec4u(255u),vec4u(${FIRST_CACHED}u)+slot,hit);
+    let symbol=group+select((v>>vec4u(8u))&vec4u(255u),vec4u(${FIRST_CACHED}u)+slot,hit);
     let green=vec4u(codes[symbol.x],codes[symbol.y],codes[symbol.z],codes[symbol.w]);
     var red=vec4u(); var blue=vec4u();
-    let r=v>>vec4u(16u); let b=v&vec4u(255u);
+    let r=group+${REDS}u+(v>>vec4u(16u)); let b=group+${BLUES}u+(v&vec4u(255u));
     if(!all(hit)){
-      red=select(vec4u(codes[${REDS}u+r.x],codes[${REDS}u+r.y],codes[${REDS}u+r.z],codes[${REDS}u+r.w]),vec4u(),hit);
-      blue=select(vec4u(codes[${BLUES}u+b.x],codes[${BLUES}u+b.y],codes[${BLUES}u+b.z],codes[${BLUES}u+b.w]),vec4u(),hit);
+      red=select(vec4u(codes[r.x],codes[r.y],codes[r.z],codes[r.w]),vec4u(),hit);
+      blue=select(vec4u(codes[b.x],codes[b.y],codes[b.z],codes[b.w]),vec4u(),hit);
     }
     let size=green&vec4u(15u); let pair=(green>>vec4u(4u))|((red>>vec4u(4u))<<size); let width=size+(red&vec4u(15u));
     for(var k=0u;k<count;k++){
       put(pair[k],width[k]); put(blue[k]>>4u,blue[k]&15u);
       if(counted){
         atomicAdd(&result[${HEAD}u+symbol[k]],1u);
-        if(!hit[k]){atomicAdd(&result[${HEAD + REDS}u+r[k]],1u);atomicAdd(&result[${HEAD + BLUES}u+b[k]],1u);}
+        if(!hit[k]){atomicAdd(&result[${HEAD}u+r[k]],1u);atomicAdd(&result[${HEAD}u+b[k]],1u);}
       }
     }
     i+=count; last=v[count-1u];
@@ -251,9 +256,27 @@ var<workgroup> sums:array<u32,${SUMS}>;
     if(shift>0u){let rest=v>>(32u-shift);if(rest!=0u){atomicOr(&result[to+i+1u],rest);}}
   }
 }`
-const STAGES = ['paint', 'choose', 'predict', 'write', 'place', 'connect', 'paintTrap']
+const STAGES = ['paint', 'choose', 'predict', 'write', 'place', 'connect', 'paintTrap'], WRITE = STAGES.indexOf('write')
 
 const NO_COLORS = new Uint32Array(4)
+
+// 出現回数 counts の記号を表の符号で書いた長さ size と、それが理論上の最短の何倍かを表す ratio。
+function excess(counts, { packed }) {
+  let size = 0, bound = 0
+  for (const [start, end] of [[0, REDS], [REDS, BLUES], [BLUES, CODES]]) {
+    let total = 0, sum = 0
+    for (let i = start; i < end; i++) {
+      const count = counts[i]
+      if (!count) continue
+      total += count
+      sum += count * Math.log2(count)
+      size += count * (packed[i] & 15)
+    }
+    // どの記号にも 1 ビットは要る。含めないと、ほぼ一色の画像で比べられない。
+    if (total) bound += Math.max(total, total * Math.log2(total) - sum)
+  }
+  return { size, ratio: size / Math.max(bound, 1) }
+}
 
 const kernels = new WeakMap()
 function kernelFor(device) {
@@ -300,7 +323,7 @@ export class WebpGpuEncoder {
   allocate() {
     const { UNIFORM, STORAGE, COPY_DST, COPY_SRC } = GPUBufferUsage, make = (size, usage) => this.device.createBuffer({ size, usage })
     this.params = make(64, UNIFORM | COPY_DST)
-    this.codes = make(4 * CODES, STORAGE | COPY_DST)
+    this.codes = make(4 * GROUPS * CODES, STORAGE | COPY_DST)
     this.work = make(this.lengths.work, STORAGE | COPY_DST)
     this.result = make(this.lengths.result, STORAGE | COPY_SRC | COPY_DST)
     // 配色を省くときに、計算結果の代わりにつなぐ。
@@ -308,9 +331,28 @@ export class WebpGpuEncoder {
     this.setCodes(null)
   }
 
+  // 出現回数に合わせて符号の組を作り直す。前の符号で書いた長さが、合わせた符号の何倍になるかを返す。
   setCodes(counts) {
-    this.tables = prefixTables(counts, CACHE_BITS)
-    this.device.queue.writeBuffer(this.codes, 0, this.tables.packed)
+    const { tables } = this
+    let used = 0, least = 0
+    this.tables = Array.from({ length: GROUPS }, (_, k) => {
+      const own = counts?.subarray(k * CODES, (k + 1) * CODES), before = tables?.[k]
+      const now = before && excess(own, before)
+      // 使わなかった組と、まだよく合う組は、作り直さない。
+      if (now && !(now.ratio > FITTED)) {
+        used += now.size
+        least += now.size
+        return before
+      }
+      const table = prefixTables(own ?? null, CACHE_BITS)
+      if (now) {
+        used += now.size
+        least += excess(own, table).size
+      }
+      this.device.queue.writeBuffer(this.codes, 4 * k * CODES, table.packed)
+      return table
+    })
+    return least ? used / least : 1
   }
 
   // 足りないときだけ、余裕を付けて作り直す。
@@ -346,7 +388,7 @@ export class WebpGpuEncoder {
         return null
       }
       this.pause = 1
-      // 色の範囲を外れた画素があるか、ビット列が見込みより長ければ、分かった範囲と長さでやり直す。
+      // 色の範囲を外れた画素があるか、ビット列が見込みより長いか、符号が合わなければ、分かった範囲と長さと符号でやり直す。
       if (blob && (!highest || (lowest >= first && highest < last))) return blob
     }
   }
@@ -391,7 +433,11 @@ export class WebpGpuEncoder {
     const size = Math.min(read.size, result.size)
     const encoder = device.createCommandEncoder()
     // 読み戻す長さを越えたら、長くしてやり直すので、その先は消さなくてよい。
-    encoder.clearBuffer(result, 0, size)
+    if (skipped === WRITE) {
+      // 区画ごとの方式は残す。
+      encoder.clearBuffer(result, 0, 4 * TILES)
+      encoder.clearBuffer(result, 4 * this.head, size - 4 * this.head)
+    } else encoder.clearBuffer(result, 0, size)
     const pass = encoder.beginComputePass(), entries = [this.params, source, table, this.codes, this.work, result]
     pass.setBindGroup(0, device.createBindGroup({ layout, entries: entries.map((buffer, binding) => ({ binding, resource: { buffer } })) }))
     const spread = (count) => {
@@ -410,12 +456,19 @@ export class WebpGpuEncoder {
     device.queue.submit([encoder.finish()])
     await read.mapAsync(GPUMapMode.READ, 0, size)
     const data = new Uint32Array(read.getMappedRange(0, size)), [total, missing, flipped, highest] = data, { head } = this
-    const words = Math.ceil(total / 32)
-    const blob = !missing && head + words <= data.length ? frameWebp(width, height, data.subarray(TILES, head), tables, data.subarray(head, head + words), total) : null
+    const words = Math.ceil(total / 32), fits = head + words <= data.length
     this.expected = words
-    if (!missing) this.setCodes(data.slice(HEAD, TILES))
+    const lowest = ~flipped >>> 0, colored = !missing && (!highest || (lowest >= first && highest < last))
+    const loose = !missing && this.setCodes(data.slice(HEAD, TILES)) > SLACK
+    // 残差は作業領域に残っているので、符号だけが合わない画像は、ビット列を書くところからやり直す。
+    if (loose && colored && skipped < WRITE) {
+      read.unmap()
+      const { blob } = await this.run(layout, pipelines, source, { bits, levels, smooth, first, last }, colors, WRITE)
+      return { missing, lowest, highest, blob }
+    }
+    const blob = !missing && fits ? frameWebp(width, height, data.subarray(TILES, head), TILE_BITS, CACHE_BITS, tables, data.subarray(head, head + words), total) : null
     read.unmap()
-    return { missing, lowest: ~flipped >>> 0, highest, blob }
+    return { missing, lowest, highest, blob }
   }
 
   dispose() {

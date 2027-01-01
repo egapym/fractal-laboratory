@@ -1,4 +1,5 @@
 import { checkSignal, IMAGE_BUDGET, validateAnimationSize } from './animation.mjs'
+import { canPerturbOnGpu } from './customDeepZoom.mjs'
 import { MandelbrotCustomWebGPU } from './mandelbrotCustomWebGPU.mjs'
 import { MandelbrotWebGPU } from './mandelbrotWebGPU.mjs'
 import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
@@ -98,7 +99,8 @@ export class AnimationFrameRenderer {
         height: frameTask.h,
         maxIter: frameTask.maxIter,
         bitmapBytes: frameTask.trapSpec?.bitmapData?.byteLength || 4,
-        perturbation: kind === 'perturbation',
+        // 共通の摂動計算で描ける画角では、反復の上限と同じ長さの参照を持たない。
+        perturbation: kind === 'perturbation' && !canPerturbOnGpu({ ...frameTask, fractalType: 'custom', iterationFunction: 'z^2 + c' }),
       },
       device.limits,
     )

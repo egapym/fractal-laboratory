@@ -12,7 +12,7 @@ import { WorkerContext } from './workerContext.mjs'
 import { historyDiskTest } from './customDeltaShader.mjs'
 import { renderDeepOrbits } from './customOrbitGpu.mjs'
 import { canUseDeepOrbits, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
-import { renderCustomDeepGpu } from './customDeepWebGPU.mjs'
+import { renderCustomDeepGpu, usePathReference } from './customDeepWebGPU.mjs'
 import { closeCycle, shortenCycle } from './exactCycle.mjs'
 import { borrowIdleWorker } from './longPixels.mjs'
 import { renderOrbitPeriodWebGPU } from './orbitPeriodWebGPU.mjs'
@@ -213,7 +213,7 @@ export class MandelbrotCustomWebGPU {
       try {
         const stopped = () => this.shouldStop()
         const device = await this.devicePromise
-        const result = await renderRebasedPeriod(device, task, stopped, () => this.borrowWorker(), onProgress)
+        const result = await renderRebasedPeriod(device, await usePathReference(task, stopped), stopped, () => this.borrowWorker(), onProgress)
         if (stopped()) return null
         if (result) {
           this.p.onGpuUpdate({ ...result, jobToken: task.jobToken, renderedPixels: w * h, isFinished: true })
@@ -230,7 +230,7 @@ export class MandelbrotCustomWebGPU {
         const device = await this.devicePromise
         const stopped = () => this.shouldStop()
         const result = deepOrbit
-          ? await renderDeepOrbits(device, { ...task, colorOnly: true }, stopped, true, onProgress)
+          ? await renderDeepOrbits(device, { ...(await usePathReference(task, stopped)), colorOnly: true }, stopped, true, onProgress)
           : await renderCustomDeepGpu(device, task, stopped, onProgress, () => this.borrowWorker())
         // CPU は一反復ずつ進めるので、長い反復を任せられない。
         if (result?.customCpuFallback && task.maxIter > MAX_REFERENCE_LENGTH) throw new RangeError(TOO_LONG)

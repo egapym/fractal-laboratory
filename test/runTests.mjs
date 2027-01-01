@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 const suites = [
   'animationBuddhabrotTests.mjs',
   'animationFramePoolTests.mjs',
+  'animationReferenceTests.mjs',
   'animationTests.mjs',
   'animationVideoTests.mjs',
   'buddhabrotAnimationCacheTests.mjs',

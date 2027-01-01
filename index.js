@@ -406,6 +406,12 @@ function zoomOutBits(zoom) {
   return zoom.bigInt > 0n && zoom.bigIntValue() === 0n ? zoom.scale - bitLength(zoom.bigInt) + 1 : 0
 }
 
+// 倍率に幅を掛けた値のビット数。極端な倍率では全桁どうしの掛け算に時間がかかるので、整数の幅はそのまま掛ける。
+function zoomBits(zoom, width) {
+  const scaled = Number.isInteger(width) ? new fxp.FxP(zoom.bigInt * BigInt(width), zoom.scale) : zoom.multiply(fxp.fromNumber(width, zoom.scale))
+  return scaled.bits()
+}
+
 function zoomOutPrecision(zoom, precision) {
   return Math.max(precision, zoomOutBits(zoom) + 48)
 }
@@ -980,7 +986,7 @@ class Mandelbrot {
 
   _updatePrecision() {
     this.requiredPrecision =
-      this.zoom.multiply(fxp.fromNumber(this.width).withScale(this.zoom.scale)).bits() +
+      zoomBits(this.zoom, this.width) +
       PRECISION_CONSTANTS.PRECISION_MARGIN
     // 極端なズームでも 1px 分の移動量が 0 に丸められないよう、精度に少し余裕を持たせる
     // 拡大時にタイル分割・GPU 切り替えで画素中心の下位桁が変わらないようにする。
@@ -1934,7 +1940,7 @@ class JuliaRenderer {
   }
 
   _updatePrecision() {
-    this.requiredPrecision = this.zoom.multiply(fxp.fromNumber(this.width || this.canvas.width, this.zoom.scale)).bits() +
+    this.requiredPrecision = zoomBits(this.zoom, this.width || this.canvas.width) +
       PRECISION_CONSTANTS.PRECISION_MARGIN
     this.precision = Math.max(64, this.requiredPrecision + 48)
     this.precision = zoomOutPrecision(this.zoom, this.precision)
@@ -5893,7 +5899,7 @@ async function prepareAnimation() {
         samplingRange: (frameView) => getBuddhaSamplingRange(frameView, 'main'),
       })
     } else session = new AnimationGpuSession({
-      view,
+      view, path,
       sources: {
         direct: fractal.mandelbrotCustomGpu,
         perturbation: fractal.mandelbrotGpu,

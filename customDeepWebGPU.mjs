@@ -1,5 +1,5 @@
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
-import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH, prepareSlowReference } from './customDeepZoom.mjs'
+import { adoptKept, CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH, prepareSlowReference } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { boundedInputLimit, kernelProgram, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
@@ -343,23 +343,43 @@ let sharedGroup = null, carried = null
 function sharedRebase(task, stopped) {
   const { group } = task
   if (sharedGroup?.id !== group.id) {
-    const built = buildShared(task, stopped)
+    // 倍率の近いフレームが一枚だけなら、共有する表は作らない。
+    const built = group.single ? null : buildShared(task, stopped)
     if (stopped()) return null
     sharedGroup = { id: group.id, ...built }
   }
-  return sharedGroup.data ? sharedGroup : null
+  if (sharedGroup.data) return sharedGroup
+  // 表を共有できない画角でも、別の Worker が計算した参照は使える。
+  const reference = group.path?.obtain ? pathReference(task, stopped) : null
+  return reference && { data: null, reference }
 }
 
 // 中心が動かない間は、最も深いフレームで求めた一本の参照軌道をすべての群で使う。
 // 小さい相似形の核へ寄せて閉じた軌道が見つかれば、浅いフレームの表もその一周期の長さで済む。
 let sharedPath = null
+function deepestReference(task, stopped) {
+  const deep = new CustomDeepZoom(task, stopped, true, undefined, true)
+  return stopped() || deep.insideReference || deep.mask ? null : deep.references[0]
+}
+// obtain があれば、参照はどれか一つの Worker だけが計算する。
+async function preparePath(task, stopped) {
+  const { path } = task.group
+  if (!path?.obtain || sharedPath?.id === path.id) return
+  const reference = await path.obtain(async (view, kept) => {
+    const target = { ...task, ...view, group: null, trapSpec: null, periodRotation: null }, known = kept && adoptKept(target, kept, stopped)
+    if (known) return known
+    const ready = await prepareSlowReference(target, stopped)
+    return ready && deepestReference(ready, stopped)
+  })
+  if (!stopped()) sharedPath = { id: path.id, reference }
+}
 function pathReference(task, stopped) {
   const { path, precision, maxIter } = task.group
-  if (path.maxIter > MAX_ITERATIONS) return null
-  if (sharedPath?.id !== path.id) {
-    const deep = new CustomDeepZoom({ ...task, ...path.deepest, maxIter: path.maxIter, precision }, stopped, true, undefined, true)
+  if (sharedPath?.id !== path.id || sharedPath.reference === undefined) {
+    if (!path.deepest || path.maxIter > MAX_ITERATIONS) return null
+    const reference = deepestReference({ ...task, ...path.deepest, maxIter: path.maxIter, precision }, stopped)
     if (stopped()) return null
-    sharedPath = { id: path.id, reference: deep.insideReference || deep.mask ? null : deep.references[0] }
+    sharedPath = { id: path.id, reference }
   }
   const { reference } = sharedPath, orbit = reference?.orbit
   if (!orbit || orbit.length <= maxIter + 1) return reference
@@ -369,6 +389,14 @@ function pathReference(task, stopped) {
   const kept = fixed instanceof FixedOrbit ? fixed.copy(maxIter + 1) : fixed.slice(0, maxIter + 1)
   const start = Object.assign(orbit.slice(0, maxIter + 1), { fixed: kept, fixedC, tests, testParts })
   return (sharedPath.start = { ...reference, orbit: start, result: [2, 0, 0, 0] })
+}
+/** 軌道で色分けするフレームも、別の Worker が計算した参照で描けるようにする。使えなければ、そのままの設定を返す。 */
+export async function usePathReference(task, stopped) {
+  const { group } = task
+  if (!group?.path?.obtain) return task
+  await preparePath(task, stopped)
+  const sharedReference = stopped() ? null : pathReference(task, stopped)
+  return sharedReference ? { ...task, precision: group.precision, sharedReference } : task
 }
 // 閉じた軌道を、反復の上限まで繰り返した並びに直す。
 const unrolled = (orbit, maxIter) => Array.from({ length: maxIter + 1 }, (_, n) => orbit[n % orbit.period])
@@ -416,6 +444,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   const paired = !task.readEscapeZ && canRenderPaired(task)
   const direct = paired && !canRebase(paired, task.iterationFunction)
   if (direct && !directLosesPixels(task, paired)) return renderPairedDirect(device, task, paired, stopped, onProgress)
+  if (task.group && !direct) await preparePath(task, stopped)
+  if (stopped()) return null
   const shared = task.group && !direct ? sharedRebase(task, stopped) : null
   if (stopped()) return null
   if (shared) task = { ...task, precision: task.group.precision, sharedReference: shared.reference }
@@ -479,7 +509,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   deep.mapped = true
   // 全画素が同じ区間に収まる場合を除き、参照の先頭へ戻せる式は一本の軌道で最後まで進める。
   const prepared = deep.rebasable && !deep.insideReference && primaryParameters[13] !== iterationCap(task)
-    ? shared ? fitSharedRebase(shared.data, deep, reference) : prepareRebase(deep, reference)
+    ? shared?.data ? fitSharedRebase(shared.data, deep, reference) : prepareRebase(deep, reference)
     : null
   // 折り返しのある二次式の浅い画角は、わずかな丸めでも多くの画素の値が変わる。参照から大きく離れるまで差分のまま進め、桁を保つ。
   // この条件では区間の表で飛ばせる反復が少なく、表を引く手間の方が大きいので使わない。

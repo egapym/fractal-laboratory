@@ -46,6 +46,8 @@ export class AnimationFramePool {
     this.closed = false
     // 準備するフレームが、最後の一枚まで渡されたか。
     this.ending = false
+    // 中心が動かない区間の番号と最も深い画角。計算する Worker が決まったら、参照を受け取る Worker を members に入れる。
+    this.path = null
     this.members = Array.from({ length: size }, () => ({ jobs: new Map(), ready: false }))
     this.opening = Promise.all(this.members.map((member) => this.open(member, trapSpec, createWorker)))
   }
@@ -69,6 +71,7 @@ export class AnimationFramePool {
   receive(member, { type, id, result, name, message }) {
     if (type === 'ready') member.ready = true
     else if (type === 'unavailable') return this.remove(member, new Error(message))
+    else if (type === 'path') return this.assignPath(member, id)
     else {
       const job = member.jobs.get(id)
       member.jobs.delete(id)
@@ -81,6 +84,26 @@ export class AnimationFramePool {
     this.dispatch()
   }
 
+  // 中心が動かない区間の参照は、最初に必要になった Worker が計算し、ほかの Worker へ直接渡す。
+  assignPath(maker, id) {
+    const { path } = this
+    if (path?.id !== id) return
+    if (path.members) {
+      // 計算が始まった後に起動した Worker は、共有の参照なしで描く。
+      if (!path.members.has(maker)) maker.worker.postMessage({ type: 'path', id })
+      return
+    }
+    const { view, kept } = path
+    path.members = new Set(this.members.filter((member) => member.worker))
+    path.view = path.kept = null
+    const ports = [...path.members].filter((member) => member !== maker).map(({ worker }) => {
+      const { port1, port2 } = new MessageChannel()
+      worker.postMessage({ type: 'path', id, port: port2 }, [port2])
+      return port1
+    })
+    maker.worker.postMessage({ type: 'path', id, view, kept, ports }, ports)
+  }
+
   // どの Worker も失敗せず、計算中のフレームもない。
   get intact() {
     return !this.closed && !this.failed && !this.waiting.length && this.members.length === this.size &&
@@ -89,6 +112,7 @@ export class AnimationFramePool {
 
   reuse(trapSpec) {
     this.ending = false
+    this.path = null
     for (const member of this.members) {
       member.group = undefined
       member.worker.postMessage({ type: 'trap', trapSpec })

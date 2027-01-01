@@ -1,6 +1,7 @@
 // アニメーションのフレームを、メインスレッドから独立した GPU デバイスで計算し、配色して可逆圧縮の画像にする。
 import { usesWebpFrames } from './animation.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
+import { ReferenceExchange } from './animationReference.mjs'
 import * as fxp from './fxp.mjs'
 import { colorRange, initPallet, paintColors, paletteFrom, trapColorTable } from './palette.js'
 import { isBitmapTrap } from './rebasedTrap.mjs'
@@ -17,6 +18,8 @@ const lanes = []
 const LANES = 2, MAX_PARALLEL_PIXELS = 2 ** 20
 let running = 0
 let painter = null
+// 中心が動かない区間の参照。計算する Worker は、先に頼まれた順に AnimationFramePool が決める。
+const references = new ReferenceExchange((id) => self.postMessage({ type: 'path', id }))
 const jobs = []
 
 async function start() {
@@ -119,7 +122,9 @@ const afterNextFrame = () => new Promise((resolve) => {
 async function render(lane, { id, kind, task, color, signal }) {
   try {
     task.trapSpec = task.trapSpec ? trapSpec : null
-    for (const view of [task, task.group?.deepest, task.group?.widest, task.group?.path?.deepest]) if (view) reviveView(view)
+    for (const view of [task, task.group?.deepest, task.group?.widest]) if (view) reviveView(view)
+    const path = task.group?.path
+    if (path) path.obtain = (compute) => references.obtain(path.id, signal, compute)
     // 色の表で描く場合は、画素ごとの配列へ分ける前の結果を受け取る。
     task.keepWords = !!color && !color.pixels
     if (color) task.encodeFrame = frameEncoder(lane, task, color)
@@ -160,6 +165,7 @@ self.onmessage = ({ data }) => {
     jobs.push({ ...data, signal: controller.signal })
     advance()
   }
+  else if (data.type === 'path') references.receive(data)
   // 画像のトラップは大きいので、フレームごとに複製せず一度だけ受け取る。
   else if (data.type === 'trap') {
     trapSpec = data.trapSpec
