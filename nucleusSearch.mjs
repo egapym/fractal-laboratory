@@ -402,10 +402,10 @@ const ATTEMPTS = 30,
 const FEWEST = 10
 // 場所の種類を増やすため、周期軌道へ落ちるまでの反復数を広く取る。
 const SPREAD = 8
-// 相似形の形を見分けるために、反復回数の中で周期を繰り返す回数。初めの回数で見つからなければ、次の回数まで減らす。
-const TURNS = [20, 10]
-// 周期の上限。長い周期では探索にも描画にも時間がかかる。
+// 最も近いものを探すときの周期の上限。長い周期では探索にも描画にも時間がかかる。
 const LONGEST = 5000
+// ランダムに選ぶときの周期の上限。描画の軽い短い周期で見つからなければ、次の上限まで延ばす。
+const PERIODS = [2000, 10_000]
 
 // 小さい整数に収まるように、2^shift で割って倍精度にする。
 const near = (v, shift) => Number(shift > 0 ? v >> BigInt(shift) : v)
@@ -762,25 +762,27 @@ const shrinkage = (aspect) => Math.max(0, Math.log2(UPRIGHT / aspect))
 const fits = (one, size) => one.depth > size - LARGER && one.depth < size + SMALLER
 
 /**
- * 反復回数 iterations の中で描ける相似形を、ランダムに一つ選んで画角と核を返す。なければ null。
+ * 相似形をランダムに一つ選んで、画角と核を返す。なければ null。
  * reach を渡さなければ、いまの倍率のまま全体が見えるものを選び、zoom を null にして返す。その大きさの相似形がほとんどない
- * 浅い倍率では、小さめのものを選び、その全体が見える倍率にする。reach（log2）を渡すと、その深さまでで選ぶ。
+ * 浅い倍率では、小さめのものを選び、その全体が見える倍率にする。
+ * reach（log2）を渡すと、その倍率の近くで選ぶ。見つからなければ浅くしながら探す。返す倍率は、least から most（log2）までの間に収める。
  * center・bits・depth は findNearestNucleus と同じいまの画角で、すでに中央に見えている相似形は選ばない。
  */
-export function findRandomNucleus({ center, bits, depth, aspect = 1, iterations, reach, ...options }) {
+export function findRandomNucleus({ center, bits, depth, aspect = 1, reach, least = 0, most = Infinity, ...options }) {
   const size = depth + shrinkage(aspect),
+    // 倍率を範囲の端に合わせても全体が見えるものまで選ぶ。
+    range = reach === undefined ? [-Infinity, Infinity] : [least - LARGER, most + SMALLER].map((v) => v + shrinkage(aspect)),
+    shallowest = Math.max(FEWEST, least + shrinkage(aspect)),
     keeps = (one) => reach === undefined && fits(one, size),
     until = performance.now() + PATIENCE
   let nucleus = null
-  for (const turns of TURNS) {
-    const longest = Math.min(LONGEST, Math.floor(iterations / turns))
-    if (longest < FIRST_PERIOD) continue
-    let target = Math.max(FEWEST, reach ?? size)
-    const pick = () => pickNear({ ...options, longest, approach: SPREAD }, target, { center, bits })
+  for (const longest of PERIODS) {
+    let target = reach === undefined ? Math.max(FEWEST, size) : Math.max(shallowest, reach + shrinkage(aspect))
+    const pick = () => pickNear({ ...options, longest, approach: SPREAD }, target, range, { center, bits })
     let one = pick()
-    // 任された深さまで届く相似形が反復回数の中になければ、浅くしながら探す。時間のかかる式では、すぐに最も浅い所へ移る。
-    while (!one && reach !== undefined && target > FEWEST) {
-      target = performance.now() < until ? Math.max(FEWEST, target / 2) : FEWEST
+    // 任された深さまで届く相似形がなければ、浅くしながら探す。時間のかかる式では、すぐに最も浅い所へ移る。
+    while (!one && reach !== undefined && target > shallowest) {
+      target = performance.now() < until ? Math.max(shallowest, target / 2) : shallowest
       one = pick()
     }
     nucleus ??= one
@@ -790,12 +792,15 @@ export function findRandomNucleus({ center, bits, depth, aspect = 1, iterations,
     break
   }
   if (!nucleus) return null
-  const view = nucleusView(nucleus, aspect)
+  const fitted = nucleus.depth - shrinkage(aspect)
+  // 1e50 倍を 9.99e49 倍と表示しないよう、下端では計算の誤差より少しだけ大きくする。
+  const zoom = reach === undefined ? fitted : Math.max(least + 1e-9, Math.min(most, fitted))
+  const view = nucleusView({ ...nucleus, depth: zoom + shrinkage(aspect) }, aspect)
   return { center: view.center, zoom: keeps(nucleus) ? null : view.zoom, nucleus }
 }
 
-// 大きさが 2^-target に近い核を一つ選ぶ。shown の中心にあるものは除く。
-function pickNear(options, target, shown) {
+// 大きさが 2^-target に近い核を一つ選ぶ。大きさが 2^-low から 2^-high までの外にあるものと、shown の中心にあるものは除く。
+function pickNear(options, target, [low, high], shown) {
   const until = performance.now() + PATIENCE,
     apart = (one) => Math.abs(one.depth - target)
   let best = null,
@@ -803,7 +808,7 @@ function pickNear(options, target, shown) {
   // 深さの見積もりには余裕が足されるので、その分だけ浅く頼む。
   for (const one of findNuclei({ ...options, depth: target - MARGIN, until })) {
     const gap = one.c.map((v, i) => v - rescale(shown.center[i], shown.bits, one.bits))
-    if (sizeOf(gap, one.bits) > -one.depth && (!best || apart(one) < apart(best))) best = one
+    if (one.depth >= low && one.depth <= high && sizeOf(gap, one.bits) > -one.depth && (!best || apart(one) < apart(best))) best = one
     if ((best && fits(best, target)) || ++tries === ATTEMPTS) break
   }
   return best

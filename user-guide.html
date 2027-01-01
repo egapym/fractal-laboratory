@@ -96,8 +96,10 @@
           For random moves, <strong>Current Zoom</strong> keeps the magnification, and
           <strong>Any</strong> also picks the magnification. Few copies are large enough for low magnifications, so below
           about 4,000× <strong>Current Zoom</strong> zooms in to show the copy.</p>
-        <p><strong>Go Random</strong> chooses only copies that can be drawn within the current <strong>Max iterations</strong>.
-          <strong>Go Nearby</strong> raises <strong>Max iterations</strong> when a copy needs it.</p>
+        <p>With <strong>Any</strong>, <strong>Go Random</strong> chooses copies at zoom levels from
+          <strong>Minimum depth</strong> to <strong>Maximum depth</strong>. Enter values such as <code>1e50</code>, up to <code>1e5000</code>.
+          Deeper searches and complex formulas take longer. Ranges below about 1,000× may contain no copies.</p>
+        <p>Both moves raise <strong>Max iterations</strong> when a copy needs it.</p>
         <p>Formulas that use <code>n</code>, <code>zAt</code>, <code>zDelay</code> or <code>converge</code> are not supported.
           <code>z0</code> must be a point where the derivative of the formula in <code>z</code> is zero for every <code>c</code>.</p>
         <h3>Deep zoom limits</h3>

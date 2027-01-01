@@ -56,8 +56,10 @@
       <strong>ランダムに移動</strong>では、図形全体から選んだ相似形へ移動します。
       ランダムに移動するときの拡大率は、いまの倍率を保つ<strong>現在のズーム率</strong>か、倍率も任せる<strong>おまかせ</strong>から選べます。
       低い倍率で全体が見える相似形は少ないため、約 4,000 倍より低いときは、<strong>現在のズーム率</strong>でも相似形が見える倍率まで拡大します。</p>
-    <p><strong>ランダムに移動</strong>では、いまの<strong>最大反復回数</strong>で描ける相似形だけを選びます。
-      <strong>近くへ移動</strong>では、必要な場合に<strong>最大反復回数</strong>が上がります。</p>
+    <p><strong>おまかせ</strong>では、<strong>最低の深さ</strong>から<strong>最大の深さ</strong>までの拡大率で見える相似形を選びます。
+      深さは <code>1e50</code> のような指数表記で、<code>1e5000</code> まで入力できます。深いほど、また複雑な式ほど、探すのに時間がかかります。
+      約 1,000 倍より浅い範囲では、見つからないことがあります。</p>
+    <p>どちらの移動でも、相似形を描くために必要な場合は<strong>最大反復回数</strong>が上がります。</p>
     <p><code>n</code>、<code>zAt</code>、<code>zDelay</code>、<code>converge</code> を使う式には対応していません。
       初期値 <code>z0</code> は、どの <code>c</code> でも <code>z</code> についての微分が 0 になる点に設定してください。</p>
     <h3>ディープズームの上限</h3>

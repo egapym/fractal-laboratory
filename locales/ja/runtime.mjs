@@ -125,8 +125,11 @@ export default {
     '{zoom} 倍の相似形へ移動し、最大反復回数を {iterations} に上げました。',
   'The nearest mini copy is already shown.': '最も近い相似形を、すでに表示しています。',
   'No mini copy was found.': '相似形が見つかりませんでした。',
-  'No mini copy was found within the current Max iterations. Raise Max iterations or lower the zoom.':
-    'いまの最大反復回数で描ける相似形が見つかりませんでした。最大反復回数を上げるか、拡大率を下げてください。',
+  'No mini copy was found at this depth. Try a lower zoom.': 'この深さでは相似形が見つかりませんでした。拡大率を下げてください。',
+  'No mini copy was found in this depth range. Try again or change the range.':
+    'この深さの範囲では相似形が見つかりませんでした。もう一度試すか、範囲を変えてください。',
+  'Enter a valid depth, such as 1e50.': '深さには、1e50 のような正の数値を入力してください。',
+  'Set the minimum depth no greater than the maximum depth.': '最低の深さは、最大の深さ以下にしてください。',
   'Mini copies cannot be searched with this formula or z0.': 'この反復式または初期値 z0 では、相似形を探せません。',
   'The search failed. Please try again.': '相似形を探せませんでした。もう一度お試しください。',
   'Zoom must be greater than 0': '拡大率には 0 より大きい数値を入力してください。',

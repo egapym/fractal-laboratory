@@ -8,6 +8,7 @@ export const SETTING_CONTROL_IDS = [
   'buddha-bandmode', 'buddha-sampling-range', 'buddha-brightness', 'buddha-gamma',
   'buddha-draw-speed', 'buddha-point-batch-size', 'buddha-continuous', 'buddha-fixed-samples',
   'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations', 'mini-copy-zoom',
+  'mini-copy-min-zoom', 'mini-copy-max-zoom',
 ]
 
 const MAX_LINK_LENGTH = 256 * 1024
@@ -149,6 +150,8 @@ export const LINK_FIELDS = [
   ['orbitTrap.colorPattern', 'cosine_rgb'],
   ['orbitTrap.patternSettings', { cosine_rgb: { cycles: 3 }, tia_triangle: { cycles: 4 } }],
   ['controls.mini-copy-zoom', 'any'],
+  ['controls.mini-copy-min-zoom', '1e5'],
+  ['controls.mini-copy-max-zoom', '1e100'],
 ]
 const LINK_INDEX = new Map(LINK_FIELDS.map(([path], index) => [path, index]))
 

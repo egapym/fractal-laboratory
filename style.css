@@ -1573,8 +1573,15 @@ kbd {
   margin-block-end: 0;
 }
 
+/* 現在のズーム率で移動するときは、深さの範囲を使わない。 */
+#mini-copies:has(#mini-copy-zoom > [value="current"]:checked) > #mini-copy-range,
 #mini-copy-status:empty {
   display: none;
+}
+
+/* 片方の欄だけにエラーが出ても、二つの欄の高さをそろえる。 */
+#mini-copy-range {
+  align-items: start;
 }
 
 #anim-estimate {

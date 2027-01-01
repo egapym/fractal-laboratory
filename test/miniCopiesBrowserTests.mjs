@@ -99,17 +99,52 @@ async function check() {
 
   const options = [...app.get('mini-copy-zoom').options].map(({ value }) => value)
   assert(options.join() === 'current,any' && app.get('mini-copy-zoom').value === 'any', 'Zoom choices: ' + options)
-  // ランダムな移動は、いまの最大反復回数の中で選び、その値を変えない。
-  for (const iterations of ['200', '1000', '5000']) {
-    app.change('max-iterations', iterations)
-    await delay(300)
-    await move(app, 'mini-copy-random', 'Any within ' + iterations)
-    assert(app.zoom() > 500, 'Random did not zoom in')
-    assert(app.get('max-iterations').value === iterations, 'Random changed Max iterations')
+  // ランダムな移動は、設定した深さの範囲だけから選ぶ。描くために必要なら、最大反復回数を上げる。
+  const range = ['mini-copy-min-zoom', 'mini-copy-max-zoom'],
+    depths = (from = app) => range.map((id) => from.get(id).value).join()
+  assert(depths() === '1e5,1e100' && app.get('mini-copy-range').offsetHeight > 0, 'Default depths: ' + depths())
+  app.change('max-iterations', '100')
+  await delay(300)
+  for (const values of [['1e5', '1e100'], ['1e5', '1e8'], ['1e50', '1e50'], ['1e150', '1e160'], ['1e280', '1e300']]) {
+    for (const [i, id] of range.entries()) app.change(id, values[i])
+    await move(app, 'mini-copy-random', 'Any in ' + values)
+    const [least, most] = values.map(Number)
+    assert(app.zoom() >= least && app.zoom() <= most * (1 + 1e-9), `Random moved to ${app.zoom()}, outside ${values}`)
     await stays()
   }
-  // 現在のズーム率では、場所だけが変わる。
+  assert(Number(app.get('max-iterations').value) > 100, 'Random did not raise Max iterations')
+  // 読めない値や上限を超える値では、理由を示して動かない。
+  for (const id of range) {
+    const valid = app.get(id).value
+    for (const text of ['', 'abc', '0', '1e5001']) {
+      const view = app.view()
+      app.change(id, text)
+      app.get('mini-copy-random').click()
+      assert(/valid depth/.test(app.status()) && !app.cancels('mini-copy-random'), `${id}: "${text}" was searched`)
+      assert(!!app.get(id + '-limit-error') === (text === '1e5001'), `${id}: limit error for "${text}"`)
+      await delay(200)
+      assert(app.view() === view, `${id}: "${text}" moved the view`)
+    }
+    app.change(id, valid)
+  }
+  const ordered = app.view()
+  app.change(range[1], '1e20')
+  app.get('mini-copy-random').click()
+  assert(/no greater than/.test(app.status()) && !app.cancels('mini-copy-random') && app.view() === ordered, 'A reversed range was searched')
+  // 深さの範囲は共有リンクで保たれ、全体のリセットで既定値に戻る。
+  app.change(range[0], '1e10')
+  await delay(1000)
+  const linked = await open(app.frame.contentWindow.location.href)
+  assert(depths(linked) === '1e10,1e20', 'The link lost the depths: ' + depths(linked))
+  linked.get('reset').click()
+  await waitFor(
+    () => depths(linked) === '1e5,1e100',
+    () => 'Reset kept the depths: ' + depths(linked),
+  )
+  linked.frame.remove()
+  // 現在のズーム率では、場所だけが変わる。深さの範囲は使わない。
   app.change('mini-copy-zoom', 'current')
+  assert(app.get('mini-copy-range').offsetHeight === 0, 'The depth range is visible for the current zoom')
   for (const zoom of ['1e5', '1e30', '1e200']) {
     app.change('coordZoom', zoom)
     app.get('applyCoords').click()
@@ -121,17 +156,9 @@ async function check() {
     assert(app.get('coordX').value !== place, 'Current zoom stayed at the same place')
   }
 
-  // 反復回数の中で描けない倍率では、理由を示して動かない。
-  app.change('max-iterations', '100')
-  await delay(300)
-  const deep = app.view()
-  app.get('mini-copy-random').click()
-  await waitFor(
-    () => /Raise Max iterations/.test(app.status()),
-    () => 'Too few iterations were not reported: ' + app.status(),
-  )
-  assert(app.view() === deep, 'A failed search moved the view')
+  app.change('mini-copy-zoom', 'any')
   app.change('max-iterations', '1000')
+  await delay(300)
 
   // 虚部の向きを取り違えると外れる、上下非対称な式。
   app.change('fractalType', 'preset:1')
@@ -194,7 +221,7 @@ async function check() {
 
 try {
   result.textContent =
-    'PASS: mini copies nearby (' + (await check()) + '), random within Max iterations, cancel, unsupported and Japanese'
+    'PASS: mini copies nearby (' + (await check()) + '), random within the depth range, cancel, unsupported and Japanese'
 } catch (error) {
   result.textContent = 'FAIL: ' + error.message
   console.error(error)

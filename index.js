@@ -28,7 +28,7 @@ import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
 import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
 import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
-import { checkInputLimit, clearLimitError, initInputLimits } from './inputLimits.mjs'
+import { checkInputLimit, clearLimitError, initInputLimits, log2Of } from './inputLimits.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import { translate as t } from './site-i18n.mjs'
@@ -7695,6 +7695,19 @@ function onMiniCopyClick(event) {
 
 /** 画面の中心に最も近いか、全体からランダムに選んだ小さな相似形へ移動する。 */
 async function moveToMiniCopy(nearby) {
+  const keepsZoom = document.getElementById('mini-copy-zoom').value === 'current'
+  const range = ['mini-copy-min-zoom', 'mini-copy-max-zoom'].map((id) => document.getElementById(id))
+  const [least, most] = range.map(({ value }) => log2Of(value))
+  // 深さの範囲は、ランダムな移動で倍率を任せるときだけ使う。
+  if (!nearby && !keepsZoom) {
+    const wrong = range.find((input) => Number.isNaN(log2Of(input.value)) || !checkInputLimit(input))
+    if (wrong || least > most) {
+      miniCopyFinder.cancel()
+      showMiniCopyState(t(wrong ? 'Enter a valid depth, such as 1e50.' : 'Set the minimum depth no greater than the maximum depth.'))
+      ;(wrong ?? range[0]).focus()
+      return
+    }
+  }
   const settings = () => JSON.stringify([
     fractal.viewRevision, fractal.iterationFunction, fractal.z0Real, fractal.z0Imag, fractal.z0Components, fractal.max_iter,
   ])
@@ -7709,8 +7722,9 @@ async function moveToMiniCopy(nearby) {
     aspect: fractal.height / fractal.width,
     nearby,
     view,
-    iterations,
-    keepsZoom: document.getElementById('mini-copy-zoom').value === 'current',
+    keepsZoom,
+    least,
+    most,
   })
   if (searching) showMiniCopyState(t('Searching…'), document.getElementById(nearby ? 'mini-copy-nearby' : 'mini-copy-random'))
   const result = searching ? await searching : { unsupported: true }
@@ -7725,7 +7739,8 @@ async function moveToMiniCopy(nearby) {
       ? 'Mini copies cannot be searched with this formula or z0.'
       : result.error ? 'The search failed. Please try again.'
         : nearby ? 'No mini copy was found.'
-          : 'No mini copy was found within the current Max iterations. Raise Max iterations or lower the zoom.'))
+          : keepsZoom ? 'No mini copy was found at this depth. Try a lower zoom.'
+            : 'No mini copy was found in this depth range. Try again or change the range.'))
     return
   }
   // 探している間に別の操作で表示や設定が変わったら、移動しない。
@@ -7738,8 +7753,7 @@ async function moveToMiniCopy(nearby) {
     return
   }
   const { answer } = result, fixed = (value) => new fxp.FxP(value.bigInt, value.scale)
-  // ランダムな移動は、いまの反復回数の中で選んでいる。
-  const raised = nearby ? iterationsFor(answer.nucleus.period, iterations) : iterations
+  const raised = iterationsFor(answer.nucleus.period, iterations)
   setIterations(raised)
   moveMainView(answer.center.map(fixed), fixed(answer.zoom))
   const values = { zoom: formatZoomValueForInput(fractal.zoom).replace(/(\.\d\d)\d+/, '$1'), iterations: raised }

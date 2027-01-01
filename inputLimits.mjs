@@ -14,6 +14,9 @@ const compact = (value) => String(value).replace('e+', 'e')
 // max は十進の文字列。min を省いた欄は、負の側にも同じ大きさの下限を置く。下限が 0 の欄は、上限だけを調べる。
 // commits の欄は、入力の途中では設定へ反映せず、確定時の値を使う。text の欄は、長い座標を消さないよう書き戻さない。
 export const INPUT_LIMITS = {
+  // これより深いと、z^2 + c でも一度の探索に十秒以上かかる。
+  'mini-copy-min-zoom': { max: '1e5000', min: 0, text: true },
+  'mini-copy-max-zoom': { max: '1e5000', min: 0, text: true },
   'max-iterations': { max: compact(MAX_LONG_ITERATIONS), min: 0, commits: true },
   coordX: { max: '1.7e308', text: true },
   coordY: { max: '1.7e308', text: true },
@@ -46,6 +49,13 @@ function decimalParts(text) {
   const digits = whole + fraction, first = digits.search(/[1-9]/)
   if (first < 0) return { negative: false, exponent: -Infinity, digits: '' }
   return { negative: sign === '-', exponent: Number(power) + whole.length - 1 - first, digits: digits.slice(first) }
+}
+
+/** 正の十進文字列の log2。倍精度の範囲を超える 1e5000 なども読む。正の数として読めなければ NaN。 */
+export function log2Of(text) {
+  const value = decimalParts(text)
+  if (!value?.digits || value.negative) return NaN
+  return Math.log2(Number(`0.${value.digits.slice(0, 20)}`)) + (value.exponent + 1) * Math.log2(10)
 }
 
 /** 十進文字列が limit の範囲を超えるかどうか。数値として読めない文字列は false。 */

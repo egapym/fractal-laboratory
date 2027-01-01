@@ -322,6 +322,18 @@
                   <option value="any" selected>Any</option>
                 </select>
               </div>
+              <div id="mini-copy-range" class="settings-field-pair">
+                <div>
+                  <label for="mini-copy-min-zoom" class="col-form-label py-0">Minimum depth</label>
+                  <input id="mini-copy-min-zoom" type="text" class="form-control form-control-sm" value="1e5"
+                    placeholder="e.g., 1e5" title="Lowest zoom level for random moves (e.g., 1e5)" />
+                </div>
+                <div>
+                  <label for="mini-copy-max-zoom" class="col-form-label py-0">Maximum depth</label>
+                  <input id="mini-copy-max-zoom" type="text" class="form-control form-control-sm" value="1e100"
+                    placeholder="e.g., 1e100" title="Highest zoom level for random moves (e.g., 1e100)" />
+                </div>
+              </div>
               <div class="settings-field-pair">
                 <button id="mini-copy-nearby" type="button" class="btn btn-primary btn-sm"
                   title="Move to the mini copy nearest to the center of the view">Go Nearby</button>

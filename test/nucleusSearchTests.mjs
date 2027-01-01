@@ -239,10 +239,17 @@ test('a wide window shows the whole copy', () => {
 })
 
 test('random moves use the chosen magnification and enough iterations', () => {
-  assert.deepEqual(
-    [0, 1].map((v) => Math.round(randomDepth(() => v) * Math.log10(2))),
-    [5, 100],
-  )
+  for (const [least, most, ...range] of [
+    [17, 332, 17, 332],
+    [0, 332, 10, 332],
+    [100, 100, 100, 100],
+    [-5, 5, 5, 5],
+    [-5, -1, -1, -1],
+  ])
+    assert.deepEqual(
+      [0, 1].map((v) => Math.round(randomDepth(least, most, () => v))),
+      range,
+    )
   assert.equal(iterationsFor(100, 1000), 5000)
   assert.equal(iterationsFor(3, 1000), 1000)
   assert.equal(iterationsFor(12_000, 1000), 100_000)
@@ -250,7 +257,7 @@ test('random moves use the chosen magnification and enough iterations', () => {
 
 test('random moves can keep the current zoom', () => {
   const move = (depth, seed, center = [0n, 0n], bits = 64) =>
-    findRandomNucleus({ formula: 'z^2 + c', center, bits, depth, aspect: 0.625, seed, iterations: 5000 })
+    findRandomNucleus({ formula: 'z^2 + c', center, bits, depth, aspect: 0.625, seed })
   for (const depth of [14, 40.5, 400]) {
     const places = [1, 2, 3, 4, 5, 6].map((seed) => {
       const { zoom, center } = move(depth, seed)
@@ -268,16 +275,30 @@ test('random moves can keep the current zoom', () => {
   assert.notDeepEqual(again.center, shown.center)
 })
 
-test('random moves stay within the current iterations', () => {
-  const move = (iterations, options) =>
-    findRandomNucleus({ formula: 'z^2 + c', center: [0n, 0n], bits: 64, depth: 0, aspect: 0.7, iterations, ...options })
-  for (const iterations of [100, 1000, 5000])
-    for (let seed = 0; seed < 8; seed++)
-      for (const options of [{ reach: randomDepth(() => seed / 8) }, { depth: 12 }]) {
-        const found = move(iterations, { seed, ...options })
-        assert.ok(found, `nothing for ${iterations} iterations, seed ${seed}`)
-        assert.ok(found.nucleus.period * 10 <= iterations, `period ${found.nucleus.period} for ${iterations}`)
+test('random moves stay within the depth range', () => {
+  const move = (formula, range, options) => {
+    const [least, most] = range.map((digits) => digits / Math.log10(2))
+    return findRandomNucleus({ formula, center: [0n, 0n], bits: 64, depth: 0, aspect: 0.3, least, most, ...options })
+  }
+  for (const [formula, ...ranges] of [
+    ['z^2 + c', [0, 100], [5, 100], [50, 50], [99.5, 101], [300, 300], [1000, 1010]],
+    ['z^3 + c', [5, 100], [50, 50]],
+    ['(|Re(z)| + i*|Im(z)|)^2 + c', [5, 100], [50, 50]],
+    ['sin(z^2) + c', [5, 100], [50, 50]],
+  ])
+    for (const range of ranges)
+      for (const seed of [1, 2, 3]) {
+        const reach = randomDepth(range[0] / Math.log10(2), range[1] / Math.log10(2), () => (seed - 1) / 2)
+        // 横長の画面で縮めた後の倍率が、範囲に収まる。
+        const found = move(formula, range, { seed, reach })
+        assert.ok(found, `nothing for ${formula} in ${range}, seed ${seed}`)
+        const zoom = logOf(found.zoom.bigInt, found.zoom.scale) * Math.log10(2)
+        assert.ok(zoom >= range[0] && zoom <= range[1] + 1e-9, `1e${zoom} is outside ${range} for ${formula}`)
       }
-  // この反復回数では描けない倍率。倍率も反復回数も勝手に変えない。
-  assert.equal(move(100, { depth: 300, seed: 1 }), null)
+  // 相似形のない浅い範囲や、周期の上限の中で届かない深さでは、範囲の外へ移らない。
+  for (const range of [
+    [0, 1],
+    [60_000, 60_000],
+  ])
+    assert.equal(move('z^2 + c', range, { seed: 1, reach: range[1] / Math.log10(2) }), null)
 })

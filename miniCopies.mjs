@@ -3,13 +3,13 @@ import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
 
 // 相似形の中まで見分けるには、一周期を何十回か繰り返す。共有リンクで保てる反復回数を上限にする。
 const TURNS = 50, MAX_ITERATIONS = 100_000
-// 「おまかせ」で選ぶ深さ（10 の冪）。
-const ANY_DEPTH = [5, 100]
+// これより低い倍率（log2）で全体が見える相似形はほとんどないので、「おまかせ」では目指さない。
+const SHALLOWEST = 10
 
-/** 「おまかせ」で移動する倍率（log2）。 */
-export function randomDepth(random = Math.random) {
-  const [low, high] = ANY_DEPTH
-  return low * (high / low) ** random() / Math.log10(2)
+/** 「おまかせ」で目指す倍率（log2）。最低の倍率 least から最大の倍率 most（どちらも log2）までの間で、桁数の比が偏らないように選ぶ。 */
+export function randomDepth(least, most, random = Math.random) {
+  const low = Math.min(most, Math.max(SHALLOWEST, least))
+  return low > 0 ? low * (most / low) ** random() : most
 }
 
 /** 相似形の輪郭まで描ける反復回数。いまの値より減らさない。 */
@@ -25,17 +25,17 @@ export class MiniCopyFinder {
   }
 
   /**
-   * nearby なら、いまの画角 view の中心に最も近いものを探す。そうでなければ iterations の中で描けるものをランダムに選ぶ。
-   * その大きさは、keepsZoom ならいまの倍率に合わせ、そうでなければ任せる。
+   * nearby なら、いまの画角 view の中心に最も近いものを探す。そうでなければ、全体からランダムに選ぶ。
+   * その大きさは、keepsZoom ならいまの倍率に合わせ、そうでなければ倍率 least から most（log2）までの間で任せる。
    * 結果は { answer: { center, zoom, nucleus } | null } か { unsupported: true } か { error }。
    */
-  async find({ keepsZoom, ...request }) {
+  async find({ keepsZoom, least, most, ...request }) {
     this.cancel()
     const cancelled = new Promise((resolve) => {
       this.#cancel = () => resolve(null)
     })
     const own = this.#cancel
-    const choice = request.nearby ? {} : { seed: Math.floor(Math.random() * 2 ** 32), ...(keepsZoom ? {} : { reach: randomDepth() }) }
+    const choice = request.nearby ? {} : { seed: Math.floor(Math.random() * 2 ** 32), ...(keepsZoom ? {} : { least, most, reach: randomDepth(least, most) }) }
     const result = await Promise.race([this.#ask({ ...request, ...choice }, own), cancelled])
     if (this.#cancel === own) this.#cancel = null
     return result
