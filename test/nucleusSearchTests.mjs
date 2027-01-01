@@ -213,6 +213,38 @@ test('the nearest search finds a deep copy that is off center', () => {
   assert.ok(Math.abs(again.depth - nucleus.depth) < 0.01)
 })
 
+test('the nearest search returns to the copy in the view rather than to a smaller one closer to the center', () => {
+  const aspect = 0.6
+  for (const [formula, digits, seed] of [['z^2 + c', 8, 2], ['z^2 + c', 30, 5], ['(|Re(z)| + i*|Im(z)|)^2 + c', 8, 3]]) {
+    const depth = digits / Math.log10(2)
+    const { center, zoom, nucleus } = findRandomNucleus({
+      formula, center: [0n, 0n], bits: 64, aspect, seed, least: depth - 3, most: depth + 3, reach: depth,
+    })
+    const bits = center[0].scale + 64,
+      fitted = logOf(zoom.bigInt, zoom.scale)
+    // 画面の中心が核から (x, y) だけ離れた画角。画面の端が 1 になる。
+    const again = ([x, y], view) => {
+      const from = [x, y * aspect].map((v, i) => (nucleus.c[i] << 1024n >> BigInt(1024 + nucleus.bits - bits)) + fixedPoint(v * 2 ** (1 + Math.floor(view) - view), -Math.floor(view), bits))
+      return findNearestNucleus({ formula, center: from, bits, depth: view, aspect })
+    }
+    // 全体が見える倍率、8 倍に縮小した倍率、2 倍に拡大した倍率。
+    for (const view of [fitted, fitted - 3, fitted + 1])
+      for (const offset of [[-0.5, 0], [0, 0.5], [0.9, 0.1], [-0.9, -0.8]]) {
+        const found = again(offset, view)
+        assert.equal(found.period, nucleus.period, `${formula} 1e${digits} at ${offset}, 2^${view - fitted}`)
+        assert.ok(Math.abs(found.depth - nucleus.depth) < 0.01 && !found.centered)
+      }
+  }
+})
+
+test('the nearest search still reaches a small copy after zooming in on it', () => {
+  // 周期 3 の相似形に付いた、約 1/53 の大きさの核のそば。
+  const small = nearby('z^2 + c', -1.7864, 0, 2000)
+  assert.equal(small.period, 9)
+  const [x] = near(small)
+  for (const zoom of [500, 4000]) assert.equal(nearby('z^2 + c', x + 0.4 / zoom, 0, zoom).period, 9, `zoom ${zoom}`)
+})
+
 test('the nearest search widens the view inside and outside the set', () => {
   for (const [x, y, zoom] of [
     [-0.1, 0.1, 16],

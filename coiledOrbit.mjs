@@ -322,19 +322,23 @@ function depthOf({ points, scale, at, cycle, rounds, gain, c, bits }, tool) {
 }
 
 /**
- * 倍率 depth（log2）の画面に、周期軌道を長く回る核の相似形が見えていれば、その核を返す。見えていなければ、その相似形の中で中心に最も近い核を返す。
+ * 倍率 view（log2）の画面の中に、周期軌道を長く回る核があり、その相似形が見えていれば、その核を返す。見えていなければ、その相似形の中で中心に最も近い核を返す。
+ * depth は、画面に全体が収まる相似形の大きさ（log2）、aspect は画面の高さ / 幅。
  * known は、すでに分かっている短い軌道。centered は、全体が見える倍率で中央にあることを表す。coil は、移った先の参照に使える短い軌道。
  * 相似形の中は z^d + c と同じ形なので、nearest（findNearestNucleus）を浅い画角のまま使える。
  */
-export function* searchShown({ formula, start, center, bits, depth, known = null }, width = 1, nearest = null) {
+export function* searchShown({ formula, start, center, bits, depth, view = depth, aspect = 1, known = null }, width = 1, nearest = null) {
   if (bits < LEAST_BITS) return null
   const coil = known ?? (yield* searchCoil({ formula, start, center, bits }, width))
   if (!coil) return null
   const own = depthOf(coil, makeTool(formula, start)),
     away = sub(center, rescale(coil.c, coil.bits, bits)),
     apart = sizeOf(away, bits),
+    // 画面の半幅は 2^(1 - view)。sizeOf は整数に切り上げるので、画面の端は倍精度の値で見分ける。
+    scale = Math.floor(view),
+    inside = [1, aspect].every((side, i) => Math.abs(readNumber(shift(away[i], scale), bits)) <= side * 2 ** (1 + scale - view)),
     whole = { c: coil.c, bits: coil.bits, period: coil.period, depth: own, coil }
-  if (apart <= -depth && own >= depth - 2 && own <= depth + 6)
+  if (inside && own >= depth - 2 && own <= depth + 6)
     return { ...whole, centered: Math.abs(own - depth) <= 2 && apart < -depth - 5 }
   return nearest && (yield* searchInner(coil, whole, { away, apart, bits, depth }, width, nearest))
 }
@@ -386,10 +390,11 @@ export function rememberCoil(coil) {
 export function coilShown({ formula, start, center, bits, zoom }) {
   const key = keyOf(formula, start),
     depth = sizeOf([zoom.bigInt], zoom.scale),
+    // 画面の半幅は 2^(1 - zoom)。大きさはどちらも整数に切り上がるので、その分だけ広く取る。
     near = kept
       .filter((coil) => coil.key === key && coil.bits > depth + SPARE)
       .map((coil) => ({ coil, apart: sizeOf(sub(rescale(coil.c, coil.bits, bits), center), bits) }))
-  return (near.find(({ apart }) => apart <= -depth) ?? near.find(({ coil, apart }) => apart < -coil.away - FINE_BITS))?.coil ?? null
+  return (near.find(({ apart }) => apart <= 3 - depth) ?? near.find(({ coil, apart }) => apart < -coil.away - FINE_BITS))?.coil ?? null
 }
 
 // 画面のそばとみなす、中心から核までの距離（画面の幅に対する比）。画素の位置の誤差は、f32 の丸めで画面の幅の REACH / 2^24 倍になる。

@@ -46,7 +46,7 @@
     "Highest zoom level for random moves (e.g., 1e100)": "ランダムに移動するときの最大の拡大率です（例：1e100）。",
     "Go Nearby": "近くへ移動",
     "Go Random": "ランダムに移動",
-    "Move to the mini copy nearest to the center of the view": "画面の中心に最も近い相似形へ移動します。",
+    "Move to the mini copy shown in the view, or to the nearest one": "画面に見えている相似形か、最も近い相似形へ移動します。",
     "Move to a mini copy chosen at random from the whole fractal": "図形全体からランダムに選んだ相似形へ移動します。",
     "Display guides": "表示ガイド",
     "Rendering quality": "画質と描画速度",

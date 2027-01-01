@@ -189,7 +189,7 @@ async function findNucleus({ request }) {
       else if (nearby) {
         // 周期軌道を長く回る核が見えていれば、画面のまわりの核を一つずつ調べずに決まる。
         const [{ searchShown }, { runTogether }] = await Promise.all([import('./coiledOrbit.mjs'), import('./passageCrew.mjs')])
-        const shown = await runTogether((width) => searchShown({ ...from, depth: from.depth + shrinkage(options.aspect), start: startOf(options), known: coil }, width, findNearestNucleus))
+        const shown = await runTogether((width) => searchShown({ ...from, view: from.depth, depth: from.depth + shrinkage(options.aspect), start: startOf(options), known: coil }, width, findNearestNucleus))
         const nucleus = shown ?? findNearestNucleus(from)
         if (nucleus) answer = { ...nucleusView(nucleus, options.aspect), nucleus }
       } else {

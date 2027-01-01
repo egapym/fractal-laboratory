@@ -688,6 +688,10 @@ const SURVEY_TIME = 1000,
   SHORTEST = 60
 // 最も近いものを選ぶときに比べる、大きさの差（log2）。画面で見えないほど小さい相似形は、中心の近くに限りなくあるので比べない。
 const COMPARABLE = 6
+// 全体が見えているとみなす、相似形と画面の大きさの差（log2）。4 倍に拡大した画角から、約 11 倍に縮小した画角まで。
+// z^2 + c では、相似形に付いた小さな核は大きくても 1/53（2^-5.7）ほどなので、元の相似形と同時にはこの範囲に入らない。
+const CROPPED = 2,
+  REDUCED = 3.5
 // より近いものを探し直す回数の上限。
 const CLOSER = 8
 // 図形の全体や、その大きな一部を、相似形として扱わない（2^-LEAST より大きい核を除く）。
@@ -1140,7 +1144,7 @@ function shownAt(tool, center, bits, depth, longest) {
     // これより短い周期の核がすぐそばにいくつもある点では、全体が見えている相似形はない。
     if (++tries > TRIES) return null
     const one = settle(tool, center, bits, seed, quarter + 1)
-    if (!one || Math.abs(one.depth - depth) > 2) continue
+    if (!one || Math.abs(one.depth - depth) > CROPPED) continue
     const apart = sizeOf(
       one.c.map((v, i) => v - rescale(center[i], bits, one.bits)),
       one.bits,
@@ -1151,7 +1155,8 @@ function shownAt(tool, center, bits, depth, longest) {
 }
 
 /**
- * 画面の中心に最も近い相似形の核を一つ返す。いま見えている相似形があれば、それを返す。centered は、すでに中央にあることを表す。
+ * 画面の中心に最も近い相似形の核を一つ返す。全体が見える大きさの相似形の核が画面の中にあれば、より近くに小さな核があっても、それを返す。
+ * centered は、すでに中央にあることを表す。
  * center は 2^-bits を単位とした整数の組、depth は倍率（log2）、aspect は画面の高さ / 幅、longest は許す周期の上限。
  */
 export function findNearestNucleus({
@@ -1167,7 +1172,8 @@ export function findNearestNucleus({
   const tool = criticalFormula(formula, z0, radius),
     // ランダムな移動で選んだ、周期の長いものも見分ける。
     most = Math.max(longest, longestAt(depth)),
-    shown = shownAt(tool, center, bits, depth + shrinkage(aspect), most)
+    fitted = depth + shrinkage(aspect),
+    shown = shownAt(tool, center, bits, fitted, most)
   if (shown) return shown
   // 範囲を変えて調べ直すときに、同じ核を求め直さない。
   const kept = []
@@ -1199,6 +1205,9 @@ export function findNearestNucleus({
   for (const view of widening(depth)) {
     const found = look(view, { sides: [1, aspect], sets: view < BROAD ? GRIDS : GRIDS.slice(0, 1) })
     if (!found.length) continue
+    // 中央から外れていても、全体が見えている相似形を、まわりの小さな核より優先する。
+    const whole = view === depth ? found.filter((one) => one.depth >= fitted - CROPPED && one.depth <= fitted + REDUCED) : []
+    if (whole.length) return nearest(whole)
     const smallest = Math.max(view, Math.min(...found.map((one) => one.depth))) + COMPARABLE,
       similar = found.filter((one) => one.depth <= smallest)
     // 広い範囲では大きいものから集めるので、近くのものを見落とす。候補までの距離に範囲を縮め、より近いものがなくなるまで調べる。

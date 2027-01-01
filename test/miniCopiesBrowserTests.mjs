@@ -97,6 +97,38 @@ async function check() {
     await stays()
   }
 
+  // 相似形を見ている画面をドラッグでずらしても、核が画面の中にある間は、同じ相似形へ戻る。深い画角は、別の探索で調べる。
+  const canvas = app.get('mandelbrot-canvas'),
+    place = () => app.view().split(',').slice(0, 2)
+  // 倍率によって座標の桁数が変わるので、共通する桁だけを、末尾の丸めを除いて比べる。
+  const agree = (a, b) => a.every((v, i) => {
+    const digits = Math.min(v.length, b[i].length) - 3
+    return digits > 8 && v.slice(0, digits) === b[i].slice(0, digits)
+  })
+  const drag = async (dx, dy) => {
+    const { left, top, width, height } = canvas.getBoundingClientRect(),
+      from = [left + width / 2, top + height / 2],
+      before = app.view()
+    const MouseEvent = app.frame.contentWindow.MouseEvent
+    for (const [type, by, buttons] of [['mousedown', 0, 1], ['mousemove', 0.5, 1], ['mousemove', 1, 1], ['mouseup', 1, 0]])
+      canvas.dispatchEvent(new MouseEvent(type, {
+        bubbles: true, cancelable: true, view: app.frame.contentWindow, button: 0, buttons,
+        clientX: from[0] + by * dx * width, clientY: from[1] + by * dy * height,
+      }))
+    await waitFor(() => app.view() !== before && app.rendered(), () => 'The drag did not move the view')
+  }
+  for (const depth of ['1e8', '1e2000']) {
+    for (const id of ['mini-copy-min-zoom', 'mini-copy-max-zoom']) app.change(id, depth)
+    await move(app, 'mini-copy-random', 'Before dragging at ' + depth)
+    const home = place()
+    for (const [dx, dy] of [[0.25, 0], [-0.25, 0], [0, 0.3], [0, -0.3], [-0.4, 0.35]]) {
+      await drag(dx, dy)
+      await move(app, 'mini-copy-nearby', `After dragging by ${dx}, ${dy} at ${depth}`)
+      assert(agree(place(), home), `Nearby did not return at ${depth} after ${dx}, ${dy}: ${app.status()}`)
+    }
+  }
+  for (const [id, value] of [['mini-copy-min-zoom', '1e5'], ['mini-copy-max-zoom', '1e100']]) app.change(id, value)
+
   // ランダムな移動は、設定した深さの範囲だけから選ぶ。最大反復回数は、移動先に必要な回数へ上げも下げもする。
   const range = ['mini-copy-min-zoom', 'mini-copy-max-zoom'],
     depths = (from = app) => range.map((id) => from.get(id).value).join()

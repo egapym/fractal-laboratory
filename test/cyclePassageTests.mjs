@@ -147,6 +147,13 @@ for (const [formula, digits, seed, start = [0, 0]] of [
     assert.equal(look(aside, depth - 1, coil).centered, false)
     assert.equal(look(aside, depth + 3, coil), null, 'The copy is outside the view')
     assert.equal(look(c, depth - 20, coil), null, 'The copy is too small to see')
+    // 核が画面の端の近くにあっても、画面の中なら同じ核へ戻る。上下の端は、画面の高さで決まる。
+    const beside = (x, y) =>
+      [x, y].map((v, i) => c[i] + shift(BigInt(Math.round(v * 2 ** (41 + Math.ceil(depth) - depth))), bits - Math.ceil(depth) - 40))
+    for (const [x, y, seen] of [[0.9, 0, true], [-0.9, -0.5, true], [1.1, 0, false], [0, 0.7, false]]) {
+      const shown = runHere(searchShown({ formula, start, center: beside(x, y), bits, depth, view: depth, aspect: 0.6, known: coil }))
+      assert.equal(shown?.period ?? null, seen ? period : null, `The copy at ${x}, ${y}`)
+    }
     // 覚えた核は、始点の設定が省かれていても見つかる。
     rememberCoil(coil)
     const zoomed = (log) => ({ bigInt: 1n << BigInt(Math.floor(log)), scale: 0 })
