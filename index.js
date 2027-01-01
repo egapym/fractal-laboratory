@@ -480,7 +480,8 @@ function shouldUseDirectMandelbrotGpu(renderer) {
   const centerRe = renderer.center[0].toNumber()
   const centerIm = renderer.center[1].toNumber()
   const edges = [centerRe - halfWidth, centerRe + halfWidth, centerIm - halfHeight, centerIm + halfHeight]
-  return edges.every((edge) => Math.fround(edge + pixelStep) !== Math.fround(edge))
+  // 端の一点を丸めて比べると、float32 の間隔より細かい画素でも、丸めの境目をまたいだだけで区別できると誤る。
+  return edges.every((edge) => pixelStep >= 2 ** (Math.floor(Math.log2(Math.abs(edge))) - 23))
 }
 
 function getBooleanQueryParam(key, defaultValue = false) {

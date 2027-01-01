@@ -10,7 +10,7 @@ import { canTaper, finishTrace, makeSpread, rescale, traceAhead, traceReference 
 import { MAX_ITERATIONS, needsDeepZoom } from './deepZoomRules.mjs'
 import { FxP, toNumber } from './fxp.mjs'
 import { BUDGET, canFollow, coreOf, followFrom, followReturn, pathFrom, pixelLog, restateOrbit, roundingOf, senseOf, START, withinReach } from './orbitFollow.mjs'
-import { makePeriodFinder } from './periodicReference.mjs'
+import { makePeriodFinder, servesView } from './periodicReference.mjs'
 import { canRebase, canShareKernel, extended, makeLinearizer } from './rebasedPerturbation.mjs'
 import { makeRoughStep } from './referenceSeries.mjs'
 import { reuseSteps } from './repeatedPoints.mjs'
@@ -300,9 +300,9 @@ export class CustomDeepZoom {
 
   findPreparation(key) {
     // 一周期で閉じた参照は、最大反復までの全点を読む経路では使えない。
-    // 倍精度で進めた参照は、作った時より深い画角では使えない。
+    // 倍精度で進めた参照は、作った時より深い画角では使えない。核で閉じた参照も、画面から離れすぎれば使えない。
     const spacing = 1.001 * Math.max(...this.step.map(Math.abs))
-    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key) && !(entry.ref.orbit?.rough?.spacing > spacing) && (this.findPeriod || !(entry.ref.orbit?.period || entry.ref.orbit?.junction || entry.ref.orbit?.gaps)))
+    const i = this.preparations.findIndex((entry) => equalPreparation(entry.key, key) && !(entry.ref.orbit?.rough?.spacing > spacing) && servesView(this, entry.ref.orbit, key.slice(1, 3)) && (this.findPeriod || !(entry.ref.orbit?.period || entry.ref.orbit?.junction || entry.ref.orbit?.gaps)))
     if (i < 0 || this.stopped()) return null
     const entry = this.preparations[i]
     if (i) this.preparations.unshift(this.preparations.splice(i, 1)[0])

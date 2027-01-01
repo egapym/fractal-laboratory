@@ -60,6 +60,14 @@ export function makePeriodFinder(deep) {
   }
 }
 
+// ほかの画角のために周期で閉じた参照を、この画角でも使えるかどうか。center は画面の中心の c。
+// 核が画面から離れすぎると画素の位置に f32 の桁が残らず、画素の間隔に比べて核の位置が粗いと軌道が閉じない。
+export function servesView(deep, orbit, center) {
+  if (!orbit?.period) return true
+  return largest(orbit.fixedC.map((v, i) => v - center[i])) <= REACH * largest(deep.span) &&
+    !(orbit.nearness > pixelLog(deep) - Number(PRECISION) + SPARE)
+}
+
 // source は、核へ動かす前の、位置の誤差が丸めだけの軌道。ほかの画角の参照は、閉じた軌道ではなくこちらとの差で求める。
 function close({ core, precision, nearness }, points, fixed, c, start, n, source) {
   points = points.slice(0, n)

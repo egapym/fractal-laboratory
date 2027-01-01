@@ -29,6 +29,22 @@ function view(formula, re, im, digits, options = {}) {
 }
 const reference = (task) => new CustomDeepZoom(task, running, true, undefined, true).references[0]
 
+test('中心が同じまま深くしても、浅い画角で選んだ遠くの核を参照に使わない', () => {
+  const center = [read('0.376600866223331747416305578959', 64), read('-0.678396518534135495045341155', 64)], w = 1174, h = 936
+  // アニメーションのフレームと同じく、画角が変わっても桁数と中心は変わらない。
+  const at = (bits) => {
+    const half = [BigInt(w / 2) << BigInt(64 - bits), BigInt(h / 2) << BigInt(64 - bits)]
+    const corner = (sign) => center.map((v, i) => new FxP(v + sign * half[i], 64))
+    return reference(view('z^2 + c', '0', '0', 1, {
+      w, h, frameWidth: w, frameHeight: h, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), precision: 64, requiredPrecision: bits + 9, maxIter: 141700,
+    }))
+  }
+  const away = ({ x, y }) => Math.hypot(x - w / 2, y - h / 2) / w, shallow = at(32), deep = at(50)
+  assert(shallow.orbit.period > 0 && away(shallow) < 8)
+  // 核が遠いと画素の位置に f32 の桁が残らず、隣り合う画素が同じ色になる。
+  assert(away(deep) < 8, `${away(deep)} screens away`)
+})
+
 test('十進文字列との変換は、桁数によらず値を保つ', () => {
   for (const [text, scale, digits, expected] of [
     ['-0.75', 60, 20, '-0.75'], ['1.5e3', 60, 5, '1500'], ['12345e-7', 90, 12, '0.001234499999'], ['.5', 8, 4, '0.5'], ['0', 60, 10, '0'],
