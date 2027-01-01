@@ -355,7 +355,7 @@ export function fixedFormula(formula, precision, folds = null, quick = false) {
         const a = compile(t.left.left), b = compile(t.right.left)
         return (f) => {
           const x = a(f), y = b(f)
-          return m.mul(x + y, x - y)
+          return m.squareDifference(x, y)
         }
       }
       const a = compile(t.left),

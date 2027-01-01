@@ -1,7 +1,7 @@
 import { packReference, unpackReference } from '../animationReference.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
-import { coilFor } from '../coiledOrbit.mjs'
+import { coilFor, coilOf, makeTool, unroll } from '../coiledOrbit.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
 import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { parseDecimalString } from '../decimalText.mjs'
@@ -15,6 +15,7 @@ import { renderRebasedPeriod, staysUndecided } from '../rebasedOrbitGpu.mjs'
 import { prepareRebase } from '../rebasedPerturbation.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 import { findNuclei } from '../nucleusSearch.mjs'
+import { returnMap } from '../renormalizedOrbit.mjs'
 import { fixedZoomFrame, renderCases } from './renderPerformanceBrowser.mjs'
 
 // 小さい相似形の中心を写す画角。名前、式、初期値、小数部の桁数、中心の整数、倍率の指数、中心の周期の順。
@@ -806,12 +807,24 @@ try {
   for (const [formula, digits, seed, back, move, options] of [['z^2+c', 2100, 1, 1, 0], ['z^2+c', 2100, 1, 9, 0.3, { smooth: true }], ['z^2+c', 2400, 1, 1200, 0.1], ['z^3+c', 2300, 2, 2, 0.4, { smooth: true }],
     ['(z^2+c)^2+c', 2100, 2, 1, -0.2, { supersampling: 2 }], ['z^4+0.3*z^2+c', 2200, 3, 3, 0], ['c*z^2+1', 2100, 4, 1, 0.1],
     // 相似形の縁に寄って、核が画面の外にある画角。位置の桁が減るので、1/400 画素のずれと比べる。
-    ['z^2+c', 2100, 1, -5, 6], ['z^3+c', 2300, 2, -7, -40]]) {
+    ['z^2+c', 2100, 1, -5, 6], ['z^3+c', 2300, 2, -7, -40],
+    // 核が画面の幅の 512 倍より遠い画角。move は、相似形を z^d + c の面に直したときの位置。画面のそばの別の核か、脱出する軌道を参照にする。
+    ['z^2+c', 2100, 1, -24, [-1.5436890126920764, 0]], ['z^2+c', 2100, 1, -16, [0, 1]], ['z^2+c', 2100, 1, -11, [-1.9407998, 0]],
+    ['z^3+c', 2300, 2, -14, [0.34062501931660666, 1.2712298784187086]],
+    // 多項式でない式と、共役・絶対値のある式。
+    ['c*(z+1/z)', 2100, 1, 2, 0.1, { z0Real: 1 }], ['c*(z+1/z)', 2100, 1, -16, [0, 1], { z0Real: 1 }],
+    ['conj(z)^2+c', 2200, 1, 2, 0.1], ['(|Re(z)| - i*|Im(z)|)^2 + c', 2100, 1, 2, 0]]) {
     const name = `coil ${formula} e${digits} back ${back}`
     await check(name, async () => {
-      const { c, bits, depth, period } = findNuclei({ formula, depth: digits * Math.log2(10), seed, approach: 8 }).next().value, [w, h] = [300, 200]
+      const start = [options?.z0Real ?? 0, 0]
+      const { c, bits, depth, period } = findNuclei({ formula, z0: start, depth: digits * Math.log2(10), seed, approach: 8 }).next().value, [w, h] = [300, 200]
       const scale = Math.ceil(depth) + 192, pixel = (4n << BigInt(scale - Math.floor(depth) + back)) / BigInt(w)
-      const center = [c[0], -c[1]].map((v, i) => shiftBits(v, scale - bits) + (i ? 0n : pixel * BigInt(Math.round(w * move))))
+      let away = [pixel * BigInt(Math.round(w * (move?.length ? 0 : move))), 0n]
+      if (move?.length) {
+        const { number, unit } = returnMap(makeTool(formula, start), coilOf({ formula, start, c, bits }), 256, unroll)
+        away = number.write(number.over(number.read(move.map((v) => BigInt(Math.round(v * 2 ** 50))), 50), unit), scale)
+      }
+      const center = [c[0], -c[1]].map((v, i) => shiftBits(v, scale - bits) + (i ? -away[i] : away[i]))
       const corner = (sign, shift = 0n) => [w, h].map((size, i) => new FxP(center[i] + sign * pixel * BigInt(size) / 2n + (i ? 0n : shift), scale))
       const task = { ...frame(find('mandel-50')), smooth: false, w, h, frameWidth: w, frameHeight: h, iterationFunction: formula, maxIter: 50 * period, precision: scale,
         requiredPrecision: Math.ceil(depth - back) + 13, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), ...options }
@@ -834,6 +847,18 @@ try {
       const fine = back < 0 ? 400n : 2000n, half = pixel / fine
       const expected = await renderCustomDeepGpu(device, { ...task, coiled: false }, stopped)
       const moved = await renderCustomDeepGpu(device, { ...task, coiled: false, frameTopLeft: corner(-1n, half), frameBottomRight: corner(1n, half) }, stopped)
+      assert(actual?.values?.length === w * h, name + ': missing GPU frame')
+      if (expected.customCpuFallback) {
+        // 一反復ずつの参照では描けない画角は、全桁で直接求めた数画素と比べる。境界では、隣の画素の値になってもよい。
+        const exact = new CustomDeepZoom({ ...task, directOnly: true }, stopped)
+        const samples = [[41, 33], [150, 20], [263, 71], [87, 142], [219, 171]].map(([x, y]) => {
+          const around = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => actual.values[(y + dy) * w + x + dx])).map((v) => (v === 2 ? Infinity : v))
+          return [exact.direct(x, y)[0], Math.min(...around), Math.max(...around)]
+        })
+        const outside = samples.filter(([value]) => value !== 2).length
+        assert(outside >= 3 && samples.every(([value, low, high]) => (value === 2 ? high === Infinity : value >= low - 1 && value <= high + 1)), name + ': ' + JSON.stringify(samples))
+        return { name, samples }
+      }
       const count = (other) => expected.values.filter((value, i) => Math.abs(value - other.values[i]) > 1 || (value === 2) !== (other.values[i] === 2)).length
       const [changed, allowed] = [count(actual), count(moved)], kinds = new Set(expected.values).size
       assert(kinds > 8 && changed <= allowed + w * h * 0.01, `${name}: ${changed} changed pixels, 1/${fine} pixel shift changes ${allowed}, ${kinds} kinds`)

@@ -14,8 +14,8 @@ export const HOME_SHRINK = 0.5
 export const HOME_SAME_RATE = 0.3
 export const HOME_RATE_SPREAD = 0.3
 
-// 参照や軌道が始点へ戻る画角かどうかの境目。小さい相似形の大きさの平方根まで近づく。
-export const homeReach = (precision) => 2 ** -Math.max(8, Math.floor(precision / 5))
+// 参照や軌道が始点へ戻る画角かどうかの境目（log2）。小さい相似形の大きさの平方根まで近づく。倍精度の範囲を下回る画角があるので、指数のまま返す。
+export const homeReach = (precision) => -Math.max(8, Math.floor(precision / 5))
 
 export function returnsHome(orbit, reach) {
   const [x, y] = orbit[0]

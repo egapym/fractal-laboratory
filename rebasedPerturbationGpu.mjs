@@ -4,13 +4,14 @@ import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { toNumber } from './fxp.mjs'
 import { ATLAS_EXPONENT, FIRST_LEVEL, GAP_MARK, HOME_GAP, homeReach, isAnalytic, isLocked, LEAD_TOLERANCE, NEVER, powerVanishes, prefixPowers, prefixStride, UNRECORDED, vanishingLimit } from './rebasedPerturbation.mjs'
 import { CUBIC_STRIDE, cubicShader } from './rebasedCubic.mjs'
+import { SHARED } from './renormalizedOrbit.mjs'
 import { historyReads, historyShader } from './rebasedHistory.mjs'
 import { convergingShader, homePeriodShader, periodShader, UNKNOWN_PERIOD } from './rebasedPeriod.mjs'
 import { canRepeatTrap, trapLeadShader, trapParameters, trapShader } from './rebasedTrap.mjs'
 import { SERIES_STRIDE, seriesShader } from './rebasedTrapSeries.mjs'
 import { distantShader } from './referenceSeries.mjs'
 import { atlasShader } from './formulaAtlas.mjs'
-import { canSplit, hasHalfPower, historyLength, historyPoints, pairedFloatFunctions, pairedHistory, pairedStep, splitPair, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
+import { canSplit, hasHalfPower, historyLength, historyPoints, pairedBasics, pairedFloatFunctions, pairedHistory, pairedStep, splitPair, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
 import { emitRepeats, findRepeats } from './repeatedOps.mjs'
 
 // 定数を [1,2] の仮数と指数に分ける。f32 で表せない大きさでも桁を保つ。
@@ -1004,6 +1005,130 @@ fn trapLead(at:vec2f,rows:u32){
 }`
 }
 
+// 一周期をまとめた歩を一度に続ける回数と、吸引的な周期を調べ始めるまでの回数（2 の冪の指数）。
+const TURN_RUN = 256,
+  PROBED_TURNS = 8,
+  // 続ける回数の上限（2 の冪の指数）と、そのうち周期を確かめる計算に使う割合（の逆数）。
+  MOST_RUN = 15,
+  TURN_CREDIT = 16
+// 相似形の中の一周期を、w → w^degree + C の差分一回で進める。w は始点からのずれを κ 倍したもので、turnD は参照の w との差（指数は -turnE）。
+// 表は順に、κ と一周期の反復数、C の単位と参照の周回数、1/κ と参照が閉じているか、始点の近くへ戻る点の w。
+function turnShader(degree, direct) {
+  const lines = []
+  let binomial = 1
+  for (let i = degree - 1; i > 0; i--) {
+    binomial = (binomial * (i + 1)) / (degree - i)
+    lines.push(`${lines.length ? 'raised=turnTimes(raised,W);' : 'var raised=W;'}q=turnTimes(q,x)+${binomial}.0*raised;`)
+  }
+  return `${direct ? '' : pairedBasics}
+fn turnTimes(a:vec2f,b:vec2f)->vec2f{return vec2f(a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x);}
+var<private> turnRows:u32;
+var<private> turnCount:u32;
+var<private> turnClosed:bool;
+var<private> turnStill:bool;
+var<private> turnC:vec2f;
+var<private> turnEC:i32;
+var<private> turnD:vec2f;
+var<private> turnE:i32;
+var<private> turnK:u32;
+var<private> turnAt:vec2f;
+// 仮数を 1 の近くへそろえる。C より極端に小さい差は、C の桁を失わない範囲で止める。
+fn turnTrim(d:vec2f,e:i32){
+  let size=peakExponent(d);
+  if(size== -127){turnD=vec2f(0.0);turnE=turnEC;return;}
+  turnE=select(min(e-size,turnEC+60),e-size,turnStill);
+  turnD=d*power(turnE-e);
+}
+// 一周期進める。0 は始点から離れるので進めなかったこと、2 は参照の先頭へ乗り換えたこと、3 は参照の末尾へ着いたことを表す。
+fn turnStep()->u32{
+  let W=table[turnRows+3u+turnK].xy;
+  let x=turnD*select(power(-turnE),0.0,turnE>126);
+  let fromD=turnD;
+  let fromE=turnE;
+  var q=vec2f(1.0,0.0);
+  ${lines.join('\n  ')}
+  turnAt=W+x;
+  turnTrim(turnTimes(turnD,q)+turnC*power(turnE-turnEC),turnE);
+  let ahead=table[turnRows+4u+turnK].xy;
+  let w=ahead+turnD*select(power(-turnE),0.0,turnE>126);
+  if(!(dot(w,w)<${2 ** 20}.0) || turnE< -20){
+    turnD=fromD;
+    turnE=fromE;
+    return 0u;
+  }
+  turnK++;
+  if(turnK==turnCount && turnClosed){turnK=0u;return 2u;}
+  if(turnE<=100 && dot(w,w)<dot(w-ahead,w-ahead)){
+    turnTrim(turnD+ahead*power(turnE),turnE);
+    turnK=0u;
+    return 2u;
+  }
+  return select(1u,3u,turnK==turnCount);
+}
+// 参照の先頭から数える画素が、始点から離れ始めた後の一周期。w が大きいので、指数を分けて w^degree + C を求める。
+// 始点からの距離が 2^far を越えるなら、進めずに false を返す。
+fn turnLeap(far:i32)->bool{
+  let e=${degree}*turnE;
+  if(peakExponent(turnD)*${degree}+2-e>far){return false;}
+  var raised=turnD;
+  ${'raised=turnTimes(raised,turnD);'.repeat(degree - 1)}
+  turnTrim(raised+table[turnRows+4u].xy*power(e)+turnC*power(e-turnEC),e);
+  return true;
+}
+// 直前の一周期の微分。
+fn turnSlope()->vec2f{
+  var slope=turnAt;
+  ${'slope=turnTimes(slope,turnAt);'.repeat(degree - 2)}
+  return ${degree}.0*slope;
+}
+// 実部と虚部を f32 の組で持つ複素数の積。
+fn turnExact(a:vec4f,b:vec4f)->vec4f{
+  return vec4f(pSub(pMul(a.xy,b.xy),pMul(a.zw,b.zw)),pAdd(pMul(a.xy,b.zw),pMul(a.zw,b.xy)));
+}
+// 点 rest（指数は -e）が laps 周期後に apart だけずれて戻るとき、その近くに吸引的な周期点があるかどうか。
+// 一周期の写像の臨界点は一つだけなので、吸引的な周期点があれば、どの画素の軌道もそこへ引き寄せられ、脱出しない。
+// 乗数と 1 の差はごく小さいことがあるので、周期点はニュートン法で、組の精度のまま求める。
+fn turnSettles(rest:vec2f,e:i32,laps:u32,apart:vec2f,rate:vec2f)->bool{
+  let unit=select(power(-e),0.0,e>126);
+  let first=table[turnRows+4u];
+  let moved=turnC*select(power(-turnEC),0.0,turnEC>126);
+  let c=vec4f(pAdd(first.xz,vec2f(moved.x,0.0)),pAdd(first.yw,vec2f(moved.y,0.0)));
+  // 乗数の誤差が画素の大きさに響く画角では、1 との差がそれより大きいときだけ決める。
+  let sure=table[turnRows+3u].z;
+  var guess=vec4f(rest.x*unit,0.0,rest.y*unit,0.0);
+  var gap=apart*unit;
+  var over=vec2f(1.0,0.0)-rate;
+  var before=vec4f(rate.x,0.0,rate.y,0.0);
+  var last=1e30;
+  for(var round=0u;round<8u;round++){
+    let step=turnTimes(gap,vec2f(over.x,-over.y))/dot(over,over);
+    let size=dot(step,step);
+    if(!(size<4.0) || !(size<=last)){return false;}
+    last=size;
+    guess=vec4f(pAdd(guess.xy,vec2f(step.x,0.0)),pAdd(guess.zw,vec2f(step.y,0.0)));
+    var z=guess;
+    var slope=vec4f(1.0,0.0,0.0,0.0);
+    for(var lap=0u;lap<laps;lap++){
+      var raised=z;
+      ${'raised=turnExact(raised,z);'.repeat(degree - 2)}
+      slope=turnExact(slope,raised)${Number.isInteger(Math.log2(degree)) ? `*${degree}.0` : ';slope=vec4f(pMul(slope.xy,vec2f(' + degree + '.0,0.0)),pMul(slope.zw,vec2f(' + degree + '.0,0.0)))'};
+      z=turnExact(raised,z);
+      z=vec4f(pAdd(z.xy,c.xy),pAdd(z.zw,c.zw));
+      if(!(dot(slope.xz,slope.xz)<1e20 && dot(z.xz,z.xz)<1e3)){return false;}
+    }
+    gap=vec2f(pSub(z.xy,guess.xy).x,pSub(z.zw,guess.zw).x);
+    over=vec2f(pSub(vec2f(1.0,0.0),slope.xy).x,-slope.z);
+    // 周期点へ近づいて乗数がほぼ決まれば、1 より小さいかどうかを調べる。
+    let room=0.5*pSub(vec2f(1.0,0.0),pAdd(pMul(slope.xy,slope.xy),pMul(slope.zw,slope.zw))).x;
+    let change=vec2f(pSub(slope.xy,before.xy).x,pSub(slope.zw,before.zw).x);
+    before=slope;
+    if(dot(change,change)<0.0625*room*room){return room>sure;}
+  }
+  return false;
+}
+`
+}
+
 // 画素の軌道を参照の先頭へ戻しながら進める。区間を飛ばす表は短い順に調べる。
 // rim は、脱出円のすぐ近くを通る点の内外を組の精度で決め直すかどうか。thrown は、参照が単精度の範囲の外へ脱出するかどうか。
 // trap は軌道配色の設定、period は周期の上限。どちらも通常の反復結果に加えて求める。
@@ -1013,7 +1138,7 @@ fn trapLead(at:vec2f,rows:u32){
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
 // late は、参照から大きく離れるまで差分のまま進めるカーネル。
 // tiled は、区画ごとに進めた点から始めるカーネル。nodes は、その点を求めるカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, thrown = false, loop = false, gap = false, coil = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, cycle: closing = null }) {
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, thrown = false, loop = false, gap = false, coil = false, turn = 0, vast = false, coded = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -1062,13 +1187,104 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   // 参照の周期表がない画角でも、組の精度の反復から画素自身の吸引的な周期を確かめる。
   const settling = guarded && !!direct && !absolute
   const captures = loop && cubic && !trap && !period
+  // 相似形の中で、一周期をまとめて進める。
+  const turning = coil && turn > 1 && !trap && !period && !locked && !homing && !tia && !converge
+  // 始点の近くにいる画素は、一周期をまとめた歩（turnShader）で進める。
+  const turnLoop = `
+    {
+      let span=u32(${at(6)});
+      turnRows=u32(${at(5)});
+      let scale=table[turnRows];let unit=table[turnRows+1u];let back=table[turnRows+2u];
+      turnCount=u32(unit.w);
+      turnK=m/span;
+      if(m==turnK*span && turnK<turnCount){
+        let whole=u32(scale.w);
+        turnClosed=back.w>0.0;
+        turnStill=still;
+        turnC=turnTimes(unit.xy,dc);
+        turnEC=ec-i32(unit.z);
+        turnTrim(turnTimes(scale.xy,d),e-i32(scale.z));
+        ${direct ? '' : 'pairGuard=bitcast<u32>(params[22]);'}
+        var laps=0u;
+        // 長く脱出しない画素では、参照の先頭へ戻った点 rest から、もう一度戻るまでの写像の微分 slope も求める。
+        let passed=${vast ? 'leapt.y+log2(max(leapt.x,1e-30))' : 'log2(max(f32(n),1.0))'}-log2(f32(whole));
+        // 一度に続ける回数が上限に達した後は、周回が 2^(1/4) 倍になるごとに調べる。
+        let probing=passed>=${PROBED_TURNS}.0 && (passed<${MOST_RUN + 1}.0 || fract(4.0*passed)<8.0*exp2(${MOST_RUN}.0-passed));
+        // 長い周期も見つかるよう、進んだ周回に比例して、一度に続ける回数を増やす。
+        let run=max(${TURN_RUN}u,select(0u,1u<<u32(clamp(passed-1.0,0.0,${MOST_RUN}.0)),passed>=${PROBED_TURNS}.0));
+        // 確かめる計算は一歩の手間が大きいので、調べる周回の一部に抑える。
+        var credit=run/${TURN_CREDIT}u;
+        var homes=0u;
+        var rest=vec2f(0.0);
+        var eRest=0;
+        var restLap=0u;
+        var slope=vec2f(0.0);
+        var nearest=0.0;
+        for(;laps<run;laps++){
+          let moved=turnStep();
+          // 始点から離れた画素は、ここからは一反復ずつの参照に沿って進める。
+          if(moved==0u){
+            if(turnK>0u){break;}
+            for(;laps<run+64u;laps++){
+              if(!turnLeap(${SHARED}-i32(back.z))){break;}
+              ${vast ? '' : 'if(n+(laps+1u)*whole>=limit){hit=orbitEnded;running=false;break;}'}
+            }
+            break;
+          }
+          ${vast ? '' : `// 始点の近くへ戻る周回の途中では脱出しないので、上限をまたいだ画素は内側と決まる。
+          if(n+(laps+1u)*whole>=limit){hit=orbitEnded;running=false;break;}`}
+          if(probing){slope=turnTimes(turnSlope(),slope);}
+          if(moved==2u){
+            let state=vec3f(turnD,f32(turnE));
+            if(all(state==saved)){hit=orbitEnded;running=false;break;}
+            visits++;
+            if((visits&(visits-1u))==0u){saved=state;}
+            if(probing){
+              if(homes>0u && dot(slope,slope)<1e20){
+                let apart=turnD*power(eRest-turnE)-rest;
+                let size=dot(apart,apart);
+                let period=laps+1u-restLap;
+                if(size<nearest && period<=credit){
+                  nearest=0.25*size;
+                  credit-=period;
+                  if(turnSettles(rest,eRest,period,apart,slope)){hit=orbitEnded;running=false;break;}
+                  turnD=state.xy;
+                  turnE=i32(state.z);
+                  turnK=0u;
+                }
+              }
+              homes++;
+              if((homes&(homes-1u))==0u || !(dot(slope,slope)<1e20)){
+                rest=turnD;
+                eRest=turnE;
+                restLap=laps+1u;
+                slope=vec2f(1.0,0.0);
+                nearest=dot(rest,rest);
+              }
+            }
+          }
+          if(moved==3u){laps++;break;}
+        }
+        if(!running){break;}
+        if(laps>0u){
+          ${vast ? `leapt=addCount(leapt,vec2f(f32(laps)*f32(whole),0.0));
+          if(finished(addCount(leapt,vec2f(f32(max(n,1u)),0.0)))){hit=orbitEnded;running=false;break;}` : 'n+=laps*whole;'}
+          m=turnK*span;
+          d=turnTimes(back.xy,turnD);
+          e=turnE-i32(back.z);
+          let size=peakExponent(d);
+          if(size== -127){d=vec2f(0.0);e=ec;}
+          else{let next=select(min(e-size,ec+60),e-size,still);d*=power(next-e);e=next;}
+        }
+      }
+    }`
   // 参照に沿う反復は、毎回の指数の調整や表の確認を省き、差分の式だけを短いループで進める。
   // 逆正接やべきなど一反復の重い式では、例外の反復を二度計算する時間を取り戻せない。
   const quick = !rich && !direct && !distant && !atlas && !lean && !gap && !trap && !period && !converge && !locked && !program.history && !guarded && program.ops.length < HEAVY_OPERATIONS
   const worthy = 1 << (FIRST_LEVEL + WORTHY_LEVEL)
   const joins = captures && !!direct && guarded && !gap
   // 反復数。vast では f32 に収まる符号へ直す。
-  const counted = (value) => (vast ? `countCode(${value})` : `f32(${value})`)
+  const counted = (value) => (vast ? `countCode(${value})` : coded ? `longCode(${value})` : `f32(${value})`)
   // 参照の合流点へ着いた画素は、周期点からの差分に置き換える。一周期の終わりは、合流点へ戻るだけでよい。
   const arrive = loop ? `if(m==junction){
         let near=-i32(${at(6)});
@@ -1149,7 +1365,9 @@ ${direct ?? ''}
 ${distant ? distantShader('u32(table[u32(params[33])].w)') : ''}${atlas ? atlasShader('u32(table[u32(params[33])].w)') : ''}${creeps ? creepShader : ''}
 @group(0) @binding(0) var<storage,read> orbit:array<vec4f>;
 @group(0) @binding(4) var<storage,read> table:array<vec4f>;
-${vast ? `// はしごで飛ばした反復数の合計。仮数と 2 の指数に分ける。n は端数だけを数える。
+${coded ? `// 24 bit に収まらない反復数を、sumCode と同じ符号で返す。
+fn longCode(n:u32)->f32{return select(f32(${EXACT_COUNT})+floor(${COUNT_OCTAVE}.0*max(0.0,log2(f32(n))-23.0)+0.5),f32(n),n<${EXACT_COUNT}u);}
+` : ''}${vast ? `// はしごで飛ばした反復数の合計。仮数と 2 の指数に分ける。n は端数だけを数える。
 var<private> leapt:vec2f;
 fn addCount(a:vec2f,b:vec2f)->vec2f{
   if(a.x==0.0){return b;}
@@ -1215,7 +1433,7 @@ fn overflowed(d:vec2f)->bool{
 fn peakExponent(d:vec2f)->i32{
   return i32((bitcast<u32>(max(abs(d.x),abs(d.y)))>>23u)&255u)-127;
 }
-${prefix ? prefixShader(prefix) + (leap && trap ? leadShader(prefix, trap.mode) : '') : ''}
+${turning ? turnShader(turn, !!direct) : ''}${prefix ? prefixShader(prefix) + (leap && trap ? leadShader(prefix, trap.mode) : '') : ''}
 ${quick && hasTable ? `// まとめて飛ばす価値のある長さの区間が、この大きさの差分に使えるかどうか。大きさは、実際の値を越えない指数で受け取る。
 fn tabled(m:u32,size:f32)->bool{
   if(${WORTHY_LEVEL}.0>=params[16]){return false;}
@@ -1888,7 +2106,7 @@ ${!creeps ? '' : `
       let next=select(min(e-shift,ec+60),e-shift,still);
       d*=power(next-e);
       e=next;
-    }${quick ? `
+    }${turning ? turnLoop : ''}${quick ? `
     // 特別な扱いが要らない反復は、指数を固定したまま、条件を一つにまとめて続ける。例外の反復は、進めずに後の処理へ渡す。
     if(${loop ? 'm!=junction && ' : ''}${hasTable ? `params[34]>0.0 && (m==0u || ((m-1u)&${worthy - 1}u)!=0u || !tabled(m-1u,f32(peakExponent(d)-e)))` : 'true'}){
       let lift=power(min(e,100));
@@ -1966,14 +2184,17 @@ ${!creeps ? '' : `
     // 回っている間の参照は周期点と全桁が同じなので、残りの周回を飛ばしても、離れた後の計算は変わらない。
     if(orbit[m].w<=${-GAP_MARK}.0){
       let rows=u32(${at(2)});
-      var left=u32(${at(0)});
+      // 脱出する参照の最後の一周は、周回の数が違う。
+      let parting=orbit[m].w<${-GAP_MARK}.0;
+      let whole=u32(select(${at(0)},${at(4)},parting));
+      var left=whole;
       for(var k=0u;k<rows && left>0u;k++){
         let span=select(1u<<(rows-1u-k),left,k==0u);
         if(span>left){continue;}
         let high=peakExponent(d);
-        let fit=ladderFit(i32(k),select(log2(max(abs(d.x),abs(d.y)))+0.5-f32(e),NEVER,high== -127));
+        let fit=ladderFit(i32(select(k,rows,parting && k==0u)),select(log2(max(abs(d.x),abs(d.y)))+0.5-f32(e),NEVER,high== -127));
         if(fit==0u){continue;}
-        let at=u32(${at(1)})+${stride}u*k;
+        let at=u32(${at(1)})+${stride}u*select(k,rows,parting && k==0u);
         let a=table[at];let b=table[at+1u];let scales=table[at+2u];
         let ka=select(scales.x-f32(e),NEVER,high== -127);
         let kb=select(scales.y-f32(ec),NEVER,still);
@@ -1988,7 +2209,8 @@ ${!creeps ? '' : `
         left-=span;
       }
       // まとめた写像の範囲に収まる間は脱出しない。上限をまたいだ画素は内側と決まる。
-      let turned=(u32(${at(0)})-left)*u32(${at(3)});
+      let turned=(whole-left)*u32(${at(3)});
+      ${trap ? `visitLaps(u32(${at(5)}),n,whole-left,u32(${at(3)}));` : ''}
       ${vast ? `leapt=addCount(leapt,vec2f(f32(max(turned,1u)),0.0));
       if(finished(addCount(leapt,vec2f(f32(max(n,1u)),0.0)))){hit=orbitEnded;running=false;break;}` : `if(n+turned>=limit){hit=orbitEnded;running=false;break;}
       n+=turned;`}
@@ -2293,7 +2515,7 @@ function loopParameters({ maxIter }, { loop, gap, coil }) {
   const exponent = Math.floor(Math.log2(maxIter)), limit = [maxIter / 2 ** exponent, exponent]
   // 参照が周期点にちょうど重なると、ずれは 0 になる。0 の指数を渡さないと 2^0 に桁を合わせ、深い画角の差分が消える。
   const near = loop?.shift.m.some(Boolean) ? loop.shift.e : NEVER
-  return [...(loop ? [loop.join, loop.base, loop.rounds, loop.cycle, ...loop.shift.m, near] : coil ? [coil.rounds, coil.base, coil.rows, coil.cycle, 0, 0, 0] : Array(7).fill(0)), ...limit, gap?.at ?? 0, gap?.base ?? 0, ...(loop ? [...loop.turn.m, loop.turn.e] : Array(5).fill(0))]
+  return [...(loop ? [loop.join, loop.base, loop.rounds, loop.cycle, ...loop.shift.m, near] : coil ? [coil.rounds, coil.base, coil.rows, coil.cycle, coil.last?.rounds ?? 0, coil.turnBase, coil.length] : Array(7).fill(0)), ...limit, gap?.at ?? 0, gap?.base ?? 0, ...(loop ? [...loop.turn.m, loop.turn.e] : Array(5).fill(0))]
 }
 
 // 並べた点を、指数を分けた組の精度で一反復だけ進めた値と残差を返す。収束式だけで使う。

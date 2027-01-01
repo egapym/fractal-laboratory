@@ -1,10 +1,14 @@
+import { LEAST_LONG, longProduct, over, times, timesReal } from './longComplex.mjs'
+
 // 円の内接・外接の正方形で分類し、境界帯だけ元の固定小数点の平方判定を使う。
 export function fixedEscapeCheck(radius) {
   if (radius === null) return () => false
-  const limit = radius * radius, min = -radius
+  // 桁が多いと半径の二乗にも時間がかかるので、境界帯の点が初めて来たときに求める。
+  let limit
+  const min = -radius
   const inner = (radius * 181n) >> 8n, innerMin = -inner // 2 * 181² < 256²
   return (x, y) => x < min || x > radius || y < min || y > radius ||
-    ((x < innerMin || x > inner || y < innerMin || y > inner) && x * x + y * y > limit)
+    ((x < innerMin || x > inner || y < innerMin || y > inner) && x * x + y * y > (limit ??= radius * radius))
 }
 
 // 絶対値などの折り目で、どちら側の式を使ったかを順に記録し、近くの点でも同じ側の式を使わせる。
@@ -47,8 +51,45 @@ const REDUCED = 384
 // 級数の項数と倍角の回数が釣り合うように、引数を 2 の何乗で割るか。
 const halvingsFor = (bits) => Math.round(Math.sqrt(bits) * 0.8)
 
+// 級数の冪を分けて掛け合わせる桁数。これより長い桁では、長い掛け算の回数が桁数の立方根に比例するまで減る。
+const SPLIT = 2000
+const splitHalvings = (bits) => Math.round(Math.cbrt(bits))
+
+// s の級数 Σ s^k / (ratio(1)…ratio(k)) を、ratios に渡した式の数だけ求める。|s| < 2^-size。
+// 冪は √項数 個だけ求めて使い回し、残りは小さい整数の割り算と、まとめて掛ける長い掛け算で済ませる（Smith の方法）。
+function splitSeries(s, size, bits, ratios) {
+  let count = 1
+  for (let left = Number(bits); left > 0; count++) left -= size + Math.log2(Number(ratios[0](BigInt(count))))
+  const width = Math.max(1, Math.round(Math.sqrt(ratios.length * count))), powers = [1n << bits, s]
+  for (let k = 2; k <= width; k++) powers.push(k % 2 ? (powers[k - 1] * s) >> bits : (powers[k / 2] * powers[k / 2]) >> bits)
+  return ratios.map((ratio) => {
+    // 割り算は、除数の積が一語に収まる間はまとめる。
+    let sum = 0n, under = 1n
+    for (let k = count; k >= 0; k--) {
+      const by = ratio(BigInt(k + 1))
+      if (under * by >> 63n) {
+        sum /= under
+        under = 1n
+      }
+      under *= by
+      sum += powers[k % width] * under
+      if (k && k % width === 0) {
+        sum = ((sum / under) * powers[width]) >> bits
+        under = 1n
+      }
+    }
+    return sum / under
+  })
+}
+
 // w 桁の |r| < 1 の指数。引数を小さくして級数を短くし、二乗を繰り返して戻す。丸めは最後の数桁に収まる。
 function shortExp(r, w) {
+  if (w >= SPLIT) {
+    const halvings = splitHalvings(w), extra = BigInt(halvings + 24), bits = BigInt(w) + extra, unit = 1n << bits
+    let sum = splitSeries(r << (extra - BigInt(halvings)), halvings, bits, [(k) => k])[0] - unit
+    for (let k = 0; k < halvings; k++) sum = (sum << 1n) + ((sum * sum) >> bits)
+    return (unit + sum) >> extra
+  }
   const halvings = halvingsFor(w), extra = BigInt(halvings + 16), bits = BigInt(w) + extra, unit = 1n << bits
   const x = r << (extra - BigInt(halvings))
   let term = x, sum = x
@@ -63,6 +104,17 @@ function shortExp(r, w) {
 
 // w 桁の 0 <= r < 2 の余弦と正弦。
 function shortSincos(r, w) {
+  if (w >= SPLIT) {
+    const halvings = splitHalvings(w), extra = BigInt(2 * halvings + 24), bits = BigInt(w) + extra, unit = 1n << bits
+    const x = r << (extra - BigInt(halvings)), square = (x * x) >> bits
+    const [odd, even] = splitSeries(-square, 2 * halvings - 2, bits, [(k) => 2n * k * (2n * k + 1n), (k) => (2n * k - 1n) * 2n * k])
+    let sin = (x * odd) >> bits, less = unit - even
+    for (let k = 0; k < halvings; k++) {
+      sin = (sin * (unit - less)) >> (bits - 1n)
+      less = (less * ((unit << 1n) - less)) >> (bits - 1n)
+    }
+    return [(unit - less) >> extra, sin >> extra]
+  }
   const halvings = halvingsFor(w), extra = BigInt(2 * halvings + 16), bits = BigInt(w) + extra, unit = 1n << bits
   const x = r << (extra - BigInt(halvings)), square = (x * x) >> bits
   // 正弦と、1 から余弦を引いた値を求める。
@@ -106,6 +158,17 @@ function oddSeries(t, w, sign) {
 
 // 1/d の逆双曲線正接（sign が -1n なら逆正接）を w 桁で求める。小さい整数で割るだけなので、余分の桁を持っても軽い。
 function inverseSeries(d, w, sign) {
+  if (w >= SPLIT) {
+    // 長い桁では、項を二つずつ通分してまとめる。
+    const square = d * d, count = Math.ceil((w + 40) / (2 * Math.log2(Number(d)))) + 1
+    const gather = (from, to) => {
+      if (to - from === 1) return { top: sign < 0n && from % 2 ? -1n : 1n, bottom: BigInt(2 * from + 1), power: 1n }
+      const middle = (from + to) >> 1, a = gather(from, middle), b = gather(middle, to), step = b.power * square
+      return { top: a.top * b.bottom * step + b.top * a.bottom, bottom: a.bottom * b.bottom, power: a.power * step }
+    }
+    const { top, bottom, power } = gather(0, count)
+    return (top << BigInt(w + 32)) / (bottom * power * d)
+  }
   let power = (1n << BigInt(w + 32)) / d, sum = power
   for (let k = 3n; power; k += 2n) {
     power = (sign * power) / (d * d)
@@ -113,8 +176,8 @@ function inverseSeries(d, w, sign) {
   }
   return sum
 }
-const longLogTwo = (w) => (2n * inverseSeries(3n, w, 1n)) >> 32n
-const longPi = (w) => (16n * inverseSeries(5n, w, -1n) - 4n * inverseSeries(239n, w, -1n)) >> 32n
+const longLogTwo = keepLast((w) => (2n * inverseSeries(3n, w, 1n)) >> 32n)
+const longPi = keepLast((w) => (16n * inverseSeries(5n, w, -1n) - 4n * inverseSeries(239n, w, -1n)) >> 32n)
 
 const topNumber = (v, w) => Number(v >> BigInt(w - 52)) * 2 ** -52
 
@@ -139,7 +202,21 @@ export function fixedMath(precision, folds = null, quick = false) {
     one = [unit, 0n]
   const abs = (x) => (x < 0n ? -x : x)
   const foldAbs = folds ? (x) => (folds.side(x) < 0 ? -x : x) : abs
-  const mul = (a, b) => (a * b) >> bits
+  // 桁が多いときは、x² - y² と xy を一度に求める。直前の値を覚えておき、続けて求める積 xy と (2x)y に使う。
+  const long = quick && precision >= LEAST_LONG
+  let last = null
+  const squares = (x, y) => {
+    const found = longProduct([x, y], null, precision)
+    if (!found) return ((x + y) * (x - y)) >> bits
+    last = { x, y, double: x + x, product: found[1] >> 1n, twice: found[1] }
+    return found[0]
+  }
+  const squareDifference = (x, y) => (long && x && y ? squares(x, y) : mul(x + y, x - y))
+  const mul = long ? (a, b) => {
+    if (last && ((a === last.x && b === last.y) || (a === last.y && b === last.x))) return last.product
+    if (last && a === last.double && b === last.y) return last.twice
+    return timesReal(a, b, precision) ?? (a * b) >> bits
+  } : (a, b) => (a * b) >> bits
   // 級数は負の積もゼロ方向に丸める。2の冪の分は先に落として、残りの小さい整数だけで割る。
   const truncateProduct = (a, b) => {
     const n = a * b
@@ -160,26 +237,40 @@ export function fixedMath(precision, folds = null, quick = false) {
   const add = ([x, y], [u, v]) => [x + u, y + v]
   const sub = ([x, y], [u, v]) => [x - u, y - v]
   // 桁が多いときは、足し算を増やして掛け算を四回から三回に減らす方が速い。
-  const product = !quick || precision < LONG ? ([x, y], [u, v]) => [mul(x, u) - mul(y, v), mul(x, v) + mul(y, u)] : ([x, y], [u, v]) => {
+  const product = !quick || precision < LONG ? ([x, y], [u, v]) => [mul(x, u) - mul(y, v), mul(x, v) + mul(y, u)] : (a, b) => {
+    const [x, y] = a, [u, v] = b
+    if (y && v && precision >= LEAST_LONG) return times(a, b, precision)
     const p = x * u, q = y * v
     if (!y || !v) return [p >> bits, (y ? y * u : x * v) >> bits]
     return [(p - q) >> bits, ((x + y) * (u + v) - p - q) >> bits]
   }
   // 二乗は、和と差の積にすると掛け算が二回で済む。
-  const square = reduced ? ([x, y]) => [((x + y) * (x - y)) >> bits, (x * y) >> (bits - 1n)] : ([x, y]) => {
+  const square = reduced ? (z) => {
+    const [x, y] = z
+    return (x && y && longProduct(z, null, precision)) || [((x + y) * (x - y)) >> bits, (x * y) >> (bits - 1n)]
+  } : ([x, y]) => {
     const xy = mul(x, y)
     return [mul(x, x) - mul(y, y), xy + xy]
   }
   const norm = ([x, y]) => mul(x, x) + mul(y, y)
-  const denominatorMin = literal(1e-12) * unit
+  const denominatorMin = literal(1e-12) << bits
   function divide([x, y], [u, v], guard = false) {
     let denominator = u * u + v * v
     if (guard && denominator < denominatorMin) denominator = denominatorMin
+    else if (quick && precision >= LEAST_LONG) return over([x, y], [u, v], precision)
     return [div(x * u + y * v, denominator), div(y * u - x * v, denominator)]
   }
   function integerSqrt(value) {
     if (value === 0n) return 0n
     const size = value.toString(2).length
+    if (size >= 4096) {
+      // 上位半分の桁の平方根に、一度だけニュートン法を当てる。
+      const low = BigInt(size >> 2), high = integerSqrt(value >> (2n * low))
+      let root = ((high << low) + (value >> low) / high) >> 1n
+      while (root * root > value) root--
+      while ((root + 1n) * (root + 1n) <= value) root++
+      return root
+    }
     let root = 1n << BigInt(Math.ceil(size / 2))
     if (size >= 128 && value > 0n) {
       // 上位 51～52 ビットから初期値だけを求め、整数の平方で上界を検証する。
@@ -384,6 +475,7 @@ export function fixedMath(precision, folds = null, quick = false) {
     unit,
     bits,
     reduced,
+    squareDifference,
     zero,
     one,
     functions,

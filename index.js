@@ -27,7 +27,7 @@ import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDe
 import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
 import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
-import { coilShown, rememberCoil } from './coiledOrbit.mjs'
+import { coilShown, LEAST_BITS, rememberCoil } from './coiledOrbit.mjs'
 import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { checkInputLimit, clearLimitError, initInputLimits, log2Of } from './inputLimits.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
@@ -7709,10 +7709,10 @@ function miniCopyRange() {
   return { least, most, wrong, first: inputs[0] }
 }
 
-/** いまの式と配色で描ける反復回数の上限。 */
-function miniCopyIterationLimit() {
+/** いまの式と配色で、倍率 2^least より深い相似形を描ける反復回数の上限。 */
+function miniCopyIterationLimit(least) {
   const formula = fractal.iterationFunction, palette = fractal.paletteComponent?.palette
-  return iterationLimit(formula, deltaProgram(formula), !!(palette?.colorsOrbitPeriod || palette?.trapSpec))
+  return iterationLimit(formula, deltaProgram(formula), !!(palette?.colorsOrbitPeriod || palette?.trapSpec), least > LEAST_BITS)
 }
 
 const miniCopyPredictor = new MiniCopyFinder()
@@ -7721,7 +7721,7 @@ let miniCopyPrediction = '', miniCopyPredictionTimer = 0
 /** ランダムな移動で必要になる反復回数の目安を、式か深さの範囲が変わったときに求め直す。 */
 function updateMiniCopyPrediction() {
   const { least, most, wrong } = miniCopyRange(), { z0Real, z0Imag, z0Components, iterationFunction: formula, escapeRadius: radius } = fractal
-  const aspect = fractal.height / fractal.width, limit = miniCopyIterationLimit()
+  const aspect = fractal.height / fractal.width, limit = miniCopyIterationLimit(least)
   const key = JSON.stringify([least, most, !!wrong, formula, z0Real, z0Imag, z0Components, radius, aspect, limit])
   if (key === miniCopyPrediction) return
   miniCopyPrediction = key
@@ -7743,7 +7743,7 @@ function updateMiniCopyPrediction() {
 
 /** 画面の中心に最も近いか、全体からランダムに選んだ小さな相似形へ移動する。 */
 async function moveToMiniCopy(nearby) {
-  const { least, most, wrong, first } = miniCopyRange(), limit = miniCopyIterationLimit()
+  const { least, most, wrong, first } = miniCopyRange()
   // 深さの範囲は、ランダムな移動だけで使う。
   if (!nearby && (wrong || least > most)) {
     miniCopyFinder.cancel()
@@ -7770,7 +7770,7 @@ async function moveToMiniCopy(nearby) {
     aspect: fractal.height / fractal.width,
     nearby,
     view,
-    ...(nearby ? { coil: shownCoil() } : { least, most, longest: longestPeriod(limit) }),
+    ...(nearby ? { coil: shownCoil() } : { least, most, longest: longestPeriod(miniCopyIterationLimit(least)) }),
   })
   if (searching) showMiniCopyState(t('Searching…'), document.getElementById(nearby ? 'mini-copy-nearby' : 'mini-copy-random'))
   const result = searching ? await searching : { unsupported: true }
@@ -7801,7 +7801,7 @@ async function moveToMiniCopy(nearby) {
   rememberCoil(result.answer.coil)
   const { answer } = result, fixed = (value) => new fxp.FxP(value.bigInt, value.scale)
   // 前の移動先や設定の値が大きすぎても小さすぎても、移動先に必要な回数へ合わせる。
-  const needed = iterationsFor(answer.nucleus.period, limit)
+  const needed = iterationsFor(answer.nucleus.period, miniCopyIterationLimit(answer.zoom.bigInt.toString(16).length * 4 - answer.zoom.scale - 4))
   setIterations(needed)
   moveMainView(answer.center.map(fixed), fixed(answer.zoom))
   const values = { zoom: formatZoomValueForInput(fractal.zoom).replace(/(\.\d\d)\d+/, '$1'), iterations: needed }

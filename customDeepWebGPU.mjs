@@ -1,4 +1,5 @@
 import { prepareCoil } from './coilFinder.mjs'
+import { PLAIN_PRECISION } from './coiledOrbit.mjs'
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { adoptKept, CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH, prepareSlowReference } from './customDeepZoom.mjs'
 import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
@@ -20,9 +21,6 @@ import {
   prepareOrbitIteration,
   wgslIterationStep,
 } from './wgslCompiler.mjs'
-
-// 参照の軌道を一反復ずつ計算しても、数分で終わる桁数。
-const PLAIN_PRECISION = 2 ** 18
 
 // 差分が十分成長すると GPU 上で絶対座標に戻せる。ここまでの反復を捨てずに続行する。
 function continuation(formula) {
@@ -296,7 +294,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   // 画像まで GPU で作る描画は、区画ごとに進めた点から始める。
   const tiled = !!rebased && !!task.encodeFrame && packed && !exact && !handoff && startsByTile(program, task, rebased)
   const key = JSON.stringify(
-    rebased ? [tiled, task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, !!rebased.atlas, !!rebased.sealed, rebased.shifted, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, rebased.thrown, !!rebased.loop, !!rebased.gap, !!rebased.coil, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
+    rebased ? [tiled, task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, !!rebased.atlas, !!rebased.sealed, rebased.shifted, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, rebased.thrown, !!rebased.loop, !!rebased.gap, rebased.coil?.degree ?? -1, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -306,7 +304,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
     cache.set(key, cached)
     return cached
   }
-  const rebasedCode = (parts) => rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, atlas: !!rebased.atlas, sealed: !!rebased.sealed, shifted: rebased.shifted, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, thrown: rebased.thrown, loop: !!rebased.loop, gap: !!rebased.gap, coil: !!rebased.coil, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded, ...parts })
+  const rebasedCode = (parts) => rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, atlas: !!rebased.atlas, sealed: !!rebased.sealed, shifted: rebased.shifted, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, thrown: rebased.thrown, loop: !!rebased.loop, gap: !!rebased.gap, coil: !!rebased.coil, turn: rebased.coil?.degree, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded, ...parts })
   const compile = (code) => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } })
   const [pipeline, nodes] = await Promise.all([
     compile((rebased ? rebasedCode({ tiled }) : fixed

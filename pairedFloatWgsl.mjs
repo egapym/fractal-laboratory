@@ -31,14 +31,9 @@ const inverseFactorials = Array.from({ length: 20 }, (_, n) => {
 const series = (first, count) => Array.from({ length: count }, (_, k) => inverseFactorials[first + 2 * k] * (k & 1 ? -1 : 1))
 const evenSeries = (first, count) => series(first, count).map(Math.abs)
 
-// 呼び出し側は、実行の先頭で pairGuard に 0 を入れる。
-export const pairedFloatFunctions = `
+// 組の和と積。呼び出し側は、実行の先頭で pairGuard に 0 を入れる。
+export const pairedBasics = `
 var<private> pairGuard:u32;
-// 途中の値が f32 の範囲を越えたか、桁を失うほど極端な値で割った印。以後の反復は、指数を分けた演算で進める。
-var<private> pairWide:bool;
-// 収束式で、次の点と一緒に求めた残差。
-var<private> pairBound:vec2f;
-var<private> pairBoundLow:vec2f;
 fn kept(v:f32)->f32{return bitcast<f32>(bitcast<u32>(v)^pairGuard);}
 fn pQuick(a:f32,b:f32)->vec2f{let s=kept(a+b);return vec2f(s,b-kept(s-a));}
 fn pSum(a:f32,b:f32)->vec2f{let s=kept(a+b);let t=kept(s-a);return vec2f(s,kept(a-kept(s-t))+kept(b-t));}
@@ -46,6 +41,12 @@ fn pProduct(a:f32,b:f32)->vec2f{let p=kept(a*b);return vec2f(p,fma(a,b,-p));}
 fn pAdd(a:vec2f,b:vec2f)->vec2f{let s=pSum(a.x,b.x);return pQuick(s.x,s.y+(a.y+b.y));}
 fn pSub(a:vec2f,b:vec2f)->vec2f{return pAdd(a,-b);}
 fn pMul(a:vec2f,b:vec2f)->vec2f{let p=pProduct(a.x,b.x);return pQuick(p.x,fma(a.x,b.y,fma(a.y,b.x,p.y)));}
+`
+export const pairedFloatFunctions = `${pairedBasics}// 途中の値が f32 の範囲を越えたか、桁を失うほど極端な値で割った印。以後の反復は、指数を分けた演算で進める。
+var<private> pairWide:bool;
+// 収束式で、次の点と一緒に求めた残差。
+var<private> pairBound:vec2f;
+var<private> pairBoundLow:vec2f;
 fn pScale(a:vec2f,k:f32)->vec2f{let p=pProduct(a.x,k);return pQuick(p.x,fma(a.y,k,p.y));}
 fn pDiv(a:vec2f,b:vec2f)->vec2f{
   // 無限大で割ると 0 になり、範囲を越えたことが結果に残らない。

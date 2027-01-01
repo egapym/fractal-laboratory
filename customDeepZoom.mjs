@@ -3,7 +3,7 @@ import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
 import { buildBla, canShareTrajectory, deltaProgram, kernelProgram, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
-import { coiledReference, coilFor } from './coiledOrbit.mjs'
+import { coiledReference, coilFor, LEAST_BITS } from './coiledOrbit.mjs'
 import { closedCycle } from './cycleProbe.mjs'
 import { closeRepeated, makeCycleFinder } from './cycleReference.mjs'
 import { canTaper, finishTrace, makeSpread, rescale, traceAhead, traceReference } from './deepReference.mjs'
@@ -20,22 +20,27 @@ export { MAX_ITERATIONS, repeatOrbit } from './deepZoomRules.mjs'
 
 // 差分と画素間隔を CPU の倍精度で表現できる範囲。GPU は指数を別に保持する。
 const CPU_DELTA_BITS = 949
+// 周期軌道にちょうど乗るかどうかを、先に確かめる桁数（ビット）。
+const CYCLE_BITS = 2048
 // GPU は f32 に指数を整数で格納する。実際に使える範囲は参照の計算量とメモリにも依存する。
 export const MAX_DELTA_BITS = 2 ** 24 - 1
 // 参照の先頭へ戻せる式を、深い画角で描く場合の上限。周期を 2^k 回まとめて進めるので、倍精度で表せる回数まで扱える。
 export const MAX_LONG_ITERATIONS = 1e300
 // 軌道の点を集計する配色で、軽い多項式に使う上限。集計は反復ごとに要るので、シェーダーの f32 で整数を表せる範囲に収める。
 const MAX_ORBIT_ITERATIONS = 2 ** 24 - 256
+// 周期軌道を長く回る部分をまとめた参照があれば、点の数は反復の数によらない。反復を u32 で数えられる範囲まで扱う。
+const MAX_COILED_ITERATIONS = 2 ** 31
 // 閉じない参照を GPU へ送れる長さ。指数関数などの重い式は、参照の計算が終わる長さに抑える。
 export const MAX_REFERENCE_LENGTH = 2 ** 20
 const MAX_HEAVY_LENGTH = 2 ** 17
 const lightOperations = new Set(['const', '+', '-', '*', 'abs'])
 export const isLight = ({ ops, converge }) => !converge && ops.every(({ kind }) => lightOperations.has(kind))
-export function iterationLimit(formula, program, orbits = false) {
+export function iterationLimit(formula, program, orbits = false, coiled = false) {
   if (!program?.ops || !canRebase(program, formula)) return MAX_ITERATIONS
   // 収束式は、参照が途中で終わっても絶対座標で続けられる。
   if (program.converge) return orbits ? MAX_ITERATIONS : MAX_LONG_ITERATIONS
   if (!isAutonomousIteration(formula)) return MAX_ITERATIONS
+  if (orbits && coiled) return MAX_COILED_ITERATIONS
   if (orbits) return isLight(program) ? MAX_ORBIT_ITERATIONS : MAX_ITERATIONS
   return MAX_LONG_ITERATIONS
 }
@@ -61,7 +66,7 @@ export function canUseDeepOrbits(view) {
     return !!program && canShareKernel(program, view.iterationFunction) &&
       view.requiredPrecision <= MAX_DELTA_BITS && Number.isFinite(view.escapeRadius ?? 4) &&
       // 10 万回を超える反復は、参照を一周期で閉じられる深い画角だけで扱う。
-      (view.max_iter ?? view.maxIter) <= (view.requiredPrecision > 27 ? iterationLimit(view.iterationFunction, program, true) : MAX_ITERATIONS)
+      (view.max_iter ?? view.maxIter) <= (view.requiredPrecision > 27 ? iterationLimit(view.iterationFunction, program, true, view.requiredPrecision > LEAST_BITS) : MAX_ITERATIONS)
   }
   if (!(view.requiredPrecision > (period ? 48 : 27))) return false
   return supportsDeepFormula(view, true)
@@ -72,7 +77,7 @@ function supportsDeepFormula(view, orbits = false) {
   const program = deltaProgram(view.iterationFunction)
   return (
     view.requiredPrecision <= MAX_DELTA_BITS &&
-    limit <= iterationLimit(view.iterationFunction, program, orbits) &&
+    limit <= iterationLimit(view.iterationFunction, program, orbits, view.requiredPrecision > LEAST_BITS) &&
     (!!program || canUseLocalModel(view.iterationFunction, view.requiredPrecision, limit))
   )
 }
@@ -206,7 +211,7 @@ export class CustomDeepZoom {
       !task.trapSpec &&
       task.requiredPrecision <= MAX_DELTA_BITS &&
       // 長い反復は、閉じた参照を使える GPU 描画だけが扱う。
-      task.maxIter <= (gpu && (allowNearby || task.closeOrbit) ? iterationLimit(task.iterationFunction, deltaProgram(task.iterationFunction), !!task.closeOrbit) : MAX_ITERATIONS)
+      task.maxIter <= (gpu && (allowNearby || task.closeOrbit) ? iterationLimit(task.iterationFunction, deltaProgram(task.iterationFunction), !!task.closeOrbit, !!task.coiled) : MAX_ITERATIONS)
         ? this.selectProgram(gpu)
         : null
     // 特殊関数の級数は、参照の各点で固定小数点の軌道と合うまで項数を増やす。
@@ -224,7 +229,8 @@ export class CustomDeepZoom {
       this.findCycle = allowNearby ? makeCycleFinder(this) : null
       if (!terms) {
         // 周期軌道を長く回る核のまわりでは、その部分をまとめた軌道が先に求まっている。
-        const coil = allowNearby && !task.sharedReference ? coilFor(this) : null
+        const coil = (allowNearby || task.closeOrbit) && !task.sharedReference ? coilFor(this) : null
+        this.coiled = !!coil
         if (coil) this.references.push(coiledReference(this, coil))
         else if (task.sharedReference) this.adoptReference(task.sharedReference)
         else this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
@@ -827,6 +833,8 @@ export class CustomDeepZoom {
   // 周期が反発的なら、参照との差分でも直接計算でも丸め誤差だけが育ち、脱出しないはずの画素が脱出する。
   // 画面の四隅と内部のすべてで、固定小数点の丸めの範囲まで一致して戻る場合だけ、座標によらない等式とみなす。
   staysOnCycle() {
+    // 周回してから離れる軌道を参照に使う画角は、周期軌道に留まらない。
+    if (this.coiled) return false
     return !!this.program?.ops && !!(this.insideReference ?? this.references[0]) && this.exactCycle() > 0
   }
 
@@ -862,6 +870,7 @@ export class CustomDeepZoom {
     if (!program?.ops || program.ops.some(branches)) return false
     const { xOffset = 0, yOffset = 0 } = this.task, near = 1n << 24n, abs = (v) => (v < 0n ? -v : v)
     let closed = 0
+    if (!this.mayClose(start, end, pixels.map(([x, y]) => [x - xOffset, y - yOffset]))) return false
     for (const [x, y] of pixels) {
       const frame = this.frame(x - xOffset, y - yOffset), points = [frame.z]
       for (; frame.n < end; frame.n++) {
@@ -875,6 +884,22 @@ export class CustomDeepZoom {
       else return false
     }
     return closed >= Math.min(4, pixels.length)
+  }
+
+  // 桁が多いときは、少ない桁で先に確かめる。そこで離れて戻る点は、全桁でも戻らない。
+  mayClose(start, end, pixels) {
+    if (this.precision < 8 * CYCLE_BITS || this.task.closed) return true
+    const { evaluate } = fixedFormula(this.task.iterationFunction, CYCLE_BITS, null, true),
+      by = BigInt(this.precision - CYCLE_BITS), few = (z) => z.map((v) => v >> by), far = 1n << BigInt(CYCLE_BITS / 2)
+    return pixels.every(([x, y]) => {
+      const full = this.frame(x, y), frame = { ...full, z: few(full.z), c: few(full.c) }, points = [frame.z]
+      for (; frame.n < end; frame.n++) {
+        const next = evaluate(frame)
+        if (!next || Math.hypot(...next.map((v) => Number(v >> BigInt(CYCLE_BITS - 32)))) > 2 ** 32 * Math.sqrt(this.bailout)) return true
+        points.push((frame.z = next))
+      }
+      return points[end].every((v, i) => v - points[start][i] <= far && points[start][i] - v <= far)
+    })
   }
 
   // 先頭 BLA または変位の上限が全反復を覆えば、タイル内で他の画素の差分を展開する必要がない。

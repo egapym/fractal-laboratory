@@ -2,6 +2,7 @@
 import { usesWebpFrames } from './animation.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import { ReferenceExchange } from './animationReference.mjs'
+import { rememberCoil } from './coiledOrbit.mjs'
 import * as fxp from './fxp.mjs'
 import { colorRange, initPallet, paintColors, paletteFrom, trapColorTable } from './palette.js'
 import { isBitmapTrap } from './rebasedTrap.mjs'
@@ -166,6 +167,7 @@ self.onmessage = ({ data }) => {
     advance()
   }
   else if (data.type === 'path') references.receive(data)
+  else if (data.type === 'coil') rememberCoil(data.coil)
   // 画像のトラップは大きいので、フレームごとに複製せず一度だけ受け取る。
   else if (data.type === 'trap') {
     trapSpec = data.trapSpec

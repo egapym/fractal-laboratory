@@ -189,7 +189,7 @@ async function findNucleus({ request }) {
       else if (nearby) {
         // 周期軌道を長く回る核が見えていれば、画面のまわりの核を一つずつ調べずに決まる。
         const [{ searchShown }, { runTogether }] = await Promise.all([import('./coiledOrbit.mjs'), import('./passageCrew.mjs')])
-        const shown = await runTogether((width) => searchShown({ ...from, depth: from.depth + shrinkage(options.aspect), start: startOf(options), known: coil }, width))
+        const shown = await runTogether((width) => searchShown({ ...from, depth: from.depth + shrinkage(options.aspect), start: startOf(options), known: coil }, width, findNearestNucleus))
         const nucleus = shown ?? findNearestNucleus(from)
         if (nucleus) answer = { ...nucleusView(nucleus, options.aspect), nucleus }
       } else {
@@ -198,8 +198,10 @@ async function findNucleus({ request }) {
       }
       if (answer?.nucleus) {
         // 深い核の参照は、求めた核からすぐに作れる。描画で同じ計算を繰り返さないように、一緒に渡す。
-        const { coilOf } = await import('./coiledOrbit.mjs'), { c, bits } = answer.nucleus
-        answer.coil = coilOf({ formula: options.formula, start: startOf(options), c, bits })
+        // 相似形の中の核は、元の核の軌道から参照を作る。
+        const { coilOf } = await import('./coiledOrbit.mjs'), { coil: whole, ...nucleus } = answer.nucleus, { c, bits } = nucleus
+        answer.coil = whole ?? coilOf({ formula: options.formula, start: startOf(options), c, bits })
+        answer.nucleus = nucleus
       }
       postMessage({ type: 'nucleus-answer', answer })
     } catch (error) {

@@ -84,12 +84,12 @@ export function trapMeasure(trap, c) {
 // 反復ごとの値と、連続する二区間の合成を同じ五つの数で表す。
 //   closest: [距離, UV]  farthest: [距離, 可視点の距離, UV]  average: [和, 個数, u の和, v の和, 画像内の個数]
 //   first: [区間内の順番, 強さ, UV]  tia: [和, 最後の項]
-export function summarizeTrap(trap, count, point, c, levels) {
+function trapRows(trap, count, point, c) {
   const { mode } = trap
   // 画像の距離は f32 なので、しきい値も GPU と同じ f32 で比べる。
   const threshold = hasBitmap(trap) ? Math.fround(trap.threshold ?? Infinity) : trap.threshold ?? Infinity
   const measure = mode === TRAP_MODE.TIA ? null : makeDistance(trap)
-  let level = new Float64Array(count * 5)
+  const level = new Float64Array(count * 5)
   for (let k = 0; k < count; k++) {
     const [x, y] = point(k), o = k * 5
     if (!measure) {
@@ -104,33 +104,40 @@ export function summarizeTrap(trap, count, point, c, levels) {
       if (d < threshold) level.set([d, 1, u ?? 0, v ?? 0, u === undefined ? 0 : 1], o)
     } else if (mode === TRAP_MODE.CAPTURE_FIRST && d <= threshold) level.set([1, Math.min(1 - d / threshold, 0.9999), mark], o)
   }
-  const combine = {
-    [TRAP_MODE.DISTANCE_CLOSEST]: (s, a, b, o, t) => {
-      const from = s[b] < s[a] ? b : a
-      t[o] = s[from]
-      t[o + 1] = s[from + 1]
-    },
-    [TRAP_MODE.DISTANCE_FARTHEST]: (s, a, b, o, t) => {
-      const from = s[b + 1] >= s[a + 1] ? b : a
-      t[o] = Math.max(s[a], s[b])
-      t[o + 1] = s[from + 1]
-      t[o + 2] = s[from + 2]
-    },
-    [TRAP_MODE.DISTANCE_AVERAGE]: (s, a, b, o, t) => {
-      for (let k = 0; k < 5; k++) t[o + k] = s[a + k] + s[b + k]
-    },
-    [TRAP_MODE.CAPTURE_FIRST]: (s, a, b, o, t, half) => {
-      const from = s[a] ? a : b
-      t[o] = s[from] && s[from] + (from === b ? half : 0)
-      t[o + 1] = s[from + 1]
-      t[o + 2] = s[from + 2]
-    },
-    [TRAP_MODE.TIA]: (s, a, b, o, t) => {
-      t[o] = s[a] + s[b]
-      t[o + 1] = s[b + 1]
-    },
-  }[mode]
-  const result = []
+  return level
+}
+
+// s の a と b から始まる五つの数を反復順に合わせて、t の o から書く。half は前の区間の長さ。
+const COMBINE = {
+  [TRAP_MODE.DISTANCE_CLOSEST]: (s, a, b, o, t) => {
+    const from = s[b] < s[a] ? b : a
+    t[o] = s[from]
+    t[o + 1] = s[from + 1]
+  },
+  [TRAP_MODE.DISTANCE_FARTHEST]: (s, a, b, o, t) => {
+    const from = s[b + 1] >= s[a + 1] ? b : a
+    t[o] = Math.max(s[a], s[b])
+    t[o + 1] = s[from + 1]
+    t[o + 2] = s[from + 2]
+  },
+  [TRAP_MODE.DISTANCE_AVERAGE]: (s, a, b, o, t) => {
+    for (let k = 0; k < 5; k++) t[o + k] = s[a + k] + s[b + k]
+  },
+  [TRAP_MODE.CAPTURE_FIRST]: (s, a, b, o, t, half) => {
+    const from = s[a] ? a : b
+    t[o] = s[from] && s[from] + (from === b ? half : 0)
+    t[o + 1] = s[from + 1]
+    t[o + 2] = s[from + 2]
+  },
+  [TRAP_MODE.TIA]: (s, a, b, o, t) => {
+    t[o] = s[a] + s[b]
+    t[o + 1] = s[b + 1]
+  },
+}
+
+export function summarizeTrap(trap, count, point, c, levels) {
+  const combine = COMBINE[trap.mode], result = []
+  let level = trapRows(trap, count, point, c)
   for (let l = 1, length = count >> 1; result.length < levels; l++, length >>= 1) {
     const next = new Float64Array(length * 5)
     if (combine) for (let i = 0; i < length; i++) combine(level, i * 10, i * 10 + 5, i * 5, next, 1 << (l - 1))
@@ -138,6 +145,16 @@ export function summarizeTrap(trap, count, point, c, levels) {
     if (l >= 2) result.push(level)
   }
   return result
+}
+
+// 同じ点を何周もする部分の、一周分の集計。visitLaps が読む順に並べる。
+export function summarizeLap(trap, count, point, c) {
+  const rows = trapRows(trap, count, point, c), all = rows.slice(0, 5)
+  for (let k = 1; k < count; k++) {
+    const pair = Float64Array.from([...all, ...rows.subarray(5 * k, 5 * k + 5)])
+    COMBINE[trap.mode]?.(pair, 0, 5, 0, all, k)
+  }
+  return [...all.subarray(1), all[0], 0, 0, 0]
 }
 
 // 先頭の反復をまとめて飛ばすとき、画面に散らした点ごとの集計を反復順に進める。
@@ -286,6 +303,12 @@ fn visitBlock(at:u32,extra:f32,n:u32,count:u32){
   tia.x+=extra;
   tia.y=table[at].x;
   tia.z+=f32(count);
+}
+fn visitLaps(at:u32,n:u32,laps:u32,cycle:u32){
+  if(laps==0u){return;}
+  tia.x+=f32(laps)*table[at+1u].x;
+  tia.y=table[at].x;
+  tia.z+=f32(laps*cycle);
 }
 fn trapResult()->f32{return select(0.0,(tia.x+tia.w)/tia.z,tia.z>0.0);}
 // 軌道が印の点へ戻ったら、印からの和を残りの周回数だけまとめて足す。
@@ -449,6 +472,11 @@ fn blockAllowed(n:u32,count:u32)->bool{return ${allowed};}
 fn visitBlock(at:u32,extra:f32,n:u32,count:u32){
   let data=table[at];
   ${block}
+}
+// 同じ cycle 個の点を laps 周した分を加える。和のほかは、一周分と変わらない。
+fn visitLaps(at:u32,n:u32,laps:u32,cycle:u32){
+  if(laps==0u){return;}
+  ${mode === TRAP_MODE.DISTANCE_AVERAGE ? 'let data=f32(laps)*table[at];let extra=f32(laps)*table[at+1u].x;\n  trap.x+=extra;trap.y+=data.x;trapUv+=data.yz;trap.z+=data.w;' : 'visitBlock(at,table[at+1u].x,n,cycle);'}
 }
 fn trapEscape(z:vec2f,c:vec2f,n:u32,limit:u32){if(max(abs(z.x),abs(z.y))<1e20){visit(z,c,n);}}
 fn trapResult()->f32{${result}}

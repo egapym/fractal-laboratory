@@ -14,7 +14,7 @@ import { signed } from './pairedDelta.mjs'
 import { gapAt } from './deepReference.mjs'
 import { historyLength, historyPoints, splitPair } from './pairedFloatWgsl.mjs'
 import { planHistory } from './rebasedHistory.mjs'
-import { isBitmapTrap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE, trapAggregate } from './rebasedTrap.mjs'
+import { isBitmapTrap, summarizeLap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE, trapAggregate } from './rebasedTrap.mjs'
 import { makeSeries, SERIES_STRIDE, SERIES_VALUES } from './rebasedTrapSeries.mjs'
 import { buildSeries, hasSeries, readsParameter, ROUND_STEP, roundExpansion, roundStep } from './referenceSeries.mjs'
 import { hasRepeats, makeLabels } from './repeatedPoints.mjs'
@@ -62,6 +62,8 @@ const ATLAS_SPREAD = -28
 export const ATLAS_EXPONENT = -20
 // 隙間を抜ける点の印。負の値に、係数の位置を 2 倍して足す。
 export const GAP_MARK = 2 ** 24
+// 一周期の写像の微分を、f32 の組で掛け合わせたときの誤差（2 の冪）。
+const SLOPE_NOISE = -38
 export const GAP_ROWS = 14
 
 const supported = new Set([
@@ -583,8 +585,8 @@ function buildLadder(steps, { junction: join, cycle, turn }, logDc, maxIter) {
 }
 
 // 周回をまとめた参照（coiledOrbit.mjs）の、まとめた部分の写像。全部の周回をまとめた段、2^k 周をまとめた段（長い順）と並べる。
-// 途中で参照から離れる画素は、長い段から順に選んで、離れる直前の周回まで進む。
-function buildCoil(steps, { at, cycle, rounds }, logDc) {
+// 途中で参照から離れる画素は、長い段から順に選んで、離れる直前の周回まで進む。last の周回をまとめた段は最後に置く。
+function buildCoil(steps, { at, cycle, rounds, last }, logDc) {
   const turns = buildLadder(steps, { junction: at + 1, cycle, turn: { m: [1, 0, 0, 1], e: 0 } }, logDc, cycle * rounds)
   const pick = (i) => ({ m: turns.m.slice(8 * i, 8 * i + 8), e: turns.e.slice(3 * i, 3 * i + 3), cubic: turns.cubic?.slice(CUBIC_VALUES * i, CUBIC_VALUES * (i + 1)) })
   const keys = ['m', 'e', 'cubic'].filter((key) => turns[key]), all = { m: [], e: [], cubic: turns.cubic && [], length: 0 }
@@ -592,15 +594,19 @@ function buildCoil(steps, { at, cycle, rounds }, logDc) {
     for (const key of keys) for (const value of level[key]) all[key].push(value)
     all.length++
   }
-  let whole = null
-  for (let k = 0; k < turns.length; k++) if (Math.floor(rounds / 2 ** k) % 2) {
-    const next = pick(k)
-    whole = whole ? mergeLevel(Object.fromEntries(keys.map((key) => [key, Float64Array.from([...whole[key], ...next[key]])])), 1, 1, logDc, null, null) : next
+  const gather = (rounds) => {
+    let whole = null
+    for (let k = 0; k < turns.length; k++) if (Math.floor(rounds / 2 ** k) % 2) {
+      const next = pick(k)
+      whole = whole ? mergeLevel(Object.fromEntries(keys.map((key) => [key, Float64Array.from([...whole[key], ...next[key]])])), 1, 1, logDc, null, null) : next
+    }
+    // 途中までの段しか作れなければ、全部の周回をまとめた段は選ばせない。
+    if (whole && turns.length <= Math.floor(Math.log2(rounds))) whole.e[2] = NEVER
+    return whole ?? { ...pick(0), e: [0, 0, NEVER] }
   }
-  // 途中までの段しか作れなければ、全部の周回をまとめた段は選ばせない。
-  if (turns.length <= Math.floor(Math.log2(rounds))) whole.e[2] = NEVER
-  add(whole)
+  add(gather(rounds))
   for (let k = turns.length - 1; k >= 0; k--) add(pick(k))
+  if (last) add(gather(last.rounds))
   return all
 }
 // まとめた周回による、画素の差の変化。一周期の写像を倍々に合成し、係数の指数を分けて持つ。
@@ -1952,7 +1958,8 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     ahead = -1
     const known = dc <= seen.settled ? seen.step : null, again = kept[id]
     let step = known ?? again?.step ?? linearize(x, y, c[0], c[1], dc, n, point)
-    const gap = gaps?.get(n) ?? (coil?.at === n ? coilGap(coil, (k) => linearize(...point(k), c[0], c[1], dc, k)) : null)
+    const coiled = coil && (n < coil.ends ? n % coil.length === coil.at && coil : coil.last?.at === n && { ...coil, ...coil.last })
+    const gap = gaps?.get(n) ?? (coiled ? coilGap(coiled, (k) => linearize(...point(k), c[0], c[1], dc, k)) : null)
     if (stored) {
       const at = 4 * (stored.head + n * stored.stride)
       while (values.length < at + 4 * stored.stride) values.push(0)
@@ -1986,7 +1993,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     if (n === home) startSlope = clampLog(step.large)
     if (n < orbit.length - 1) lead?.push(step.lost ? 0 : Math.min(quiet, step.limit))
     // 倍精度の範囲より始点へ近づいた点の微分は、固定小数点の点から求める。
-    const faint = !gap && n > home && !parameterFixed && step.large < 2 ** LEAST_SLOPE && spread + exponent > -LEAST_SLOPE - 60 && !program.history && !program.special && exactSlope(program, fixed.at(n), fixedC, precision, n)
+    const faint = !gap && n > home && !parameterFixed && step.large < 2 ** LEAST_SLOPE && spread + exponent > -LEAST_SLOPE - 60 && !program.history && !program.special && (fixed.slope?.(n) ?? exactSlope(program, fixed.at(n), fixedC, precision, n))
     const growth = gap ? grow.compose(gap.across, gap.lift ?? 0, gap.shear.m, gap.shear.e) : faint ? grow.compose(faint.a.m, faint.a.e, faint.b.m, faint.b.e) : grow(step.a, step.b), arrived = spread
     spread = growth.peak - exponent
     if (spreads) spreads[n + 1] = spread
@@ -2070,7 +2077,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
           rows[row] = k
         }
       } else rowIds[k] = -1
-      const drift = singularValues(step.b)[1] * dc, margin = trap && !series ? Math.min(distance, TRAP_TOLERANCE, trapMargin(trap, ...next)) : distance
+      const drift = singularValues(step.b)[1] * dc, margin = trap && (!series || (coil && n > coil.at && n <= coil.at + coil.cycle)) ? Math.min(distance, TRAP_TOLERANCE, trapMargin(trap, ...next)) : distance
       const room = !passes ? -1 : margin - drift
       if (carry) steps.settled[k] = settledLimit(SETTLED * margin / drift, logDc)
       const m = [...step.a, ...step.b]
@@ -2230,8 +2237,11 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   orbit.gaps?.forEach(({ at }, k) => {
     points[4 * at + 3] = -(GAP_MARK + 2 * (gapBase + k * GAP_ROWS))
   })
-  if (coil) points[4 * coil.at + 3] = -GAP_MARK
-  const distantBase = gapBase + gapRows.length / 4
+  if (coil) for (let n = coil.at; n < Math.min(last, coil.ends); n += coil.length) points[4 * n + 3] = -GAP_MARK
+  if (coil?.last?.at < last) points[4 * coil.last.at + 3] = -GAP_MARK - 2
+  // 軌道配色では、周回をまとめた部分の集計を、一周分だけ持つ。
+  const turns = !coil ? [] : trap ? summarizeLap(trap, coil.cycle, (k) => point(coil.at + 2 + k), c) : coil.turns?.values ?? []
+  const turnBase = gapBase + gapRows.length / 4, distantBase = turnBase + turns.length / 4
   let size = distantBase + (distant?.values.length ?? 0) / 4
   const bases = levels.map(({ length }) => {
     const at = size
@@ -2253,6 +2263,13 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   if (cells) table.set(cells, cellsBase * 4)
   if (prefix) table.set(prefix.values, prefixBase * 4)
   table.set(gapRows, gapBase * 4)
+  table.set(turns, turnBase * 4)
+  if (coil?.turns && !trap) {
+    // 始点の行の空きに、内側とみなす 1 - |乗数| の下限を置く。この値は、集合の縁までの距離より小さくならない。
+    // 縁が画素の 1/8 より近くを通る画素は、脱出するとしても事実上終わらないので、内側に含める。画素が乗数の丸めより細かければ、確かな画素だけを決める。
+    const pixel = coil.turns.unit - separated - 3
+    table[(turnBase + 3) * 4 + 2] = pixel > SLOPE_NOISE ? -(2 ** Math.min(pixel, -12)) : 2 ** SLOPE_NOISE
+  }
   // f32 の軌道に足すと f64 相当になる下位の桁。周期の判定にだけ使う。
   for (let n = 0; n <= last; n++) {
     const [x, y] = point(n)
@@ -2266,11 +2283,12 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
       for (let k = 0; k < 3; k++) table[at + 8 + k] = e[i * 3 + k]
       if (summary) for (let k = 0; k < 5; k++) table[at + 11 + k] = summary[i * 5 + k]
       if (!cubic) continue
-      const limit = series ? clampLog(series.range(traces, i * SERIES_VALUES)) : Infinity
+      // 周回をまとめた段の集計は、一周分の和から求めるので、級数を持たない。
+      const limit = traces ? clampLog(series.range(traces, i * SERIES_VALUES)) : Infinity
       const radius = Math.min(cubic[i * CUBIC_VALUES + 22], limit), unit = writeCubic(cubic, i * CUBIC_VALUES, radius, table, at + 12, carry ? 2 ** -exponent : 1)
       table[at + 11] = unit
       table[at + 12 + 22] = unit > NEVER ? radius : NEVER
-      if (!series) continue
+      if (!traces) continue
       table[at + 10] = unit > NEVER ? Math.min(table[at + 10], radius) : NEVER
       if (unit > NEVER) series.write(traces, i * SERIES_VALUES, table, at + 4 * (3 + CUBIC_STRIDE), unit)
     }
@@ -2286,5 +2304,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     wider.set(grown, cellsBase * 4)
     return wider
   }
-  return { points: new Float32Array(points.subarray(0, 4 * total)), table, bases: bases.slice(0, used), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, thrown, ...(coil && { coil: { ...coil, base: bases[used], rows: ladder.length } }), ...(join && { loop: { join, cycle: orbit.cycle, base: bases[used], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points.subarray(0, 4 * total)), table, bases: bases.slice(0, used), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, thrown, ...(coil && { coil: { ...coil, base: bases[used], rows: ladder.length - Number(!!coil.last), degree: coil.turns?.degree ?? 0, turnBase } }), ...(join && { loop: { join, cycle: orbit.cycle, base: bases[used], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

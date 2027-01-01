@@ -2,6 +2,7 @@ import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET, logZoom } from './animat
 import { borrowAnimationWorkers, returnAnimationWorkers } from './animationFramePool.mjs'
 import { AnimationFrameRenderer } from './animationFrameRenderer.mjs'
 import { packKept } from './animationReference.mjs'
+import { coilShown, LEAST_KNOWN } from './coiledOrbit.mjs'
 import { keptReferenceIn } from './customDeepZoom.mjs'
 import { getConvergenceSupersampling, initPallet, isFixedPalette, pixelSettings, usesColorTable } from './palette.js'
 
@@ -92,10 +93,27 @@ export class AnimationGpuSession {
       ? { id: crypto.randomUUID(), single: true, path, precision: path.precision, maxIter: frame.maxIter ?? this.targetMaxIter } : null
   }
 
+  // 中心が動かない区間の先に、軌道を短くまとめられる核があるか。どの倍率でも同じ短い軌道を参照に使えるので、フレームごとに描く方が速い。
+  coilAt(frame) {
+    const { route } = this
+    if (!route) return false
+    if (this.coiled === undefined) {
+      const target = route.at(route.count - 1), start = route.at(0),
+        { center, zoom } = sameCenter(start, target) && depthOf(start) > depthOf(target) ? start : target,
+        [x, y] = center.map(({ bigInt }) => bigInt)
+      const coil = coilShown({
+        formula: this.view.iterationFunction, start: this.z0, center: [x, -y], bits: center[0].scale, zoom,
+      })
+      this.coiled = coil && { center }
+      if (coil) this.pool?.share(coil)
+    }
+    return !!this.coiled && sameCenter(this.coiled, frame)
+  }
+
   // 中心が動かない区間の全体で使う参照。深いフレームが Worker の数より少なければ、別々に作る方が早く始められる。
   pathFor(frame) {
     const { route } = this
-    if (!route) return null
+    if (!route || this.coilAt(frame)) return null
     if (this.path === undefined) {
       this.path = null
       const target = route.at(route.count - 1)
@@ -117,7 +135,8 @@ export class AnimationGpuSession {
   async compute(frame, signal, { analysis = false, position = null, color = null } = {}) {
     checkSignal(signal)
     const view = this.view
-    const group = !this.pool ? null : position ? this.groupFor(position) : this.singleGroup(frame)
+    const knownCoil = this.coilAt(frame) && depthOf(frame) > LEAST_KNOWN
+    const group = !this.pool || knownCoil ? null : position ? this.groupFor(position) : this.singleGroup(frame)
     const coordinates = this.show(frame)
     view.max_iter = analysis ? this.targetMaxIter : frame.maxIter ?? this.targetMaxIter
     const kind = this.select(view, { analysis })
@@ -163,6 +182,7 @@ export class AnimationGpuSession {
         view.paletteComponent, view.iterationFunction, view.supersampling, frame.paletteDensity ?? this.targetDensity,
       ),
       group,
+      knownCoil,
     }
     if (this.pool && position) this.pool.ending = position.index === position.path.count - 1
     const pooled = await this.pool?.run(kind, task, signal, color)

@@ -48,6 +48,8 @@ export class AnimationFramePool {
     this.ending = false
     // 中心が動かない区間の番号と最も深い画角。計算する Worker が決まったら、参照を受け取る Worker を members に入れる。
     this.path = null
+    // 中心にある核の短い軌道。どの Worker も同じものを参照に使う。
+    this.coil = null
     this.members = Array.from({ length: size }, () => ({ jobs: new Map(), ready: false }))
     this.opening = Promise.all(this.members.map((member) => this.open(member, trapSpec, createWorker)))
   }
@@ -63,6 +65,7 @@ export class AnimationFramePool {
         this.remove(member, new Error(event.message || 'Animation worker failed'))
       }
       if (trapSpec) worker.postMessage({ type: 'trap', trapSpec })
+      if (this.coil) worker.postMessage({ type: 'coil', coil: this.coil })
     } catch (error) {
       this.remove(member, error)
     }
@@ -104,6 +107,12 @@ export class AnimationFramePool {
     maker.worker.postMessage({ type: 'path', id, view, kept, ports }, ports)
   }
 
+  /** 中心にある核の短い軌道を、フレームより先に渡す。 */
+  share(coil) {
+    this.coil = coil
+    for (const { worker } of this.members) worker?.postMessage({ type: 'coil', coil })
+  }
+
   // どの Worker も失敗せず、計算中のフレームもない。
   get intact() {
     return !this.closed && !this.failed && !this.waiting.length && this.members.length === this.size &&
@@ -113,6 +122,7 @@ export class AnimationFramePool {
   reuse(trapSpec) {
     this.ending = false
     this.path = null
+    this.coil = null
     for (const member of this.members) {
       member.group = undefined
       member.worker.postMessage({ type: 'trap', trapSpec })

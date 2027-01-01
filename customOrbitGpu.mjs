@@ -1,3 +1,4 @@
+import { hasCoil } from './coilFinder.mjs'
 import { borrowDeepGpuScratch } from './customDeepGpuScratch.mjs'
 import { CustomDeepZoom, MAX_DELTA_BITS, MAX_ITERATIONS, MAX_REFERENCE_LENGTH } from './customDeepZoom.mjs'
 import { deltaShader } from './customDeltaShader.mjs'
@@ -317,9 +318,17 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
   const { cycle } = viewCycle(task) ?? {}
   if (cycle && !allowCompact) return { customCpuFallback: true }
   const { group, trapSpec: trap } = task
-  let deep = new CustomDeepZoom(cycle ? { ...options, maxIter: cycle[1], cycle } : { ...options, closeOrbit: allowCompact, sharedReference }, stopped, true)
-  let ref = deep.references[0]
   const period = task.periodRotation != null
+  // 周期軌道を長く回る部分は、一周分の集計を周回の数だけ足して済ませる。
+  const coiled = allowCompact && !period && !cycle && !sharedReference && !group && task.coiled !== false &&
+    (await hasCoil({ ...task, periodRotation: null, trapSpec: null, coiled: true }, stopped))
+  if (coiled === null) return null
+  const open = (coiled) => new CustomDeepZoom(cycle ? { ...options, maxIter: cycle[1], cycle } : { ...options, closeOrbit: allowCompact, sharedReference, coiled }, stopped, true)
+  let deep = open(coiled)
+  // 決まった反復での値は、その反復をまとめた参照からは分からない。
+  const { coil } = deep.references[0]?.orbit ?? {}
+  if (coil && Math.max(trap?.mode === TRAP_MODE.CAPTURE_STEP ? trap.captureStep ?? 1 : 0, trap?.startIter ?? 0) > coil.at) deep = open(false)
+  let ref = deep.references[0]
   // 一本の参照で描ける式は、点を読み戻さずに GPU で集計する。
   if (allowCompact && ref && task.requiredPrecision <= MAX_DELTA_BITS && !stopped()) {
     // 画像のトラップは、画素の境目で値が跳ぶので画角ごとに調べる。
@@ -327,6 +336,7 @@ export async function renderDeepOrbits(device, task, stopped, allowCompact = tru
     if (stopped()) return null
     const result = await renderRebasedOrbits(device, deep, task, stopped, onProgress, undefined, data)
     if (result || stopped()) return result
+    if (ref.orbit.coil) return renderDeepOrbits(device, { ...task, coiled: false }, stopped, allowCompact, onProgress)
   }
   if (cycle) return { customCpuFallback: true }
   // 全点を読み戻す経路では、長い反復を現実的な時間とメモリーで扱えない。

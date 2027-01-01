@@ -93,7 +93,7 @@ export function findsConverging({ requiredPrecision, fractalType, iterationFunct
 // 始点へ戻る軌道は、近くにあっても付随する円ごとに周期が違うので共有できない。
 export function periodSharingRadius(orbit, task) {
   const range = homeRange(task)
-  if (range && returnsHome(orbit, 2 * range)) return 0
+  if (range && returnsHome(orbit, 2 ** (range + 1))) return 0
   const length = REPEATS * Math.floor(Math.min(orbit.length, HISTORY_LENGTH) / REPEATS)
   if (length < REPEATS) return 0
   const first = orbit.length - length
@@ -465,7 +465,7 @@ export function renderOrbitPeriod(task, ctx, iterate = null, sentinel = Infinity
   const first = maxIter + 1 - length
   const real = new Float64Array(length)
   const imag = new Float64Array(length)
-  const range = homeRange(task)
+  const range = 2 ** (homeRange(task) || -Infinity)
   const start = [task.z0Real ?? 0, (fixed ? -1 : 1) * (task.z0Imag ?? 0)]
   const deepPeriod = (from = 0) => (range
     ? homePeriod(real, imag, length, first ? from : Math.max(1, from), start, range) : null) ??

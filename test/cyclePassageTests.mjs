@@ -21,11 +21,11 @@ const random = (bits) => {
 const point = (bits) => [random(bits), -random(bits)]
 
 // 核の軌道を、十分な桁で一反復ずつ進めた点。
-function orbit(formula, c, bits, count) {
+function orbit(formula, c, bits, count, start = [0, 0]) {
   const wide = bits + 256,
     { evaluate } = fixedFormula(formula, wide),
     at = c.map((v) => v << 256n),
-    points = [[0n, 0n]]
+    points = [start.map((v) => BigInt(v) << BigInt(wide))]
   for (let n = 0; n < count; n++) points.push(evaluate({ z: points[n], c: at, n: 0, history: [] }))
   return { points, bits: wide }
 }
@@ -71,23 +71,29 @@ test('long complex products match BigInt with and without SIMD', () => {
   assert.throws(() => wide.square(digits), RoundingError)
 })
 
-for (const [formula, digits, seed] of [
+for (const [formula, digits, seed, start = [0, 0]] of [
   ['z^2+c', 4200, 1],
   ['z^3+c', 5800, 5],
   ['(z^2+c)^2+c', 4100, 2],
   ['3*z^3-5*z^2+c', 4000, 2],
   ['z^4+0.3*z^2+c', 4100, 3],
+  // 微分を差分から求める式。共役の関数になる反復があるものと、一周期に奇数回現れるものも含める。
+  ['c*(z+1/z)', 4000, 1, [1, 0]],
+  ['(|Re(z)| - i*|Im(z)|)^2 + c', 4000, 1],
+  ['conj(z)^2+c', 4400, 1],
 ]) {
   test(`deep nucleus of ${formula} is found by passing the repelling cycle at once`, () => {
-    const options = { formula, depth: digits * Math.log2(10), seed, approach: 8 },
+    const options = { formula, z0: start, depth: digits * Math.log2(10), seed, approach: 8 },
       later = findNuclei({ ...options, later: true }).next().value
     assert.equal(typeof later.work, 'function', 'The direct method was used')
     const { c, bits, period, depth } = runHere(later.work())
-    const { points, bits: wide } = orbit(formula, c, bits, period)
+    const { points, bits: wide } = orbit(formula, c, bits, period, start),
+      back = (z) => sizeOf(sub(z, points[0]), wide)
     // 始点へ戻るまでのずれは、核の位置の誤差の 2^(深さの半分から三分の二) 倍になる。
-    assert.ok(sizeOf(points[period], wide) < -depth / 4 - 60, `Does not return: 2^${sizeOf(points[period], wide)}`)
+    // 核の位置には、相似形の大きさより細かい桁も余分に残す。その桁まで正しければ、ここまで近くへ戻る。
+    assert.ok(back(points[period]) < Math.min(-depth / 4 - 60, depth - bits), `Does not return: 2^${back(points[period])}`)
     assert.ok(
-      points.slice(1, period).every((z) => sizeOf(z, wide) > -depth / 4),
+      points.slice(1, period).every((z) => back(z) > -depth / 4),
       'Returns earlier',
     )
     // 途中の桁で返す核は、残りの計算を終えた核と同じものを指す。
@@ -102,7 +108,7 @@ for (const [formula, digits, seed] of [
     )
 
     // 短い軌道の点は、一反復ずつ進めた軌道の、対応する点と同じになる。
-    const coil = coilOf({ formula, start: [0, 0], c, bits })
+    const coil = coilOf({ formula, start, c, bits })
     assert.equal(coil.period, period)
     assert.ok(coil.points.length < 400 && coil.rounds > 500, `${coil.points.length} points, ${coil.rounds} rounds`)
     const skipped = coil.cycle * coil.rounds - 1
@@ -114,7 +120,7 @@ for (const [formula, digits, seed] of [
     // 画面の中心が核から離れていても、同じ核を求め直せる。
     const away = BigInt(Math.floor(bits - depth)),
       center = [c[0] + (3n << away), c[1] - (1n << away)],
-      found = findCoil({ formula, start: [0, 0], center, bits })
+      found = findCoil({ formula, start, center, bits })
     assert.equal(found.period, period)
     assert.ok(
       sizeOf(
@@ -129,7 +135,7 @@ for (const [formula, digits, seed] of [
 
     // 見えている核は、画面のまわりを調べずに、同じ大きさのものとして返す。
     const look = (center, zoom, known) =>
-      runHere(searchShown({ formula, start: [0, 0], center, bits, depth: zoom, known }))
+      runHere(searchShown({ formula, start, center, bits, depth: zoom, known }))
     for (const known of [null, coil]) {
       const shown = look(c, depth, known)
       assert.ok(
@@ -145,12 +151,29 @@ for (const [formula, digits, seed] of [
     rememberCoil(coil)
     const zoomed = (log) => ({ bigInt: 1n << BigInt(Math.floor(log)), scale: 0 })
     assert.equal(
-      coilShown({ formula: ` ${formula} `, start: [undefined, null], center: c, bits, zoom: zoomed(depth) }),
+      coilShown({ formula: ` ${formula} `, start: start.map((v) => v || undefined), center: c, bits, zoom: zoomed(depth) }),
       coil,
     )
-    assert.equal(coilShown({ formula, start: [0, 0], center: aside, bits, zoom: zoomed(depth + 3) }), null)
+    // 核が画面の外にあっても、相似形の中なら同じ軌道を使える。相似形から離れた画面では使えない。
+    const kept = (center, zoom) => coilShown({ formula, start, center, bits, zoom: zoomed(zoom) })
+    assert.equal(kept(aside, depth + 3), coil)
+    assert.equal(kept([c[0] + (1n << BigInt(bits - coil.away)), c[1]], depth + 3), null)
   })
 }
+
+// 一反復ずつの計算が重い式では、離れた中心から違う桁数で求め直した核と比べる。
+test('deep nucleus of a transcendental formula is the same from another center', () => {
+  const formula = 'sinh(z*z)+c',
+    start = [0, 0],
+    { work, depth, period } = findNuclei({ formula, depth: 3800 * Math.log2(10), approach: 8, later: true }).next().value,
+    { c, bits } = runHere(work()),
+    center = [c[0] + (5n << BigInt(Math.floor(bits - depth) + 1)), c[1]],
+    found = findCoil({ formula, start, center: center.map((v) => v >> 128n), bits: bits - 128 })
+  assert.equal(found.period, period)
+  const least = Math.min(bits, found.bits),
+    [a, b] = [[c, bits], [found.c, found.bits]].map(([v, from]) => v.map((x) => shift(x, least - from)))
+  assert.ok(sizeOf(sub(a, b), least) < -depth - 1000)
+})
 
 // 区間に分けるのは長い桁だけなので、分けた数も確かめる。
 test('splitting the passage into segments does not change the nucleus', () => {

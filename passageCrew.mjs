@@ -1,5 +1,5 @@
 // 深い核を求める長い計算（cyclePassage.mjs の runSegment）を、いくつもの Worker に分けて進める。
-import { RoundingError } from './longComplex.mjs'
+import { dismiss, RoundingError } from './longComplex.mjs'
 import { runSegment } from './cyclePassage.mjs'
 import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
 
@@ -85,6 +85,7 @@ export async function runTogether(work) {
     }
     return step.value
   } finally {
+    dismiss()
     if (crew) await crew.close()
   }
 }
