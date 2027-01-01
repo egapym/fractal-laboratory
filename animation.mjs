@@ -14,21 +14,11 @@ export function decodedImageCount(width, height) {
 export function usesWebpFrames(width, height) {
   return decodedImageCount(width, height) === DECODED_IMAGES
 }
-// 深いズームは既定の速度でも約 1 万フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
+// 最長の 5 分を 30 fps で準備すると約 9,000 フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
 export const STORAGE_BUDGET = 8 * 1024 ** 3
-// ACCELERATION_MS を増やすとズーム開始時の加速が、DECELERATION_MS を増やすと終点付近の減速が緩やかになり、MAX_LOG_RATE_PER_MS を増やすと基準の最高ズーム速度が上がる。
-// REFERENCE_SPEED は、上の三つの値がそのまま当てはまる速度。設定欄の既定値とは別に決める。
-export const ZOOM_PROFILE = {
-  MAX_LOG_RATE_PER_MS: 0.002,
-  ACCELERATION_MS: 600,
-  DECELERATION_MS: 1200,
-  REFERENCE_SPEED: 0.15,
-}
-
-/** 速度の設定値で巡航したときに、1 秒間で拡大率が何倍になるか。 */
-export function zoomFactorPerSecond(speed) {
-  return Math.exp((1000 * ZOOM_PROFILE.MAX_LOG_RATE_PER_MS * speed) / ZOOM_PROFILE.REFERENCE_SPEED)
-}
+// ズームの時間のうち、始めの加速と終点付近の減速に使う割合。増やすと動きが緩やかになり、その分だけ途中の最高速度が上がる。
+// PAN は、最初の移動に使う時間の上限を全体に対する割合で表す。
+export const ZOOM_PROFILE = { ACCELERATION: 0.1, DECELERATION: 0.2, PAN: 0.25 }
 const aborted = () => new DOMException('Animation stopped', 'AbortError')
 export function checkSignal(signal) {
   if (signal?.aborted) throw signal.reason || aborted()
@@ -210,7 +200,7 @@ export function animationErrorMessage(error, phase = 'prepare') {
       ? 'This browser cannot save MP4 videos. Try the latest version of Chrome, Edge or Safari.'
       : 'The video could not be saved. Please try again.'
   if (/quota|storage.*(limit|space)|disk full/i.test(detail))
-    return 'There is not enough storage space for this animation. Free up browser storage or reduce the frame rate, then prepare again.'
+    return 'There is not enough storage space for this animation. Free up browser storage, or reduce the duration or frame rate, then prepare again.'
   if (/device.*lost|gpu lost/i.test(detail))
     return 'The connection to the graphics device was interrupted. Reload the page and prepare the animation again.'
   if (/memory|buffer.*limit|resolution.*budget|reference.*capacity|dispatch.*limit/i.test(detail))
@@ -222,41 +212,32 @@ export function animationErrorMessage(error, phase = 'prepare') {
   return 'The animation could not be prepared. Please try again. If the problem continues, reload the page.'
 }
 
-// 描画速度と独立に元のパンと対数ズームの加速曲線をサンプリングする。移動距離がゼロでも両端を含める。
-export function createAnimationPath({ startCenter, startZoom, targetCenter, targetZoom, speed = 0.15, fps = 30 }) {
+// 深さによらず seconds の長さに収まるよう、最初の移動と、加速・巡航・減速する対数ズームの速さを決める。移動距離がゼロでも両端を含める。
+export function createAnimationPath({ startCenter, startZoom, targetCenter, targetZoom, seconds = 15, fps = 30 }) {
   const startLog = logZoom(startZoom)
   const targetLog = logZoom(targetZoom)
-  if (![startLog, targetLog, speed, fps].every(Number.isFinite) || speed <= 0 || fps <= 0) {
-    throw new Error('Animation requires finite positive zoom, speed and frame rate')
+  if (![startLog, targetLog, seconds, fps].every(Number.isFinite) || seconds <= 0 || fps <= 0) {
+    throw new Error('Animation requires finite positive zoom, duration and frame rate')
   }
   const distance = Math.hypot(...targetCenter.map((v, i) => (v.toNumber() - startCenter[i].toNumber()) * startZoom.toNumber()))
   if (!Number.isFinite(distance)) throw new Error('Animation coordinates are outside the supported range')
-  const baseDuration = Math.floor(2000 / 0.15)
-  const panMs = Math.min(Math.max(700, (distance / 800) * 1000), baseDuration * 0.9)
+  const duration = seconds * 1000
   const delta = targetLog - startLog
   const amount = Math.abs(delta)
-  const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS, REFERENCE_SPEED } = ZOOM_PROFILE
-  // 速度曲線の積分が対数ズームの移動量になる。減速時間を確保し、巡航中に終点に達して急停止するのを防ぐ。
-  // 基準より速い場合は加減速の強さを基準と揃え、速いほど加減速に時間をかける。動き始めと終点の直前はどの速度でも同じ動きになる。
-  const ratio = speed / REFERENCE_SPEED
-  const accelerationRatio = ACCELERATION_MS / DECELERATION_MS
-  const minDecelerationMs = DECELERATION_MS / Math.min(1, ratio)
-  const deceleration = MAX_LOG_RATE_PER_MS / DECELERATION_MS
-  // 移動量が少なければ、加速と減速だけで終点に着く速度までに抑える。
-  const reachableRate = Math.sqrt((2 * amount * deceleration) / (1 + accelerationRatio))
-  const decelerationMs = Math.max(minDecelerationMs, Math.min(MAX_LOG_RATE_PER_MS * ratio, reachableRate) / deceleration)
-  const accelerationMs = decelerationMs * accelerationRatio
-  const rampMs = (accelerationMs + decelerationMs) / 2
-  const peakRate = Math.min(MAX_LOG_RATE_PER_MS * ratio, amount / rampMs)
-  const cruiseEnd = amount === 0 ? 0 : accelerationMs + Math.max(0, amount / peakRate - rampMs)
-  const zoomMs = amount === 0 ? 0 : cruiseEnd + decelerationMs
+  // 倍率が変わらないときは、移動に全体の時間を使う。
+  const panMs = amount === 0 ? duration : Math.min(Math.max(700, (distance / 800) * 1000), duration * ZOOM_PROFILE.PAN)
+  const zoomMs = duration - panMs
+  const accelerationMs = zoomMs * ZOOM_PROFILE.ACCELERATION
+  const decelerationMs = zoomMs * ZOOM_PROFILE.DECELERATION
+  const cruiseEnd = zoomMs - decelerationMs
+  // 速度曲線の積分が対数ズームの移動量になるよう、巡航の速度を決める。
+  const peakRate = amount === 0 ? 0 : amount / (zoomMs - (accelerationMs + decelerationMs) / 2)
   const areaAt = (time) => {
     if (time < accelerationMs) return (peakRate * time * time) / (2 * accelerationMs)
     if (time < cruiseEnd) return peakRate * (time - accelerationMs / 2)
     const left = Math.max(0, zoomMs - time)
     return amount - (peakRate * left * left) / (2 * decelerationMs)
   }
-  const duration = panMs + zoomMs
   const count = Math.ceil((duration * fps) / 1000) + 1
   if (!Number.isSafeInteger(count) || count > 100000) throw new Error('Animation has too many frames')
   const scale = Math.max(
@@ -272,8 +253,8 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
     count,
     fps,
     panMs,
-    // 移動量が少ないと、設定した速度に届く前に減速を始める。実際の最高速度を、1 秒間に拡大率が変わる倍数で表す。
-    peakFactor: Math.exp(peakRate * 1000),
+    // 最高速度で 1 秒間に変わる倍率の常用対数。深い画角では倍率そのものが number の範囲を超える。
+    peakDigits: (peakRate * 1000) / Math.LN10,
     at(index) {
       if (index >= count - 1) return { center: [...targetCenter], zoom: targetZoom }
       const time = Math.min(duration, (index * 1000) / fps)

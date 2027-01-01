@@ -299,10 +299,10 @@ Navigation reuses this project's CPU/WebGPU renderers.
 - Fullscreen toggle
 - Reset All Settings action
 - Save Image action
-- Prepared animation with zoom-speed and frame-rate sliders, pause, seeking and MP4 export
+- Prepared animation with duration and frame-rate sliders, pause, seeking and MP4 export
 - Moves to small copies of the set, nearby or at random (**Explore** > **Mini Copies**)
 
-Apply coordinates at the lower left of the canvas (under **Navigate** in the settings on mobile). Open **Animation**, set the speed and frame rate, then select **Prepare**.
+Apply coordinates at the lower left of the canvas (under **Navigate** in the settings on mobile). Open **Animation**, set the duration and frame rate, then select **Prepare**.
 When Buddhabrot is displayed, preparation renders Buddhabrot frames using the
 current formula, Max iterations, Samples, Supersampling, palette, mode, band mode,
 sampling range, Fixed Samples, brightness/gamma and Buddhabrot GPU selection.
@@ -360,10 +360,12 @@ seed and Julia settings. Stop/worker release clears the cache, and replay retain
 the original Float32 flush boundaries. Progress updates only lock controls when
 entering the busy state.
 
-**Zoom speed** is shown as the zoom factor gained per second at full speed (default ×786,
-maximum about ×381 billion). The line below the sliders gives the resulting length and frame count for
-the current destination. Acceleration is the same at every speed above ×7.4, so a short zoom
-can start slowing down before it reaches the selected speed; the line then shows the actual peak.
+**Duration** (5 to 300 seconds, default 15) sets the whole length, including the initial pan, at
+any depth, so the frame count depends only on the duration and frame rate. The pan takes at most a quarter of it.
+The zoom then accelerates for 10% of the remaining time, cruises, and decelerates for 20%
+(`ZOOM_PROFILE` in `animation.mjs`). The line below the sliders shows the frame count and the largest
+zoom change per second. Very deep zooms need a longer duration to remain easy to follow. Links
+made when this setting was a zoom speed open with the default duration.
 
 **Save video (MP4)** encodes the prepared frames without rendering them again
 (`animationVideo.mjs`): H.264 through WebCodecs, High profile when available, a key frame
@@ -373,7 +375,7 @@ sound. Sizes are rounded down to even numbers and reduced to fit H.264 level 5.2
 4096 × 2304). H.264 halves the color resolution, so pixel-sized color detail is softer than on
 the canvas; saving needs a browser with WebCodecs H.264 encoding.
 
-**Stop** cancels preparation or saving; saving can be repeated because the prepared frames remain. Changing rendering settings, speed, frame
+**Stop** cancels preparation or saving; saving can be repeated because the prepared frames remain. Changing rendering settings, duration, frame
 rate, coordinates, or canvas resolution requires preparation again. Unapplied
 coordinate text is not used as the target. Check **Animation** to see why preparation is unavailable.
 

@@ -169,7 +169,7 @@ async function checkSettings(width, height, url) {
       'Settings subheadings should not have dividers')
     const same = (a, b) => Math.abs(a - b) < 0.1
     const sectionInset = rect('fractalType').left
-    for (const id of ['iterationFunction', 'max-iterations', 'canvas-scale', 'anim-speed', 'buddha-render', 'reset']) {
+    for (const id of ['iterationFunction', 'max-iterations', 'canvas-scale', 'anim-duration', 'buddha-render', 'reset']) {
       assert(same(rect(id).left, sectionInset), 'Settings content does not share its left edge: ' + id)
     }
     if (!mobile) await checkCanvasNavigation()
@@ -368,12 +368,12 @@ async function checkSettings(width, height, url) {
     assert(canvas.toDataURL() === image, 'Scrolling changed the fractal')
     assert(!doc.querySelector('#animation-panel h2 button, #panel-buddha h2 button'),
       'Settings headings should not be interactive')
-    assert(rect('buddha-render').height > 0 && rect('anim-speed').height > 0,
+    assert(rect('buddha-render').height > 0 && rect('anim-duration').height > 0,
       'Buddhabrot and Animation controls should be visible without expanding a section')
-    get('anim-speed').value = '0.42'
+    get('anim-duration').value = '42'
     get('anim-reset').click()
-    assert(get('anim-speed').value === get('anim-speed').defaultValue && rect('anim-speed').height > 0,
-      'Reset should restore animation speed without hiding controls')
+    assert(get('anim-duration').value === get('anim-duration').defaultValue && rect('anim-duration').height > 0,
+      'Reset should restore animation duration without hiding controls')
     viewport.scrollTop = viewport.scrollHeight
     assert(rect('z0-real').bottom < viewport.getBoundingClientRect().top, 'Max iterations and z0 should scroll with Explore')
     const spacing = reset.top - applyFormula.bottom
@@ -585,13 +585,13 @@ async function checkSettings(width, height, url) {
     buddhaButton.click()
     await waitFor(() => buddhaButton.textContent.trim() === renderLabel && !get('buddha-toggle').disabled, 'Stop failed')
     assert(get('canvas-view-buddhabrot').checked, 'Stopping a visible preview cleared the image')
-    get('anim-speed').value = '0.42'
+    get('anim-duration').value = '42'
     get('buddhaMode').value = 'antibuddha'
     get('buddha-reset').click()
     assert(!get('buddha-toggle').checked && !get('buddha-continuous').checked &&
       get('buddhaMode').value === 'buddha' && !get('buddha-iterations').readOnly &&
       get('buddha-iterations').value === get('buddha-iterations').defaultValue &&
-      get('anim-speed').value === '0.42', 'Buddhabrot reset failed')
+      get('anim-duration').value === '42', 'Buddhabrot reset failed')
     await waitFor(() => canvas.toDataURL() === image, 'Fractal not restored after Buddhabrot reset')
     get('buddha-continuous').click()
     buddhaButton.click()

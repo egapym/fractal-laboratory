@@ -1004,6 +1004,24 @@ test('a shortened orbit reuses the known gaps from its start but not beyond its 
   assert.deepEqual(read(moved), plain([0, 1, 2, 3].map((n) => [point(n)[0] + (BigInt(n) << 1170n), point(n)[1]])))
 })
 
+test('moving a long orbit by tiny steps keeps only the digits that are still known', () => {
+  // 全桁を残す量を超えるまで点を加え、その後の点の差が上位だけになる長さにする。
+  const precision = 33000, count = 1200, one = 1n << BigInt(precision), orbit = new FixedOrbit([0n, 0n], precision)
+  const point = (n) => [(one * BigInt(n + 1)) / 3001n, -(one * BigInt(n + 1)) / (n % 2 ? 7001n : 7001n << 300n)]
+  for (let n = 1; n < count; n++) orbit.push(point(n))
+  const digits = (v) => (v < 0n ? -v : v).toString(2).length
+  for (const exponent of [-precision + 60, -600, -100]) {
+    const moved = orbit.copy(count, () => [1, exponent]), shift = 1n << BigInt(precision + exponent)
+    for (const n of [1, 500, count - 2, count - 1]) for (const axis of [0, 1]) {
+      const exact = point(n)[axis] + shift, error = digits(moved.at(n)[axis] - exact)
+      // 始めの方の点は全桁を、後の点は差の上位の桁を保つ。
+      if (n < 1000) assert.equal(moved.at(n)[axis], exact)
+      else assert.ok(error < digits(exact) - 120, `${exponent}:${n}:${axis}`)
+      if (n > 1100) assert.ok(digits(moved.parts[2 * n + axis]) < 500)
+    }
+  }
+})
+
 // 中心と半分の幅から、gpu の参照を作る。
 function referenceOf(iterationFunction, center, half, precision, options = {}) {
   const w = 64, h = 36, corner = (sign) => center.map((value, i) => fromNumber(value, precision).add(fromNumber(sign * half * (i ? h / w : 1), precision)))

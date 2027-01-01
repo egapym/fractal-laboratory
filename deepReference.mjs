@@ -139,7 +139,12 @@ export class FixedOrbit {
       const [value, exponent] = move(k >> 1, k & 1)
       if (!value) continue
       // 動かす量が残した桁より小さければ、その桁まで広げてから足す。
-      const bits = Math.min(this.precision, Math.max(next.scales[k], 60 - exponent))
+      let bits = Math.min(this.precision, Math.max(next.scales[k], 60 - exponent))
+      // 切り捨てた桁は戻らないので、差の上位の桁が残るだけにとどめる。全桁まで広げると、長い軌道では一本で 100 MB を超える。
+      if (bits > next.scales[k] && next.parts[k]) {
+        const size = Math.max(bitLength(next.parts[k]) - next.scales[k], exponent)
+        bits = Math.min(bits, Math.max(next.scales[k], KEPT_BITS - size))
+      }
       next.parts[k] = rescale(next.parts[k], next.scales[k], bits) + fixedPoint(value, exponent, bits)
       next.scales[k] = bits
     }

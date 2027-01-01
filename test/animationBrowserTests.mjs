@@ -347,7 +347,7 @@ async function adjustmentChecks(device) {
     const controller = new AbortController()
     try {
       const baseline = await imageHash(await session.render(targetFrame, controller.signal))
-      const path = createAnimationPath({ startCenter: targetCenter, startZoom, targetCenter, targetZoom, speed: 0.6, fps: 15 })
+      const path = createAnimationPath({ startCenter: targetCenter, startZoom, targetCenter, targetZoom, seconds: 5, fps: 15 })
       let probes = 0
       let targetStats
       const adjusted = await analyzeAnimationPath({ path, startZoom, targetZoom, targetCenter,

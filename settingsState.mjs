@@ -7,7 +7,7 @@ export const SETTING_CONTROL_IDS = [
   'z0-components', 'julia-toggle', 'julia-components', 'buddha-gpu', 'buddha-iterations', 'buddha-palette', 'buddhaMode',
   'buddha-bandmode', 'buddha-sampling-range', 'buddha-brightness', 'buddha-gamma',
   'buddha-draw-speed', 'buddha-point-batch-size', 'buddha-continuous', 'buddha-fixed-samples',
-  'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations',
+  'anim-duration', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations',
   'mini-copy-min-zoom', 'mini-copy-max-zoom',
 ]
 
@@ -128,6 +128,7 @@ export const LINK_FIELDS = [
   ['controls.buddha-point-batch-size', '64'],
   ['controls.buddha-continuous', false],
   ['controls.buddha-fixed-samples', false],
+  // 以前の拡大の速さ。番号を保つために残し、読んだ値は使わない。
   ['controls.anim-speed', '0.15'],
   ['controls.anim-fps', '30'],
   ['controls.anim-auto-adjust', true],
@@ -153,6 +154,7 @@ export const LINK_FIELDS = [
   ['controls.mini-copy-zoom', 'any'],
   ['controls.mini-copy-min-zoom', '1e5'],
   ['controls.mini-copy-max-zoom', '1e100'],
+  ['controls.anim-duration', '15'],
 ]
 const LINK_INDEX = new Map(LINK_FIELDS.map(([path], index) => [path, index]))
 

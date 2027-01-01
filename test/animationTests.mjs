@@ -18,7 +18,6 @@ import {
   zoomFromLog,
   decodedImageCount,
   usesWebpFrames,
-  zoomFactorPerSecond,
 } from '../animation.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
 import * as fxp from '../fxp.mjs'
@@ -84,59 +83,60 @@ test('path preserves pan first, slows through the full ending ramp, exact endpoi
   ]
   assert.ok(finalSteps[2] < finalSteps[1] && finalSteps[1] < finalSteps[0], 'Zoom must decelerate until the target')
   assert.deepEqual(path.at(path.count - 1), { center: options.targetCenter, zoom: options.targetZoom })
-  const fast = createAnimationPath({ ...options, speed: 0.3 })
-  assert.equal(fast.panMs, path.panMs)
-  assert.ok(fast.duration < path.duration)
   for (const fps of [15, 30, 60]) {
     const p = createAnimationPath({ ...options, fps })
     assert.equal(p.count, Math.ceil((p.duration * fps) / 1000) + 1)
   }
 })
 
-test('every speed above the reference slows to the target exactly like the reference speed', () => {
-  const { MAX_LOG_RATE_PER_MS, DECELERATION_MS } = ZOOM_PROFILE
-  for (const zoom of [1.5, 1000, 1e100, 1e-20]) {
-    let previous = Infinity
-    for (const speed of [0.03, 0.15, 0.3, 0.6, 1]) {
-      const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(zoom, 160), speed, fps: 60 })
-      assert.ok(path.duration <= previous, `Speed ${speed} is slower for zoom ${zoom}`)
-      previous = path.duration
-      let last = 0
-      for (let i = 0; i < path.count; i++) {
-        const progress = Math.abs(Math.log(path.at(i).zoom.toNumber()))
-        assert.ok(progress >= last - 1e-9, 'Zoom moved backwards')
-        last = progress
-        const left = path.duration - (i * 1000) / path.fps
-        if (zoom === 1.5 || speed < 0.15 || left < 0 || left > DECELERATION_MS) continue
-        const expected = (MAX_LOG_RATE_PER_MS * left * left) / (2 * DECELERATION_MS)
-        assert.ok(Math.abs(Math.abs(Math.log(zoom)) - progress - expected) < 1e-6, `Abrupt stop at speed ${speed}, zoom ${zoom}`)
-      }
+test('the whole path fits the chosen duration at every depth, including zooms beyond the double range', () => {
+  const e10000 = new fxp.FxP(10n ** 10000n << 64n, 64)
+  for (const targetZoom of [1.5, 1000, 1e100, 1e-20, 1].map((zoom) => fxp.fromNumber(zoom, 160)).concat(e10000)) {
+    for (const seconds of [5, 15, 300]) {
+      const path = createAnimationPath({ ...options, targetZoom, seconds, fps: 30 })
+      assert.deepEqual([path.duration, path.count], [seconds * 1000, seconds * 30 + 1])
+      assert.equal(path.at(path.count - 1).zoom, targetZoom)
+      // 途中で終点に着いて止まったり、最後の 1 枚で飛んだりしない。
+      const total = Math.abs(logZoom(targetZoom)), last = Math.abs(logZoom(path.at(path.count - 2).zoom))
+      if (total) assert.ok(last < total && total - last < total * 0.001, `${seconds} s: the last step is ${total - last} of ${total}`)
     }
   }
 })
 
-test('zoom starts after the pan and speeds up gently, then slows down even more gently, at every speed', () => {
-  const { MAX_LOG_RATE_PER_MS, ACCELERATION_MS, DECELERATION_MS } = ZOOM_PROFILE
-  assert.ok(DECELERATION_MS > ACCELERATION_MS)
+test('zoom starts after the pan, speeds up gently, then slows down even more gently, and never reverses', () => {
+  const { ACCELERATION, DECELERATION, PAN } = ZOOM_PROFILE
+  assert.ok(DECELERATION > ACCELERATION)
   for (const zoom of [1.5, 1000, 1e100, 1e-20]) {
-    for (const speed of [0.03, 0.15, 0.3, 1]) {
-      const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(zoom, 160), speed, fps: 60 })
+    for (const seconds of [2, 5, 60]) {
+      const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(zoom, 160), seconds, fps: 60 })
+      assert.equal(path.panMs, Math.min(700, seconds * 1000 * PAN))
+      const zoomMs = path.duration - path.panMs, peak = path.peakDigits * Math.LN10 / 1000
+      const total = Math.abs(Math.log(zoom))
+      let previous = 0
       for (let i = 0; i < path.count - 1; i++) {
-        const time = (i * 1000) / path.fps - path.panMs
-        if (time > ACCELERATION_MS) break
+        const time = (i * 1000) / path.fps - path.panMs, left = zoomMs - time
         const { center, zoom: current } = path.at(i)
         const progress = Math.abs(Math.log(current.toNumber()))
+        assert.ok(progress >= previous - 1e-9, 'Zoom moved backwards')
+        previous = progress
         if (time <= 0) {
           assert.equal(progress, 0, 'Zoom moved during the pan')
           continue
         }
         assert.deepEqual(center, options.targetCenter)
-        const gentle = (MAX_LOG_RATE_PER_MS * time * time) / (2 * ACCELERATION_MS)
-        assert.ok(progress <= gentle + 1e-6, `Abrupt start at speed ${speed}, zoom ${zoom}`)
-        if (zoom !== 1.5 && speed >= 0.15) assert.ok(Math.abs(progress - gentle) < 1e-6)
+        if (time <= zoomMs * ACCELERATION)
+          assert.ok(Math.abs(progress - (peak * time * time) / (2 * zoomMs * ACCELERATION)) < 1e-6, 'Abrupt start')
+        if (left <= zoomMs * DECELERATION)
+          assert.ok(Math.abs(total - progress - (peak * left * left) / (2 * zoomMs * DECELERATION)) < 1e-6, 'Abrupt stop')
       }
     }
   }
+})
+
+test('a path without zoom pans for the whole duration', () => {
+  const path = createAnimationPath({ ...options, targetZoom: options.startZoom, seconds: 10 })
+  assert.deepEqual([path.panMs, path.peakDigits], [10000, 0])
+  assert.ok(Math.abs(path.at(150).center[0].toNumber() + 0.6) < 1e-9)
 })
 
 test('equal zoom and zoom out remain finite and reach exact target', () => {
@@ -145,7 +145,7 @@ test('equal zoom and zoom out remain finite and reach exact target', () => {
     for (let i = 0; i < path.count; i++) assert.ok(Number.isFinite(path.at(i).zoom.toNumber()))
     assert.equal(path.at(path.count - 1).zoom.toNumber(), fxp.fromNumber(zoom).toNumber())
   }
-  assert.throws(() => createAnimationPath({ ...options, speed: 0 }))
+  for (const seconds of [0, -1, NaN]) assert.throws(() => createAnimationPath({ ...options, seconds }))
 })
 
 // 約 1e1097 倍。number に直すと Infinity になる。
@@ -178,8 +178,8 @@ test('zoom logarithms keep the double result and continue past its range', () =>
 
 test('zooms beyond the double range advance evenly, are analyzed and share references by depth', async () => {
   const startZoom = fxp.fromNumber(1), targetZoom = beyondDouble
-  const path = createAnimationPath({ ...options, startZoom, targetZoom, speed: 1, fps: 15 })
-  const limit = (ZOOM_PROFILE.MAX_LOG_RATE_PER_MS / ZOOM_PROFILE.REFERENCE_SPEED) * (1000 / 15) + 1e-6
+  const path = createAnimationPath({ ...options, startZoom, targetZoom, seconds: 120, fps: 15 })
+  const limit = (path.peakDigits * Math.LN10) / 15 + 1e-6
   let last = logZoom(startZoom)
   for (let i = 0; i < path.count; i++) {
     const log = logZoom(path.at(i).zoom), step = log - last
@@ -354,12 +354,12 @@ test('playback never renders, retains at most two decoded images and resumes fro
   assert.equal(animation.state, 'idle')
 })
 
-test('storage budget fits a deep zoom at the default speed and leaves a share of the free quota', async (t) => {
+test('storage budget fits the longest duration at the default frame rate and leaves a share of the free quota', async (t) => {
   const { count } = createAnimationPath({
     startCenter: point(-0.5, 0), startZoom: fxp.fromNumber(1),
-    targetCenter: point(-0.55, -0.88), targetZoom: fxp.fromNumber(2e275), speed: 0.15, fps: 30,
+    targetCenter: point(-0.55, -0.88), targetZoom: fxp.fromNumber(2e275), seconds: 300, fps: 30,
   })
-  assert.ok(count > 9000)
+  assert.equal(count, 9001)
   const directory = {
     getDirectoryHandle: async () => directory,
     getFileHandle: async () => ({ createWritable: async () => ({ abort: async () => {} }) }),
@@ -506,22 +506,11 @@ test('saving reads every frame in order, keeps the frames after Stop or failure,
   assert.deepEqual([animation.state, store.disposed], ['ready', false])
 })
 
-test('zoom speed is described by the factor gained per second, including paths too short to reach it', () => {
-  assert.ok(Math.abs(zoomFactorPerSecond(0.15) - Math.exp(2)) < 1e-9)
-  assert.ok(Math.abs(zoomFactorPerSecond(0.5) - 785.77) < 0.01)
-  const path = (zoom, speed) => createAnimationPath({
-    startCenter: [fxp.fromNumber(0), fxp.fromNumber(0)], targetCenter: [fxp.fromNumber(0), fxp.fromNumber(0)],
-    startZoom: fxp.fromNumber(1), targetZoom: fxp.fromNumber(zoom), speed, fps: 60,
-  })
-  assert.ok(Math.abs(path(1e12, 0.5).peakFactor / zoomFactorPerSecond(0.5) - 1) < 1e-9)
-  const short = path(1e6, 2)
-  assert.ok(short.peakFactor < zoomFactorPerSecond(2))
-  // 表示する最高速度は、実際に隣り合うフレームの倍率の比と一致する。
+test('the displayed peak matches the fastest pair of neighboring frames', () => {
+  const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(1e12), seconds: 10, fps: 60 })
   let fastest = 0
-  for (let i = 1; i < short.count; i++) {
-    fastest = Math.max(fastest, short.at(i).zoom.toNumber() / short.at(i - 1).zoom.toNumber())
-  }
-  assert.ok(Math.abs(Math.log(fastest) * 60 / Math.log(short.peakFactor) - 1) < 0.02)
+  for (let i = 1; i < path.count; i++) fastest = Math.max(fastest, logZoom(path.at(i).zoom) - logZoom(path.at(i - 1).zoom))
+  assert.ok(Math.abs((fastest * 60) / Math.LN10 / path.peakDigits - 1) < 1e-3)
 })
 
 test('a later frame that fails to decode ends playback only after the frames before it', async (t) => {

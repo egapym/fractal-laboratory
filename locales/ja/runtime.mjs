@@ -92,15 +92,13 @@ export default {
   'Playing…': '再生中…',
   'Paused. Select Play to resume from this position.': '一時停止中です。「再生」を押すと、この位置から再生します。',
   'Saving video…': '動画を保存中…',
-  '×{factor} per second': '毎秒{factor}倍',
-  'Length: about {time} ({frames} frames).': '長さは約{time}（{frames}フレーム）です。',
-  'Length: about {time} ({frames} frames). The zoom peaks at ×{factor} per second on the way to this destination.':
-    '長さは約{time}（{frames}フレーム）です。この終点までの拡大では、最高でも毎秒{factor}倍です。',
+  '{frames} frames.': '{frames}フレーム',
+  '{frames} frames. The zoom changes by up to ×{factor} per second.': '{frames}フレーム、拡大率の変化は最大で毎秒{factor}倍',
   'This browser cannot save MP4 videos. Try the latest version of Chrome, Edge or Safari.':
     'このブラウザは MP4 動画の保存に対応していません。最新の Chrome、Edge、Safari をお試しください。',
   'The video could not be saved. Please try again.': '動画を保存できませんでした。もう一度お試しください。',
-  'There is not enough storage space for this animation. Free up browser storage or reduce the frame rate, then prepare again.':
-    'アニメーションを保存する空き容量が足りません。ブラウザの保存領域を空けるか、フレームレートを下げてから準備し直してください。',
+  'There is not enough storage space for this animation. Free up browser storage, or reduce the duration or frame rate, then prepare again.':
+    'アニメーションを保存する空き容量が足りません。ブラウザの保存領域を空けるか、再生時間を短くするか、フレームレートを下げてから準備し直してください。',
   'The connection to the graphics device was interrupted. Reload the page and prepare the animation again.':
     'GPU との接続が切れました。ページを再読み込みしてから、アニメーションを準備し直してください。',
   'These settings exceed the available graphics resources. Lower the resolution or iteration count, then prepare again.':

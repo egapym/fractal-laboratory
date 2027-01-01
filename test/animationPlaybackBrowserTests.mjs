@@ -48,15 +48,22 @@ async function check(buddhabrot) {
   const rendered = () => get('renderTimeValue').style.visibility === 'visible' && get('renderTimeValue').textContent.endsWith('ms')
   const label = () => get('anim-play').textContent
   const position = () => Number(get('anim-seek').value)
-  const paused = () => label() === 'Play' && !get('anim-play').disabled && !get('anim-speed').disabled
+  const paused = () => label() === 'Play' && !get('anim-play').disabled && !get('anim-duration').disabled
   const drag = (value) => {
     get('anim-seek').value = value
     fire('anim-seek', 'input')
   }
 
   await waitFor(rendered, 'Initial render missing')
-  assert(get('anim-speed').value === '0.5' && get('anim-speed').max === '2', 'Zoom speed default or limit changed')
-  assert(get('anim-speed-value').value === '×786 per second', `Zoom speed reads ${get('anim-speed-value').value}`)
+  assert(get('anim-duration').value === '15' && get('anim-duration-value').value === '0:15', `Duration reads ${get('anim-duration-value').value}`)
+  // 倍率が number の範囲を超える深さでも、長さは変わらず、速さの目安を表示できる。
+  get('coordX').value = '-2'
+  get('coordY').value = '0'
+  get('coordZoom').value = '1e10000'
+  get('applyCoords').click()
+  await waitFor(() => /^451 frames\. The zoom changes by up to ×\d\.\de8\d\d per second\.$/.test(get('anim-estimate').textContent),
+    () => `Unexpected estimate at 1e10000: ${get('anim-estimate').textContent}`)
+  change('anim-duration', '5')
   change('max-iterations', '64')
   get('coordX').value = '-0.7436438870371587'
   get('coordY').value = '0.1318259043091895'
@@ -70,13 +77,13 @@ async function check(buddhabrot) {
     await waitFor(() => get('buddha-toggle').checked && !get('buddha-toggle').disabled, 'Buddhabrot render missing')
     await delay(300)
   }
-  assert(/^Length: about 0:0\d \(\d+ frames\)\. The zoom peaks at ×/.test(get('anim-estimate').textContent),
+  assert(/^151 frames\. The zoom changes by up to ×[\d.]+ per second\.$/.test(get('anim-estimate').textContent),
     `Unexpected estimate: ${get('anim-estimate').textContent}`)
   assert(!get('anim-player').getClientRects().length && !get('anim-save').getClientRects().length, 'Player was shown before preparation')
   get('anim-prepare').click()
   await waitFor(() => paused(), () => `Prepare failed: ${get('anim-status').textContent}`)
   const last = Number(get('anim-seek').max)
-  assert(last > 30 && position() === 0 && get('anim-player').getClientRects().length > 0, 'Player is missing after preparation')
+  assert(last === 150 && position() === 0 && get('anim-player').getClientRects().length > 0, 'Player is missing after preparation')
 
   // 一時停止した位置から再開する。
   get('anim-play').click()

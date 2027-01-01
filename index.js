@@ -4,7 +4,7 @@
  */
 
 import {
-  AnimationStore, PreparedAnimation, analyzeAnimationPath, createAnimationPath, resolveAnimationMinimum, zoomFactorPerSecond,
+  AnimationStore, PreparedAnimation, analyzeAnimationPath, createAnimationPath, resolveAnimationMinimum,
 } from './animation.mjs'
 import { animationWorkerCount } from './animationFramePool.mjs'
 import { AnimationGpuSession } from './animationGpuSession.mjs'
@@ -5686,7 +5686,7 @@ function updateAnimationReturnButton() {
   if (preparedAnimation) document.getElementById('anim-return').hidden = !canReturnFromAnimation()
 }
 
-// 設定欄の速度とフレームレートで、現在の表示を終点とする経路の条件。
+// 設定欄の時間とフレームレートで、現在の表示を終点とする経路の条件。
 function currentAnimationRoute() {
   return {
     // プリセットは選択時と同じ中心から、手入力のカスタム式は原点から始める。
@@ -5694,7 +5694,7 @@ function currentAnimationRoute() {
     startZoom: getInitialFractalZoom(fractal.precision),
     targetCenter: [...fractal.center],
     targetZoom: fractal.zoom,
-    speed: Number(document.getElementById('anim-speed').value),
+    seconds: Number(document.getElementById('anim-duration').value),
     fps: Number(document.getElementById('anim-fps').value),
   }
 }
@@ -5704,31 +5704,31 @@ function formatAnimationTime(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
-function formatZoomFactor(factor) {
+// 倍率の常用対数を表示用にする。大きい値は、拡大率の表示と同じ指数で表す。
+function formatZoomFactor(digits) {
+  if (digits >= 15) {
+    const exponent = Math.floor(digits)
+    return `${(Math.floor(10 ** (digits - exponent) * 10) / 10).toFixed(1)}e${exponent}`
+  }
   return new Intl.NumberFormat(document.documentElement.lang || 'en', { notation: 'compact', maximumSignificantDigits: 3 })
-    .format(factor)
+    .format(10 ** digits)
 }
 
-// 速度の設定値だけでは仕上がりが分からないため、1 秒間の倍率と全体の長さで示す。
-function updateAnimationSpeedUi() {
-  const speed = document.getElementById('anim-speed')
-  const requested = zoomFactorPerSecond(Number(speed.value))
-  const label = t('×{factor} per second', { factor: formatZoomFactor(requested) })
-  document.getElementById('anim-speed-value').value = label
-  speed.setAttribute('aria-valuetext', label)
+// 必要な容量と動きの速さの目安として、フレーム数と、1 秒間に変わる倍率を示す。
+function updateAnimationDurationUi() {
+  const input = document.getElementById('anim-duration')
+  const time = formatAnimationTime(Number(input.value))
+  document.getElementById('anim-duration-value').value = time
+  input.setAttribute('aria-valuetext', time)
   let path = preparedAnimation.path
   try {
     path ??= createAnimationPath(currentAnimationRoute())
   } catch {
     // 経路を作れない条件は、フレームの生成を始めたときに理由を示す。
   }
-  const [time, frames, factor] = path
-    ? [formatAnimationTime(Math.max(1, (path.count - 1) / path.fps)), path.count.toLocaleString(), formatZoomFactor(path.peakFactor)]
-    : []
-  const limited = path?.peakFactor > 1 && Math.log(path.peakFactor) < Math.log(requested) * 0.99
-  document.getElementById('anim-estimate').textContent = !path ? '' : t(limited
-    ? 'Length: about {time} ({frames} frames). The zoom peaks at ×{factor} per second on the way to this destination.'
-    : 'Length: about {time} ({frames} frames).', { time, frames, factor })
+  document.getElementById('anim-estimate').textContent = !path ? '' : t(path.peakDigits > 0
+    ? '{frames} frames. The zoom changes by up to ×{factor} per second.'
+    : '{frames} frames.', { frames: path.count.toLocaleString(), factor: formatZoomFactor(path.peakDigits) })
 }
 
 function updateAnimationPosition() {
@@ -5795,7 +5795,7 @@ function updateAnimationUi() {
   document.getElementById('anim-seek').disabled = !playing && unavailable
   document.getElementById('anim-save').disabled = unavailable
   updateAnimationPosition()
-  if (!busy) updateAnimationSpeedUi()
+  if (!busy) updateAnimationDurationUi()
   document.getElementById('anim-fps-value').value = `${document.getElementById('anim-fps').value} fps`
   document.getElementById('anim-progress').value = preparedAnimation.progress
   document.getElementById('anim-progress-value').value =
@@ -6071,9 +6071,9 @@ function initAnimationControls() {
   seek.addEventListener('blur', finishAnimationSeek)
   for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, finishAnimationSeek)
   document.getElementById('anim-reset').addEventListener('click', () => {
-    const speed = document.getElementById('anim-speed')
+    const duration = document.getElementById('anim-duration')
     const fps = document.getElementById('anim-fps')
-    speed.value = speed.defaultValue
+    duration.value = duration.defaultValue
     fps.value = fps.defaultValue
     const autoAdjust = document.getElementById('anim-auto-adjust')
     autoAdjust.checked = autoAdjust.defaultChecked
@@ -6081,7 +6081,7 @@ function initAnimationControls() {
     invalidateAnimation()
     updateAnimationUi()
   })
-  for (const id of ['anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations'])
+  for (const id of ['anim-duration', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations'])
     document.getElementById(id).addEventListener('input', () => {
       invalidateAnimation()
       updateAnimationUi()
