@@ -16,9 +16,19 @@ export function usesWebpFrames(width, height) {
 }
 // 最長の 5 分を 30 fps で準備すると約 9,000 フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
 export const STORAGE_BUDGET = 8 * 1024 ** 3
-// ズームの時間のうち、始めの加速と終点付近の減速に使う割合。増やすと動きが緩やかになり、その分だけ途中の最高速度が上がる。
+// 速さは、1 ミリ秒に変わる倍率の自然対数で表す。
+// ACCELERATION と DECELERATION は動き始めと終点付近の加減速の強さで、深さと再生時間によらず同じ値を使う。
+// この強さだけでは時間内に着かないときも、ズームの時間のうち START と END の割合は強さを守り、残りの区間だけを速める。
+// MIN_RAMP_MS は加速にかける最短の時間（減速はこの 2 倍）。ゆっくりした拡大が急に動き出すのを防ぐ。
 // PAN は、最初の移動に使う時間の上限を全体に対する割合で表す。
-export const ZOOM_PROFILE = { ACCELERATION: 0.1, DECELERATION: 0.2, PAN: 0.25 }
+// CRUISE は、再生時間を自動で決めるときの最高速度（毎秒 1,000 倍）。
+export const ZOOM_PROFILE = {
+  ACCELERATION: 1.3e-6, DECELERATION: 0.65e-6, START: 0.25, END: 0.35, MIN_RAMP_MS: 300, PAN: 0.25, CRUISE: (3 * Math.LN10) / 1000,
+}
+// 自動で決める再生時間の下限と上限（秒）。上限は設定欄の最大値と同じ。
+export const AUTO_SECONDS = { MIN: 15, MAX: 300 }
+// 一時保存の上限から再生時間を決めるときに見込む、1 画素あたりの保存容量（バイト）。
+const STORED_BYTES_PER_PIXEL = 0.8
 const aborted = () => new DOMException('Animation stopped', 'AbortError')
 export function checkSignal(signal) {
   if (signal?.aborted) throw signal.reason || aborted()
@@ -212,6 +222,54 @@ export function animationErrorMessage(error, phase = 'prepare') {
   return 'The animation could not be prepared. Please try again. If the problem continues, reload the page.'
 }
 
+const panDistance = ({ startCenter, startZoom, targetCenter }) =>
+  Math.hypot(...targetCenter.map((v, i) => (v.toNumber() - startCenter[i].toNumber()) * startZoom.toNumber()))
+const preferredPanMs = (distance) => Math.max(700, (distance / 800) * 1000)
+
+/** 拡大が CRUISE を超えずに終点へ着く再生時間（秒）。一時保存の上限に収まらない画像の大きさでは、その分だけ短くする。 */
+export function automaticAnimationSeconds({ width, height, fps, ...route }) {
+  const { ACCELERATION, DECELERATION, CRUISE } = ZOOM_PROFILE
+  const amount = Math.abs(logZoom(route.targetZoom) - logZoom(route.startZoom))
+  const needed = (preferredPanMs(panDistance(route)) + amount / CRUISE + (CRUISE / ACCELERATION + CRUISE / DECELERATION) / 2) / 1000
+  const storable = STORAGE_BUDGET / (width * height * STORED_BYTES_PER_PIXEL * fps)
+  return Math.max(AUTO_SECONDS.MIN, Math.floor(Math.min(AUTO_SECONDS.MAX, Math.ceil(needed), storable)))
+}
+
+// amount だけ動いて zoomMs で止まる速度曲線を作る。加減速の強さは一定で、足りない分だけ中間の区間に速度を足す。
+function createZoomMotion(amount, zoomMs) {
+  const { ACCELERATION, DECELERATION, START, END, MIN_RAMP_MS } = ZOOM_PROFILE
+  const start = zoomMs * START, end = zoomMs * END
+  const slowness = (1 / ACCELERATION + 1 / DECELERATION) / 2
+  // 加速を終えてすぐ減速に移ると、最も遠くまで動ける。
+  const reach = (zoomMs * zoomMs) / (4 * slowness)
+  const extra = Math.max(0, amount - reach)
+  let cruise = (zoomMs - Math.sqrt(Math.max(0, zoomMs * zoomMs - 4 * slowness * amount))) / (2 * slowness)
+  let accelerationMs = cruise / ACCELERATION, decelerationMs = cruise / DECELERATION
+  const shortest = Math.min(MIN_RAMP_MS, start)
+  if (accelerationMs < shortest) {
+    accelerationMs = shortest
+    decelerationMs = (shortest * ACCELERATION) / DECELERATION
+    cruise = amount / (zoomMs - (accelerationMs + decelerationMs) / 2)
+  }
+  const baseAt = (time) => {
+    if (time < accelerationMs) return (cruise * time * time) / (2 * accelerationMs)
+    if (time < zoomMs - decelerationMs) return cruise * (time - accelerationMs / 2)
+    const left = Math.max(0, zoomMs - time)
+    return Math.min(amount, reach) - (cruise * left * left) / (2 * decelerationMs)
+  }
+  // 足す速度は、中間の区間の 1/5 で滑らかに立ち上がり、1/2 で滑らかに消える。最も速い時刻は加速から減速へ移る時刻と重なる。
+  const middleMs = zoomMs - start - end, riseMs = middleMs / 5, fallMs = middleMs / 2
+  const extraRate = extra / (middleMs - (riseMs + fallMs) / 2)
+  const rampArea = (t) => t * t * t * (1 - t / 2)
+  const extraAt = (time) => {
+    const t = clamp(time - start, 0, middleMs)
+    if (t < riseMs) return extraRate * riseMs * rampArea(t / riseMs)
+    if (t < middleMs - fallMs) return extraRate * (t - riseMs / 2)
+    return extra - extraRate * fallMs * rampArea((middleMs - t) / fallMs)
+  }
+  return { peakRate: cruise + extraRate, areaAt: (time) => baseAt(time) + extraAt(time) }
+}
+
 // 深さによらず seconds の長さに収まるよう、最初の移動と、加速・巡航・減速する対数ズームの速さを決める。移動距離がゼロでも両端を含める。
 export function createAnimationPath({ startCenter, startZoom, targetCenter, targetZoom, seconds = 15, fps = 30 }) {
   const startLog = logZoom(startZoom)
@@ -219,25 +277,14 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
   if (![startLog, targetLog, seconds, fps].every(Number.isFinite) || seconds <= 0 || fps <= 0) {
     throw new Error('Animation requires finite positive zoom, duration and frame rate')
   }
-  const distance = Math.hypot(...targetCenter.map((v, i) => (v.toNumber() - startCenter[i].toNumber()) * startZoom.toNumber()))
+  const distance = panDistance({ startCenter, startZoom, targetCenter })
   if (!Number.isFinite(distance)) throw new Error('Animation coordinates are outside the supported range')
   const duration = seconds * 1000
   const delta = targetLog - startLog
   const amount = Math.abs(delta)
   // 倍率が変わらないときは、移動に全体の時間を使う。
-  const panMs = amount === 0 ? duration : Math.min(Math.max(700, (distance / 800) * 1000), duration * ZOOM_PROFILE.PAN)
-  const zoomMs = duration - panMs
-  const accelerationMs = zoomMs * ZOOM_PROFILE.ACCELERATION
-  const decelerationMs = zoomMs * ZOOM_PROFILE.DECELERATION
-  const cruiseEnd = zoomMs - decelerationMs
-  // 速度曲線の積分が対数ズームの移動量になるよう、巡航の速度を決める。
-  const peakRate = amount === 0 ? 0 : amount / (zoomMs - (accelerationMs + decelerationMs) / 2)
-  const areaAt = (time) => {
-    if (time < accelerationMs) return (peakRate * time * time) / (2 * accelerationMs)
-    if (time < cruiseEnd) return peakRate * (time - accelerationMs / 2)
-    const left = Math.max(0, zoomMs - time)
-    return amount - (peakRate * left * left) / (2 * decelerationMs)
-  }
+  const panMs = amount === 0 ? duration : Math.min(preferredPanMs(distance), duration * ZOOM_PROFILE.PAN)
+  const { peakRate, areaAt } = amount === 0 ? { peakRate: 0 } : createZoomMotion(amount, duration - panMs)
   const count = Math.ceil((duration * fps) / 1000) + 1
   if (!Number.isSafeInteger(count) || count > 100000) throw new Error('Animation has too many frames')
   const scale = Math.max(

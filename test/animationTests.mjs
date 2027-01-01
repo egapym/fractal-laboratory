@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   AnimationStore,
+  AUTO_SECONDS,
+  automaticAnimationSeconds,
+  STORAGE_BUDGET,
   ANALYSIS_SAMPLES,
   analyzeAnimationIterations,
   analyzeAnimationPath,
@@ -103,34 +106,62 @@ test('the whole path fits the chosen duration at every depth, including zooms be
   }
 })
 
-test('zoom starts after the pan, speeds up gently, then slows down even more gently, and never reverses', () => {
-  const { ACCELERATION, DECELERATION, PAN } = ZOOM_PROFILE
-  assert.ok(DECELERATION > ACCELERATION)
-  for (const zoom of [1.5, 1000, 1e100, 1e-20]) {
-    for (const seconds of [2, 5, 60]) {
-      const path = createAnimationPath({ ...options, targetZoom: fxp.fromNumber(zoom, 160), seconds, fps: 60 })
+test('zoom starts after the pan, never reverses and keeps the same ramps at every duration and depth', () => {
+  const { ACCELERATION, DECELERATION, START, END, MIN_RAMP_MS, PAN } = ZOOM_PROFILE
+  assert.ok(DECELERATION < ACCELERATION)
+  const e10000 = new fxp.FxP(10n ** 10000n << 64n, 64)
+  for (const targetZoom of [1.5, 1000, 1e100, 1e-20].map((zoom) => fxp.fromNumber(zoom, 160)).concat(e10000)) {
+    for (const seconds of [2, 5, 15, 60, 300]) {
+      const path = createAnimationPath({ ...options, targetZoom, seconds, fps: 60 })
       assert.equal(path.panMs, Math.min(700, seconds * 1000 * PAN))
       const zoomMs = path.duration - path.panMs, peak = path.peakDigits * Math.LN10 / 1000
-      const total = Math.abs(Math.log(zoom))
+      const total = Math.abs(logZoom(targetZoom)), tolerance = 1e-6 + total * 1e-12
+      // ゆっくりした拡大だけは、短すぎる加減速を避けるために弱める。
+      const shortest = Math.min(MIN_RAMP_MS, zoomMs * START)
+      const strength = Math.min(1, peak / (ACCELERATION * shortest))
+      const accelerationMs = Math.min(zoomMs * START, peak / (ACCELERATION * strength))
+      const decelerationMs = Math.min(zoomMs * END, peak / (DECELERATION * strength))
       let previous = 0
       for (let i = 0; i < path.count - 1; i++) {
         const time = (i * 1000) / path.fps - path.panMs, left = zoomMs - time
         const { center, zoom: current } = path.at(i)
-        const progress = Math.abs(Math.log(current.toNumber()))
-        assert.ok(progress >= previous - 1e-9, 'Zoom moved backwards')
+        const progress = Math.abs(logZoom(current))
+        assert.ok(progress >= previous - tolerance, 'Zoom moved backwards')
+        assert.ok(progress - previous <= peak * 1000 / path.fps + tolerance, 'Zoom exceeded its peak rate')
         previous = progress
         if (time <= 0) {
           assert.equal(progress, 0, 'Zoom moved during the pan')
           continue
         }
         assert.deepEqual(center, options.targetCenter)
-        if (time <= zoomMs * ACCELERATION)
-          assert.ok(Math.abs(progress - (peak * time * time) / (2 * zoomMs * ACCELERATION)) < 1e-6, 'Abrupt start')
-        if (left <= zoomMs * DECELERATION)
-          assert.ok(Math.abs(total - progress - (peak * left * left) / (2 * zoomMs * DECELERATION)) < 1e-6, 'Abrupt stop')
+        if (time <= accelerationMs)
+          assert.ok(Math.abs(progress - (ACCELERATION * strength * time * time) / 2) < tolerance, `Start ramp at ${seconds} s`)
+        if (left <= decelerationMs)
+          assert.ok(Math.abs(total - progress - (DECELERATION * strength * left * left) / 2) < tolerance, `End ramp at ${seconds} s`)
       }
     }
   }
+})
+
+test('the automatic duration grows with depth up to the slider maximum and fits the storage budget', () => {
+  const secondsAt = (digits, size = {}) => automaticAnimationSeconds({
+    ...options, targetZoom: new fxp.FxP(10n ** BigInt(digits) << 64n, 64), width: 952, height: 701, fps: 30, ...size,
+  })
+  const depths = [0, 3, 10, 28, 100, 300, 500, 1000, 10000, 100000]
+  assert.deepEqual(depths.map((digits) => secondsAt(digits)), [15, 15, 15, 19, 43, 109, 176, 300, 300, 300])
+  for (const digits of [28, 100, 300, 500]) {
+    const path = createAnimationPath({ ...options, targetZoom: new fxp.FxP(10n ** BigInt(digits) << 64n, 64), seconds: secondsAt(digits) })
+    assert.ok(path.peakDigits > 2 && path.peakDigits <= 3, `1e${digits} peaks at ${path.peakDigits} digits/s`)
+  }
+  assert.equal(automaticAnimationSeconds({
+    ...options, startCenter: options.targetCenter, startZoom: fxp.fromNumber(1e100, 400), targetZoom: fxp.fromNumber(1), width: 952, height: 701, fps: 30,
+  }), 43)
+  for (const size of [{ width: 3840, height: 2160 }, { fps: 60 }, { width: 2048, height: 1600 }]) {
+    const { width, height, fps } = { width: 952, height: 701, fps: 30, ...size }
+    const seconds = secondsAt(10000, size)
+    assert.ok(seconds >= AUTO_SECONDS.MIN && seconds * fps * width * height * 0.8 <= STORAGE_BUDGET)
+  }
+  assert.equal(secondsAt(10000, { width: 7680, height: 4320, fps: 60 }), AUTO_SECONDS.MIN)
 })
 
 test('a path without zoom pans for the whole duration', () => {

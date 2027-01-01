@@ -188,7 +188,7 @@ try {
     const baseline = pixels(doc)
     assert(doc.getElementById('anim-duration').offsetHeight > 0, 'Animation panel is hidden')
     change(doc, 'anim-fps', '15')
-    change(doc, 'anim-duration', '5')
+    change(doc, 'anim-duration', '10')
     await checkContinuousPrepare(doc, baseline)
     doc.getElementById('anim-prepare').click()
     await waitFor(() => !doc.getElementById('anim-play').disabled && doc.getElementById('anim-play').textContent === 'Play',

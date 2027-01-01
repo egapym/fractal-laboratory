@@ -7,7 +7,7 @@ export const SETTING_CONTROL_IDS = [
   'z0-components', 'julia-toggle', 'julia-components', 'buddha-gpu', 'buddha-iterations', 'buddha-palette', 'buddhaMode',
   'buddha-bandmode', 'buddha-sampling-range', 'buddha-brightness', 'buddha-gamma',
   'buddha-draw-speed', 'buddha-point-batch-size', 'buddha-continuous', 'buddha-fixed-samples',
-  'anim-duration', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations',
+  'anim-duration', 'anim-duration-fixed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations',
   'mini-copy-min-zoom', 'mini-copy-max-zoom',
 ]
 
@@ -154,7 +154,9 @@ export const LINK_FIELDS = [
   ['controls.mini-copy-zoom', 'any'],
   ['controls.mini-copy-min-zoom', '1e5'],
   ['controls.mini-copy-max-zoom', '1e100'],
+  // 自動で決めた再生時間は書かない。15 秒以外が書かれたリンクは、手動で決めたものとして読む。
   ['controls.anim-duration', '15'],
+  ['controls.anim-duration-fixed', false],
 ]
 const LINK_INDEX = new Map(LINK_FIELDS.map(([path], index) => [path, index]))
 

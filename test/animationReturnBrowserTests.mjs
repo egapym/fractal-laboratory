@@ -73,7 +73,7 @@ async function check(buddhabrot) {
 
   await waitFor(rendered, 'Initial render missing')
   change('max-iterations', '64')
-  change('anim-duration', '5')
+  change('anim-duration', '10')
   get('coordX').value = '-0.7436438870371587'
   get('coordY').value = '0.1318259043091895'
   get('coordZoom').value = '300'
@@ -154,7 +154,7 @@ async function checkStart() {
   const target = [-1.25, 0.125]
   await waitFor(rendered, 'Initial render missing')
   change('max-iterations', '64')
-  change('anim-duration', '5')
+  change('anim-duration', '10')
   for (const [name, select, start] of [
     ['Mandelbrot', () => change('fractalType', 'preset:0'), [-0.5, 0]],
     ['Burning Ship', () => change('fractalType', 'preset:1'), [-0.5, 0.5]],

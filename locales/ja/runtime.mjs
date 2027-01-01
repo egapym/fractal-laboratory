@@ -92,6 +92,7 @@ export default {
   'Playing…': '再生中…',
   'Paused. Select Play to resume from this position.': '一時停止中です。「再生」を押すと、この位置から再生します。',
   'Saving video…': '動画を保存中…',
+  '{time} (auto)': '{time}（自動）',
   '{frames} frames.': '{frames}フレーム',
   '{frames} frames. The zoom changes by up to ×{factor} per second.': '{frames}フレーム、拡大率の変化は最大で毎秒{factor}倍',
   'This browser cannot save MP4 videos. Try the latest version of Chrome, Edge or Safari.':

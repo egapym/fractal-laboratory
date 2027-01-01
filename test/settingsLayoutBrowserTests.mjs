@@ -92,6 +92,10 @@ async function checkSettings(width, height, url) {
     await loaded
     const doc = frame.contentDocument
     const get = (id) => doc.getElementById(id)
+    const chooseDuration = () => {
+      get('anim-duration').value = '42'
+      get('anim-duration').dispatchEvent(new Event('input', { bubbles: true }))
+    }
     await waitFor(() => get('renderTimeValue').textContent.includes('ms'), 'Initial render missing')
     const mobile = width < 960
     const navigation = doc.querySelector('.settings-jumps')
@@ -370,7 +374,7 @@ async function checkSettings(width, height, url) {
       'Settings headings should not be interactive')
     assert(rect('buddha-render').height > 0 && rect('anim-duration').height > 0,
       'Buddhabrot and Animation controls should be visible without expanding a section')
-    get('anim-duration').value = '42'
+    chooseDuration()
     get('anim-reset').click()
     assert(get('anim-duration').value === get('anim-duration').defaultValue && rect('anim-duration').height > 0,
       'Reset should restore animation duration without hiding controls')
@@ -585,7 +589,7 @@ async function checkSettings(width, height, url) {
     buddhaButton.click()
     await waitFor(() => buddhaButton.textContent.trim() === renderLabel && !get('buddha-toggle').disabled, 'Stop failed')
     assert(get('canvas-view-buddhabrot').checked, 'Stopping a visible preview cleared the image')
-    get('anim-duration').value = '42'
+    chooseDuration()
     get('buddhaMode').value = 'antibuddha'
     get('buddha-reset').click()
     assert(!get('buddha-toggle').checked && !get('buddha-continuous').checked &&

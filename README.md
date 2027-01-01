@@ -360,12 +360,18 @@ seed and Julia settings. Stop/worker release clears the cache, and replay retain
 the original Float32 flush boundaries. Progress updates only lock controls when
 entering the busy state.
 
-**Duration** (5 to 300 seconds, default 15) sets the whole length, including the initial pan, at
-any depth, so the frame count depends only on the duration and frame rate. The pan takes at most a quarter of it.
-The zoom then accelerates for 10% of the remaining time, cruises, and decelerates for 20%
-(`ZOOM_PROFILE` in `animation.mjs`). The line below the sliders shows the frame count and the largest
-zoom change per second. Very deep zooms need a longer duration to remain easy to follow. Links
-made when this setting was a zoom speed open with the default duration.
+**Duration** (10 to 300 seconds) sets the whole length, including the initial pan, at any depth, so
+the frame count depends only on the duration and frame rate. Until you move the slider it is chosen
+automatically, marked **(auto)**: long enough for the zoom to stay within ×1,000 per second, from 15
+seconds (up to about 1e18) to 300 (from about 1e870), and shorter when that many frames of the current canvas size and
+frame rate would not fit in the temporary storage limit. **Reset animation settings** returns to the automatic value.
+Links store only a duration you chose; links without one use the automatic value.
+
+The pan takes at most a quarter of the duration. The zoom starts and stops with the same acceleration at every
+duration and depth (`ZOOM_PROFILE` in `animation.mjs`). If that alone cannot cover the distance in time,
+only the middle 40% of the zoom speeds up further. Zooms slower than about ×1.5 per second use a gentler
+acceleration to avoid a sudden start. The line below the sliders shows the frame count and the largest
+zoom change per second.
 
 **Save video (MP4)** encodes the prepared frames without rendering them again
 (`animationVideo.mjs`): H.264 through WebCodecs, High profile when available, a key frame

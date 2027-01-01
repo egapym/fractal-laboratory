@@ -1,4 +1,6 @@
 // 再生操作と動画の保存を、実際の画面で確かめる。
+import { decodeSettings, readLinkParams } from '../settingsState.mjs'
+
 const result = document.getElementById('result')
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
@@ -55,15 +57,26 @@ async function check(buddhabrot) {
   }
 
   await waitFor(rendered, 'Initial render missing')
-  assert(get('anim-duration').value === '15' && get('anim-duration-value').value === '0:15', `Duration reads ${get('anim-duration-value').value}`)
-  // 倍率が number の範囲を超える深さでも、長さは変わらず、速さの目安を表示できる。
+  assert(get('anim-duration').value === '15' && get('anim-duration-value').value === '0:15 (auto)', `Duration reads ${get('anim-duration-value').value}`)
+  // 深い終点では再生時間が自動で延び、倍率が number の範囲を超えても速さの目安を表示できる。
   get('coordX').value = '-2'
   get('coordY').value = '0'
   get('coordZoom').value = '1e10000'
   get('applyCoords').click()
-  await waitFor(() => /^451 frames\. The zoom changes by up to ×\d\.\de8\d\d per second\.$/.test(get('anim-estimate').textContent),
+  await waitFor(() => /^9,001 frames\. The zoom changes by up to ×\d\.\de7\d per second\.$/.test(get('anim-estimate').textContent),
     () => `Unexpected estimate at 1e10000: ${get('anim-estimate').textContent}`)
-  change('anim-duration', '5')
+  assert(get('anim-duration').value === '300' && get('anim-duration-value').value === '5:00 (auto)', `Deep duration reads ${get('anim-duration-value').value}`)
+  const linked = () => decodeSettings(readLinkParams(new URL(win.location.href))).controls
+  await waitFor(() => win.location.href.includes('params='), 'Permalink missing')
+  assert(linked()['anim-duration'] === '15' && !linked()['anim-duration-fixed'], 'An automatic duration was saved in the link')
+  // 手動で決めた値は深さを変えても保ち、既定値と同じ 15 秒でもリンクに残す。リセットで自動に戻る。
+  change('anim-duration', '15')
+  assert(get('anim-duration-value').value === '0:15', 'A chosen duration is still marked as automatic')
+  await waitFor(() => linked()['anim-duration-fixed'] === true, 'A chosen 15 s duration was not saved in the link')
+  get('anim-reset').click()
+  assert(get('anim-duration-value').value === '5:00 (auto)', 'Reset did not return to the automatic duration')
+  change('anim-duration', '10')
+  change('anim-fps', '15')
   change('max-iterations', '64')
   get('coordX').value = '-0.7436438870371587'
   get('coordY').value = '0.1318259043091895'

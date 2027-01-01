@@ -4,7 +4,8 @@
  */
 
 import {
-  AnimationStore, PreparedAnimation, analyzeAnimationPath, createAnimationPath, resolveAnimationMinimum,
+  AnimationStore, PreparedAnimation, analyzeAnimationPath, automaticAnimationSeconds, createAnimationPath,
+  resolveAnimationMinimum,
 } from './animation.mjs'
 import { animationWorkerCount } from './animationFramePool.mjs'
 import { AnimationGpuSession } from './animationGpuSession.mjs'
@@ -5695,15 +5696,18 @@ function updateAnimationReturnButton() {
 
 // 設定欄の時間とフレームレートで、現在の表示を終点とする経路の条件。
 function currentAnimationRoute() {
-  return {
+  const route = {
     // プリセットは選択時と同じ中心から、手入力のカスタム式は原点から始める。
     startCenter: getPresetCenter(functionPresets[parseInt(DOM.fractalTypeSelect.value.split(':')[1], 10)]),
     startZoom: getInitialFractalZoom(fractal.precision),
     targetCenter: [...fractal.center],
     targetZoom: fractal.zoom,
-    seconds: Number(document.getElementById('anim-duration').value),
     fps: Number(document.getElementById('anim-fps').value),
   }
+  const seconds = document.getElementById('anim-duration-fixed').checked
+    ? Number(document.getElementById('anim-duration').value)
+    : automaticAnimationSeconds({ ...route, width: fractal.width, height: fractal.height })
+  return { ...route, seconds }
 }
 
 function formatAnimationTime(seconds) {
@@ -5721,18 +5725,21 @@ function formatZoomFactor(digits) {
     .format(10 ** digits)
 }
 
-// 必要な容量と動きの速さの目安として、フレーム数と、1 秒間に変わる倍率を示す。
+// 再生時間と、必要な容量と動きの速さの目安として、フレーム数と、1 秒間に変わる倍率を示す。
 function updateAnimationDurationUi() {
   const input = document.getElementById('anim-duration')
-  const time = formatAnimationTime(Number(input.value))
-  document.getElementById('anim-duration-value').value = time
-  input.setAttribute('aria-valuetext', time)
+  const automatic = !document.getElementById('anim-duration-fixed').checked
   let path = preparedAnimation.path
   try {
     path ??= createAnimationPath(currentAnimationRoute())
   } catch {
     // 経路を作れない条件は、フレームの生成を始めたときに理由を示す。
   }
+  if (automatic && path) input.value = path.duration / 1000
+  let time = formatAnimationTime(Number(input.value))
+  if (automatic) time = t('{time} (auto)', { time })
+  document.getElementById('anim-duration-value').value = time
+  input.setAttribute('aria-valuetext', time)
   document.getElementById('anim-estimate').textContent = !path ? '' : t(path.peakDigits > 0
     ? '{frames} frames. The zoom changes by up to ×{factor} per second.'
     : '{frames} frames.', { frames: path.count.toLocaleString(), factor: formatZoomFactor(path.peakDigits) })
@@ -6081,12 +6088,16 @@ function initAnimationControls() {
     const duration = document.getElementById('anim-duration')
     const fps = document.getElementById('anim-fps')
     duration.value = duration.defaultValue
+    document.getElementById('anim-duration-fixed').checked = false
     fps.value = fps.defaultValue
     const autoAdjust = document.getElementById('anim-auto-adjust')
     autoAdjust.checked = autoAdjust.defaultChecked
     document.getElementById('anim-min-iterations').value = ''
     invalidateAnimation()
     updateAnimationUi()
+  })
+  document.getElementById('anim-duration').addEventListener('input', () => {
+    document.getElementById('anim-duration-fixed').checked = true
   })
   for (const id of ['anim-duration', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations'])
     document.getElementById(id).addEventListener('input', () => {
@@ -10946,6 +10957,9 @@ function captureSettingsControls() {
   if (DOM.buddha.continuous?.checked && buddhaFiniteSampleValue !== null) {
     controls['buddha-iterations'] = buddhaFiniteSampleValue
   }
+  // 自動で決めた再生時間は、開いたときの深さと画面から決め直す。
+  const duration = document.getElementById('anim-duration')
+  if (!document.getElementById('anim-duration-fixed').checked) controls['anim-duration'] = duration.defaultValue
   return controls
 }
 
@@ -10957,6 +10971,11 @@ function restoreSettingsValues(controls) {
     syncBuddhaContinuousModeUi()
   }
   const changed = writeSettingsControls(document, controls)
+  // 手動かどうかを記録していない頃のリンクでは、既定値と違う再生時間を手動の値として扱う。
+  const duration = document.getElementById('anim-duration')
+  if (controls['anim-duration'] !== undefined && duration.value !== duration.defaultValue) {
+    document.getElementById('anim-duration-fixed').checked = true
+  }
   syncBuddhaPalettePanel()
   syncBuddhaContinuousModeUi()
   // 以前のスライダー上限でバッチサイズが切り詰められている場合がある。
