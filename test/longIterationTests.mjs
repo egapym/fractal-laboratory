@@ -12,7 +12,7 @@ import { getPalette, initPallet, paintColors } from '../palette.js'
 import { compileOrbit, ESCAPED, ORBIT, RESTED, RETURNED } from '../orbitWasm.mjs'
 import { asLongTask, canRenderLong, longSampler } from '../rebasedCpu.mjs'
 import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
-import { isAnalytic, makeLinearizer, prepareRebase } from '../rebasedPerturbation.mjs'
+import { isAnalytic, makeLinearizer, prepareRebase, staysInside } from '../rebasedPerturbation.mjs'
 import { decodeCount, EXACT_COUNT } from '../rebasedPerturbationGpu.mjs'
 import { decodePermalinkSettings, decodeSettings, encodeSettings, MAX_LINK_SCALE, readLinkParams, writeLinkParams } from '../settingsState.mjs'
 
@@ -43,6 +43,19 @@ test('中心が同じまま深くしても、浅い画角で選んだ遠くの�
   assert(shallow.orbit.period > 0 && away(shallow) < 8)
   // 核が遠いと画素の位置に f32 の桁が残らず、隣り合う画素が同じ色になる。
   assert(away(deep) < 8, `${away(deep)} screens away`)
+})
+
+test('中心だけが小さい相似形の内側にある画角を、全画面が内側とみなさない', () => {
+  // 軌道が一周ごとに臨界点 z = 1 へ 1e-25 ほどまで近づき、倍精度では臨界点との差が消える。
+  const at = (digits) => new CustomDeepZoom(view('c*(z+1/z)', '-0.8099896785192768815377581620838645297898660148912707413327320090', '0.5401521913107307980976140335228496858238909912987525186455564888', digits, { z0: [1, 0], z0Real: 1, maxIter: 4600 }), running, true, undefined, true)
+  const wide = at(49)
+  assert.equal(wide.references[0].result[0], 2)
+  assert(wide.direct(0, 0)[0] > 4 && wide.direct(31, 31)[0] > 4)
+  assert.equal(staysInside(wide), false)
+  // 相似形の内側に収まる画角では、画素ごとの計算を省ける。
+  const narrow = at(55)
+  assert.equal(narrow.direct(0, 0)[0], 2)
+  assert.equal(staysInside(narrow), true)
 })
 
 test('十進文字列との変換は、桁数によらず値を保つ', () => {

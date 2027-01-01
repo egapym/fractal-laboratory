@@ -11,7 +11,7 @@ import { CUBIC_LIMIT, CUBIC_STRIDE, CUBIC_VALUES, cubicStep, describeMap, makeJe
 import { directView } from './cycleProbe.mjs'
 import { toNumber } from './fxp.mjs'
 import { signed } from './pairedDelta.mjs'
-import { gapAt } from './deepReference.mjs'
+import { fixedPoint, gapAt } from './deepReference.mjs'
 import { historyLength, historyPoints, splitPair } from './pairedFloatWgsl.mjs'
 import { planHistory } from './rebasedHistory.mjs'
 import { isBitmapTrap, summarizeLap, summarizeTrap, trapMargin, trapMeasure, TRAP_TOLERANCE, trapAggregate } from './rebasedTrap.mjs'
@@ -1214,6 +1214,23 @@ export function staysInside(deep, shared = null) {
   return !!deep.insideReference || (reference?.result[0] === 2 && staysNear(deep, reference, INSIDE_REACH, shared?.lead?.guide))
 }
 
+// 差分が一反復でこの比より縮んだ点は、臨界点のそばで微分が打ち消し合っている。倍精度の参照値では、臨界点からのわずかな距離が丸めで消え、
+// 差分が本当より小さくなる。これほど縮まない反復では、消える桁は差分の相対精度に響かない。
+const COLLAPSE = 2 ** -20
+// 反復 n の差分 d から、次の差分を固定小数点で求める。固定小数点の点や、点だけで次が決まる式でなければ null を返す。
+function exactDeltas(deep, { fixed, fixedC }, d, dc, n) {
+  const { precision, program } = deep
+  if (!fixed || !fixedC || program.history) return null
+  const z = fixed.at(n), move = (point, part, k) => point.map((v, i) => v + fixedPoint(part[i][k], 0, precision))
+  const from = deep.evaluate({ z, c: fixedC, n, history: [] }), next = [new Float64Array(d[0].length), new Float64Array(d[0].length)]
+  for (let k = 0; k < d[0].length; k++) {
+    const to = from && deep.evaluate({ z: move(z, d, k), c: move(fixedC, dc, k), n, history: [] })
+    if (!to) return null
+    for (let i = 0; i < 2; i++) next[i][k] = toNumber(to[i] - from[i], precision)
+  }
+  return next
+}
+
 function followCorners(deep, reference, reach, guide) {
   const { x, y, orbit, c } = reference
   const { task, step, mask, program } = deep, lanes = CORNERS.length, last = task.maxIter
@@ -1231,7 +1248,13 @@ function followCorners(deep, reference, reach, guide) {
     if (!(size <= reach && Math.hypot(orbit[n][0], orbit[n][1]) + size < (task.escapeRadius ?? 4))) return false
     if (n === last) return true
     if (n % 256 === 0 && deep.stopped()) return false
-    d = delta(orbit[n], c, d, dc, n, orbit)
+    const next = delta(orbit[n], c, d, dc, n, orbit)
+    if (leadSize(next) < COLLAPSE * size) {
+      const exact = exactDeltas(deep, orbit, d, dc, n)
+      if (!exact) return false
+      // 固定小数点の桁より小さくなった差分は 0 に消えるので、大きい方を使う。
+      d = leadSize(exact) < leadSize(next) ? next : exact
+    } else d = next
   }
 }
 
