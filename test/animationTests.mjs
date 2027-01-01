@@ -11,6 +11,7 @@ import {
   animationErrorMessage,
   createAnimationAdjustmentProfile,
   createAnimationPath,
+  fitAnimationPath,
   logZoom,
   ZOOM_PROFILE,
   IMAGE_BUDGET,
@@ -162,6 +163,86 @@ test('the automatic duration grows with depth up to the slider maximum and fits 
     assert.ok(seconds >= AUTO_SECONDS.MIN && seconds * fps * width * height * 0.8 <= STORAGE_BUDGET)
   }
   assert.equal(secondsAt(10000, { width: 7680, height: 4320, fps: 60 }), AUTO_SECONDS.MIN)
+})
+
+// 深いほど細かくなり、1 枚ごとにもばらつく画像の容量。
+const detailedSize = (path, frame, index = 0) => Math.round(1e6 * (0.8 + 1.6 * (logZoom(frame.zoom) / logZoom(path.at(path.count - 1).zoom)) ** 3 + 0.1 * Math.sin(index * 12.9898)))
+const deepOptions = { ...options, targetZoom: new fxp.FxP(10n ** 10000n << 64n, 64) }
+
+test('the automatic duration is shortened to fit the measured frame sizes', async () => {
+  const path = withAnimationAdjustment(createAnimationPath({ ...deepOptions, seconds: 300 }), { atZoom: () => ({ maxIter: 7 }) })
+  const total = (fitted) => {
+    let bytes = 0
+    for (let i = 0; i < fitted.count; i++) bytes += detailedSize(path, fitted.at(i), i)
+    return bytes
+  }
+  for (const budget of [total(path) * 0.8, total(path) * 0.2]) {
+    let measured = 0
+    const fitted = await fitAnimationPath(path, { budget, frameBytes: 4e6 }, async (frames) => {
+      measured += frames.length
+      return frames.map((frame, i) => detailedSize(path, frame, i))
+    })
+    assert.ok(measured > 0 && measured <= 64)
+    assert.ok(fitted.duration < path.duration)
+    const used = total(fitted) / budget
+    assert.ok(used > 0.88 && used <= 1, `uses ${used} of the budget`)
+    assert.equal(fitted.at(0).maxIter, 7)
+    assert.equal(fitted.at(fitted.count - 1).zoom, deepOptions.targetZoom)
+  }
+})
+
+test('the duration is kept when the frames fit, and never drops below the automatic minimum', async () => {
+  const path = createAnimationPath({ ...deepOptions, seconds: 300 })
+  const sized = (size) => async (frames) => frames.map(() => size)
+  assert.equal(await fitAnimationPath(path, { budget: path.count * 4, frameBytes: 4 }, () => assert.fail('measured')), path)
+  assert.equal(await fitAnimationPath(path, { budget: path.count * 3, frameBytes: 4 }, sized(2)), path)
+  const shortest = await fitAnimationPath(path, { budget: 10, frameBytes: 4 }, sized(2))
+  assert.equal(shortest.duration, AUTO_SECONDS.MIN * 1000)
+  const still = createAnimationPath({ ...options, targetZoom: options.startZoom, seconds: 100 })
+  assert.equal((await fitAnimationPath(still, { budget: still.count, frameBytes: 4 }, sized(2))).duration, 46000)
+})
+
+test('preparation measures sample frames only for an automatic duration and stores the shortened path', async () => {
+  const path = createAnimationPath({ ...options, seconds: 60, fps: 15 })
+  const run = async (frameBytes) => {
+    const store = Object.assign(memoryStore(), { budget: 1000 * path.count })
+    const animation = new PreparedAnimation({ createStore: async () => store, wait })
+    let samples = 0, active = 0, most = 0
+    await animation.prepare(path, async (frame, signal, position) => {
+      most = Math.max(most, ++active)
+      await null
+      active--
+      if (!position) samples++
+      return { blob: Promise.resolve({ size: 2000 }) }
+    }, { frameBytes, concurrency: () => 2 })
+    assert.equal(animation.state, 'ready')
+    assert.equal(store.files.length, animation.path.count)
+    assert.ok(most <= 2)
+    return { samples, seconds: animation.path.duration / 1000 }
+  }
+  assert.deepEqual(await run(0), { samples: 0, seconds: 60 })
+  assert.deepEqual(await run(900), { samples: 0, seconds: 60 })
+  assert.deepEqual(await run(4000), { samples: 64, seconds: 28 })
+})
+
+test('Stop while measuring waits for the sample frames and discards the storage', async () => {
+  const store = Object.assign(memoryStore(), { budget: 1 })
+  const animation = new PreparedAnimation({ createStore: async () => store, wait })
+  const entered = deferred(), gate = deferred()
+  let finished = false
+  const preparing = animation.prepare(createAnimationPath({ ...options, seconds: 60 }), async () => {
+    entered.resolve()
+    await gate.promise
+    finished = true
+    return { blob: { size: 1 } }
+  }, { frameBytes: 4 })
+  await entered.promise
+  const stopping = animation.stop()
+  assert.equal(store.disposed, false)
+  gate.resolve()
+  await Promise.all([preparing, stopping])
+  assert.ok(finished && store.disposed)
+  assert.deepEqual([animation.state, animation.error, store.files.length], ['idle', '', 0])
 })
 
 test('a path without zoom pans for the whole duration', () => {

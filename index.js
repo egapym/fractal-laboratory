@@ -5928,6 +5928,8 @@ async function prepareAnimation() {
     })
     await preparedAnimation.prepare(path, (frame, signal, position) => session.prepareFrame(frame, signal, position), {
       concurrency: () => session.concurrency ?? 1,
+      // 自動で決めた長さだけを調整する。画像は不透明な色の可逆圧縮なので、無圧縮の容量を上限とみなす。
+      frameBytes: document.getElementById('anim-duration-fixed').checked ? 0 : 4 * view.width * view.height,
       analyze: autoAdjust ? (signal, report) => analyzeAnimationPath(
         { path, startZoom, targetZoom, targetCenter, minimum, targetMaxIter, targetDensity },
         (frame, probeSignal) => session.probe(frame, probeSignal), signal, report,

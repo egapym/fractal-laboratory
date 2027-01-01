@@ -364,7 +364,9 @@ entering the busy state.
 the frame count depends only on the duration and frame rate. Until you move the slider it is chosen
 automatically, marked **(auto)**: long enough for the zoom to stay within ×1,000 per second, from 15
 seconds (up to about 1e18) to 300 (from about 1e870), and shorter when that many frames of the current canvas size and
-frame rate would not fit in the temporary storage limit. **Reset animation settings** returns to the automatic value.
+frame rate would not fit in the temporary storage limit. Detailed frames can take several times the assumed space, so
+when a long automatic animation might exceed the limit, **Prepare** first measures 64 frames along the path and shortens
+the duration to fit. A duration you chose is never changed. **Reset animation settings** returns to the automatic value.
 Links store only a duration you chose; links without one use the automatic value.
 
 The pan takes at most a quarter of the duration. The zoom starts and stops with the same acceleration at every

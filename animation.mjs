@@ -27,8 +27,10 @@ export const ZOOM_PROFILE = {
 }
 // 自動で決める再生時間の下限と上限（秒）。上限は設定欄の最大値と同じ。
 export const AUTO_SECONDS = { MIN: 15, MAX: 300 }
-// 一時保存の上限から再生時間を決めるときに見込む、1 画素あたりの保存容量（バイト）。
+// 一時保存の上限から再生時間を決めるときに見込む、1 画素あたりの保存容量（バイト）。細かい模様では 2 を超えるので、準備を始めてから実測で直す。
 const STORED_BYTES_PER_PIXEL = 0.8
+// 容量を実測するフレームの枚数と、一時保存の上限のうち使ってよい割合。残りは、実測しないフレームとのずれに備える。
+const STORAGE_SAMPLES = 64, STORAGE_FILL = 0.94
 const aborted = () => new DOMException('Animation stopped', 'AbortError')
 export function checkSignal(signal) {
   if (signal?.aborted) throw signal.reason || aborted()
@@ -173,6 +175,7 @@ export function withAnimationAdjustment(path, profile) {
       const frame = path.at(index)
       return { ...frame, ...profile.atZoom(frame.zoom) }
     },
+    withSeconds: (seconds) => withAnimationAdjustment(path.withSeconds(seconds), profile),
   }
 }
 
@@ -275,7 +278,8 @@ function createZoomMotion(amount, zoomMs) {
 }
 
 // 深さによらず seconds の長さに収まるよう、最初の移動と、加速・巡航・減速する対数ズームの速さを決める。移動距離がゼロでも両端を含める。
-export function createAnimationPath({ startCenter, startZoom, targetCenter, targetZoom, seconds = 15, fps = 30 }) {
+export function createAnimationPath(route) {
+  const { startCenter, startZoom, targetCenter, targetZoom, seconds = 15, fps = 30 } = route
   const startLog = logZoom(startZoom)
   const targetLog = logZoom(targetZoom)
   if (![startLog, targetLog, seconds, fps].every(Number.isFinite) || seconds <= 0 || fps <= 0) {
@@ -314,6 +318,43 @@ export function createAnimationPath({ startCenter, startZoom, targetCenter, targ
       const fraction = amount ? Math.min(1, areaAt(time - panMs) / amount) : 1
       return { center: [...targetCenter], zoom: zoomFromLog(startLog + delta * fraction, scale) }
     },
+    withSeconds: (seconds) => createAnimationPath({ ...route, seconds }),
+  }
+}
+
+// 0 から count - 1 までを、両端を含めて等間隔に選ぶ。
+function spread(count, samples) {
+  const length = Math.min(count, samples)
+  return Array.from({ length }, (_, i) => Math.round((i * (count - 1)) / Math.max(1, length - 1)))
+}
+
+/**
+ * 画像の細かさは深さで大きく変わるので、経路から選んだフレームの容量を measure で実測し、budget に収まる長さの経路を返す。
+ * frameBytes は 1 枚の容量の上限。すべてのフレームがこの大きさでも収まるときは、実測しない。
+ */
+export async function fitAnimationPath(path, { budget, frameBytes }, measure) {
+  if (path.count * frameBytes <= budget) return path
+  const frames = spread(path.count, STORAGE_SAMPLES).map((index) => path.at(index))
+  const sizes = await measure(frames)
+  // 長さを変えると各深さに使う枚数の割合も変わるので、容量は深さごとに見積もる。同じ深さ（最初の移動）の容量は平均する。
+  const depths = new Map()
+  frames.forEach(({ zoom }, i) => {
+    const depth = logZoom(zoom)
+    depths.set(depth, [...(depths.get(depth) ?? []), sizes[i]])
+  })
+  const known = [...depths].map(([depth, values]) => [depth, values.reduce((a, b) => a + b) / values.length]).sort(([a], [b]) => a - b)
+  const sizeAt = (depth) => {
+    const next = known.findIndex(([value]) => value >= depth)
+    if (next <= 0) return known.at(next)[1]
+    const [[a, from], [b, to]] = [known[next - 1], known[next]]
+    return from + ((to - from) * (depth - a)) / (b - a)
+  }
+  for (;;) {
+    const indices = spread(path.count, 4 * STORAGE_SAMPLES)
+    const bytes = (path.count * indices.reduce((sum, index) => sum + sizeAt(logZoom(path.at(index).zoom)), 0)) / indices.length
+    const seconds = path.duration / 1000
+    if (bytes <= budget * STORAGE_FILL || seconds <= AUTO_SECONDS.MIN) return path
+    path = path.withSeconds(Math.max(AUTO_SECONDS.MIN, Math.min(seconds - 1, Math.floor((seconds * budget * STORAGE_FILL) / bytes))))
   }
 }
 
@@ -517,7 +558,8 @@ export class PreparedAnimation {
     this.stopping = false
     this.notify()
   }
-  async prepare(path, render, { analyze, concurrency = () => 1 } = {}) {
+  /** frameBytes に 1 枚の容量の上限を渡すと、一時保存の上限に収まるように再生時間を短くする。 */
+  async prepare(path, render, { analyze, frameBytes = 0, concurrency = () => 1 } = {}) {
     await this.discard()
     const generation = ++this.generation
     const controller = new AbortController()
@@ -533,6 +575,28 @@ export class PreparedAnimation {
       const rendering = new Set()
       const encoders = new Set()
       let turn = Promise.resolve()
+      // フレームの計算を始め、圧縮した画像を返す。position は経路の中の位置で、容量の実測では渡さない。
+      const begin = (frame, position) => {
+        const rendered = Promise.resolve(render(frame, controller.signal, position))
+        rendering.add(rendered)
+        rendered.then(() => rendering.delete(rendered), () => {})
+        const encoded = rendered.then((result) => result?.blob ?? result)
+        encoders.add(encoded)
+        encoded.then(() => encoders.delete(encoded), () => encoders.delete(encoded))
+        return encoded
+      }
+      const measure = async (frames) => {
+        const sizes = []
+        for (const frame of frames) {
+          checkSignal(controller.signal)
+          const size = begin(frame).then((blob) => blob.size)
+          // 失敗は、最後にまとめて受け取る。
+          size.catch(() => {})
+          sizes.push(size)
+          while (rendering.size >= concurrency()) await Promise.race(rendering)
+        }
+        return Promise.all(sizes)
+      }
       try {
         store = await this.createStore()
         checkSignal(controller.signal)
@@ -547,16 +611,15 @@ export class PreparedAnimation {
           this.progress = 10
           this.notify()
         }
+        if (frameBytes) {
+          path = await fitAnimationPath(path, { budget: store.budget, frameBytes }, measure)
+          checkSignal(controller.signal)
+        }
         for (let i = 0; i < path.count; i++) {
           checkSignal(controller.signal)
           // 計算の途中や符号化を待つ間に、同時に計算できる枚数まで次のフレームを始める。
           // 計算済みの画像は上限の枚数までにとどめ、書き込み順を保つ。
-          const rendered = Promise.resolve(render(path.at(i), controller.signal, { path, index: i }))
-          rendering.add(rendered)
-          rendered.then(() => rendering.delete(rendered), () => {})
-          const encoded = rendered.then((frame) => frame?.blob ?? frame)
-          encoders.add(encoded)
-          encoded.then(() => encoders.delete(encoded), () => encoders.delete(encoded))
+          const encoded = begin(path.at(i), { path, index: i })
           // 書き込みは順番どおりに始め、完了は待たずに次を渡す。
           const saving = turn.then(async () => {
             const blob = await encoded
