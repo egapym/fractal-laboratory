@@ -63,9 +63,9 @@ async function check(buddhabrot) {
   get('coordY').value = '0'
   get('coordZoom').value = '1e10000'
   get('applyCoords').click()
-  await waitFor(() => /^9,001 frames\. The zoom changes by up to ×\d\.\de7\d per second\.$/.test(get('anim-estimate').textContent),
+  await waitFor(() => /^36,001 frames\. The zoom changes by up to ×\d+M per second\.$/.test(get('anim-estimate').textContent),
     () => `Unexpected estimate at 1e10000: ${get('anim-estimate').textContent}`)
-  assert(get('anim-duration').value === '300' && get('anim-duration-value').value === '5:00 (auto)', `Deep duration reads ${get('anim-duration-value').value}`)
+  assert(get('anim-duration').value === '1200' && get('anim-duration-value').value === '20:00 (auto)', `Deep duration reads ${get('anim-duration-value').value}`)
   const linked = () => decodeSettings(readLinkParams(new URL(win.location.href))).controls
   await waitFor(() => win.location.href.includes('params='), 'Permalink missing')
   assert(linked()['anim-duration'] === '15' && !linked()['anim-duration-fixed'], 'An automatic duration was saved in the link')
@@ -74,7 +74,7 @@ async function check(buddhabrot) {
   assert(get('anim-duration-value').value === '0:15', 'A chosen duration is still marked as automatic')
   await waitFor(() => linked()['anim-duration-fixed'] === true, 'A chosen 15 s duration was not saved in the link')
   get('anim-reset').click()
-  assert(get('anim-duration-value').value === '5:00 (auto)', 'Reset did not return to the automatic duration')
+  assert(get('anim-duration-value').value === '20:00 (auto)', 'Reset did not return to the automatic duration')
   change('anim-duration', '10')
   change('anim-fps', '15')
   change('max-iterations', '64')

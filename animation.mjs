@@ -14,8 +14,10 @@ export function decodedImageCount(width, height) {
 export function usesWebpFrames(width, height) {
   return decodedImageCount(width, height) === DECODED_IMAGES
 }
-// 最長の 5 分を 30 fps で準備すると約 9,000 フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
-export const STORAGE_BUDGET = 8 * 1024 ** 3
+// 最長の 20 分を 30 fps で準備すると約 36,000 フレームになり、1 枚平均 900 KB まで収まる量にする。空き容量の割合でも別に制限する。
+export const STORAGE_BUDGET = 32 * 1024 ** 3
+// 空き容量のうち使ってよい割合と、空き容量を確かめる刻み。
+const STORAGE_SHARE = 0.8, STORAGE_STEP = 5 * 1024 ** 3
 // 速さは、1 ミリ秒に変わる倍率の自然対数で表す。
 // ACCELERATION と DECELERATION は動き始めと終点付近の加減速の強さで、深さと再生時間によらず同じ値を使う。
 // この強さだけでは時間内に着かないときも、ズームの時間のうち START と END の割合は強さを守り、残りの区間だけを速める。
@@ -26,7 +28,7 @@ export const ZOOM_PROFILE = {
   ACCELERATION: 1.3e-6, DECELERATION: 0.65e-6, START: 0.25, END: 0.35, MIN_RAMP_MS: 300, PAN: 0.25, CRUISE: (3 * Math.LN10) / 1000,
 }
 // 自動で決める再生時間の下限と上限（秒）。上限は設定欄の最大値と同じ。
-export const AUTO_SECONDS = { MIN: 15, MAX: 300 }
+export const AUTO_SECONDS = { MIN: 15, MAX: 1200 }
 // 一時保存の上限から再生時間を決めるときに見込む、1 画素あたりの保存容量（バイト）。細かい模様では 2 を超えるので、準備を始めてから実測で直す。
 const STORED_BYTES_PER_PIXEL = 0.8
 // 容量を実測するフレームの枚数と、一時保存の上限のうち使ってよい割合。残りは、実測しないフレームとのずれに備える。
@@ -385,6 +387,30 @@ export function validateAnimationSize({ width, height, maxIter, bitmapBytes = 4,
   return bytes
 }
 
+// この保存先に割り当てられる容量。ブラウザーが報告する空き容量は、利用者の識別を防ぐために実際より小さいことがある（Chrome では常に約 10 GB）。
+// 報告より大きい容量は、空のファイルを広げられるかどうかで確かめる。中身は書かないので、すぐに終わる。
+async function availableStorage(directory) {
+  const { quota = 0, usage = 0 } = await navigator.storage.estimate()
+  const reported = Math.max(0, quota - usage)
+  for (let size = STORAGE_BUDGET / STORAGE_SHARE; size > reported; size -= STORAGE_STEP) {
+    let writer
+    try {
+      writer = await (await directory.getFileHandle('capacity', { create: true })).createWritable()
+      await writer.truncate(size)
+      return size
+    } catch {
+      // 割り当てられなければ、小さくして確かめ直す。
+    } finally {
+      await writer?.abort().catch(() => {})
+      await directory.removeEntry('capacity').catch(() => {})
+    }
+  }
+  return reported
+}
+
+// ディスクが埋まったときのエラーの種類は、埋まり方によって変わる。書き込みの失敗は、どれも保存領域の不足として扱う。
+const outOfSpace = (cause) => { throw new Error('Animation temporary storage space ran out', { cause }) }
+
 // 各ディレクトリの使用中は Web Lock を保持する。異常終了したタブの残りも含め、ロックを取得できたディレクトリだけを削除する。
 export class AnimationStore {
   static supported() {
@@ -409,9 +435,6 @@ export class AnimationStore {
 
   static async create() {
     const root = await AnimationStore.root()
-    const { quota = 0, usage = 0 } = await navigator.storage.estimate()
-    const budget = Math.min(STORAGE_BUDGET, Math.floor(Math.max(0, quota - usage) * 0.8))
-    if (!budget) throw new Error('No temporary storage space is available')
     const name = `session-${crypto.randomUUID()}`
     let unlock
     let acquired
@@ -428,11 +451,14 @@ export class AnimationStore {
     await Promise.race([ready, lockTask])
     try {
       const directory = await root.getDirectoryHandle(name, { create: true })
+      const budget = Math.min(STORAGE_BUDGET, Math.floor((await availableStorage(directory)) * STORAGE_SHARE))
+      if (!budget) throw new Error('No temporary storage space is available')
       const packedFile = await directory.getFileHandle('frames.pack', { create: true })
       const writer = await packedFile.createWritable()
       return new AnimationStore({ root, name, directory, budget, unlock, lockTask,
         packedFile, writer, frames: new Map() })
     } catch (error) {
+      await root.removeEntry(name, { recursive: true }).catch(() => {})
       unlock()
       await lockTask
       throw error
@@ -456,7 +482,7 @@ export class AnimationStore {
         const blobs = [], { writer } = this
         this.written = this.written.then(() => {
           this.batch = null
-          return writer.write(new Blob(blobs))
+          return writer.write(new Blob(blobs)).catch(outOfSpace)
         })
         this.batch = blobs
       }
@@ -477,7 +503,7 @@ export class AnimationStore {
   async finalize() {
     if (!this.packedFile || this.file) return
     const writer = this.writer
-    await writer.close()
+    await writer.close().catch(outOfSpace)
     this.writer = null
     // OPFS を開き直さず、全フレームを同じ不変のスナップショットから再生する。
     this.file = await this.packedFile.getFile()
@@ -500,6 +526,9 @@ export class AnimationStore {
     this.frames?.clear()
     try {
       await this.root.removeEntry(this.name, { recursive: true })
+    } catch (error) {
+      // ディスクが埋まると、ブラウザーが保存領域ごと先に消すことがある。
+      if (error?.name !== 'NotFoundError') throw error
     } finally {
       this.unlock()
       await this.lockTask

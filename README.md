@@ -360,10 +360,10 @@ seed and Julia settings. Stop/worker release clears the cache, and replay retain
 the original Float32 flush boundaries. Progress updates only lock controls when
 entering the busy state.
 
-**Duration** (10 to 300 seconds) sets the whole length, including the initial pan, at any depth, so
+**Duration** (10 seconds to 20 minutes) sets the whole length, including the initial pan, at any depth, so
 the frame count depends only on the duration and frame rate. Until you move the slider it is chosen
 automatically, marked **(auto)**: long enough for the zoom to stay within ×1,000 per second, from 15
-seconds (up to about 1e18) to 300 (from about 1e870), and shorter when that many frames of the current canvas size and
+seconds (up to about 1e18) to 1,200 (from about 1e3570), and shorter when that many frames of the current canvas size and
 frame rate would not fit in the temporary storage limit. Detailed frames can take several times the assumed space, so
 when a long automatic animation might exceed the limit, **Prepare** first measures 64 frames along the path and shortens
 the duration to fit. A duration you chose is never changed. **Reset animation settings** returns to the automatic value.
@@ -425,8 +425,9 @@ Ordinary fractal animation requires WebGPU. Buddhabrot animation also supports
 CPU rendering. Both require browser temporary storage (OPFS and Web Locks).
 Enable **Fractal GPU** to prepare ordinary fractal animations. Julia animation remains unavailable. Ordinary fractal settings
 unsupported by the GPU cannot be prepared. Lossless
-frames are stored temporarily with a limit of 8 GiB or 80% of estimated free quota,
-whichever is smaller. Buffer limits and a 128 MiB decoded-image budget are checked
+frames are stored temporarily with a limit of 32 GiB or 80% of the space the browser can allocate,
+whichever is smaller. Chrome reports about 10 GiB of free quota regardless of the disk, so larger sizes are checked by
+extending an empty file. If the disk fills up while preparing, preparation stops and its files are deleted. Buffer limits and a 128 MiB decoded-image budget are checked
 without reducing quality. Temporary frames are deleted on invalidation; abandoned
 sessions are cleaned on the next visit without deleting another tab's active data.
 

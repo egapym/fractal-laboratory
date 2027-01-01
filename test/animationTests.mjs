@@ -149,7 +149,7 @@ test('the automatic duration grows with depth up to the slider maximum and fits 
     ...options, targetZoom: new fxp.FxP(10n ** BigInt(digits) << 64n, 64), width: 952, height: 701, fps: 30, ...size,
   })
   const depths = [0, 3, 10, 28, 100, 300, 500, 1000, 10000, 100000]
-  assert.deepEqual(depths.map((digits) => secondsAt(digits)), [15, 15, 15, 19, 43, 109, 176, 300, 300, 300])
+  assert.deepEqual(depths.map((digits) => secondsAt(digits)), [15, 15, 15, 19, 43, 109, 176, 343, 1200, 1200])
   for (const digits of [28, 100, 300, 500]) {
     const path = createAnimationPath({ ...options, targetZoom: new fxp.FxP(10n ** BigInt(digits) << 64n, 64), seconds: secondsAt(digits) })
     assert.ok(path.peakDigits > 2 && path.peakDigits <= 3, `1e${digits} peaks at ${path.peakDigits} digits/s`)
@@ -162,7 +162,7 @@ test('the automatic duration grows with depth up to the slider maximum and fits 
     const seconds = secondsAt(10000, size)
     assert.ok(seconds >= AUTO_SECONDS.MIN && seconds * fps * width * height * 0.8 <= STORAGE_BUDGET)
   }
-  assert.equal(secondsAt(10000, { width: 7680, height: 4320, fps: 60 }), AUTO_SECONDS.MIN)
+  assert.equal(secondsAt(10000, { width: 7680, height: 4320, fps: 60 }), 21)
 })
 
 // 深いほど細かくなり、1 枚ごとにもばらつく画像の容量。
@@ -470,29 +470,59 @@ test('playback never renders, retains at most two decoded images and resumes fro
 test('storage budget fits the longest duration at the default frame rate and leaves a share of the free quota', async (t) => {
   const { count } = createAnimationPath({
     startCenter: point(-0.5, 0), startZoom: fxp.fromNumber(1),
-    targetCenter: point(-0.55, -0.88), targetZoom: fxp.fromNumber(2e275), seconds: 300, fps: 30,
+    targetCenter: point(-0.55, -0.88), targetZoom: fxp.fromNumber(2e275), seconds: AUTO_SECONDS.MAX, fps: 30,
   })
-  assert.equal(count, 9001)
+  assert.equal(count, 36001)
+  let allocatable = 0
+  const files = new Set()
   const directory = {
     getDirectoryHandle: async () => directory,
-    getFileHandle: async () => ({ createWritable: async () => ({ abort: async () => {} }) }),
-    removeEntry: async () => {},
+    getFileHandle: async (name) => (files.add(name), { createWritable: async () => ({
+      abort: async () => {},
+      truncate: async (size) => { if (size > allocatable) throw new DOMException('Too large', 'QuotaExceededError') },
+    }) }),
+    removeEntry: async (name) => { files.delete(name) },
   }
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   t.after(() => Object.defineProperty(globalThis, 'navigator', original))
-  const budgetFor = async (estimate) => {
+  const budgetFor = async (estimate, limit = 0) => {
+    allocatable = limit
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
       storage: { getDirectory: async () => directory, estimate: async () => estimate },
       locks: { request: async (_name, hold) => hold() },
     } })
     const store = await AnimationStore.create()
+    assert.deepEqual([...files], ['frames.pack'])
     await store.dispose()
     return store.budget
   }
   // 1040×620 の画面で、1 枚の PNG は平均約 715 KB だった。
-  assert.ok(await budgetFor({ quota: 10 * 1024 ** 3, usage: 0 }) > count * 720_000)
+  const GiB = 1024 ** 3
+  assert.ok(await budgetFor({ quota: 64 * GiB, usage: 0 }) > count * 720_000)
+  // 報告が実際より小さいブラウザーでは、広げられた大きさを空き容量とみなす。
+  assert.equal(await budgetFor({ quota: 10 * GiB, usage: 0 }, 276 * GiB), 32 * GiB)
+  assert.equal(await budgetFor({ quota: 10 * GiB, usage: 0 }, 27 * GiB), 20 * GiB)
+  assert.equal(await budgetFor({ quota: 10 * GiB, usage: 0 }), 8 * GiB)
   assert.equal(await budgetFor({ quota: 2000, usage: 1000 }), 800)
-  assert.equal(await budgetFor({ quota: 1024 ** 4, usage: 0 }), 8 * 1024 ** 3)
+  assert.equal(await budgetFor({ quota: 1024 ** 4, usage: 0 }), 32 * GiB)
+})
+
+test('a disk that fills up while preparing is reported as missing storage space', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const missing = () => Promise.reject(new DOMException('Already removed', 'NotFoundError'))
+  for (const name of ['QuotaExceededError', 'NotReadableError']) for (const failing of ['write', 'close']) {
+    const fail = (kind) => async () => { if (kind === failing) throw new DOMException('Write failed', name) }
+    let unlocked = false
+    const store = new AnimationStore({
+      root: { removeEntry: missing }, name: 'session-test', budget: 1e9, unlock: () => { unlocked = true }, packedFile: {}, frames: new Map(),
+      writer: { write: fail('write'), close: fail('close'), abort: missing },
+    })
+    const animation = new PreparedAnimation({ createStore: async () => store, wait })
+    await animation.prepare(createAnimationPath(options), async () => ({ blob: new Blob(['frame']) }))
+    assert.equal(animation.state, 'idle')
+    assert.match(animation.error, /^There is not enough storage space/, `${name} on ${failing}`)
+    assert.ok(unlocked)
+  }
 })
 
 test('storage budget is enforced before opening a file', async () => {
@@ -1196,7 +1226,7 @@ test('frames arriving during a write are saved together in order, and a failed w
   assert.equal(await new Blob(chunks).text(), 'firstsecondthirdlatelater')
   assert.deepEqual(store.frames.get(4), { offset: 20, size: 5, type: '' })
   gates[1].reject(new Error('disk full'))
-  for (const failed of [late, later, store.put(5, new Blob(['x']))]) await assert.rejects(failed, /disk full/)
+  for (const failed of [late, later, store.put(5, new Blob(['x']))]) await assert.rejects(failed, /storage space ran out/)
 })
 
 test('a rendering failure cancels queued saves and drains the previous encoder', async (t) => {
