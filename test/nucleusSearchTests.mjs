@@ -186,6 +186,23 @@ test('the nearest search stays at the copy it moved to', () => {
     }
 })
 
+test('the nearest search recognizes a deep copy, and one exactly in the center of a wider view', () => {
+  for (const [digits, seed] of [[200, 1], [293, 1011], [300, 1013], [1000, 2]]) {
+    const depth = digits / Math.log10(2)
+    const { center, zoom, nucleus } = findRandomNucleus({
+      formula: 'z^2 + c', center: [0n, 0n], bits: 64, depth: 0, aspect: 0.64, seed, least: depth - 3, most: depth + 3, reach: depth,
+    })
+    const again = (out) =>
+      findNearestNucleus({
+        formula: 'z^2 + c', center: [center[0].bigInt, -center[1].bigInt], bits: center[0].scale,
+        depth: logOf(zoom.bigInt, zoom.scale) - out, aspect: 0.64,
+      })
+    const same = again(0)
+    assert.ok(same?.centered && same.period === nucleus.period, `1e${digits}: moved to period ${same?.period}`)
+    assert.ok(again(5), `1e${digits}: nothing in the wider view`)
+  }
+})
+
 test('the nearest search widens the view inside and outside the set', () => {
   for (const [x, y, zoom] of [
     [-0.1, 0.1, 16],
@@ -250,9 +267,9 @@ test('random moves use the chosen magnification and enough iterations', () => {
       [0, 1].map((v) => Math.round(randomDepth(least, most, () => v))),
       range,
     )
-  assert.equal(iterationsFor(100, 1000), 5000)
-  assert.equal(iterationsFor(3, 1000), 1000)
-  assert.equal(iterationsFor(12_000, 1000), 100_000)
+  assert.equal(iterationsFor(100), 5000)
+  assert.equal(iterationsFor(3), 1000)
+  assert.equal(iterationsFor(12_000), 100_000)
 })
 
 test('random moves can keep the current zoom', () => {

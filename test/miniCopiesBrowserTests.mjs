@@ -99,7 +99,7 @@ async function check() {
 
   const options = [...app.get('mini-copy-zoom').options].map(({ value }) => value)
   assert(options.join() === 'current,any' && app.get('mini-copy-zoom').value === 'any', 'Zoom choices: ' + options)
-  // ランダムな移動は、設定した深さの範囲だけから選ぶ。描くために必要なら、最大反復回数を上げる。
+  // ランダムな移動は、設定した深さの範囲だけから選ぶ。最大反復回数は、移動先に必要な回数へ上げも下げもする。
   const range = ['mini-copy-min-zoom', 'mini-copy-max-zoom'],
     depths = (from = app) => range.map((id) => from.get(id).value).join()
   assert(depths() === '1e5,1e100' && app.get('mini-copy-range').offsetHeight > 0, 'Default depths: ' + depths())
@@ -112,7 +112,17 @@ async function check() {
     assert(app.zoom() >= least && app.zoom() <= most * (1 + 1e-9), `Random moved to ${app.zoom()}, outside ${values}`)
     await stays()
   }
-  assert(Number(app.get('max-iterations').value) > 100, 'Random did not raise Max iterations')
+  const iterations = () => Number(app.get('max-iterations').value)
+  assert(iterations() > 1000, 'Random did not raise Max iterations: ' + iterations())
+  for (const [i, id] of range.entries()) app.change(id, ['1e5', '1e8'][i])
+  for (const id of ['mini-copy-random', 'mini-copy-nearby']) {
+    for (const [name, value] of Object.entries({ coordX: '-1.75', coordY: '0.001', coordZoom: '4' })) app.change(name, value)
+    app.get('applyCoords').click()
+    app.change('max-iterations', '90000')
+    await delay(500)
+    await move(app, id, 'Lower iterations with ' + id)
+    assert(iterations() < 10000 && app.status().includes('set to ' + iterations()), `${id} kept ${iterations()}: ${app.status()}`)
+  }
   // 読めない値や上限を超える値では、理由を示して動かない。
   for (const id of range) {
     const valid = app.get(id).value
@@ -128,7 +138,7 @@ async function check() {
     app.change(id, valid)
   }
   const ordered = app.view()
-  app.change(range[1], '1e20')
+  for (const [i, id] of range.entries()) app.change(id, ['1e30', '1e20'][i])
   app.get('mini-copy-random').click()
   assert(/no greater than/.test(app.status()) && !app.cancels('mini-copy-random') && app.view() === ordered, 'A reversed range was searched')
   // 深さの範囲は共有リンクで保たれ、全体のリセットで既定値に戻る。

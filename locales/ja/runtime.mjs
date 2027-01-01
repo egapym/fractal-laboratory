@@ -121,8 +121,8 @@ export default {
   'Cancel': 'キャンセル',
   'Cancel the search': '探索を中止します。',
   'Moved to a mini copy at zoom {zoom}.': '{zoom} 倍の相似形へ移動しました。',
-  'Moved to a mini copy at zoom {zoom}. Max iterations raised to {iterations}.':
-    '{zoom} 倍の相似形へ移動し、最大反復回数を {iterations} に上げました。',
+  'Moved to a mini copy at zoom {zoom}. Max iterations set to {iterations}.':
+    '{zoom} 倍の相似形へ移動し、最大反復回数を {iterations} に変更しました。',
   'The nearest mini copy is already shown.': '最も近い相似形を、すでに表示しています。',
   'No mini copy was found.': '相似形が見つかりませんでした。',
   'No mini copy was found at this depth. Try a lower zoom.': 'この深さでは相似形が見つかりませんでした。拡大率を下げてください。',

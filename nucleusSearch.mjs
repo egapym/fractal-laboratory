@@ -225,12 +225,13 @@ function solve(tool, value, c, from, slope, goal, steps, reach) {
     if (!next || !(next.size < 3)) return null
     c = next.c
     close = next.size < -(lift + 40)
+    // 深い画角では、許すずれがこの段階の桁より細かい。丸めによる動きは、離れたものと扱わない。
     if (
       reach !== undefined &&
       sizeOf(
         c.map((v, i) => v - rescale(start[i], from, bits)),
         bits,
-      ) > reach
+      ) > Math.max(reach, 16 - bits)
     )
       return null
   }
@@ -448,8 +449,9 @@ function* approaches(tool, c, from, depth, longest) {
     const slope = Math.log2(size) + shift - bits + step
     // 差が大きくなると、微分の見積もりに使えない。
     if (slope - step > -16) return
-    const distance =
-      Math.log2(Math.hypot(near(z[0] - start[0], coarse), near(z[1] - start[1], coarse))) + coarse - bits - slope
+    // 倍精度の範囲より近くへ戻ったときだけ、時間のかかる正確な大きさを求める。
+    const back = Math.hypot(near(z[0] - start[0], coarse), near(z[1] - start[1], coarse))
+    const distance = (back > 2 ? Math.log2(back) + coarse - bits : sizeOf(sub(z, start), bits)) - slope
     if (distance < least) {
       least = distance
       last = n
@@ -658,7 +660,8 @@ export function findNearestNucleus({
   longest = LONGEST,
 }) {
   const tool = criticalFormula(formula, z0, radius),
-    shown = shownAt(tool, center, bits, depth + shrinkage(aspect), longest)
+    // ランダムな移動で選んだ、周期の長いものも見分ける。
+    shown = shownAt(tool, center, bits, depth + shrinkage(aspect), Math.max(longest, ...PERIODS))
   if (shown) return shown
   const until = performance.now() + SURVEY_TIME
   let affordable = Math.min(longest, affordablePeriod(tool, depth))
@@ -682,7 +685,8 @@ export function findNearestNucleus({
       similar = found.filter((one) => one.depth <= smallest)
     // 広い範囲では大きいものから集めるので、近くのものを見落とす。候補までの距離に範囲を縮め、より近いものがなくなるまで調べる。
     let best = nearest(similar)
-    for (let within = view - Math.log2(best.apart), tries = 0; tries < CLOSER; tries++) {
+    // ちょうど中心にあれば（距離 0）、より近いものはない。
+    for (let within = view - Math.log2(best.apart), tries = 0; best.apart > 0 && tries < CLOSER; tries++) {
       const close = look(within, { sides: [1, 1], sets: [performance.now() < until ? FINE : GRIDS[0]], smallest })
       if (!close.length || nearest(close).apart > 0.95) break
       best = nearest(close)

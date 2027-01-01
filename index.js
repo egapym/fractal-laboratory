@@ -7753,12 +7753,13 @@ async function moveToMiniCopy(nearby) {
     return
   }
   const { answer } = result, fixed = (value) => new fxp.FxP(value.bigInt, value.scale)
-  const raised = iterationsFor(answer.nucleus.period, iterations)
-  setIterations(raised)
+  // 前の移動先や設定の値が大きすぎても小さすぎても、移動先に必要な回数へ合わせる。
+  const needed = iterationsFor(answer.nucleus.period)
+  setIterations(needed)
   moveMainView(answer.center.map(fixed), fixed(answer.zoom))
-  const values = { zoom: formatZoomValueForInput(fractal.zoom).replace(/(\.\d\d)\d+/, '$1'), iterations: raised }
-  showMiniCopyState(raised > iterations
-    ? t('Moved to a mini copy at zoom {zoom}. Max iterations raised to {iterations}.', values)
+  const values = { zoom: formatZoomValueForInput(fractal.zoom).replace(/(\.\d\d)\d+/, '$1'), iterations: needed }
+  showMiniCopyState(needed !== iterations
+    ? t('Moved to a mini copy at zoom {zoom}. Max iterations set to {iterations}.', values)
     : t('Moved to a mini copy at zoom {zoom}.', values))
 }
 

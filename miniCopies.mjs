@@ -1,8 +1,8 @@
 // 小さな相似形の探索を Worker に任せる。画面には「小さな相似形」と表示し、計算の側では中心の点を核（nucleus）と呼ぶ。
 import { createWorkerFrom, mandelbrotWorkerScript } from './workerLoader.mjs'
 
-// 相似形の中まで見分けるには、一周期を何十回か繰り返す。共有リンクで保てる反復回数を上限にする。
-const TURNS = 50, MAX_ITERATIONS = 100_000
+// 相似形の中まで見分けるには、一周期を何十回か繰り返す。共有リンクで保てる反復回数を上限に、初期値を下限にする。
+const TURNS = 50, MIN_ITERATIONS = 1000, MAX_ITERATIONS = 100_000
 // これより低い倍率（log2）で全体が見える相似形はほとんどないので、「おまかせ」では目指さない。
 const SHALLOWEST = 10
 
@@ -12,8 +12,8 @@ export function randomDepth(least, most, random = Math.random) {
   return low > 0 ? low * (most / low) ** random() : most
 }
 
-/** 相似形の輪郭まで描ける反復回数。いまの値より減らさない。 */
-export const iterationsFor = (period, current) => Math.max(current, Math.min(MAX_ITERATIONS, TURNS * period))
+/** 相似形の輪郭まで描ける反復回数。 */
+export const iterationsFor = (period) => Math.max(MIN_ITERATIONS, Math.min(MAX_ITERATIONS, TURNS * period))
 
 /** 一度に一つだけ探す。cancel を呼ぶと、探索中の find は null を返す。 */
 export class MiniCopyFinder {
