@@ -27,6 +27,7 @@ import { bitLength, decimalExponent, fxpToDecimalString, longScientific, parseDe
 import { fixedOverlayOrbit, orbitProjection } from './customOrbitOverlay.mjs'
 import { canRenderTiaGpu } from './orbitTiaWebGPU.mjs'
 import { deltaProgram } from './customPerturbation.mjs'
+import { coilShown, rememberCoil } from './coiledOrbit.mjs'
 import { canPerturbOnGpu, canUseDeepOrbits, iterationLimit, MAX_REFERENCE_LENGTH, needsCustomDeepZoom } from './customDeepZoom.mjs'
 import { checkInputLimit, clearLimitError, initInputLimits, log2Of } from './inputLimits.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings, readLinkParams, writeLinkParams, MAX_LINK_SCALE } from './settingsState.mjs'
@@ -7756,6 +7757,11 @@ async function moveToMiniCopy(nearby) {
   const before = settings()
   const { center, zoom, max_iter: iterations } = fractal
   const view = { center: center.map(({ bigInt, scale }) => ({ bigInt, scale })), zoom: { bigInt: zoom.bigInt, scale: zoom.scale } }
+  // 前に移動した核が見えていれば、探し直さない。
+  const shownCoil = () => {
+    const { scale } = center[0], [x, y] = center.map(({ bigInt }) => bigInt)
+    return coilShown({ formula: fractal.iterationFunction, start: [fractal.z0Real, fractal.z0Imag], center: [x, -y], bits: scale, zoom })
+  }
   // 画素の座標を初期値に使う設定では、相似形の中心を決められない。
   const searching = fractal.z0Components === 'both' && miniCopyFinder.find({
     formula: fractal.iterationFunction,
@@ -7764,7 +7770,7 @@ async function moveToMiniCopy(nearby) {
     aspect: fractal.height / fractal.width,
     nearby,
     view,
-    ...(nearby ? {} : { least, most, longest: longestPeriod(limit) }),
+    ...(nearby ? { coil: shownCoil() } : { least, most, longest: longestPeriod(limit) }),
   })
   if (searching) showMiniCopyState(t('Searching…'), document.getElementById(nearby ? 'mini-copy-nearby' : 'mini-copy-random'))
   const result = searching ? await searching : { unsupported: true }
@@ -7792,6 +7798,7 @@ async function moveToMiniCopy(nearby) {
     showMiniCopyState(t('The nearest mini copy is already shown.'))
     return
   }
+  rememberCoil(result.answer.coil)
   const { answer } = result, fixed = (value) => new fxp.FxP(value.bigInt, value.scale)
   // 前の移動先や設定の値が大きすぎても小さすぎても、移動先に必要な回数へ合わせる。
   const needed = iterationsFor(answer.nucleus.period, limit)

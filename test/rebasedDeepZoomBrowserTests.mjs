@@ -1,6 +1,7 @@
 import { packReference, unpackReference } from '../animationReference.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { coilFor } from '../coiledOrbit.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
 import { renderDeepOrbits } from '../customOrbitGpu.mjs'
 import { parseDecimalString } from '../decimalText.mjs'
@@ -39,6 +40,7 @@ const views = [
 ]
 const w = 32, h = 20
 const stopped = () => false
+const shiftBits = (v, by) => (by >= 0 ? v << BigInt(by) : v >> BigInt(-by))
 const result = document.getElementById('result')
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
 
@@ -797,6 +799,47 @@ try {
         row[label] = wrong
       }
       return row
+    })
+  }
+  // 周期軌道を長く回る核のまわりを、回る部分をまとめた短い軌道で描く。一反復ずつの参照と比べ、画面を 1/2000 画素ずらした変化を超えないことを確かめる。
+  // back は、相似形が画面に広がる倍率から何段（2 の指数）手前か。move は、画面の幅に対する核のずれ。
+  for (const [formula, digits, seed, back, move, options] of [['z^2+c', 2100, 1, 1, 0], ['z^2+c', 2100, 1, 9, 0.3, { smooth: true }], ['z^2+c', 2400, 1, 1200, 0.1], ['z^3+c', 2300, 2, 2, 0.4, { smooth: true }],
+    ['(z^2+c)^2+c', 2100, 2, 1, -0.2, { supersampling: 2 }], ['z^4+0.3*z^2+c', 2200, 3, 3, 0], ['c*z^2+1', 2100, 4, 1, 0.1],
+    // 相似形の縁に寄って、核が画面の外にある画角。位置の桁が減るので、1/400 画素のずれと比べる。
+    ['z^2+c', 2100, 1, -5, 6], ['z^3+c', 2300, 2, -7, -40]]) {
+    const name = `coil ${formula} e${digits} back ${back}`
+    await check(name, async () => {
+      const { c, bits, depth, period } = findNuclei({ formula, depth: digits * Math.log2(10), seed, approach: 8 }).next().value, [w, h] = [300, 200]
+      const scale = Math.ceil(depth) + 192, pixel = (4n << BigInt(scale - Math.floor(depth) + back)) / BigInt(w)
+      const center = [c[0], -c[1]].map((v, i) => shiftBits(v, scale - bits) + (i ? 0n : pixel * BigInt(Math.round(w * move))))
+      const corner = (sign, shift = 0n) => [w, h].map((size, i) => new FxP(center[i] + sign * pixel * BigInt(size) / 2n + (i ? 0n : shift), scale))
+      const task = { ...frame(find('mandel-50')), smooth: false, w, h, frameWidth: w, frameHeight: h, iterationFunction: formula, maxIter: 50 * period, precision: scale,
+        requiredPrecision: Math.ceil(depth - back) + 13, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), ...options }
+      // 一反復ずつの計算へ戻ったら、この方法で描けていない。
+      const { sample, direct } = CustomDeepZoom.prototype, guard = (run) => function (...values) {
+        if (this.task.traceLater) return run.apply(this, values)
+        throw new Error(name + ': fell back to the ordinary orbit')
+      }
+      Object.assign(CustomDeepZoom.prototype, { sample: guard(sample), direct: guard(direct) })
+      let actual, vast
+      try {
+        const used = coilFor(new CustomDeepZoom({ ...task, coiled: true, traceLater: {} }, stopped, true, undefined, true))
+        actual = await renderCustomDeepGpu(device, task, stopped)
+        vast = await renderCustomDeepGpu(device, { ...task, maxIter: 1e100 }, stopped)
+        const coil = coilFor(new CustomDeepZoom({ ...task, coiled: true, traceLater: {} }, stopped, true, undefined, true))
+        assert(coil?.period === period && coil.points.length < 400 && (used || coil.bits >= task.requiredPrecision), name + ': the short orbit was not used')
+      } finally {
+        Object.assign(CustomDeepZoom.prototype, { sample, direct })
+      }
+      const fine = back < 0 ? 400n : 2000n, half = pixel / fine
+      const expected = await renderCustomDeepGpu(device, { ...task, coiled: false }, stopped)
+      const moved = await renderCustomDeepGpu(device, { ...task, coiled: false, frameTopLeft: corner(-1n, half), frameBottomRight: corner(1n, half) }, stopped)
+      const count = (other) => expected.values.filter((value, i) => Math.abs(value - other.values[i]) > 1 || (value === 2) !== (other.values[i] === 2)).length
+      const [changed, allowed] = [count(actual), count(moved)], kinds = new Set(expected.values).size
+      assert(kinds > 8 && changed <= allowed + w * h * 0.01, `${name}: ${changed} changed pixels, 1/${fine} pixel shift changes ${allowed}, ${kinds} kinds`)
+      // 上限を 10^100 回にすると、脱出した画素の順序は変わらず、内側の画素だけが新しく脱出し得る。
+      assert(vast.values.every((value, i) => actual.values[i] === 2 || value !== 2), name + ': a vast limit lost escaped pixels')
+      return { name, changed, allowed, kinds }
     })
   }
   // 小さい相似形を囲む模様の中心。軌道が何度も始点へ戻るので、画面全体の多項式で戻りを越えて進めると、中心の近くだけ桁が失われて模様がつぶれる。

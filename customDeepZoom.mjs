@@ -3,6 +3,7 @@ import { fixedEscapeCheck } from './customFixedMath.mjs'
 import { getQuadraticOrbitVariant, isAutonomousIteration, MAX_DYNAMIC_HISTORY } from './customFunctionParser.mjs'
 import { buildLocalModel, canUseLocalModel, localProgram } from './customLocalModel.mjs'
 import { buildBla, canShareTrajectory, deltaProgram, kernelProgram, makeDelta, orbitStaysInside, perturbationProgram, transform } from './customPerturbation.mjs'
+import { coiledReference, coilFor } from './coiledOrbit.mjs'
 import { closedCycle } from './cycleProbe.mjs'
 import { closeRepeated, makeCycleFinder } from './cycleReference.mjs'
 import { canTaper, finishTrace, makeSpread, rescale, traceAhead, traceReference } from './deepReference.mjs'
@@ -222,7 +223,10 @@ export class CustomDeepZoom {
       this.findPeriod = allowNearby || task.closeOrbit ? makePeriodFinder(this) : null
       this.findCycle = allowNearby ? makeCycleFinder(this) : null
       if (!terms) {
-        if (task.sharedReference) this.adoptReference(task.sharedReference)
+        // 周期軌道を長く回る核のまわりでは、その部分をまとめた軌道が先に求まっている。
+        const coil = allowNearby && !task.sharedReference ? coilFor(this) : null
+        if (coil) this.references.push(coiledReference(this, coil))
+        else if (task.sharedReference) this.adoptReference(task.sharedReference)
         else this.prepareReference(Math.floor(task.w / 2), Math.floor(task.h / 2), recordReference, allowNearby)
       }
       if (this.program.special && !this.expansionHolds()) continue

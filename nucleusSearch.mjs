@@ -3,6 +3,7 @@
 // 周期点の乗数の分だけ n ごとに深くなるので、狙った深さの n を先に決めてから、ニュートン法で核へ寄せる。
 // 微分は固定小数点の差分から求め、式の形には依存しない。
 import { fixedFormula } from './customFixedFormula.mjs'
+import { isPolynomial, passingHome, runHere } from './cyclePassage.mjs'
 import { getParsedIteration, isAutonomousIteration } from './customFunctionParser.mjs'
 import { fixedPoint } from './deepReference.mjs'
 
@@ -16,6 +17,11 @@ const MAX_APPROACH = 4,
 const SLACK = 12
 // 核の位置に残す、相似形の大きさより細かい桁。相似形の中をさらに 10^38 倍まで拡大できる。
 const DETAIL = 128
+// 核の位置にこれより多くの桁が要るときは、周期軌道を回る部分をまとめて求める。
+const PASSED_GOAL = 6000
+// その計算を始める前に求めておく桁と、そのもとになる Misiurewicz 点に、微分の大きさより余分に要る桁。
+const GUESS = 320,
+  NEAR_DETAIL = 1024
 // 計算の誤差に残す余裕の桁。
 const GUARD = 64
 // 画面の中の点の違いを一次式で表せるとみなす、曲がりの小ささ（2^-LINEAR）。
@@ -490,9 +496,11 @@ const apply = ({ m, exponent }, [x, y], from, to) =>
   [m[0] * x + m[1] * y, m[2] * x + m[3] * y].map((v) => rescale(v, from - exponent, to))
 
 // 選んだ周期の核を、Misiurewicz 点のすぐそばから求める。最後の桁まで求める前に大きさを測り、accepts に合わなければやめる。
-function refine(tool, landing, { period, slope }, accepts) {
+// later なら、長い桁が要る深い核は、残りの計算 work を付けて途中の桁で返す。certain は、そのときに分かっている桁。
+function refine(tool, landing, { period, slope }, accepts, later, passes = slope > PASSED_GOAL * (tool.degree - 1) && isPolynomial(tool, landing.c, landing.bits)) {
+  // 周期軌道を回る部分をまとめて求めるときは、この点から核の見当が付くだけの桁で足りる。
   const lift = Math.max(0, Math.ceil(slope)),
-    near = solve(tool, landing.value, landing.c, landing.bits, 0, 2 * lift + DETAIL + 4 * GUARD, 60, -100)
+    near = solve(tool, landing.value, landing.c, landing.bits, 0, passes ? lift + NEAR_DETAIL : 2 * lift + DETAIL + 4 * GUARD, 60, -100)
   if (!near) return null
   const along = follow(tool, landing, near, period, slope),
     // 途中で始点の近くへ戻るものは、短い周期の核か、深さの見積もりが合わない核になる。
@@ -504,14 +512,54 @@ function refine(tool, landing, { period, slope }, accepts) {
   if (!first || !along(first.c, first.bits, null, apart)) return null
   const depth = measure(tool, (dz, dc, bits) => along(first.c.map((v, i) => rescale(v, first.bits, bits) + dc[i]), bits, dz), slope)
   if (!accepts(depth)) return null
-  const found = solve(tool, along, first.c, first.bits, slope, Math.max(128, Math.ceil(depth - slope) + DETAIL), 40)
+  const goal = Math.max(128, Math.ceil(depth - slope) + DETAIL),
+    usual = () => solve(tool, along, first.c, first.bits, slope, goal, 40),
+    again = () => refine(tool, landing, { period, slope }, accepts, false, false),
+    whole = ({ c, bits }) => ({ c: near.c.map((v, i) => rescale(v, near.bits, bits) + c[i]), bits })
+  if (passes) {
+    if (!(goal > PASSED_GOAL)) return again()
+    const work = function* (width) {
+      const found = yield* homeward(tool, landing, near, along, first, { period, slope }, goal, width)
+      return found ? { period, ...whole(found), depth } : again()
+    }
+    return later ? { period, ...whole(first), depth, certain: slope + 64, work } : runHere(work())
+  }
+  const found = usual()
   if (!found) return null
-  const { bits } = found,
-    c = near.c.map((v, i) => rescale(v, near.bits, bits) + found.c[i])
+  const { c, bits } = whole(found)
   if (depth < DISCS && !(roundness(tool, c, bits, period, slope, depth) < ROUND)) return null
   const end = (dz, dc, digits) => along(found.c.map((v, i) => rescale(v, bits, digits) + dc[i]), digits, dz)
   if (!tool.analytic && !isOutlined(tool, end, c, bits, { period, slope }, depth)) return null
   return { period, c, bits, depth }
+}
+
+// 長い桁が要る深い核を、周期軌道を回る部分をまとめて求める。返すのは solve と同じく、near からのずれ。扱えない条件では null。
+function* homeward(tool, { approach, cycle }, near, along, first, { period, slope }, goal, width) {
+  const lift = Math.max(0, Math.ceil(slope)),
+    bits = Formula.round(lift + goal + GUARD),
+    guess = solve(tool, along, first.c, first.bits, slope, GUESS, 40),
+    enter = approach + ((period - approach) % cycle)
+  if (!guess) return null
+  const trail = (back) => {
+    let passed = null
+    along(guess.c, guess.bits, null, (point, n, scale) => {
+      if (n === period - back * cycle) passed = { point, bits: scale }
+      return true
+    })
+    return passed
+  }
+  const passed = yield* passingHome(tool, {
+    near: near.c,
+    from: near.bits,
+    guess: guess.c.map((v) => rescale(v, guess.bits, bits)),
+    enter,
+    cycle,
+    count: (period - enter) / cycle,
+    digits: goal + GUARD,
+    bits,
+    trail,
+  }, width)
+  return passed && { c: sub(passed.c, near.c.map((v) => rescale(v, near.bits, bits))), bits }
 }
 
 // 核のまわりの相似形の大きさを、c と z を少しずらした軌道から測り直す。
@@ -1076,6 +1124,7 @@ export function* findNuclei({
   accepts = Number.isFinite,
   stop = () => false,
   approach = MAX_APPROACH,
+  later = false,
 }) {
   const tool = criticalFormula(formula, z0, radius),
     random = randomFrom(seed),
@@ -1088,7 +1137,7 @@ export function* findNuclei({
     const key = landing.c.map((v) => rescale(v, landing.bits, 64)).join()
     if (seen.has(key)) continue
     seen.add(key)
-    const found = refine(tool, landing, choice, accepts)
+    const found = refine(tool, landing, choice, accepts, later)
     if (!found) continue
     missed = 0
     yield found
@@ -1096,7 +1145,7 @@ export function* findNuclei({
 }
 
 // 横長の画面で、相似形の上下が切れないように縮める量（log2）。
-const shrinkage = (aspect) => Math.max(0, Math.log2(UPRIGHT / aspect))
+export const shrinkage = (aspect) => Math.max(0, Math.log2(UPRIGHT / aspect))
 
 // size（log2）の倍率でちょうど全体が見える大きさか。
 const fits = (one, size) => one.depth > size - LARGER && one.depth < size + SMALLER
@@ -1150,7 +1199,12 @@ export function predictPeriods({ formula, z0 = [0, 0], radius = 4, aspect = 1, l
  * 倍率 reach（log2）の近くで選び、見つからなければ least まで浅くしながら探す。longest は許す周期の上限。
  * center と bits は findNearestNucleus と同じいまの画角で、すでに中央に見えている相似形は選ばない。
  */
-export function findRandomNucleus({ center, bits, aspect = 1, least, most, reach, longest = Infinity, ...options }) {
+export function findRandomNucleus(options) {
+  return runHere(searchRandomly(options))
+}
+
+/** findRandomNucleus と同じ。深い核の長い計算は、runSegment に渡す条件の並びを yield して頼む。width は、同時に頼む数の目安。 */
+export function* searchRandomly({ center, bits, aspect = 1, least, most, reach, longest = Infinity, ...options }, width = 1) {
   const { formula, z0 = [0, 0], radius = 4, seed = 1 } = options,
     tool = criticalFormula(formula, z0, radius)
   // 倍率を範囲の端に合わせても全体が見えるものまで選ぶ。
@@ -1161,7 +1215,8 @@ export function findRandomNucleus({ center, bits, aspect = 1, least, most, reach
   for (let target = Math.min(range[1], Math.max(shallowest, reach + shrinkage(aspect))); ; ) {
     const [periods] = samplePeriods(tool, seed, [target], longest, FEW_PLACES)
     for (const stage of stagesFor(periods, target, longest)) {
-      const nucleus = pickNear({ ...options, longest: stage, approach: SPREAD }, target, range, { center, bits })
+      const near = pickNear({ ...options, longest: stage, approach: SPREAD, later: true }, target, range, { center, bits }),
+        nucleus = near?.work ? yield* near.work(width) : near
       if (!nucleus) continue
       // 1e50 倍を 9.99e49 倍と表示しないよう、下端では計算の誤差より少しだけ大きくする。
       const zoom = Math.max(least + 1e-9, Math.min(most, nucleus.depth - shrinkage(aspect)))
@@ -1184,7 +1239,7 @@ function pickNear(options, target, [low, high], shown) {
   // 深さの見積もりには余裕が足されるので、その分だけ浅く頼む。
   for (const one of findNuclei({ ...options, depth: target - MARGIN, stop, accepts })) {
     const gap = one.c.map((v, i) => v - rescale(shown.center[i], shown.bits, one.bits))
-    if (sizeOf(gap, one.bits) > -one.depth && (!best || apart(one) < apart(best))) best = one
+    if (sizeOf(gap, one.bits) > -(one.certain ?? one.depth) && (!best || apart(one) < apart(best))) best = one
     if (best && fits(best, target)) break
   }
   return best

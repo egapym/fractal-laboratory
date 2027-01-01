@@ -73,6 +73,15 @@ async function handleMessage(msg) {
     await finishLong(parseMessage(msg))
     return
   }
+  if (msg.data.type === 'passage') {
+    const { answerPassage } = await import('./passageCrew.mjs')
+    answerPassage(msg.data)
+    return
+  }
+  if (msg.data.type === 'coil') {
+    await findCoiled(msg.data)
+    return
+  }
   if (msg.data.type === 'nucleus') {
     await findNucleus(msg.data)
     return
@@ -154,11 +163,21 @@ async function finishLong({ task, pixels, patience, orbits, options }) {
   }
 }
 
+// 深い画角の中心のそばにある核を求め、描画に使う短い軌道を返す。
+async function findCoiled({ request }) {
+  try {
+    const [{ searchCoil }, { runTogether }] = await Promise.all([import('./coiledOrbit.mjs'), import('./passageCrew.mjs')])
+    postMessage({ type: 'coil-answer', coil: await runTogether((width) => searchCoil(request, width)) })
+  } catch (error) {
+    postMessage({ type: 'coil-answer', error: String(error?.message ?? error) })
+  }
+}
+
 // 小さな相似形を一つ探し、その全体が見える画角を返す。使う操作だけがモジュールを読み込む。
 async function findNucleus({ request }) {
   try {
-    const { UnsupportedFormula, findNearestNucleus, findRandomNucleus, logOf, nucleusView, predictPeriods } = await import('./nucleusSearch.mjs')
-    const { nearby, predicts, view, ...options } = request
+    const { UnsupportedFormula, findNearestNucleus, logOf, nucleusView, predictPeriods, searchRandomly, shrinkage } = await import('./nucleusSearch.mjs')
+    const { nearby, predicts, view, coil, ...options } = request, startOf = ({ z0 }) => [0, 1].map((i) => z0?.[i] ?? 0)
     // 画面の虚部は下が正なので、式の座標へ直す。
     const from = view && {
       ...options, center: [view.center[0].bigInt, -view.center[1].bigInt], bits: view.center[0].scale,
@@ -168,9 +187,20 @@ async function findNucleus({ request }) {
       let answer = null
       if (predicts) answer = predictPeriods(options)
       else if (nearby) {
-        const nucleus = findNearestNucleus(from)
+        // 周期軌道を長く回る核が見えていれば、画面のまわりの核を一つずつ調べずに決まる。
+        const [{ searchShown }, { runTogether }] = await Promise.all([import('./coiledOrbit.mjs'), import('./passageCrew.mjs')])
+        const shown = await runTogether((width) => searchShown({ ...from, depth: from.depth + shrinkage(options.aspect), start: startOf(options), known: coil }, width))
+        const nucleus = shown ?? findNearestNucleus(from)
         if (nucleus) answer = { ...nucleusView(nucleus, options.aspect), nucleus }
-      } else answer = findRandomNucleus(from)
+      } else {
+        const { runTogether } = await import('./passageCrew.mjs')
+        answer = await runTogether((width) => searchRandomly(from, width))
+      }
+      if (answer?.nucleus) {
+        // 深い核の参照は、求めた核からすぐに作れる。描画で同じ計算を繰り返さないように、一緒に渡す。
+        const { coilOf } = await import('./coiledOrbit.mjs'), { c, bits } = answer.nucleus
+        answer.coil = coilOf({ formula: options.formula, start: startOf(options), c, bits })
+      }
       postMessage({ type: 'nucleus-answer', answer })
     } catch (error) {
       if (!(error instanceof UnsupportedFormula)) throw error

@@ -582,6 +582,51 @@ function buildLadder(steps, { junction: join, cycle, turn }, logDc, maxIter) {
   return all
 }
 
+// 周回をまとめた参照（coiledOrbit.mjs）の、まとめた部分の写像。全部の周回をまとめた段、2^k 周をまとめた段（長い順）と並べる。
+// 途中で参照から離れる画素は、長い段から順に選んで、離れる直前の周回まで進む。
+function buildCoil(steps, { at, cycle, rounds }, logDc) {
+  const turns = buildLadder(steps, { junction: at + 1, cycle, turn: { m: [1, 0, 0, 1], e: 0 } }, logDc, cycle * rounds)
+  const pick = (i) => ({ m: turns.m.slice(8 * i, 8 * i + 8), e: turns.e.slice(3 * i, 3 * i + 3), cubic: turns.cubic?.slice(CUBIC_VALUES * i, CUBIC_VALUES * (i + 1)) })
+  const keys = ['m', 'e', 'cubic'].filter((key) => turns[key]), all = { m: [], e: [], cubic: turns.cubic && [], length: 0 }
+  const add = (level) => {
+    for (const key of keys) for (const value of level[key]) all[key].push(value)
+    all.length++
+  }
+  let whole = null
+  for (let k = 0; k < turns.length; k++) if (Math.floor(rounds / 2 ** k) % 2) {
+    const next = pick(k)
+    whole = whole ? mergeLevel(Object.fromEntries(keys.map((key) => [key, Float64Array.from([...whole[key], ...next[key]])])), 1, 1, logDc, null, null) : next
+  }
+  // 途中までの段しか作れなければ、全部の周回をまとめた段は選ばせない。
+  if (turns.length <= Math.floor(Math.log2(rounds))) whole.e[2] = NEVER
+  add(whole)
+  for (let k = turns.length - 1; k >= 0; k--) add(pick(k))
+  return all
+}
+// まとめた周回による、画素の差の変化。一周期の写像を倍々に合成し、係数の指数を分けて持つ。
+function coilGap({ at, cycle, rounds }, step) {
+  const pack = (m, e) => {
+    const shift = Math.floor(Math.log2(Math.max(...m.map(Math.abs)))), by = 2 ** -shift
+    return Number.isFinite(shift) ? { m: m.map((v) => v * by), e: e + shift } : { m, e: 0 }
+  }
+  const times = (a, b) => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3]]
+  // 前の写像 p の後に q を続ける。
+  const join = (p, q) => {
+    const moved = times(q.a.m, p.b.m), e = q.a.e + p.b.e, top = Math.max(e, q.b.e), [u, v] = [e, q.b.e].map((k) => 2 ** Math.max(-1000, k - top))
+    return { a: pack(times(q.a.m, p.a.m), q.a.e + p.a.e), b: pack(moved.map((w, i) => w * u + q.b.m[i] * v), top) }
+  }
+  let one = null, whole = null
+  for (let k = 1; k <= cycle; k++) {
+    const { a, b } = step(at + k), next = { a: pack(a.slice(), 0), b: pack(b.slice(), 0) }
+    one = one ? join(one, next) : next
+  }
+  for (let left = rounds; left; left = Math.floor(left / 2)) {
+    if (left % 2) whole = whole ? join(whole, one) : one
+    one = join(one, one)
+  }
+  return { across: whole.a.m, lift: whole.a.e, shear: whole.b }
+}
+
 // 固定小数点の値を、f32 に収まる仮数と 2 の指数に分ける。
 export function extended(value, precision) {
   if (value === 0n) return [0, NEVER]
@@ -1798,9 +1843,9 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     count += length
     echoes.push([at, from, length])
   }
-  const gaps = orbit.gaps && new Map(orbit.gaps.map((gap) => [gap.at, gap]))
+  const gaps = orbit.gaps && new Map(orbit.gaps.map((gap) => [gap.at, gap])), { coil } = orbit
   // 倍精度の値が同じ点では、一次近似も、前後の点が同じ区間の係数も同じになる。
-  const alike = !carry && !gaps && !isLocked(program), label = alike && hasRepeats(orbit) ? makeLabels() : null, kept = [], rowLabel = label && makeLabels(), rows = [], rowIds = []
+  const alike = !carry && !gaps && !coil && !isLocked(program), label = alike && hasRepeats(orbit) ? makeLabels() : null, kept = [], rowLabel = label && makeLabels(), rows = [], rowIds = []
   let ahead = -1
   if (label && !series) steps.ids = rowIds
   // 前の群までに求めた、同じ値の点と区間。表の三次の係数はまとめて後で求めるので、写すのもその後にする。
@@ -1907,7 +1952,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     ahead = -1
     const known = dc <= seen.settled ? seen.step : null, again = kept[id]
     let step = known ?? again?.step ?? linearize(x, y, c[0], c[1], dc, n, point)
-    const gap = gaps?.get(n)
+    const gap = gaps?.get(n) ?? (coil?.at === n ? coilGap(coil, (k) => linearize(...point(k), c[0], c[1], dc, k)) : null)
     if (stored) {
       const at = 4 * (stored.head + n * stored.stride)
       while (values.length < at + 4 * stored.stride) values.push(0)
@@ -1942,7 +1987,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     if (n < orbit.length - 1) lead?.push(step.lost ? 0 : Math.min(quiet, step.limit))
     // 倍精度の範囲より始点へ近づいた点の微分は、固定小数点の点から求める。
     const faint = !gap && n > home && !parameterFixed && step.large < 2 ** LEAST_SLOPE && spread + exponent > -LEAST_SLOPE - 60 && !program.history && !program.special && exactSlope(program, fixed.at(n), fixedC, precision, n)
-    const growth = gap ? grow(gap.across, gap.shear.m, gap.shear.e) : faint ? grow.compose(faint.a.m, faint.a.e, faint.b.m, faint.b.e) : grow(step.a, step.b), arrived = spread
+    const growth = gap ? grow.compose(gap.across, gap.lift ?? 0, gap.shear.m, gap.shear.e) : faint ? grow.compose(faint.a.m, faint.a.e, faint.b.m, faint.b.e) : grow(step.a, step.b), arrived = spread
     spread = growth.peak - exponent
     if (spreads) spreads[n + 1] = spread
     if (margins) margins[n] = { quiet, limit: step.limit }
@@ -2042,6 +2087,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   // 周期点へ乗り換える前の点までしか、差分をまとめて進められない。
   if (join) lead?.splice(join - 1)
   if (orbit.gaps) lead?.splice(orbit.gaps[0].at)
+  if (coil) lead?.splice(coil.at)
   const range = lead && { allowed: lead, last, exponent, escape }
   // 共有する表では、最も広い画角の差分を下の guide でも使う。
   const outer = deepest && range && traceLead(deep, reference, range, home)
@@ -2165,7 +2211,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   if (deep.stopped()) return null
   if (series) steps.series ??= traced
   const levels = program.history || (tail > task.maxIter && !deep.sight) ? [] : buildTable(steps, last - 1, logDc, series, join, idle[1] > idle[0], carry)
-  const ladder = join ? buildLadder(steps, orbit, logDc, task.maxIter) : null
+  const ladder = join ? buildLadder(steps, orbit, logDc, task.maxIter) : coil ? buildCoil(steps, coil, logDc) : null
   const used = levels.length
   if (ladder) levels.push(ladder)
   const summaries = trap && !series && used ? summarizeTrap(trap, last - 1, (k) => point(k + 2), c, levels.length) : null
@@ -2184,6 +2230,7 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
   orbit.gaps?.forEach(({ at }, k) => {
     points[4 * at + 3] = -(GAP_MARK + 2 * (gapBase + k * GAP_ROWS))
   })
+  if (coil) points[4 * coil.at + 3] = -GAP_MARK
   const distantBase = gapBase + gapRows.length / 4
   let size = distantBase + (distant?.values.length ?? 0) / 4
   const bases = levels.map(({ length }) => {
@@ -2239,5 +2286,5 @@ function buildRebase(deep, reference, trap, tail, returns, deepest = null, marke
     wider.set(grown, cellsBase * 4)
     return wider
   }
-  return { points: new Float32Array(points.subarray(0, 4 * total)), table, bases: bases.slice(0, used), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, thrown, ...(ladder && { loop: { join, cycle: orbit.cycle, base: bases[used], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
+  return { points: new Float32Array(points.subarray(0, 4 * total)), table, bases: bases.slice(0, used), low, stride, cubic: !!curve, distant: !!distant, shifted: !!atlas?.atlas.shifted, settled: atlas?.settled, settle: atlas?.settle, atlas: atlas && widen, lean, precise, valued: stored ? valueBase : 0, rim: rimBase, rimWidth: rimmed, thrown, ...(coil && { coil: { ...coil, base: bases[used], rows: ladder.length } }), ...(join && { loop: { join, cycle: orbit.cycle, base: bases[used], rounds: ladder.length, shift: orbit.offset, turn: orbit.turn } }), ...(orbit.gaps && { gap: { at: orbit.gaps[0].at, base: gapBase } }), exponent, last, records, slots: plan?.slots ?? 0, plan: planBase, ...(prefix?.values[2] >= 0 && { prefix: prefixBase, degree: prefix.degree, leap }), ...(deepest && prefix && { lead: { range, guide: makeGuide(deep, reference, deepest, range, outer) } }), ...(converge && { seed, wideSeed, residuals: residualBase }) }
 }

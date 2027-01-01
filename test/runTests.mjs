@@ -25,6 +25,7 @@ const suites = [
   'convergingPeriodTests.mjs',
   'cpuRenderingTests.mjs',
   'customDeepZoomTests.mjs',
+  'cyclePassageTests.mjs',
   'customFunctionRenderabilityTests.mjs',
   'deltaProgramTests.mjs',
   'exactCycleTests.mjs',

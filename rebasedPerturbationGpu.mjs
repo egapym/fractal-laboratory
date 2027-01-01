@@ -508,6 +508,7 @@ const GAP_STEP_LIMIT = 2 ** 20
 const CONVERGE_STEP_LIMIT = 2 ** 21
 // 組の精度のカーネルが一標本に使う手順の上限。
 export const stepLimit = (program, gap) => (gap ? GAP_STEP_LIMIT : program.converge ? CONVERGE_STEP_LIMIT : isAnalytic(program) ? STEP_LIMIT : FOLDED_STEP_LIMIT)
+// 周回をまとめた参照では、初めの四つに、まとめた周回の数、写像の位置と段数、周期を入れる。
 // 合流点の番号、はしごの位置と段数、周期、周期点とのずれ（仮数 2 個と指数）、反復の上限（仮数と指数）、隙間の入口の番号と係数の位置、一周期の微分と 1 の差（仮数 4 個と指数）。
 const LOOP_PARAMETERS = 16
 // 隙間の入口までの距離に対する、写像へ移る差の上限。
@@ -760,9 +761,9 @@ const TILED_SAMPLES = 2 ** 19
  * 区画ごとに進めた点から始める利点があり、画素が一点ずつの差分だけで進む式かどうか。
  * 過去の点や残差、画素ごとに覚える値を使う式は、点をまとめて進められない。
  */
-export function startsByTile(source, { w, h, supersampling }, { distant, atlas, loop, gap, degree, leap }) {
+export function startsByTile(source, { w, h, supersampling }, { distant, atlas, loop, gap, coil, degree, leap }) {
   const program = kernelProgram(source)
-  return w * h * (supersampling || 1) ** 2 >= TILED_SAMPLES && !!degree && leap && !distant && !atlas && !loop && !gap && !program.converge && !program.history && !parameterOnly(program)
+  return w * h * (supersampling || 1) ** 2 >= TILED_SAMPLES && !!degree && leap && !distant && !atlas && !loop && !gap && !coil && !program.converge && !program.history && !parameterOnly(program)
 }
 
 function tileShader({ hasTable, cubic, lean, precise, direct, locked, late, stride, levels }) {
@@ -1012,7 +1013,7 @@ fn trapLead(at:vec2f,rows:u32){
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
 // late は、参照から大きく離れるまで差分のまま進めるカーネル。
 // tiled は、区画ごとに進めた点から始めるカーネル。nodes は、その点を求めるカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, thrown = false, loop = false, gap = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, cycle: closing = null }) {
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, thrown = false, loop = false, gap = false, coil = false, vast = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -1027,7 +1028,7 @@ export function rebasedShader(source, { hasTable, cubic = false, distant = false
   // 配色の設定、収束式の初回の係数、区間の位置の順に並ぶ。
   const seedBase = COLOR_PARAMETERS + (trap ? trapParameters(trap).length : period ? 1 : 0)
   const loopBase = seedBase + (converge ? 8 : 0)
-  const levels = loopBase + (loop || gap || vast ? LOOP_PARAMETERS : 0)
+  const levels = loopBase + (loop || gap || coil || vast ? LOOP_PARAMETERS : 0)
   const at = (k) => `params[${loopBase + k}]`
   const rich = [program, converge?.residual].some((part) => part?.ops.some(({ kind }) => isRichKind(kind)))
   // 反復番号や履歴に依存する写像は、参照と同じ番号のまま進める。
@@ -1237,8 +1238,8 @@ fn conclude(z:vec2f,d:vec2f,e:i32,apart:bool,escaped:bool,parameter:vec2f,m:u32,
 @group(0) @binding(3) var<storage,read> retry:array<u32>;
 ${loop ? `var<private> junction:u32;
 ${joins ? 'var<private> jointPoint:vec4f;' : ''}
-var<private> ladderRung:i32;
-// 差分が段の範囲に収まれば、一次式なら 1、三次式なら 2 を返す。
+var<private> ladderRung:i32;` : ''}
+${loop || coil ? `// 差分が段の範囲に収まれば、一次式なら 1、三次式なら 2 を返す。
 fn ladderFit(rung:i32,size:f32)->u32{
   let at=u32(${at(1)})+${stride}u*u32(rung);
   if(table[at+2u].z>size){return 1u;}
@@ -1960,6 +1961,40 @@ ${!creeps ? '' : `
       z=${direct ? 'separate(m,d,e)' : 'orbit[m].xy+d*power(-e)'};
       break;
     }` : ''}
+    ${coil ? `
+    // 周期軌道を回る部分は、全部の周回をまとめた写像で抜ける。途中で参照から離れる画素は、離れる直前の周回まで、2^k 周ずつ進める。
+    // 回っている間の参照は周期点と全桁が同じなので、残りの周回を飛ばしても、離れた後の計算は変わらない。
+    if(orbit[m].w<=${-GAP_MARK}.0){
+      let rows=u32(${at(2)});
+      var left=u32(${at(0)});
+      for(var k=0u;k<rows && left>0u;k++){
+        let span=select(1u<<(rows-1u-k),left,k==0u);
+        if(span>left){continue;}
+        let high=peakExponent(d);
+        let fit=ladderFit(i32(k),select(log2(max(abs(d.x),abs(d.y)))+0.5-f32(e),NEVER,high== -127));
+        if(fit==0u){continue;}
+        let at=u32(${at(1)})+${stride}u*k;
+        let a=table[at];let b=table[at+1u];let scales=table[at+2u];
+        let ka=select(scales.x-f32(e),NEVER,high== -127);
+        let kb=select(scales.y-f32(ec),NEVER,still);
+        let top=max(ka,kb);
+        var moved=vec2f(dot(a.xy,d),dot(a.zw,d));
+        ${cubic ? 'if(fit==2u){moved=cubicMap(a,at+3u,d,dc,power(-e-i32(scales.w)));}' : ''}
+        d=weigh(moved,ka,top)+weigh(vec2f(dot(b.xy,dc),dot(b.zw,dc)),kb,top);
+        e=select(-i32(top),ec,top<=NEVER);
+        // 一次式の係数で大きさが変わるので、次の段の前に仮数をそろえ直す。
+        let grown=peakExponent(d);
+        if(grown> -127){d*=power(-grown);e-=grown;}
+        left-=span;
+      }
+      // まとめた写像の範囲に収まる間は脱出しない。上限をまたいだ画素は内側と決まる。
+      let turned=(u32(${at(0)})-left)*u32(${at(3)});
+      ${vast ? `leapt=addCount(leapt,vec2f(f32(max(turned,1u)),0.0));
+      if(finished(addCount(leapt,vec2f(f32(max(n,1u)),0.0)))){hit=orbitEnded;running=false;break;}` : `if(n+turned>=limit){hit=orbitEnded;running=false;break;}
+      n+=turned;`}
+      m++;
+      continue;
+    }` : ''}
     ${loop ? `
     // 合流点では、周期を 2^k 回まとめた写像のうち、差分が範囲に収まる最も長いものを使う。前回の段から探す。
     if(m==junction){
@@ -2254,11 +2289,11 @@ function isSteady({ bases, table, stride, last }) {
 }
 
 // 周期点への合流と、f32 に収まらない反復の上限。
-function loopParameters({ maxIter }, { loop, gap }) {
+function loopParameters({ maxIter }, { loop, gap, coil }) {
   const exponent = Math.floor(Math.log2(maxIter)), limit = [maxIter / 2 ** exponent, exponent]
   // 参照が周期点にちょうど重なると、ずれは 0 になる。0 の指数を渡さないと 2^0 に桁を合わせ、深い画角の差分が消える。
   const near = loop?.shift.m.some(Boolean) ? loop.shift.e : NEVER
-  return [...(loop ? [loop.join, loop.base, loop.rounds, loop.cycle, ...loop.shift.m, near] : Array(7).fill(0)), ...limit, gap?.at ?? 0, gap?.base ?? 0, ...(loop ? [...loop.turn.m, loop.turn.e] : Array(5).fill(0))]
+  return [...(loop ? [loop.join, loop.base, loop.rounds, loop.cycle, ...loop.shift.m, near] : coil ? [coil.rounds, coil.base, coil.rows, coil.cycle, 0, 0, 0] : Array(7).fill(0)), ...limit, gap?.at ?? 0, gap?.base ?? 0, ...(loop ? [...loop.turn.m, loop.turn.e] : Array(5).fill(0))]
 }
 
 // 並べた点を、指数を分けた組の精度で一反復だけ進めた値と残差を返す。収束式だけで使う。
@@ -2322,7 +2357,7 @@ export function mapSampler(device, deep, reference) {
 // 参照軌道、設定、区間の表を送る。結果と再投入の一覧は呼び出し側が用意する。
 export function uploadRebased(device, allocate, deep, reference, data, colors = []) {
   const step = deep.span.map((v, i) => toNumber(v, deep.precision - data.exponent) / deep.size[i])
-  const params = rebasedParameters(deep, reference, data, step, [...colors, ...(data.seed ?? []), ...(data.loop || data.gap || isVast(deep.task) ? loopParameters(deep.task, data) : [])])
+  const params = rebasedParameters(deep, reference, data, step, [...colors, ...(data.seed ?? []), ...(data.loop || data.gap || data.coil || isVast(deep.task) ? loopParameters(deep.task, data) : [])])
   const [points, settings, table] = [data.points, params, data.table].map((values) => {
     const buffer = allocate(values.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
     device.queue.writeBuffer(buffer, 0, values)
