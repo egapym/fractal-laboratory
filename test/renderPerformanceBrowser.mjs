@@ -1721,7 +1721,7 @@ export async function measureView({ limitMs, redraws, image }) {
     // 旧版には完了時刻を残さないものがある。その場合は再描画の時間だけを使う。
     firstMs: Number.isFinite(progress.finishedAt - progress.startTime) && progress.finishedAt
       ? progress.finishedAt - progress.startTime : null,
-    backend: progress.backend, width: canvas.width, height: canvas.height, redrawMs: [],
+    backend: progress.backend, width: canvas.width, height: canvas.height, maxIter: fractal.max_iter, redrawMs: [],
   }
   if (image) result.png = canvas.toDataURL('image/png').split(',')[1]
   // 参照軌道の再計算も含めるため、毎回 1/32 画素ずつ中心をずらして描き直す。

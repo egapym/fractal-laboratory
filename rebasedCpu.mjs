@@ -21,7 +21,7 @@ const MAX_PLAIN_PRECISION = 48
 // 参照との差が free より大きくなった画素は、絶対座標で進める。始点までの距離が home より短くなれば、参照の先頭に戻す。
 // 絶対座標でまとめて進める方が一反復はずっと速い。倍精度の桁が画素の間隔より十分に細かい画角では、早めに離れて遅めに戻る。
 const NEARBY = { free: 2 ** -4, home: 2 ** -6 }, SHALLOW = { free: 2 ** -8, home: 2 ** -12 }
-const SHALLOW_PRECISION = 40
+const SHALLOW_PRECISION = 44
 // 一標本に使う手順の上限。周期に捕まったことを確かめられず、脱出もしない画素は、集合の境界のすぐそばにある。
 const STEP_LIMIT = 2 ** 22
 // 浅い画角で参照から離れたままこの手順に達した画素は、参照に戻ることを待たずに最後まで進める。
@@ -96,6 +96,13 @@ export function handoffSteps(task) {
   return isShallow(task) ? 2 ** 14 : Infinity
 }
 
+// 画面の c を含む円板。c が画素によらない画面では null を返す。
+function viewOf(deep) {
+  if (deep.mask & 3) return null
+  const [a, b] = [deep.frame(0, 0), deep.frame(deep.task.w, deep.task.h)].map(({ c }) => c.map((v) => deep.number(v)))
+  return { start: deep.frame(0, 0).z.map((v) => deep.number(v)), center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], reach: Math.hypot(a[0] - b[0], a[1] - b[1]) / 2 }
+}
+
 // 画素の番号の並びを受け取り、同じ順に結果を返す。patience 反復より長い軌道が残る画素は、
 // その画素の軌道の状態とともに left に入れて返す。saved にその状態を渡すと、続きから進める。
 export function finishPixels(task, pixels, asked, ctx, patience, saved, { few = true, together = false, gather = false } = {}) {
@@ -126,6 +133,7 @@ export function finishPixels(task, pixels, asked, ctx, patience, saved, { few = 
     // 浅い画角では参照を使わず、画素の軌道を始めから倍精度で進める。先に標本の位置を集め、すべての軌道を並べて進める。
     const deep = new CustomDeepZoom({ ...task, directOnly: true }, stopped), program = kernelProgram(deltaProgram(task.iterationFunction))
     const orbits = saved ?? [], code = isVast(task) ? encodeCount : (n) => n
+    const view = viewOf(deep)
     let pixel = 0, next = 0
     if (!saved) each((px, py) => {
       const { z, c } = deep.frame(px, py), [x, y, re, im] = [...z, ...c].map((v) => deep.number(v))
@@ -134,7 +142,7 @@ export function finishPixels(task, pixels, asked, ctx, patience, saved, { few = 
     }, (i) => {
       pixel = i
     })
-    followOrbits(program, orbits.filter((orbit) => !orbit.state || orbit.state === UNFINISHED), { bailout: deep.bailout, max: task.maxIter, limit: FOLLOW_LIMIT, analytic: isAnalytic(program), patience, together, gather }, stopped)
+    followOrbits(program, orbits.filter((orbit) => !orbit.state || orbit.state === UNFINISHED), { bailout: deep.bailout, max: task.maxIter, limit: FOLLOW_LIMIT, analytic: isAnalytic(program), view, patience, together, gather }, stopped)
     each(() => {
       const orbit = orbits[next++]
       if (orbit.state === ESCAPED) return escaped(code, orbit)

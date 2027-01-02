@@ -2,6 +2,7 @@
 // 中立に近い周期点のまわりを回る軌道は、周期点を中心とする円板には収まらない。そこで、写像が ζ → λζ に直る座標
 // z = h(ζ) を軌道から求め、いまの点を含む領域 h(|ζ|≤1) が一周期の写像で自分の内側へ縮むことを円周の上で確かめる。
 // 使うのは式の値と微分だけで、式の形にはよらない。領域の中で正則でない写像では、確かめられないものとして扱う。
+import { addFamily, compare, correct, decidedByRate, EARLIER, familiesFor, image, outcome, over, PATIENT, RECHECK, TIGHT, transform, turned, workspace } from './basinShape.mjs'
 import { makeAtlas, worthwhile } from './orbitAtlas.mjs'
 import { compileLanes, LANES } from './orbitLanes.mjs'
 import { compileOrbit, ESCAPED, ORBIT, RESTED } from './orbitWasm.mjs'
@@ -17,49 +18,6 @@ const weights = bump(AVERAGE), glance = bump(GLANCE)
 const FIRST_SIZE = 64
 // いまの点は ζ=1 に当たる。その外側に取る余裕。渡された点の丸めを含む。
 const MARGIN = 1 + 2 ** -13
-// 円周上のずれは、領域が一周期で縮む幅のこの割合より小さくなければならない。
-const TIGHT = 0.05
-
-const tables = new Map()
-function table(n) {
-  let found = tables.get(n)
-  if (!found) {
-    const angle = (_, i) => 2 * Math.PI * i / n
-    found = [Float64Array.from({ length: n / 2 }, angle).map(Math.cos), Float64Array.from({ length: n / 2 }, angle).map(Math.sin)]
-    tables.set(n, found)
-  }
-  return found
-}
-
-// 長さが 2 の冪の複素数の列をフーリエ変換する。sign が 1 なら係数から円周上の値へ直す。
-function transform(re, im, sign) {
-  const n = re.length, [cos, sin] = table(n)
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1
-    for (; j & bit; bit >>= 1) j ^= bit
-    j ^= bit
-    if (i >= j) continue
-    const x = re[i], y = im[i]
-    re[i] = re[j]
-    im[i] = im[j]
-    re[j] = x
-    im[j] = y
-  }
-  for (let half = 1; half < n; half *= 2) {
-    const turn = n / 2 / half
-    for (let k = 0; k < half; k++) {
-      const c = cos[k * turn], s = sign * sin[k * turn]
-      for (let i = k; i < n; i += 2 * half) {
-        const j = i + half, x = re[j] * c - im[j] * s, y = re[j] * s + im[j] * c
-        re[j] = re[i] - x
-        im[j] = im[i] - y
-        re[i] += x
-        im[i] += y
-      }
-    }
-  }
-}
-
 // 座標を表す標本の数の上限。これで足りない領域は、軌道をさらに進めると滑らかな内側に入る。極端に長い軌道では、進める手間に見合うまで広げる。
 const largestSize = (n) => Math.max(1024, Math.min(2 ** 15, n / 2 ** 12))
 // 最初に確かめる反復数と、停止を問い合わせる間隔。
@@ -120,15 +78,8 @@ export function isTrapped(kernel, [x, y], c, bailout, n, analytic, reject) {
   return false
 }
 
-// 確認のたびに作業用の配列を作ると、回収されるまでの分が Worker ごとに数十 MB たまる。大きさごとに一組を使い回す。
-const spaces = new Map()
-function workspace(n) {
-  if (!spaces.has(n)) spaces.set(n, Array.from({ length: 10 }, () => new Float64Array(n)))
-  const space = spaces.get(n)
-  for (const list of space) list.fill(0)
-  return space
-}
-
+// 最後に調べた画素の吸引域の形。いまの点に届かなかったものも含む。
+export let lastShape = null
 // 直前に確かめた領域の座標。隣の画素の領域はほとんど同じ形なので、そこから始めれば円を広げる手順が要らない。
 let previous = null
 // 一周期ごとの位置を xs・ys に残しながら進める。範囲を出れば false を返す。
@@ -152,80 +103,6 @@ function leading(xs, ys, a, b, pull, angle) {
     y += u * d + v * c
   }
   return [x, y]
-}
-
-// ζ を u+iv 倍した点での h になるように、係数を直す。
-function turned(hx, hy, [u, v]) {
-  for (let j = 1, c = u, d = v; j < hx.length / 2; j++) {
-    const t = hx[j] * c - hy[j] * d
-    hy[j] = hx[j] * d + hy[j] * c
-    hx[j] = t
-    const e = c * u - d * v
-    d = c * v + d * u
-    c = e
-  }
-}
-
-// h(λζ) の係数 q と、像の円周に沿った微分の係数 d を求める。戻り値は、高い次数の係数の大きさ。
-function image(hx, hy, size, angle, qx, qy, dx, dy) {
-  const n = hx.length
-  let tail = 0
-  for (let j = 1; j < n / 2; j++) {
-    const g = size ** j, c = g * Math.cos(angle * j), d = g * Math.sin(angle * j)
-    qx[j] = hx[j] * c - hy[j] * d
-    qy[j] = hx[j] * d + hy[j] * c
-    dx[j] = j * qx[j]
-    dy[j] = j * qy[j]
-    if (j > 0.45 * n) tail = Math.max(tail, Math.abs(hx[j]), Math.abs(hy[j]))
-  }
-  return tail
-}
-
-// 円周の点を一周期進め、像 q とのずれを微分 d で割った値を p に残す。ずれの最大値と、微分の二乗の最小値は outcome に書く。
-const outcome = new Float64Array(2)
-function compare({ words, run }, period, px, py, qx, qy, dx, dy) {
-  let miss = 0, slowest = Infinity
-  for (let i = 0; i < px.length; i++) {
-    words[ORBIT.X] = px[i]
-    words[ORBIT.Y] = py[i]
-    words[ORBIT.CLOSEST] = 0
-    run(period)
-    if (words[ORBIT.STATE] === ESCAPED) {
-      miss = Infinity
-      break
-    }
-    const ex = words[ORBIT.X] - qx[i], ey = words[ORBIT.Y] - qy[i], d = dx[i] ** 2 + dy[i] ** 2
-    miss = Math.max(miss, Math.hypot(ex, ey))
-    slowest = Math.min(slowest, d)
-    px[i] = (ex * dx[i] + ey * dy[i]) / d
-    py[i] = (ey * dx[i] - ex * dy[i]) / d
-  }
-  outcome[0] = miss
-  outcome[1] = slowest
-}
-
-// h を ζh'(ζ)w だけ動かす。w は w(λζ)-w(ζ) がずれ p に等しくなるように、係数ごとに求まる。
-function correct(hx, hy, size, angle, px, py, wx, wy, tx, ty) {
-  const n = hx.length
-  for (let j = 1; j < n / 2; j++) {
-    const g = size ** j, c = g * Math.cos(angle * j) - 1, d = g * Math.sin(angle * j), m = n * (c * c + d * d)
-    wx[j] = -(px[j] * c + py[j] * d) / m
-    wy[j] = -(py[j] * c - px[j] * d) / m
-    tx[j] = j * hx[j]
-    ty[j] = j * hy[j]
-  }
-  transform(wx, wy, 1)
-  transform(tx, ty, 1)
-  for (let i = 0; i < n; i++) {
-    const u = wx[i] * tx[i] - wy[i] * ty[i]
-    wy[i] = wx[i] * ty[i] + wy[i] * tx[i]
-    wx[i] = u
-  }
-  transform(wx, wy, -1)
-  for (let j = 1; j < n / 2; j++) {
-    hx[j] -= wx[j] / n
-    hy[j] -= wy[j] / n
-  }
 }
 
 // 点 z がこの周期の吸引域の中にあれば true。周期点が反発的なら false、決められなければ null を返す。
@@ -278,6 +155,7 @@ export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort =
 
   // 軌道の回転の一周ごとの成分から、いまの点を ζ=1 とする座標の一次の係数を求める。
   const first = leading(xs, ys, a, b, pull, angle)
+  lastShape = null
   // 小さな円から始め、h(λζ)=f(h(ζ)) をニュートン法で満たしながら、いまの点を含む大きさまで広げる。
   let n, hx, hy, radius, growth = 1.5, kept = null, retries = 0, reused = previous?.kernel === kernel && previous.period === period
   const start = () => {
@@ -322,6 +200,7 @@ export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort =
       else if (radius >= MARGIN && miss < TIGHT * pull * Math.sqrt(slowest)) {
         if (!holds(hx, hy, zx - a, zy - b)) return null
         previous = { kernel, period, n, radius, hx, hy, first }
+        lastShape = { period, a, b, hx, hy, n, radius }
         return true
       }
       else if (radius < MARGIN && miss < 1e-6 && tail < 1e-7) state = 'ready'
@@ -349,7 +228,7 @@ export function isCaptured(kernel, [zx, zy], [re, im], bailout, period, effort =
       start()
       continue
     }
-    if (state === 'ready') kept = { hx: hx.slice(), hy: hy.slice(), n, radius }
+    if (state === 'ready') lastShape = { period, a, b, ...(kept = { hx: hx.slice(), hy: hy.slice(), n, radius }) }
     else {
       if (!kept || ++retries > 8) return null
       ;({ n, radius } = kept)
@@ -406,7 +285,8 @@ export function makeOutlook(enough, window = Infinity) {
     worth: (stage, from = 0) => ![...stages.keys()].some((at) => at >= from && at <= stage && hopeless(at)),
   }
 }
-export function followOrbits(program, orbits, { bailout, max, limit, analytic, patience = Infinity, together = false, gather = false }, stopped) {
+export function followOrbits(program, orbits, { bailout, max, limit, analytic, view = null, patience = Infinity, together = false, gather = false }, stopped) {
+  const known = analytic && view ? familiesFor(compileOrbit(program), bailout, view) : null
   const kernel = compileOrbit(program), last = Math.min(max, limit), lanes = compileLanes(program), active = new Array(LANES).fill(null)
   const late = [], far = worthwhile(kernel)
   // すでに一本ずつ進めている軌道は、そのまま続ける。together では、長い軌道も並べて進める。
@@ -457,14 +337,31 @@ export function followOrbits(program, orbits, { bailout, max, limit, analytic, p
       return true
     }
     if (orbit.n < orbit.check) return false
+    const near = known?.list.filter((family) => family.covers(orbit.c)) ?? []
+    if (near.some((family) => family.captures(orbit.x, orbit.y, orbit.c))) {
+      orbit.state = RESTED
+      return true
+    }
+    // 領域の中にまだ入っていないだけなら、縁から内側へ進むのを待つ。十分に待っても入らない軌道は、別の周期に引かれている。
+    if (near.some((family) => orbit.n * family.pullAt(orbit.c) < PATIENT)) {
+      orbit.check = Math.ceil(orbit.n * RECHECK)
+      return false
+    }
     orbit.check = 2 * orbit.n
-    if (!isTrapped(kernel, [orbit.x, orbit.y], orbit.c, bailout, orbit.n, analytic, orbit.reject)) return false
+    if (orbit.n < first) return false
+    lastShape = null
+    if (!isTrapped(kernel, [orbit.x, orbit.y], orbit.c, bailout, orbit.n, analytic, orbit.reject)) {
+      if (!known || !lastShape) return false
+      const before = known.list.length
+      addFamily(known, kernel, orbit.c, bailout, lastShape, view, program)
+      if (known.list.length === before || !known.list.at(-1).captures(orbit.x, orbit.y, orbit.c)) return false
+    } else if (known && lastShape && decidedByRate(known, kernel, bailout, view, program)) addFamily(known, kernel, orbit.c, bailout, lastShape, view, program)
     orbit.state = RESTED
     return true
   }
   // 一反復が重い式ほど、早く確かめて反復を減らす方が得になる。
   const first = 2 ** Math.round(Math.log2(FIRST_CHECK / kernel.weight))
-  const begin = (orbit) => Object.assign(orbit, { check: orbit.check ?? Math.max(2 * orbit.n, first), reject: orbit.reject ?? new Set(), state: 0 })
+  const begin = (orbit) => Object.assign(orbit, { check: orbit.check ?? Math.max(2 * orbit.n, known?.list.length ? first / EARLIER : first), reject: orbit.reject ?? new Set(), state: 0 })
   const put = (i, orbit) => {
     lanes.x[i] = orbit?.x ?? 0
     lanes.y[i] = orbit?.y ?? 0
@@ -523,7 +420,7 @@ export function followOrbits(program, orbits, { bailout, max, limit, analytic, p
   }
 }
 
-export const over = (a, b) => { const s = b[0] ** 2 + b[1] ** 2; return [(a[0] * b[0] + a[1] * b[1]) / s, (a[1] * b[0] - a[0] * b[1]) / s] }
+export { over }
 export const times = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 
 // (1+J) の作用素ノルムの二乗から 1 を引いた値の半分。負なら、周期点のそばの差はどの向きにも縮む。

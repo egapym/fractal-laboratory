@@ -13,6 +13,8 @@ import { distantShader } from './referenceSeries.mjs'
 import { atlasShader } from './formulaAtlas.mjs'
 import { canSplit, hasHalfPower, historyLength, historyPoints, pairedBasics, pairedFloatFunctions, pairedHistory, pairedStep, splitPair, widePairedStep, widePairFunctions } from './pairedFloatWgsl.mjs'
 import { emitRepeats, findRepeats } from './repeatedOps.mjs'
+import { basinShader } from './gpuBasin.mjs'
+import { passageShader } from './slowPassage.mjs'
 
 // 定数を [1,2] の仮数と指数に分ける。f32 で表せない大きさでも桁を保つ。
 function extendedLiteral(value) {
@@ -431,9 +433,9 @@ const WORTHY_LEVEL = 3
 // 短いループを使う画角の境。16 反復の区間が使える差分の大きさの中央値を、2 の指数で表す。
 const STEADY_EXPONENT = -31
 // 描画条件の後に配色の設定、区間の位置を続ける。
-// その手前に、一回の投入で各レーンが回る回数、CPU へ引き渡すまでに一つの標本が回る回数、参照の先頭へ乗り換える差分の上限、homeReach の二つの距離を置く。
-export const COLOR_PARAMETERS = 39
-export const HOME_REACH = COLOR_PARAMETERS - 2, HOME_LIMIT = COLOR_PARAMETERS - 3, TURN_BUDGET = COLOR_PARAMETERS - 4, TURN_LIMIT = COLOR_PARAMETERS - 5
+// その手前に、吸引域の形の位置、ゆっくり進む区間をまとめた多項式の位置、一回の投入で各レーンが回る回数、CPU へ引き渡すまでに一つの標本が回る回数、参照の先頭へ乗り換える差分の上限、homeReach の二つの距離を置く。
+export const COLOR_PARAMETERS = 43
+export const HOME_REACH = COLOR_PARAMETERS - 2, HOME_LIMIT = COLOR_PARAMETERS - 3, TURN_BUDGET = COLOR_PARAMETERS - 4, TURN_LIMIT = COLOR_PARAMETERS - 5, PASSAGE = COLOR_PARAMETERS - 6, BASIN = COLOR_PARAMETERS - 7
 // 脱出せずに反復を終えたことを表す値。負の値のうち -1 は、確定できなかった標本を表す。
 const ENDED = -4
 // 同時に動かすレーンの数。残りの画素は、先に終わったレーンが順に引き受ける。
@@ -615,7 +617,9 @@ fn advance(z:vec2f,c:vec2f)->vec2f{
 // 参照から離れた画素が、自身の吸引的な周期に捕まったことを確かめる。いまの点の近くの周期点をニュートン法で求め、
 // 一周期の写像の微分と、いまの点までの微分の変化から、軌道が離れない範囲に入っているかどうかを決める。
 // 式の値だけを組の精度で評価するので、どの式にも使える。ほかのレーンと一緒に少しずつ進める。
-const settlingShader = (converge) => `
+// 区間をまとめて進む画素は、上限まで回っても手数が少ない。それでも長く残る画素だけ、周期に捕まったかどうかを調べる。
+const WATCH_AFTER = 16384
+const settlingShader = (converge, worked = 'n') => `
 const MAX_TRIAL=4096u;
 const PROBE=0x1p-17;
 var<private> markZ:vec2f;
@@ -656,7 +660,7 @@ fn revisit(z:vec2f,n:u32){
 // 確かめる計算は一周期の数十倍かかるので、それまでに進めた反復より短い場合だけ始める。
 fn mark(z:vec4f,n:u32){
   remark=false;
-  if(closest<1e-6 && closestAt>0u && closestAt<=MAX_TRIAL && 40u*closestAt<=n){beginTrial(z,closestAt);}
+  if(closest<1e-6 && closestAt>0u && closestAt<=MAX_TRIAL && 40u*closestAt<=${worked}){beginTrial(z,closestAt);}
   markZ=z.xz;markN=n;closest=1e30;closestAt=0u;
 }
 // 0 は途中、1 は捕まった、2 は決まらない。
@@ -1137,8 +1141,9 @@ fn turnSettles(rest:vec2f,e:i32,laps:u32,apart:vec2f,rate:vec2f)->bool{
 // absolute は、その計算を参照との差分に戻さず、最初から最後まで組の精度の絶対座標で行う。
 // bounded は、組の精度の反復が f32 の範囲を越えないと分かっているカーネル。
 // late は、参照から大きく離れるまで差分のまま進めるカーネル。
+// passage は、参照を離れた後にゆっくり進む区間を、slowPassage.mjs の多項式でまとめて進めるカーネル。
 // tiled は、区画ごとに進めた点から始めるカーネル。nodes は、その点を求めるカーネル。
-export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, thrown = false, loop = false, gap = false, coil = false, turn = 0, vast = false, coded = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, cycle: closing = null }) {
+export function rebasedShader(source, { hasTable, cubic = false, distant = false, atlas = false, shifted = false, sealed = false, lean = false, precise = true, valued = false, late = false, trap = null, period = 0, homing = false, converging = false, exact = false, absolute = false, slots = 0, prefix = 0, leap = false, rim = false, thrown = false, loop = false, gap = false, coil = false, turn = 0, vast = false, coded = false, lengthy = vast, handoff = false, strict = false, packed = true, prolonged = false, bounded = false, tiled = false, nodes = false, passage = false, basin = false, cycle: closing = null }) {
   const program = kernelProgram(source)
   const series = cubic && !!trap
   const stride = cubic ? 3 + CUBIC_STRIDE + (series ? SERIES_STRIDE : 0) : trap ? 4 : 3
@@ -1466,7 +1471,9 @@ fn ladderFit(rung:i32,size:f32)->u32{
   ${cubic ? 'let range=table[at+8u];\n  if(range.z>size && range.w<size){return 2u;}' : ''}
   return 0u;
 }` : ''}
-${settling ? settlingShader(converge) : ''}
+${settling ? settlingShader(converge, passage ? `min(n,turns*${NEAR_RUN}u)` : 'n') : ''}
+${passage ? passageShader : ''}
+${basin ? basinShader : ''}
 ${captures ? `var<private> laps:u32;
 // 画素自身の周期点が吸引的で、いまの点がその縮小域に入っていれば、反復を続けても脱出しない。
 // 一周期の写像の係数だけを使い、差分から近くの周期点を求めて、そこまでの円板で写像が縮むことを確かめる。
@@ -1824,6 +1831,9 @@ ${packed ? `        index=thread;
   gapNear=min(${GAP_REACH},0.6*table[u32(${at(10)})+2u].w)*length(gate.xy)*power(i32(gate.z));}` : ''}
   ${vast ? `leapt=vec2f(0.0);${gap ? 'crossed=vec2f(0.0);slip=0;' : ''}` : ''}
   ${loose ? 'loose=0u;' : ''}
+  ${passage ? `readPassage(u32(params[${PASSAGE}]));` : ''}
+  ${basin ? `findBasin(u32(params[${BASIN}]),dc,ec);
+  if(capturedByRate){hit=orbitEnded;running=false;continue;}` : ''}
   ${settling ? 'trial=0u;remark=false;markZ=vec2f(1e10);markN=0u;closest=1e30;closestAt=0u;' : ''}
   ${guarded || repeats ? 'turns=0u;resting=vec4f(-1e30);' : ''}
   d=pixelDelta*vec2f(params[14],params[15]);
@@ -1932,7 +1942,7 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     // 参照から離れたまま、または周期点のそばで内側の周期に落ち着いた画素も、同じ点を繰り返すので脱出しない。
     ${gathers ? 'if(!waiting)' : ''}{let state=select(vec4f(d,f32(e),f32(m)),vec4f(z,${direct ? 'zLow' : '0.0,0.0'}),apart);
     if(all(state==resting)){hit=orbitEnded;running=false;continue;}
-    if((turns&(turns-1u))==0u){resting=state;${settling ? 'remark=true;' : ''}}}
+    if((turns&(turns-1u))==0u){resting=state;${settling ? `remark=${passage ? `turns>=${WATCH_AFTER / run}u` : 'true'};` : ''}}}
     ` : ''}
     ${repeats ? `// 状態が印と完全に一致すれば、その後は同じ点を繰り返す。残りの周回をまとめて集計し、端数だけを続ける。
     turns++;
@@ -1950,6 +1960,8 @@ d=vec2f(params[${seedBase}],params[${seedBase + 2}])*d.x+vec2f(params[${seedBase
     ${settling ? `// 周期ごとに参照の先頭へ戻る画素もあるので、参照から離れている間に目印を付け、同じ所へ戻るまでの反復数を測る。
     revisit(z,n);
     if(remark){mark(vec4f(z.x,zLow.x,z.y,zLow.y),n);}` : ''}
+    ${basin ? `// 手順が約 2 割増えるごとに、吸引域に入ったかどうかを調べる。周期が長ければ、域のそばへ来る点を順に調べる。
+    if(basin!=0u && turns>=8u && (turns&((1u<<(firstLeadingBit(turns)-2u))-1u))==0u){seeking=basinPeriod;}` : ''}
     ${loose ? `if(loose>${LOOSE_LIMIT}u){hit=failed;running=false;continue;}` : ''}
     ${loose ? 'loose-=n;' : ''}
     for(var run=0u;run<${run}u;run++){${converge ? '\n      let point=z;' : ''}${converge && !program.bound && !atlas ? settled('pairResidual(vec4f(z.x,zLow.x,z.y,zLow.y),parameterPair,0.0).xz') : ''}
@@ -2040,7 +2052,7 @@ ${!creeps ? '' : `
       z=moved.xz;
       zLow=moved.yw;` : 'z=advance(z,parameter);'}
       n+=${atlas ? 'span' : '1u'};
-      ${settling ? 'revisit(z,n);' : ''}
+      ${settling ? (passage ? 'if(markN>0u){revisit(z,n);}' : 'revisit(z,n);') : ''}
       ${tia ? `fromC=${closing && direct ? '(z-parameterPair.xz)+(zLow-parameterPair.yw)' : 'z-parameter'};` : ''}
       ${locked ? 'escapeAt=n;' : ''}
       let q=dot(z,z);
@@ -2049,7 +2061,11 @@ ${!creeps ? '' : `
       let arriving=max(abs(entry.x),abs(entry.y))<gapNear;` : ''}
       ${joins ? `let beside=(z-jointPoint.xy)+(zLow-jointPoint.zw);
       let joining=max(abs(beside.x),abs(beside.y))<${JOIN_REACH};` : ''}
-      ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ` & (max(abs(gap.x),abs(gap.y))>=homeNear)`}${gap ? ' & !arriving' : ''}${joins ? ' & !joining' : ''}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
+      ${passage ? `let place=passPlace(z,zLow);
+      let entering=all(abs(place)<passSize);` : ''}
+      ${basin ? `let beneath=(z-basinPoint.xz)+(zLow-basinPoint.yw);
+      let luring=seeking!=0u && max(abs(beneath.x),abs(beneath.y))<basinBox;` : ''}
+      ${converge ? '' : `if((q<=${rim ? 'bailout-params[30]' : 'bailout'}) & (n<limit)${locked || absolute ? '' : ` & (max(abs(gap.x),abs(gap.y))>=homeNear)`}${gap ? ' & !arriving' : ''}${passage ? ' & !entering' : ''}${basin ? ' & !luring' : ''}${joins ? ' & !joining' : ''}${period ? ` & quiet(z,${direct ? 'zLow,false' : 'vec2f(0.0),true'},n,limit)` : ''}){
         ${trap ? visited('z') : ''}
         continue;
       }`}
@@ -2071,6 +2087,19 @@ ${!creeps ? '' : `
         m=u32(${at(9)});
         e=0;
         break;
+      }` : ''}
+      ${basin ? `if(luring){
+        seeking--;
+        if(inBasin(z,zLow)){hit=orbitEnded;running=false;break;}
+      }` : ''}
+      ${passage ? `// ゆっくり進む区間の入口では、出口までの反復をまとめて進める。途中では脱出しないので、上限をまたいだ画素は内側と決まる。
+      if(entering){
+        if(n+passSpan>=limit){hit=orbitEnded;running=false;break;}
+        let out=crossPassage(passTile(u32(params[${PASSAGE}]),place.y),vec4f(z.x,zLow.x,z.y,zLow.y),dc,ec);
+        z=out.xz;
+        zLow=out.yw;
+        n+=passSpan;
+        continue;
       }` : ''}
       ${joins ? `// 参照の周期点に近づいた画素が、もう捕まっているかどうかを調べる。決まらなければ、桁の多い絶対座標のまま進める。
       // 周期点からの差分は、周期をまとめて進められる代わりに丸めが積もるので、一反復ずつでは終わらない画素だけを移す。
@@ -2512,6 +2541,8 @@ export function rebasedParameters(deep, reference, data, scaledStep, colors = []
   params[30] = data.rimWidth
   params[33] = data.rim
   params[34] = Number(isSteady(data))
+  params[PASSAGE] = data.passage ?? 0
+  params[BASIN] = data.basin ?? 0
   params[HOME_LIMIT] = vanishingLimit(deep, reference, data.exponent)
   params.set(homeReach(deep, reference), HOME_REACH)
   return params

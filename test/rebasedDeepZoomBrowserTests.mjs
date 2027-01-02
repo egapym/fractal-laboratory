@@ -1,5 +1,7 @@
 import { packReference, unpackReference } from '../animationReference.mjs'
 import { CustomDeepZoom } from '../customDeepZoom.mjs'
+import { deltaProgram, kernelProgram } from '../customPerturbation.mjs'
+import { basinShader, basinValues, findBasins } from '../gpuBasin.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { coilFor, coilOf, makeTool, unroll } from '../coiledOrbit.mjs'
 import { renderCustomDeepGpu } from '../customDeepWebGPU.mjs'
@@ -294,7 +296,95 @@ async function checkVastPassage(device) {
   assert(capped.values.every((value) => value === 2), 'passage vast: pixels escaped before the limit')
   return { name: 'passage vast', kinds: new Set(image.values).size, ms: Math.round(performance.now() - started) }
 }
+// 参照を離れた画素が同じ狭い隙間を何度も通る画角。区間の写像で進めても、固定小数点の直接計算と同じ値になる。
+async function checkSlowPassage(device, [formula, re, im, bits, maxIter, every]) {
+  const [w, h] = [400, 250], scale = 100, half = (1n << BigInt(scale)) >> BigInt(bits)
+  const corner = (sign) => [new FxP(BigInt(re) + sign * half, scale), new FxP(BigInt(im) + sign * half * BigInt(h) / BigInt(w), scale)]
+  const task = { ...frame(find('mandel-15')), iterationFunction: formula, w, h, frameWidth: w, frameHeight: h, frameTopLeft: corner(-1n), frameBottomRight: corner(1n), precision: scale, requiredPrecision: bits + 13, maxIter, smooth: false }
+  const create = device.createShaderModule
+  let crossed = false
+  device.createShaderModule = function (options) {
+    crossed ||= options.code.includes('crossPassage(')
+    return create.call(this, options)
+  }
+  let image
+  try {
+    image = await renderCustomDeepGpu(device, task, stopped)
+  } finally {
+    delete device.createShaderModule
+  }
+  assert(crossed, `slow passage ${formula}: the passage was not used`)
+  const points = Array.from({ length: Math.floor(w * h / every) }, (_, k) => every * k + (every >> 1)).map((i) => [i % w, Math.floor(i / w)])
+  const [exact, near] = [0, 5].map((shift) => {
+    const deep = new CustomDeepZoom(shifted(task, shift), stopped)
+    return points.map(([x, y]) => deep.direct(x, y)[0])
+  })
+  const wrong = points.filter(([x, y], i) => image.values[y * w + x] !== exact[i] && near[i] === exact[i]).length, unstable = exact.filter((value, i) => value !== near[i]).length
+  assert(wrong <= 0.02 * points.length, `slow passage ${formula}: ${wrong} of ${points.length} stable pixels are wrong`)
+  return { name: 'slow passage ' + formula, points: points.length, wrong, unstable, inside: exact.filter((value) => value === 2).length }
+}
 // 特別な点ではない境界。中央の軌道が落ち着く周期は、一周期をまとめて進められないことがある。
+// 臨界点を外した初期値で、実際の軌道の途中点を GPU の吸引域判定に渡す。
+// 内側と決まった点は、CPU で上限まで進めても脱出しないことを確認する。
+async function checkBasin(device) {
+  const formula = 'z^2 + c', z = [0.01, 0.02], limit = 1e6, bailout = 16
+  const angle = 2 * Math.PI * 0.00107, a = Math.cos(angle) / 2, b = Math.sin(angle) / 2
+  const center = [a - a * a + b * b, b - 2 * a * b], reach = 2 ** -28
+  const place = (i, count) => ({ z, c: [center[0], center[1] + reach * (2 * i / count - 1)] })
+  const basins = findBasins(formula, kernelProgram(deltaProgram(formula)), { view: { center, reach }, bailout, limit, place })
+  assert(basins.some((family) => family.curves), 'basin: missing curves')
+  const table = new Float32Array(basinValues(basins, center))
+  const count = 32, points = new Float32Array(count * 8), expected = []
+  for (let i = 0; i < count; i++) {
+    const { c } = place(i, count)
+    let [x, y] = z
+    for (let n = 0; n < limit && x * x + y * y <= bailout; n++) {
+      if (n === limit / 2) points.set([0, c[1] - center[1], 0, 0, x, x - Math.fround(x), y, y - Math.fround(y)], 8 * i)
+      ;[x, y] = [x * x - y * y + c[0], 2 * x * y + c[1]]
+    }
+    expected.push(x * x + y * y <= bailout)
+  }
+  const code = `
+    @group(0) @binding(0) var<storage,read> table:array<vec4f>;
+    @group(0) @binding(1) var<storage,read> points:array<vec4f>;
+    @group(0) @binding(2) var<storage,read_write> result:array<u32>;
+    fn power(k:i32)->f32{return exp2(f32(k));}
+    ${basinShader}
+    @compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id:vec3u){
+      let i=id.x;
+      findBasin(0u,points[2u*i].xy,0);
+      let p=points[2u*i+1u];
+      result[i]=0u;
+      if(basin!=0u && !capturedByRate && inBasin(p.xz,p.yw)){result[i]=1u;}
+    }`
+  const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } })
+  const input = (data) => {
+    const buffer = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST })
+    device.queue.writeBuffer(buffer, 0, data)
+    return buffer
+  }
+  const size = count * 4, output = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
+  const read = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
+  const buffers = [input(table), input(points), output]
+  try {
+    const entries = buffers.map((buffer, binding) => ({ binding, resource: { buffer } }))
+    const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass()
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries }))
+    pass.dispatchWorkgroups(1)
+    pass.end()
+    encoder.copyBufferToBuffer(output, 0, read, 0, size)
+    device.queue.submit([encoder.finish()])
+    await read.mapAsync(GPUMapMode.READ)
+    const values = new Uint32Array(read.getMappedRange()), captured = values.reduce((sum, v) => sum + v, 0)
+    assert(values.every((v, i) => !v || expected[i]), 'basin: captured an escaping point')
+    assert(captured && expected.includes(false), `basin: captured ${captured} of ${expected.filter(Boolean).length} inside`)
+    return { name: 'basin', captured, inside: expected.filter(Boolean).length, count }
+  } finally {
+    for (const buffer of [...buffers, read]) buffer.destroy()
+  }
+}
+
 async function checkOrdinary(device) {
   const row = { name: 'ordinary' }
   for (const [formula, re, im] of [['z^2 + c', '0.01304589231643853', '0.64335837273237906'], ['z^3 + c', '0.58972517774045741', '0.55883308390046549']]) {
@@ -417,6 +507,11 @@ try {
     return { name: 'long wide', largest: Math.max(...long.values) }
   })
   await check('near start', () => checkNearStart(device))
+  await check('basin', () => checkBasin(device))
+  for (const view of [
+    ['z^4 + c', '598941772785721167326540411699', '52978469929371743079628', 42, 100000, 1009],
+    ['exp(z) + c', '-1267636228080545144718152328807', '39696814196300865916108', 28, 10000, 4001],
+  ]) await check('slow passage ' + view[0], () => checkSlowPassage(device, view))
   await check('colors plain', () => checkColors(device, find('ship-15'), { smooth: false }))
   for (const name of ['cubic-6', 'tricorn-6', 'cosine-15'])
     await check('period ' + name, () => checkOrbits(device, find(name), { periodRotation: 0, showPeriodLabels: true }))

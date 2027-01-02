@@ -8,6 +8,7 @@ const suites = [
   'animationReferenceTests.mjs',
   'animationTests.mjs',
   'animationVideoTests.mjs',
+  'basinShapeTests.mjs',
   'buddhabrotAnimationCacheTests.mjs',
   'buddhabrotContinuousTests.mjs',
   'buddhabrotConvergenceTests.mjs',
@@ -50,6 +51,7 @@ const suites = [
   'renormalizedOrbitTests.mjs',
   'settingsStateTests.mjs',
   'siteLocalizationTests.mjs',
+  'slowPassageTests.mjs',
   'uniformViewTests.mjs',
 ]
 const args = process.argv.slice(2)

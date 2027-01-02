@@ -40,10 +40,12 @@ export function parsePermalink(link) {
     throw new Error('--permalink could not be decoded: ' + error.message, { cause: error })
   }
   const magnitude = settings.zoom.bigInt.length - 1 - settings.zoom.scale * Math.log10(2)
+  const requested = decodeSettings(encoded).max_iter
+  const iterations = requested > settings.max_iter ? requested + ' requested iterations' : settings.max_iter + ' iterations'
   return {
     encoded,
     summary: [
-      settings.fractalType, settings.iterationFunction, 'zoom 1e' + magnitude.toFixed(1), settings.max_iter + ' iterations',
+      settings.fractalType, settings.iterationFunction, 'zoom 1e' + magnitude.toFixed(1), iterations,
       'palette ' + settings.palette?.id, settings.buddhaView ? 'Buddhabrot' : '',
     ].filter(Boolean).join(' · '),
   }
@@ -89,7 +91,7 @@ export async function measureViews(page, origin, directory, links, labels, { lim
         const result = await openView(page, origin, version.label, encodedFor.get(version.label), { limitMs, redraws: pass < 0 ? 1 : REDRAWS, image: pass < 0 })
         version.failure = result.failure ?? result.unfinished
         version.messages = [...new Set([...version.messages, ...result.messages])]
-        if (result.width) Object.assign(version, { backend: result.backend, width: result.width, height: result.height })
+        if (result.width) Object.assign(version, { backend: result.backend, width: result.width, height: result.height, maxIter: result.maxIter })
         if (pass < 0) version.warmupMs = result.firstMs
         else {
           if (result.firstMs != null) version.firstMs.push(result.firstMs)
@@ -150,6 +152,7 @@ export function formatViews({ revisions, views, elapsedMs, chrome, viewport }, {
         parts.push((decided ? wall.verdict.toUpperCase() + ' ' : '') + signed(wall.changePercent) + ' [' + wall.intervalPercent.map(signed).join(', ') + ']')
       }
       if (version.width) parts.push([version.width + '×' + version.height, version.backend].filter(Boolean).join(' '))
+      if (version.maxIter != null) parts.push(version.maxIter + ' iterations')
       if (version.colors === 1) parts.push('ONE COLOR ONLY')
       if (version.resized) parts.push('CANVAS SIZE CHANGED')
       if (version.difference) parts.push('OUTPUT ' + describeDifference(version.difference, 2).join(', '))

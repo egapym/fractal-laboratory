@@ -75,6 +75,8 @@ test('共有リンクは URL と params の値のどちらでも読み、不正�
   assert.equal(parsePermalink(encoded).encoded, encoded)
   assert.equal(parsePermalink(encodeURIComponent(encoded)).encoded, encoded)
   assert.match(parsePermalink(url).summary, /custom · z\*z\+c · zoom 1e1\.\d · 500 iterations · palette x/)
+  const long = encodeSettings({ center: [point('0'), point('0')], zoom: point('1600'), max_iter: 50_000_000 })
+  assert.match(parsePermalink(long).summary, /50000000 requested iterations/)
   assert.throws(() => parsePermalink('http://localhost:3030/'), /no params/)
   assert.throws(() => parsePermalink('abc'), /could not be decoded/)
 })

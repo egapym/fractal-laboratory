@@ -6,13 +6,16 @@ import { boundedIteration, deltaShader } from './customDeltaShader.mjs'
 import { boundedInputLimit, kernelProgram, orbitStaysInside } from './customPerturbation.mjs'
 import { checkedQuadraticDigits, fixedQuadratic, foldedPrefix, quadraticAxes, quadraticShader } from './customQuadraticGpu.mjs'
 import { FixedOrbit } from './deepReference.mjs'
+import { toNumber } from './fxp.mjs'
+import { basinValues, findBasins } from './gpuBasin.mjs'
 import { finishOnWorkers } from './longPixels.mjs'
 import { MandelbrotCustom } from './mandelbrotCustom.mjs'
 import { canRenderPaired, renderPairedDirect } from './pairedDirectGpu.mjs'
 import { staysPaired } from './pairedFloatWgsl.mjs'
 import { FAILED, FIRST_TURNS, flowPixels, MAX_TURNS, TURN_TIME } from './pixelFlow.mjs'
-import { canRebase, directLosesPixels, fitSharedRebase, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from './rebasedPerturbation.mjs'
+import { canRebase, directLosesPixels, fitSharedRebase, isAnalytic, prepareRebase, prepareSharedRebase, RebaseCarry, staysInside } from './rebasedPerturbation.mjs'
 import { handoffSteps } from './rebasedCpu.mjs'
+import { buildPassage, passageValues } from './slowPassage.mjs'
 import { APART_RUN, dispatchPool, dispatchSamples, encodeCount, escapeLog, EXACT_COUNT, FORMULA_LANES, isResumable, isVast, isWide, mapSampler, MAX_DISPATCH_SAMPLES, packing, PARKED_BYTES, POOL_BYTES, rebasedShader, repairCost, startsByTile, stepLimit, STRICT_START, tileBytes, tiledGroups, tiledPixel, tileGroups, TURN_BUDGET, TURN_LIMIT, uploadRebased } from './rebasedPerturbationGpu.mjs'
 import {
   CONVERGENCE_WGSL,
@@ -294,7 +297,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
   // 画像まで GPU で作る描画は、区画ごとに進めた点から始める。
   const tiled = !!rebased && !!task.encodeFrame && packed && !exact && !handoff && startsByTile(program, task, rebased)
   const key = JSON.stringify(
-    rebased ? [tiled, task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, !!rebased.atlas, !!rebased.sealed, rebased.shifted, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, rebased.thrown, !!rebased.loop, !!rebased.gap, rebased.coil?.degree ?? -1, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
+    rebased ? [tiled, task.iterationFunction, program.terms, 'rebased', packed, !!rebased.bases.length, rebased.cubic, rebased.distant, !!rebased.atlas, !!rebased.sealed, rebased.shifted, rebased.lean, rebased.precise, !!rebased.valued, !!rebased.late, exact, exact && !!rebased.passage, exact && !!rebased.basin, rebased.slots, rebased.degree, rebased.leap, rebased.rimWidth > 0, rebased.thrown, !!rebased.loop, !!rebased.gap, rebased.coil?.degree ?? -1, isWide(task), isVast(task), isStrict(task, program), bounded, handoff] : fixed
       ? [fixed, packed, parallelSamples, isWide(task)]
       : [program.local && !resume ? null : task.iterationFunction, packed, extended, historySize, !!resume, tiledHistory, isWide(task)],
   )
@@ -304,7 +307,7 @@ async function pipelineFor(device, deep, packed, resume, fixed, tiledHistory = f
     cache.set(key, cached)
     return cached
   }
-  const rebasedCode = (parts) => rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, atlas: !!rebased.atlas, sealed: !!rebased.sealed, shifted: rebased.shifted, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, thrown: rebased.thrown, loop: !!rebased.loop, gap: !!rebased.gap, coil: !!rebased.coil, turn: rebased.coil?.degree, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded, ...parts })
+  const rebasedCode = (parts) => rebasedShader(program, { hasTable: rebased.bases.length > 0 && !rebased.late, cubic: rebased.cubic, distant: rebased.distant, atlas: !!rebased.atlas, sealed: !!rebased.sealed, shifted: rebased.shifted, lean: rebased.lean, precise: rebased.precise, valued: !!rebased.valued, late: rebased.late, exact, passage: exact && !!rebased.passage, basin: exact && !!rebased.basin, slots: rebased.slots, prefix: rebased.degree, leap: rebased.leap, rim: rebased.rimWidth > 0, thrown: rebased.thrown, loop: !!rebased.loop, gap: !!rebased.gap, coil: !!rebased.coil, turn: rebased.coil?.degree, vast: isVast(task), lengthy: isWide(task), strict: isStrict(task, program), packed, handoff, bounded, ...parts })
   const compile = (code) => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } })
   const [pipeline, nodes] = await Promise.all([
     compile((rebased ? rebasedCode({ tiled }) : fixed
@@ -549,7 +552,8 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
   const selectPrimary = () => selectPipeline(deep.allowResume && continueFirst ? task.iterationFunction : null)
   const flowing = !!handoff && handoff < Infinity
   // 二つの段を使う画角では、どちらのカーネルも必ず要るので、並行して作る。
-  const finePipeline = flowing && rebased ? pipelineFor(device, deep, packed, null, null, false, rebased, true, FLOWING) : null
+  let fineRebased = flowing && rebased ? addPassage(deep, reference, rebased, w * h * samples ** 2, (k) => Math.floor(((k + 0.5) * GOLDEN) % 1 * w * h), stopped) : null
+  const finePipeline = fineRebased && pipelineFor(device, deep, packed, null, null, false, fineRebased, true, FLOWING)
   // 1 本目の途中で描画をやめると、2 本目の失敗を受け取る処理がない。
   finePipeline?.catch(() => {})
   // 覚えた写像だけで進めるカーネル。表を外れた画素は、表を広げてやり直し、残りだけを式から計算する。
@@ -750,7 +754,7 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
     // 別の参照へ移して続ける。
     if (flowing) {
       const own = { output: allocate(output.size, output.usage), retry: allocate(retry.size, input), pool: allocate(POOL_BYTES, input | GPUBufferUsage.COPY_SRC), parked: allocate(PARKED_BYTES, GPUBufferUsage.STORAGE) }
-      const fine = bindLater(finePipeline, own, reference, rebased)
+      const fine = bindLater(finePipeline, own, reference, fineRebased)
       flow = startFlow({
         device, allocate, task, w, h, rows, samples, size: capacity, limit: allowed, stopped, borrowWorker, onProgress, points: reference.orbit.length,
         coarse: { pipeline, group, settings, output, retry, pool }, fine,
@@ -923,10 +927,12 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
           // 桁が足りなかった画素は、同じ参照のまま組の精度で求め直す。
           if (rebasing === 1 && (reference.orbit.coil || missing * samples * samples * repairCost(deep) > 2)) {
             rebasing++
-            pipeline = await (mixedPipeline || pipelineFor(device, deep, packed, null, null, false, rebased, true, !!handoff))
+            // 画面を分けて描くときは、先に作った写像を使い続ける。
+            if (fineRebased === rebased || !fineRebased) fineRebased = addPassage(deep, reference, rebased, missing * samples ** 2, (k, count) => y * w + indices[Math.floor((k + 0.5) * missing / count)], stopped)
+            pipeline = await (mixedPipeline || pipelineFor(device, deep, packed, null, null, false, fineRebased, true, !!handoff))
             if (mixedPipeline) mixed = pipeline
             if (stopped()) return null
-            group = bindRebased(reference, rebased)
+            group = bindRebased(reference, fineRebased)
             continue
           }
           // 周期軌道を長く回る軌道は、画素ごとにも別の参照としても、一反復ずつ計算すると終わらない。
@@ -1087,6 +1093,37 @@ export async function renderCustomDeepGpu(device, task, stopped, onProgress, bor
     if (flow) flow.abandoned = !completed
     finish(completed)
   }
+}
+
+// 画面に散らした点を選ぶための、黄金比の逆数。
+const GOLDEN = (Math.sqrt(5) - 1) / 2
+
+// 参照を離れた画素が何度も通る、ゆっくり進む区間の写像を、表の末尾に加える。pick は、これから計算する画素の番号を返す。
+function addPassage(deep, { x, y, orbit, c }, rebased, pixels, pick, stopped) {
+  const { task, program, mask, size, precision } = deep, { gap, atlas, coil, table } = rebased
+  if (!deep.autonomous || gap || atlas || coil || task.group || !isStrict(task, program) || deep.bailout === Infinity || program.converge || program.history || !isAnalytic(kernelProgram(program))) return rebased
+  const view = Math.hypot(...[x, y].map((v, i) => (mask & (1 << i) ? 0 : Math.max(v, size[i] - v) * Math.abs(toNumber(deep.span[i], precision)) / size[i])))
+  const place = (k, count) => {
+    const at = pick(k, count), { c, z } = deep.frame(at % task.w, Math.floor(at / task.w))
+    return { c: c.map((v) => toNumber(v, precision)), z: z.map((v) => toNumber(v, precision)) }
+  }
+  const passage = buildPassage(task.iterationFunction, { start: orbit[0], c, view, bailout: deep.bailout, limit: task.maxIter, place, pixels, stopped })
+  const center = [0, 1].map((i) => c[i] + toNumber(deep.span[i], precision) * (0.5 - [x, y][i] / size[i]))
+  const basins = mask & 3 ? [] : findBasins(task.iterationFunction, kernelProgram(program), { view: { center, reach: Math.max(view, 2 ** -40) }, bailout: deep.bailout, limit: task.maxIter, place, stopped })
+  if (!passage && !basins.length) return rebased
+  // 位置 0 は、表がないことを表す。
+  const parts = [table.length ? table : new Float32Array(4)], add = (values) => {
+    const at = parts.reduce((sum, part) => sum + part.length, 0) / 4
+    parts.push(values)
+    return at
+  }
+  const places = { passage: passage && add(passageValues(passage)), basin: basins.length && add(basinValues(basins, c)) }, wider = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0))
+  let at = 0
+  for (const part of parts) {
+    wider.set(part, at)
+    at += part.length
+  }
+  return { ...rebased, ...places, table: wider }
 }
 
 function parameters(deep, reference) {
